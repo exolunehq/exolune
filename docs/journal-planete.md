@@ -328,6 +328,18 @@ History of field adjustments: what changed, why, what it cost or brought, and ho
   - Go back: `-VilleLune …/delivery-01/bank`.
 - **Go back.** Launch without `-VilleLune`: Exolune's bank and the moons behave as before. The code: the `mMoonCity` lines in `D3DApp.cpp`, the grade hook in `AirlessTerrain`, the include in `AirlessRelief.hlsli` and the guard in `ObjectPlacement.hlsl`.
 - **Milestone.** `jalon/spatioport-lunaire-main-2026-11-14`: the lunar spaceport, its bank on moon 1 and its glazed generated sources merged into `main`.
+- **Third pass, the same evening.** Nine defects seen on the second pass, fixed without credits. Bank `delivery-04/bank`; `delivery-02` stays as the merged pass, `delivery-03` was an intermediate bank.
+  - Dark rooms: a room has its own light. Under a black sky in sunshine its lamps take the sky's place (`ROOM_LAMP` 2.5, `ROOM_SKY_SHARE` 0.02 in `CityInteriors.hlsli`). A bank's ambient and reflections follow its own vertical.
+  - Lamps lost to the width rule: a lamp is judged by its shape (`bar` 3, `core` 0.05 over lightness 0.9) instead of `max_texels`.
+  - Hazard stripes read as steel: they are paint, read as a pattern (`stripes`) and shown in the draft's colours (`paint` in the kit).
+  - Regolith in patches: a compact steel highlight on the regolith becomes regolith (`islands` 30,000 texels), even against a strap; a strap stays steel by its bevel in the normal map (`bevel` 0.15). Regolith lies on any face that does not overhang (`up` from 0, was 0.2); a small dark stain on a steel wall stays steel (`stains` 3,000 texels).
+  - Open collars beside the tube, and the dark bore at the terminal's junction: a steel hatch closes each round opening on the ends (`"hatch": true`), the habitat's 6, the terminal's 4 and both ends of the tube.
+  - Dark slit at the tube joint: segments overlap 1.16 m (`TUBE_OVERLAP_M`).
+  - Six open niches: every window has its pane, 10, 18 and 9. A room without a clean frame takes a plane facing the facade.
+  - A flat white window per habitat: rays and a split of the glass's light show the Sun's reflection on a pane facing between the Sun and the camera. Room glass is 0.23 rough, so the reflection covers the pane. Named, not changed: the glass is shared with Exolune's city.
+  - The hill city by day is unchanged: four views, `main` against this branch, at most one level apart.
+  - Go back: `-VilleLune …/delivery-02/bank`; the room light alone: `ROOM_LAMP` 0.
+  - Milestone: `jalon/spatioport-lunaire-passe3-main-2026-11-14`, the third pass merged into `main` at the user's request, before the flight review.
 
 **2026-11-13 · Exolune hides the Sun at every level of detail; the moons' relief keeps two cells**
 

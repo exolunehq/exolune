@@ -27,7 +27,8 @@ void CityShellProject(float layer,float2 uv,float2 dx,float2 dy,float3 axisU,flo
     bump+=weight*(axisU*n.x+axisV*n.y);
     rough+=weight*cityOrm.SampleGrad(citySampler,at,dx,dy).g;
 }
-void CityShellOpaque(inout CityShell s,CityMaterial k,float weight,float3 p,float3 dpx,float3 dpy,float3 facing){
+// A class whose kit sets `paint` (properties.z) shows the draft's own colours: hazard stripes and markings.
+void CityShellOpaque(inout CityShell s,CityMaterial k,float weight,float3 p,float3 dpx,float3 dpy,float3 facing,float3 paint){
     [branch]if(weight<=0)return;
     float3 tone=1,bump=0;float rough=1;
     [branch]if(k.texture.x>.5){
@@ -38,12 +39,12 @@ void CityShellOpaque(inout CityShell s,CityMaterial k,float weight,float3 p,floa
         CityShellProject(k.texture.x,q.zx,qx.zx,qy.zx,float3(0,0,1),float3(1,0,0),facing.y,tone,bump,rough);
         CityShellProject(k.texture.x,q.xy,qx.xy,qy.xy,float3(1,0,0),float3(0,1,0),facing.z,tone,bump,rough);
     }
-    s.albedo+=weight*k.color.rgb*tone;s.rough+=weight*k.properties.x*rough;s.metal+=weight*k.properties.y;
+    s.albedo+=weight*(k.properties.z>.5?paint:k.color.rgb*tone);s.rough+=weight*k.properties.x*rough;s.metal+=weight*k.properties.y;
     s.bump+=weight*k.texture.y*bump;s.baked+=weight*k.texture.w;
 }
 // `m` is the shell material: color = mullion spacing, storey height, floor datum (metres);
 // texture = atlas layer, normal strength, first class material, class count.
-CityShell CityShellSurface(CityPixel input,CityMaterial m,float2 uv,float3 normal,float cladding){
+CityShell CityShellSurface(CityPixel input,CityMaterial m,float2 uv,float3 normal,float cladding,float3 paint){
     uint width,height,layers,levels;cityOrm.GetDimensions(0,width,height,layers,levels);
     const float2 dux=ddx(uv)*width,duy=ddy(uv)*width;
     const float3 p=input.model,dpx=ddx(p),dpy=ddy(p);
@@ -59,9 +60,9 @@ CityShell CityShellSurface(CityPixel input,CityMaterial m,float2 uv,float3 norma
     float3 facing=pow(abs(normal),6);facing/=facing.x+facing.y+facing.z;
     const uint first=(uint)m.texture.z;
     CityShell s=(CityShell)0;s.tint=1;s.metres=metres;
-    CityShellOpaque(s,cityMaterials[first],shell,p,dpx,dpy,facing);
-    CityShellOpaque(s,cityMaterials[first+1],w.x,p,dpx,dpy,facing);
-    CityShellOpaque(s,cityMaterials[first+5],clad,p,dpx,dpy,facing);
+    CityShellOpaque(s,cityMaterials[first],shell,p,dpx,dpy,facing,paint);
+    CityShellOpaque(s,cityMaterials[first+1],w.x,p,dpx,dpy,facing,paint);
+    CityShellOpaque(s,cityMaterials[first+5],clad,p,dpx,dpy,facing,paint);
     // The remaining classes are arithmetic only. Their screen derivatives stay
     // outside dynamic branches, so borders between classes filter correctly.
     {

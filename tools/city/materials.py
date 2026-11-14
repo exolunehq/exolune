@@ -323,7 +323,7 @@ def prepare(recipe,sources,out,size=1024,overrides=None):
             # The class keeps the draft's measured colour, bounded as an albedo; the detail tile only modulates it.
             bound=min(1,.80/max(max(colour),1e-6))
             entries.append({'name':owner+':'+kind,'color':[*(c*bound/mean for c in colour),1],
-                            'properties':[kit['rough'],kit['metal'],0,kit['role']],
+                            'properties':[kit['rough'],kit['metal'],1 if kit.get('paint') else 0,kit['role']],
                             'texture':[tile,1,DETAIL_TILE_M,kit['baked']]})
         # Baked rooms follow the classes: the shell names its first record and their count.
         if interiors:

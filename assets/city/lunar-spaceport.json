@@ -34,7 +34,9 @@
           84
         ],
         "thin_texels": 1,
-        "max_texels": 4
+        "bar": 3,
+        "core_lightness": 0.9,
+        "core": 0.05
       },
       "cladding": {
         "reference": [
@@ -43,10 +45,22 @@
           88
         ],
         "up": [
-          0.2,
+          0.0,
           1.0
         ],
-        "else": "shell"
+        "else": "shell",
+        "islands": 30000,
+        "stains": 3000,
+        "bevel": 0.15
+      },
+      "timber": {
+        "stripes": {
+          "texels": 12,
+          "share": 0.12,
+          "edges": 0.12,
+          "dark_lightness": 0.42,
+          "blend_texels": 3
+        }
       }
     },
     "kit": {
@@ -59,6 +73,13 @@
       "cladding": {
         "rough": 0.95,
         "baked": 0.6
+      },
+      "timber": {
+        "paint": true,
+        "rough": 0.6,
+        "metal": 0.0,
+        "detail": null,
+        "baked": 0.3
       }
     },
     "confidence": 0.08,
@@ -108,7 +129,8 @@
         "width": 2.1,
         "height": 2.2
       },
-      "glaze": "niches"
+      "glaze": "niches",
+      "hatch": true
     },
     "lunar_landing_pad": {
       "kind": "landing_pad",
@@ -228,7 +250,8 @@
         "width": 1.6,
         "height": 2.1
       },
-      "glaze": "niches"
+      "glaze": "niches",
+      "hatch": true
     },
     "lunar_tube": {
       "kind": "tube",
@@ -291,11 +314,23 @@
               84
             ],
             "thin_texels": 1,
-            "max_texels": 4
+            "bar": 3,
+            "core_lightness": 0.9,
+            "core": 0.05
+          },
+          "timber": {
+            "stripes": {
+              "texels": 12,
+              "share": 0.12,
+              "edges": 0.12,
+              "dark_lightness": 0.42,
+              "blend_texels": 3
+            }
           }
         }
       },
-      "glaze": "portholes"
+      "glaze": "portholes",
+      "hatch": true
     }
   }
 }

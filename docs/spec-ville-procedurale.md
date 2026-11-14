@@ -168,7 +168,9 @@
 - The atlas now names materials and is not displayed. `surface_classes.py` reads one class per texel: shell, timber, glazing, light, solar and cladding.
 - `assets/city/generated-buildings.json` holds the shared rule under `surface`: a reference colour and an allowed orientation per class. A building may override it.
 - A rule may leave a class out: it is never read. A rule may override the class kit under `kit`: roughness, metal, detail tile and atlas normal strength ([lunar spaceport](#lunar-spaceport)).
-- A light is a line. With `max_texels` on the light class, a lit region thicker than twice that width takes the classes around it: painted glow and hazard paint do not emit.
+- A light is a lamp. With `bar` on the light class, a lit region stays a light if it is at least `bar` times longer than wide, or if `core` of its texels pass the lightness `core_lightness`: a beacon. A flat, compact lit region is painted glow and takes the classes around it. Shape decides, not thickness.
+- Hazard paint is a pattern. With `stripes` on the timber class, a window of `texels` holding a warm colour and a dark one, each over `share` of it, with their soft borders over `edges` of it, is paint. A class whose kit sets `paint` shows the draft's own colours.
+- Regolith is one coat. With `islands` and `bevel` on the cladding class, shell is first cut along the edges of the draft's normal map (`bevel`, the turn of its normal). A compact shell patch whose free border is cladding is then a highlight and becomes cladding, where cladding may lie, even where it touches a strap. A patch bevelled on more than `bevel_share` (60 %) of its border is a part of its own, a strap, and stays. The same holds the other way for a patch of cladding on the shell under `stains` texels: a stain painted on steel. Stains stay small: a chart's piece of the coat can be large and bordered by steel paint. Without a normal map, nothing changes.
 - Read hue first: lightness weighs a quarter. A draft paints light and shadow into its colour.
 - A painted region has a painted border. A region that fades on more than 60 % of its border is a highlight or a shadow and returns to the unread set.
 - A wide unread zone continues the readable surface it touches most. Strokes thinner than 8 texels are shared out from both sides.
@@ -442,22 +444,26 @@
   - The landing pad keeps a vertical fit of 0.62: its draft raised the deck to 5.4 m with a 52 % ramp, against a berm about 3.4 m high in the validated view.
   - The tube is reduced to 40,000 triangles. At 20,000 the reduction folded its curved panels into diagonal facets; no normal weighting hid them.
   - The tube's draft modelled its ten portholes as open tunnels through the wall. `generated_source.py` sets a cabin-glass pane mid-wall in each (`"glaze": "portholes"`).
-  - The terminal, habitat and hangar drafts modelled each window as an open niche with a lit room inside. `generated_source.py` closes it with a room-glass pane (`"glaze": "niches"`): 8 of the terminal's 10 windows, 16 of the habitat's 18, 7 of the hangar's 9.
-  - A window is found in the facade's depth map along ±Y. It is a pit under a grey closing of 1.6 m, painted warm inside, at least 0.42 m deep at its median, 0.5 m each way and filling 60 % of its bounds.
-  - Lit strips, eaves and airlock collars seen from aside are warm too, but shallow, narrow, curved or turned sideways: they stay open. The entrance keeps its door.
+  - The terminal, habitat and hangar drafts modelled each window as an open niche with a lit room inside. `generated_source.py` closes it with a room-glass pane (`"glaze": "niches"`): all 10 of the terminal's windows, 18 of the habitat's, 9 of the hangar's.
+  - A window is found in the facade's depth map along ±Y. It is a pit under a grey closing of 1.6 m, painted warm inside, 0.5 m each way and filling 60 % of its bounds. Its room is deep: a core at least 0.42 m deep grows back three cells into its shallow rim, so a strap or a lit strip beside it stays apart.
+  - Lit strips, eaves and airlock collars seen from aside are warm too, but shallow, narrow, curved or turned sideways: they stay open. The entrance keeps its door, and a collar shut by a hatch takes no pane.
   - The pane lies on the frame's plane, 2 cm in, over everything behind the frame that is pit or room paint, and one 4 cm cell beyond.
-  - The frame's plane comes from the unlit surface around the room. An eave over the frame tilts it backwards: the frame below the room's middle then sets a vertical plane.
+  - The frame's plane comes from the unlit surface around the room, without the cells 15 cm in front of the others: a strap or an eave passing before the frame. An eave over the frame tilts it backwards: the frame below the room's middle then sets a vertical plane.
+  - A room without a clean frame, all recess or strap around it, or whose frame leans more than 0.6 m per metre, takes a plane facing the facade, at the 20th percentile of its own border's depth.
+  - `"hatch": true` closes each round opening on the piece's ends (±X) with a steel hatch, on the plane of its ring, 2 cm in: a collar, blind, or a bore open through. The habitat has 6, the terminal 4, the tube 2, one per end.
 - **Materials:** each atlas is read as material classes under the spaceport's own rule, in `assets/city/lunar-spaceport.json`.
   - Shell is steel, cladding is regolith, light the amber lines. The tube has no regolith class.
   - Glazing takes the window colour, but each window is now a pane, not atlas paint: the class keeps only a few orange patches.
-  - Steel and regolith are both neutral grey: lightness weighs 0.6, and regolith needs a face turned upwards (up ≥ 0.2). The orange of a window on a soffit or a reveal is steel.
-  - Hazard yellow shares the amber lines' hue and lightness in these atlases: it is not a class of its own. Lights thicker than 8 texels (`max_texels` 4) take the classes around them, so hazard stripes and painted glow read as steel.
+  - Steel and regolith are both neutral grey: lightness weighs 0.6, and regolith lies on any face that does not overhang (up ≥ 0). At 0.2 the domes' steep lower flanks read as steel under a ragged border; the validated views carry regolith down to the lips and in berms at the habitat's ends. The orange of a window on a soffit or a reveal is steel.
+  - Hazard yellow shares the amber lines' hue and lightness in these atlases. Lamps are told by shape (`bar` 3, `core` 5 % over lightness 0.9): bars under the tube and on its cradles, beside the doors, and the beacons stay lit; painted glow does not.
+  - The yellow-and-black door frames are paint: the timber class reads the stripe pattern (`stripes`, a 12-texel window) and its kit shows the draft's colours (`paint`).
+  - Regolith is one coat: a compact steel highlight on it is regolith (`islands` 30,000 texels), even against a strap; a strap, bevelled along its border in the normal map (`bevel` 0.15), stays steel. A small dark stain on a steel wall is steel (`stains` 3,000 texels). Two tests were rejected: a height test (the reduced shell keeps straps nearly flush, and atlas neighbours lie on other charts) and a grain test (it turned textured steel, the terminal's truss and lips, into regolith).
   - The rule overrides the kit: steel is matte (roughness 0.6, metal 0.2, no detail tile), regolith rough (0.95). The draft's metal-roughness map, 0.26 to 0.42 roughness and up to 0.6 metal, made the steel chrome and the regolith black under a black sky.
 - **Plan:** `tools/city/lunar_spaceport.py`, after the common cooker.
   - One pressurized street along +x on one pad: four habitats, the terminal in the middle, two straight tube segments between facing collars. No node or elbow is needed.
   - Tubes enter the airlock collars: the habitat's central collar, the terminal's collar on the pads' side. The terminal stands 4.58 m aside, so every collar lies on one axis.
   - A tube end sits 5 cm past the collar's ring face, 1.04 m inside a habitat's end and 1.64 m inside the terminal's; both depths are ray-cast on the sources.
-  - Two segments overlap 0.4 m: their chamfered end bands close into one joint band, with no gap between two flanges.
+  - Two segments overlap 1.16 m: each end band, its groove and its light strip pass inside the other segment, whose rib covers the joint. At 0.4 m a dark slit with a bright line showed between them.
   - Two landing pads 240 to 290 m south, a shuttle on each deck; the hangar between them and the street, its office airlock towards the pads.
   - Four pads graded into the moon's relief; a land mask keeps rocks off them. A landing pad's earthwork is round: a square one drew a terrace's corners under a grazing Sun.
   - The planner checks that every building and landing pad stands level on its pad, within 5 cm, as the engine grades it.
@@ -465,13 +471,15 @@
   - It draws in moon 1's frame: `CityBend` takes the body's radius from `cityCamera.w`.
   - Near moon 1 it owns what Exolune's bank owns elsewhere: the earthworks in the relief (`CityGrade` in `AirlessRelief.hlsli`; `Airless::MoonGrades` for contact, walking and the camera's ground), the land mask, the terrain's shadow map and walking collision.
   - Cost: one more 4096-pixel shadow map, 64 MB. Not a measurement; no benchmark was run.
-- **Bank:** `G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-02/bank`, 6 models and 18 placements. Route: `tools/tests/2026-11-14-spatioport-lunaire.txt`. `delivery-01` keeps the first pass, with its displayed atlases.
+  - A room has its own light (`CityRoomLight`, `CityInteriors.hlsli`). Under a black sky in sunshine its lamps take the sky's place: 2.5 times the Sun's illuminance on the ground, warm, so a lit room reads about as bright as the sunlit steel around it. A sky giving 2 % of the sunlight is a sky: rooms under Exolune's are unchanged, by day and at night.
+  - A bank's ambient, ground bounce and reflections follow its own vertical (`cityModel`), not the camera's vertical over Exolune. Over Exolune the two agree.
+- **Bank:** `G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-04/bank`, 6 models and 18 placements. Route: `tools/tests/2026-11-14-spatioport-lunaire.txt`. `delivery-02` keeps the second pass, merged into `main`; `delivery-01` the first, with its displayed atlases.
 - **Named defects** (written inventory beside the bank, `revue/inventaire-2026-11-14.md`):
-  - Soft doors at close range; front facades mirrored onto the back; three round collars at each habitat end, two of them open; an orange mat crossed by the fitted threshold under the hangar's office door.
+  - A pane facing between the Sun and the camera turns flat white: the Sun's reflection on room glass, 0.23 rough, covers the whole pane. A smoother glass would give a small glint, but it is shared with Exolune's city; left to the user.
+  - The lower flanks of two of the hangar's domes stay partly steel under a ragged border: the atlas paints smooth steel there, in chart pieces bordered by steel.
+  - Hatches are flat dark steel discs, without hinge or rivets.
+  - Soft doors at close range; front facades mirrored onto the back; an orange mat crossed by the fitted threshold under the hangar's office door.
   - Panes follow a 4 cm staircase at their edge; a few spill a few centimetres past a curved frame.
-  - Six windows stay open niches, split by the terminal's strap or too shallow: two low ones at the terminal, two high ones at the habitat's back, two small ones by the hangar's office door.
-  - Rooms behind the panes are dark: interior mapping lights them with the sky, black on a moon. The validated views show warm-lit rooms.
-  - The yellow-and-black door frames read as steel with a few amber flecks.
   - No flight collision with buildings, as on Exolune.
 - Review captures use the free camera: without a ship, the camera keeps the hidden ship's hull and stays about 19 m above the ground.
 - Art and performance acceptance stay false.

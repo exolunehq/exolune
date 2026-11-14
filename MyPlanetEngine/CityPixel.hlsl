@@ -53,7 +53,7 @@ Output PSMain(CityPixel input){
     const bool generated=role==24;
     CityShell shell=(CityShell)0;
     if(generated){
-        shell=CityShellSurface(input,m,uv,normalize(input.modelNormal)*(back?-1:1),colour.a);
+        shell=CityShellSurface(input,m,uv,normalize(input.modelNormal)*(back?-1:1),colour.a,colour.rgb);
         albedo=shell.albedo*input.detail.x;orm=1;rough=max(.05,shell.rough);metal=shell.metal;
     }
     const float3 pane=n;
@@ -110,6 +110,10 @@ Output PSMain(CityPixel input){
         albedo=lerp(soil,leaf,grown);rough=.95;
     }
     const float altitude=max(camVertical.w,0),mu=dot(up,lightDir.xyz),haze=RegionalGround(PlanetDirection(up));
+    // The air is Exolune's, seen from the camera; the ground is the city's own. A bank on a moon is lit from the
+    // moon's vertical, which the camera's vertical over Exolune is not. Over Exolune the two agree.
+    const float3 vertical=normalize(mul(float4(0,0,1,0),cityModel).xyz);
+    const float muGround=dot(vertical,lightDir.xyz);
     const float3 beam=SUN_ILLUMINANCE*SunTransmittance(altitude,mu,haze),sky=SkyIrradiance(altitude,mu,haze);
     const float nl=saturate(dot(n,lightDir.xyz)),nv=max(dot(n,v),.001);
     float3 halfv=normalize(lightDir.xyz+v);float nh=saturate(dot(n,halfv)),vh=saturate(dot(v,halfv));
@@ -124,25 +128,26 @@ Output PSMain(CityPixel input){
     const bool roomGlass=role==15||role==16||role==17;
     const float3 diffuseColor=albedo*(1-(generated?shell.glass:roomGlass?1.:0.));
     const float3 direct=(diffuseColor*(1-metal)/PI+d*visibility*f)*beam*nl*shadow;
-    const float hemisphere=.5+.5*dot(n,up);
-    const float3 ground=(sky+beam*max(mu,0))*.16;
+    const float hemisphere=.5+.5*dot(n,vertical);
+    const float3 ground=(sky+beam*max(muGround,0))*.16;
     float3 ambient=diffuseColor*(1-metal)/PI*(sky*hemisphere+ground*(1-hemisphere));
-    float3 r=reflect(-v,n);float ru=dot(r,up);
+    float3 r=reflect(-v,n);float ru=dot(r,vertical);
     float3 env=lerp(ground/PI,sky/PI*(1.3-.65*saturate(ru)),smoothstep(-.08,.08,ru));
     float3 sheen=f0+(max(1-rough,f0)-f0)*pow(1-nv,5);
     ambient+=env*sheen*(1-.5*rough);
     // Visibility is baked against the master, reused by every LOD, and bounded.
     // Direct sunlight and emission are never multiplied by cavity darkness.
     ambient*=lerp(.40,1,saturate(input.ambient*orm.r));
+    const float3 roomLight=CityRoomLight(sky,beam,muGround);
     if(roomGlass){
-        ambient+=CityInterior(input,v,n,sky,beam,mu,role)*lerp(.65,1,saturate(input.ambient));
+        ambient+=CityInterior(input,v,n,roomLight,beam,mu,role)*lerp(.65,1,saturate(input.ambient));
     }
     if(generated&&shell.glass>0){
         // A room baked from the draft where the shell has one; the procedural room elsewhere.
         const float3 ray=normalize(input.model-input.eye.xyz);
         bool baked=false;float3 room=0;
-        [branch]if(m.properties.z>.5)room=CityShellBaked(input.model,ray,modelDx,modelDy,m,input.detail.x,shell.tint,dot(pane,v),sky,baked);
-        if(!baked)room=CityShellRoom(input.model,ray,m,shell.metres,input.detail.x,shell.tint,dot(pane,v),sky);
+        [branch]if(m.properties.z>.5)room=CityShellBaked(input.model,ray,modelDx,modelDy,m,input.detail.x,shell.tint,dot(pane,v),roomLight,baked);
+        if(!baked)room=CityShellRoom(input.model,ray,m,shell.metres,input.detail.x,shell.tint,dot(pane,v),roomLight);
         ambient+=shell.glass*room*lerp(.65,1,saturate(input.ambient));
     }
     // Architectural glazing is a recessed reflective exterior material in v1.

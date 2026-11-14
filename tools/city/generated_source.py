@@ -4,7 +4,8 @@ The generated mesh keeps its form. This stage orients it, sets its metric
 scale and ground datum, bounds its triangle count, separates the entrance leaf
 and fits a threshold and a pull on it. A tube with `"glaze": "portholes"` gets a pane
 in each opening through its wall; a building with `"glaze": "niches"` gets one
-across each window niche, where its draft modelled a room. It writes master.glb and source.json for
+across each window niche, where its draft modelled a room; `"hatch": true` closes
+the airlock collars on its ends with a steel hatch. It writes master.glb and source.json for
 the common cooker. It never marks art or performance accepted.
 """
 import argparse
@@ -32,6 +33,12 @@ GLAZE_STEP_M, GLAZE_SIDES, GLAZE_OVERLAP_M = 0.03, 24, 0.01
 NICHE_STEP_M, NICHE_SPAN_M, NICHE_DEPTH_M, NICHE_CLOSE, ROOM_M = 0.04, 1.6, 0.25, 7, (3.0, 2.8)
 NICHE_ROOM_M, NICHE_SIZE_M, NICHE_FILL, NICHE_MARGIN, NICHE_BEHIND_M = 0.42, 0.5, 0.6, 8, 0.05
 NICHE_SIDEWAYS = 2.0  # depth gained per metre across the surround of a collar seen from aside
+# A room's deep core grows back NICHE_REGROW cells into its shallow rim; a surround cell NICHE_OCCLUDER_M in front of
+# the others is a strap or an eave passing before the frame, not the frame.
+NICHE_REGROW, NICHE_OCCLUDER_M = 3, 0.15
+NICHE_LEAN = 0.6  # a window on a curved wing leans 0.45 at most, depth per metre
+# Airlock collars on the ends (X): a round opening HATCH_SIZE_M across at least, under a closing of HATCH_SPAN_M.
+HATCH_SIZE_M, HATCH_SPAN_M, HATCH_TILT = 1.0, 3.6, 2.0
 
 
 def digest(path):
@@ -203,9 +210,13 @@ def prepare(spec, asset_id, model, out):
         # Furniture, canopies and transport structures have no entrance to fit.
         smooth(shell, spec)
         objects = [shell]
-        if spec.get('glaze') == 'portholes':
+        if spec.get('glaze') == 'portholes' or spec.get('hatch'):
             author.materials()
+        if spec.get('glaze') == 'portholes':
             objects.append(glaze(shell, next(m for m in author.MATS if m['city_material'] == 'cabin_glass')))
+        if spec.get('hatch'):
+            # A tube's ends are bores open through: a hatch closes each, as on a building's collars.
+            objects.append(hatch_collars(shell, next(m for m in author.MATS if m['city_material'] == 'hatch_steel'))[0])
         return write(spec, asset_id, model, folder, objects, scale, source_triangles, before, after, details.audit(objects))
     entry = spec['entry']
     author.materials()
@@ -237,8 +248,12 @@ def prepare(spec, asset_id, model, out):
     for obj in (shell,) if entry.get('open') else (shell, leaf):
         smooth(obj, spec)
     objects = [shell, leaf, *parts]
+    shut = []
+    if spec.get('hatch'):
+        hatch, shut = hatch_collars(shell, next(m for m in author.MATS if m['city_material'] == 'hatch_steel'))
+        objects.append(hatch)
     if spec.get('glaze') == 'niches':
-        objects.append(glaze_niches(shell, next(m for m in author.MATS if m['city_material'] == 'room_glass'), entry))
+        objects.append(glaze_niches(shell, next(m for m in author.MATS if m['city_material'] == 'room_glass'), entry, shut))
     fittings = details.audit(objects)
     if not fittings['approach_clear']:
         raise ValueError('Entrance approach obstructed: ' + json.dumps(fittings['approach_obstructions'][:6]))
@@ -290,7 +305,94 @@ def regions(mask):
     return found
 
 
-def glaze_niches(obj, glass, entry):
+def front_off(rows, cols, depth):
+    """Surround cells without those NICHE_OCCLUDER_M in front of the others: a strap or an eave before the frame."""
+    d = depth[rows, cols]
+    keep = d >= np.median(d) - NICHE_OCCLUDER_M if len(d) else d.astype(bool)
+    return (rows[keep], cols[keep]) if keep.sum() >= 8 else (rows, cols)
+
+
+def hatch_collars(obj, steel):
+    """A steel hatch across each airlock collar on the ends (X): a tube plugs into one, the others stay shut.
+
+    Rays along X map each end's depth. A collar is a round opening under a grey closing over HATCH_SPAN_M, at least
+    HATCH_SIZE_M across and filling NICHE_FILL of its bounds: a pit, or a bore open through, as a tube's end. An
+    opening that reaches the map's border is the space around the piece. The hatch lies on the plane of the collar's
+    ring, 2 cm in, over the whole opening and one cell beyond, like a pane.
+    """
+    mesh = obj.data
+    vertices = [v.co.copy() for v in mesh.vertices]
+    tree = BVHTree.FromPolygons(vertices, [p.vertices[:] for p in mesh.polygons])
+    points = np.array([tuple(v) for v in vertices])
+    lo, hi = points.min(0), points.max(0)
+    ys = np.arange(lo[1], hi[1], NICHE_STEP_M)
+    zs = np.arange(lo[2], hi[2], NICHE_STEP_M)
+    span = int(HATCH_SPAN_M / NICHE_STEP_M) | 1
+    hatches = bmesh.new()
+    count, shut = 0, []
+    for side in (-1, 1):  # the -X end, then the +X end
+        origin_x = lo[0] - 1 if side < 0 else hi[0] + 1
+        direction = Vector((-side, 0, 0))
+        depth = np.full((len(zs), len(ys)), np.inf)
+        for j, z in enumerate(zs):
+            for i, y in enumerate(ys):
+                location, normal, index, distance = tree.ray_cast(Vector((origin_x, y, z)), direction, hi[0] - lo[0] + 2)
+                if location is not None:
+                    depth[j, i] = distance
+        surface = np.where(np.isfinite(depth), -depth, -(hi[0] - lo[0] + 2))
+        pit = closing(surface, span) - surface > NICHE_DEPTH_M
+        for cells in regions(pit):
+            rows, cols = np.array(cells).T
+            if rows.min() == 0 or cols.min() == 0 or rows.max() == len(zs) - 1 or cols.max() == len(ys) - 1:
+                continue
+            w, h = np.ptp(ys[cols]) + NICHE_STEP_M, np.ptp(zs[rows]) + NICHE_STEP_M
+            if min(w, h) < HATCH_SIZE_M or max(w, h) > 2 * min(w, h) or len(cells) * NICHE_STEP_M ** 2 < NICHE_FILL * w * h:
+                continue
+            inside = np.zeros(pit.shape, bool)
+            inside[rows, cols] = True
+            grown = inside.copy()
+            for _ in range(2):
+                grown |= np.roll(grown, 1, 0) | np.roll(grown, -1, 0) | np.roll(grown, 1, 1) | np.roll(grown, -1, 1)
+            rj, ri = front_off(*np.nonzero(grown & ~inside & ~pit & np.isfinite(depth)), depth)
+            if len(rj) < 8:
+                continue
+            a, b, c = np.linalg.lstsq(np.c_[ys[ri], zs[rj], np.ones(len(ri))], depth[rj, ri], rcond=None)[0]
+            if abs(a) > HATCH_TILT or abs(b) > HATCH_TILT:  # a collar on a curved end may lean; a cavity's floor does not
+                continue
+            cover = inside | np.roll(inside, 1, 0) | np.roll(inside, -1, 0) | np.roll(inside, 1, 1) | np.roll(inside, -1, 1)
+            half = NICHE_STEP_M / 2
+            corners = []
+            for j, i in zip(*np.nonzero(cover)):
+                quad = []
+                for dy, dz in ((-half, -half), (half, -half), (half, half), (-half, half)):
+                    y, z = ys[i] + dy, zs[j] + dz
+                    quad.append(hatches.verts.new((origin_x - side * (a * y + b * z + c + .02), y, z)))
+                    corners.append(quad[-1].co.copy())
+                # The hatch faces out of its end.
+                hatches.faces.new(quad if side > 0 else quad[::-1])
+            box = np.array([tuple(v) for v in corners])
+            shut.append((box.min(0) - .3, box.max(0) + .3))   # a collar shut by a hatch takes no pane
+            count += 1
+    if not count:
+        raise ValueError('Hatching found no airlock collar on the ends')
+    bmesh.ops.remove_doubles(hatches, verts=hatches.verts, dist=1e-4)
+    bmesh.ops.dissolve_limit(hatches, angle_limit=math.radians(1), verts=hatches.verts, edges=hatches.edges)
+    data = bpy.data.meshes.new('airlock_hatch')
+    hatches.to_mesh(data)
+    hatches.free()
+    data.materials.append(steel)
+    layer = data.uv_layers.new(name='UVMap')
+    for loop in data.loops:
+        p = data.vertices[loop.vertex_index].co
+        layer.data[loop.index].uv = (p.y * .5, p.z * .5)
+    hatch = bpy.data.objects.new('airlock_hatch', data)
+    bpy.context.collection.objects.link(hatch)
+    hatch['city_part'] = 'hatch'
+    print('HATCH', count, 'collars', flush=True)
+    return hatch, shut
+
+
+def glaze_niches(obj, glass, entry, shut=()):
     """A pane across each window niche of the front and back: the draft modelled a lit room in an open niche.
 
     Rays along Y map each facade's depth. A pit is deeper than NICHE_DEPTH_M under the surface that a grey
@@ -353,17 +455,23 @@ def glaze_niches(obj, glass, entry):
         for cell in zip(*np.nonzero(np.isfinite(depth))):
             lit[cell] = warm(*hits[cell])
         room = pit & (closing((lit & pit).astype('f4'), NICHE_CLOSE) > .5)
-        for cells in regions(room):
+        # A room is deep: its core lies NICHE_ROOM_M deep and grows back into its shallow rim. A lit strip under an
+        # eave beside it is shallow: it stays apart.
+        core = room & (lift >= NICHE_ROOM_M)
+        for _ in range(NICHE_REGROW):
+            core |= (np.roll(core, 1, 0) | np.roll(core, -1, 0) | np.roll(core, 1, 1) | np.roll(core, -1, 1)) & room
+        for cells in regions(core):
             rows, cols = np.array(cells).T
             if not .15 <= len(cells) * NICHE_STEP_M ** 2 <= 12:
                 continue
             w, h = np.ptp(xs[cols]) + NICHE_STEP_M, np.ptp(zs[rows]) + NICHE_STEP_M
-            if min(w, h) < NICHE_SIZE_M or len(cells) * NICHE_STEP_M ** 2 < NICHE_FILL * w * h \
-                    or np.median(lift[rows, cols]) < NICHE_ROOM_M:
+            if min(w, h) < NICHE_SIZE_M or len(cells) * NICHE_STEP_M ** 2 < NICHE_FILL * w * h:
                 continue
             cx, cz = xs[cols].mean(), zs[rows].mean()
             if side < 0 and entry and abs(cx - entry['x']) < entry['width'] / 2 + .3 \
                     and entry['z_floor'] - .3 < cz < entry['z_floor'] + entry['height'] + .3:
+                continue
+            if any(lo[0] <= cx <= hi[0] and lo[2] <= cz <= hi[2] for lo, hi in shut):
                 continue
             # The frame's plane, depth = a x + b z + c: the unlit surface just around the room, outside the pit.
             seed = np.zeros(pit.shape, bool)
@@ -374,19 +482,22 @@ def glaze_niches(obj, glass, entry):
             rim = grown & ~seed & ~pit & ~lit & np.isfinite(depth)
             if rim.sum() < 8:
                 rim = grown & ~seed & ~pit & np.isfinite(depth)
-            if rim.sum() < 8:
-                continue
-            # An eave over the frame tilts the plane backwards: then the frame below the room's middle gives a
-            # vertical plane. A plane turned sideways is an airlock collar seen from aside.
-            rj, ri = np.nonzero(rim)
-            a, b, c = np.linalg.lstsq(np.c_[xs[ri], zs[rj], np.ones(len(ri))], depth[rj, ri], rcond=None)[0]
-            low = zs[rj] <= cz
-            if abs(b) > 1 and low.sum() >= 8:
-                (a, c), b = np.linalg.lstsq(np.c_[xs[ri[low]], np.ones(low.sum())], depth[rj[low], ri[low]], rcond=None)[0], 0.0
-            if abs(a) > 1 or abs(b) > 1:
-                continue
+            a = b = c = None
+            if rim.sum() >= 8:
+                # An eave over the frame tilts the plane backwards: then the frame below the room's middle gives a
+                # vertical plane.
+                rj, ri = front_off(*np.nonzero(rim), depth)
+                a, b, c = np.linalg.lstsq(np.c_[xs[ri], zs[rj], np.ones(len(ri))], depth[rj, ri], rcond=None)[0]
+                low = zs[rj] <= cz
+                if abs(b) > 1 and low.sum() >= 8:
+                    (a, c), b = np.linalg.lstsq(np.c_[xs[ri[low]], np.ones(low.sum())], depth[rj[low], ri[low]], rcond=None)[0], 0.0
+            if a is None or abs(a) > NICHE_LEAN or abs(b) > NICHE_LEAN:
+                # No clean frame: a recess or a strap all round the room, or a frame leaning more than a window does.
+                # The pane faces the facade, on the room's own shallow border.
+                edge = seed & ~(np.roll(seed, 1, 0) & np.roll(seed, -1, 0) & np.roll(seed, 1, 1) & np.roll(seed, -1, 1))
+                a, b, c = 0.0, 0.0, float(np.percentile(depth[edge], 20))
             # The whole surround, lit or not, tells a niche turned sideways: an airlock collar seen from aside.
-            sj, si = np.nonzero(grown & ~seed & np.isfinite(depth))
+            sj, si = front_off(*np.nonzero(grown & ~seed & np.isfinite(depth)), depth)
             if abs(np.linalg.lstsq(np.c_[xs[si], zs[sj], np.ones(len(si))], depth[sj, si], rcond=None)[0][0]) > NICHE_SIDEWAYS:
                 continue
             # The opening: the pit and the room's paint behind the frame's face, within the room's bounds, joined to
@@ -398,7 +509,8 @@ def glaze_niches(obj, glass, entry):
             gx, gz = np.meshgrid(xs[i0:i1], zs[j0:j1])
             box = np.zeros((j1 - j0 + 2, i1 - i0 + 2), bool)  # one cell of padding all round
             near = depth[j0:j1, i0:i1]
-            box[1:-1, 1:-1] = np.isfinite(near) & (near > a * gx + b * gz + c + NICHE_BEHIND_M)                 & (pit | lit)[j0:j1, i0:i1]
+            box[1:-1, 1:-1] = (np.isfinite(near) & (near > a * gx + b * gz + c + NICHE_BEHIND_M)
+                               & (pit | lit)[j0:j1, i0:i1])
             seeds = np.zeros(box.shape, bool)
             seeds[rows - j0 + 1, cols - i0 + 1] = True
             box |= seeds

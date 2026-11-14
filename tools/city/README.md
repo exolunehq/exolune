@@ -66,6 +66,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours to
 - `generated_source.py` glazes what a draft left open, and prints how many panes it set. Check both sides in the review.
   - `"glaze": "portholes"`, the tube: a pane mid-wall in each opening through its wall, found by rays from its axis.
   - `"glaze": "niches"`, a building: a pane across each window niche of the front and back, where the draft modelled a lit room. The constants `NICHE_*` say what makes a window; an airlock collar, a lit strip and an eave stay open.
+  - `"hatch": true`, a building or a tube: a steel hatch across each round opening on its ends (±X), a blind collar or a bore open through, printed as `HATCH n collars`. A collar shut by a hatch takes no pane.
+- The regolith's island rule reads the source's normal map for bevels (`bevel` in the cladding class): keep the draft's normal texture on the generated shell.
 - A source changes only in a new delivery folder: copy the unchanged pieces' folders as they are, so their hashes stay.
 
 <a id="clean-views-and-variants-with-chatgpt"></a>

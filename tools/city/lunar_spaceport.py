@@ -37,9 +37,10 @@ DECK_FRACTION = .544  # the lunar pad's deck, 2.48 m of its 4.56 m, ray-cast on 
 # Tubes enter the airlock collars. Per building: the collar's offset beside the building's axis and the depth of its ring
 # face behind the building's end, both ends alike (ray-cast on the delivery-01 sources). The habitat uses its central
 # collar, the terminal its collar on the pads' side. A tube end sits PRESS_M past the ring face; neighbouring segments
-# overlap TUBE_OVERLAP_M, so their chamfered end bands close into one joint band.
+# overlap TUBE_OVERLAP_M: each end band, its groove and its light strip pass inside the other segment, whose rib
+# meets it. At 0.4 m the two grooves still drew a dark slit with a lit line in it.
 COLLAR = {'lunar_habitat': (0.0, 1.04), 'lunar_terminal': (-4.58, 1.64)}
-PRESS_M, TUBE_OVERLAP_M = .05, .4
+PRESS_M, TUBE_OVERLAP_M = .05, 1.16
 
 
 def sha(path):

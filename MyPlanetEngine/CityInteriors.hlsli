@@ -6,6 +6,18 @@ float CityHash(float2 p){return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453)
 float CityRect(float2 p,float2 lo,float2 hi,float2 aa){
     float2 a=smoothstep(lo-aa,lo+aa,p)*(1-smoothstep(hi-aa,hi+aa,p));return a.x*a.y;
 }
+// A room has its own light. Under a sky, daylight through the window lights it and its lamps only add their warm
+// glow, as before. Under a black sky in sunshine, on an airless body, its lamps take the sky's place: ROOM_LAMP of
+// the Sun's illuminance on the ground, warm, so that a lit room reads about as bright as the sunlit steel around its
+// window. A sky giving ROOM_SKY_SHARE of that sunlight is a sky: nothing changes under Exolune's, by day or at night.
+// Rooms read this irradiance where they read the sky's.
+static const float ROOM_LAMP=2.5,ROOM_SKY_SHARE=.02;
+float3 CityRoomLight(float3 sky,float3 beam,float mu){
+    const float3 luma=float3(.2126,.7152,.0722);
+    const float sun=dot(beam,luma)*saturate(mu*8);   // the Sun on the ground, once it is up
+    const float airless=1-saturate(dot(sky,luma)/max(ROOM_SKY_SHARE*sun,1e-6));
+    return max(sky,float3(1,.70,.39)*ROOM_LAMP*sun*airless);
+}
 float3 CityInterior(CityPixel input,float3 v,float3 n,float3 sky,float3 beam,float mu,uint role){
     // Stored glTF/D3D texture V runs downwards. Virtual room coordinates must
     // run from floor to ceiling; otherwise the floor/ceiling hits are swapped.
