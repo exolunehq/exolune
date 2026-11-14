@@ -327,6 +327,7 @@ History of field adjustments: what changed, why, what it cost or brought, and ho
   - Diagonal facets on the tube: the reduction folded its panels at 20,000 triangles; the tube now has 40,000.
   - Go back: `-VilleLune …/delivery-01/bank`.
 - **Go back.** Launch without `-VilleLune`: Exolune's bank and the moons behave as before. The code: the `mMoonCity` lines in `D3DApp.cpp`, the grade hook in `AirlessTerrain`, the include in `AirlessRelief.hlsli` and the guard in `ObjectPlacement.hlsl`.
+- **Milestone.** `jalon/spatioport-lunaire-main-2026-11-14`: the lunar spaceport, its bank on moon 1 and its glazed generated sources merged into `main`.
 
 **2026-11-13 · Exolune hides the Sun at every level of detail; the moons' relief keeps two cells**
 
