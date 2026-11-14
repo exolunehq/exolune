@@ -268,7 +268,7 @@ def prepare(recipe,sources,out,size=1024,overrides=None):
                 local[name]=len(entries)
                 entries.append({'name':canonical,'color':[surface['mullion_m'],surface['storey_m'],surface['floor_z'],0],
                                 'properties':[1,1,0,24],'texture':[layer,mat.get('normalTexture',{}).get('scale',1),0,len(surface_classes.CLASSES)]})
-                shells.append((asset['id'],entries[-1],colours,asset.get('interiors',[])))
+                shells.append((asset['id'],entries[-1],colours,asset.get('interiors',[]),surface.get('kit',{})))
                 covered=labels<surface_classes.UNKNOWN
                 surfaces[asset['id']]={kind:round(float((labels==k).sum()/covered.sum()),4) for k,kind in enumerate(surface_classes.CLASSES)}
                 continue
@@ -310,11 +310,12 @@ def prepare(recipe,sources,out,size=1024,overrides=None):
         entries.append({'name':name,'color':color,'properties':[rough,0,0,semantic],'texture':[layer,1,0,0]})
     # Class materials and their detail tiles follow the kit: existing material slots keep their numbers.
     details={}
-    for owner,shell,colours,interiors in shells:
+    for owner,shell,colours,interiors,kits in shells:
         shell['texture'][2]=len(entries)
         for kind,colour in zip(surface_classes.CLASSES,colours):
-            kit=SHELL_KIT[kind];tile,mean=0,1.0
-            if 'detail' in kit:
+            # A rule may override the kit of a class: the lunar spaceport's steel is matte, its cladding regolith.
+            kit={**SHELL_KIT[kind],**kits.get(kind,{})};tile,mean=0,1.0
+            if kit.get('detail'):
                 if kit['detail'] not in details:
                     maps,tone=(shell_plaster if kit['detail']=='shell_plaster' else plank_timber)(size)
                     details[kit['detail']]=(len(layers),tone);layers.append(maps)

@@ -167,6 +167,8 @@
 - A displayed atlas is blurred at walking distance: the house has about 4 cm per packed texel. Its glazing was paint and its light lines were dark.
 - The atlas now names materials and is not displayed. `surface_classes.py` reads one class per texel: shell, timber, glazing, light, solar and cladding.
 - `assets/city/generated-buildings.json` holds the shared rule under `surface`: a reference colour and an allowed orientation per class. A building may override it.
+- A rule may leave a class out: it is never read. A rule may override the class kit under `kit`: roughness, metal, detail tile and atlas normal strength ([lunar spaceport](#lunar-spaceport)).
+- A light is a line. With `max_texels` on the light class, a lit region thicker than twice that width takes the classes around it: painted glow and hazard paint do not emit.
 - Read hue first: lightness weighs a quarter. A draft paints light and shadow into its colour.
 - A painted region has a painted border. A region that fades on more than 60 % of its border is a highlight or a shadow and returns to the unread set.
 - A wide unread zone continues the readable surface it touches most. Strokes thinner than 8 texels are shared out from both sides.
@@ -422,6 +424,57 @@
 - The terminal stands at one end, its entrance toward two 30 m landing pads. A shuttle rests on each deck.
 - Runway beacons line both long edges every 16 m, off paths and the court.
 - Hangars line the platform, beyond it.
+
+<a id="lunar-spaceport"></a>
+
+**Lunar spaceport**
+
+- The user asked for a spaceport on a moon, inspired by the planet's, adapted to an airless body (2026-11-14).
+- Three directions were drawn on the terminal: printed regolith, steel and armour, cast basalt and copper. The user chose steel and armour as a trial, for a small spaceport: a few pieces, each repeated.
+- Its identity: ribbed gunmetal vaults on a riveted frame, regolith shielding held by broad steel straps, yellow-and-black airlocks, amber beacons. No rust, wire mesh, hanging cables or fine corrugation: none survives reduction, and an airless body has no rust.
+- **Site:** moon 1, site D, −50.2545 / −69.1579.
+  - A moon's surface does not rotate: Exolune stays at one place in a site's sky, drifting 0.9° per hour of weather time.
+  - At weather 0 Exolune stands at 45°, azimuth 16°; the default Sun at 8°, azimuth 64°.
+  - The film's take-off site, 66.61 / −132.31, was rejected: Exolune sits 0.3° above its horizon.
+  - Relief: `tools/city/moon_probe.ps1` samples the CPU field that the terrain mesh and contact compile, in the city probe's CITYGRD1 layout.
+- **Pieces:** five generated families in `assets/city/lunar-spaceport.json`, through the [generated route](#generated-first-draft-buildings): terminal, landing pad, hangar, habitat, pressurized tube.
+  - One H3.1 draft each, 250 credits. The civil shuttle is the city's, unchanged.
+  - The landing pad keeps a vertical fit of 0.62: its draft raised the deck to 5.4 m with a 52 % ramp, against a berm about 3.4 m high in the validated view.
+  - The tube is reduced to 40,000 triangles. At 20,000 the reduction folded its curved panels into diagonal facets; no normal weighting hid them.
+  - The tube's draft modelled its ten portholes as open tunnels through the wall. `generated_source.py` sets a cabin-glass pane mid-wall in each (`"glaze": "portholes"`).
+  - The terminal, habitat and hangar drafts modelled each window as an open niche with a lit room inside. `generated_source.py` closes it with a room-glass pane (`"glaze": "niches"`): 8 of the terminal's 10 windows, 16 of the habitat's 18, 7 of the hangar's 9.
+  - A window is found in the facade's depth map along ±Y. It is a pit under a grey closing of 1.6 m, painted warm inside, at least 0.42 m deep at its median, 0.5 m each way and filling 60 % of its bounds.
+  - Lit strips, eaves and airlock collars seen from aside are warm too, but shallow, narrow, curved or turned sideways: they stay open. The entrance keeps its door.
+  - The pane lies on the frame's plane, 2 cm in, over everything behind the frame that is pit or room paint, and one 4 cm cell beyond.
+  - The frame's plane comes from the unlit surface around the room. An eave over the frame tilts it backwards: the frame below the room's middle then sets a vertical plane.
+- **Materials:** each atlas is read as material classes under the spaceport's own rule, in `assets/city/lunar-spaceport.json`.
+  - Shell is steel, cladding is regolith, light the amber lines. The tube has no regolith class.
+  - Glazing takes the window colour, but each window is now a pane, not atlas paint: the class keeps only a few orange patches.
+  - Steel and regolith are both neutral grey: lightness weighs 0.6, and regolith needs a face turned upwards (up ≥ 0.2). The orange of a window on a soffit or a reveal is steel.
+  - Hazard yellow shares the amber lines' hue and lightness in these atlases: it is not a class of its own. Lights thicker than 8 texels (`max_texels` 4) take the classes around them, so hazard stripes and painted glow read as steel.
+  - The rule overrides the kit: steel is matte (roughness 0.6, metal 0.2, no detail tile), regolith rough (0.95). The draft's metal-roughness map, 0.26 to 0.42 roughness and up to 0.6 metal, made the steel chrome and the regolith black under a black sky.
+- **Plan:** `tools/city/lunar_spaceport.py`, after the common cooker.
+  - One pressurized street along +x on one pad: four habitats, the terminal in the middle, two straight tube segments between facing collars. No node or elbow is needed.
+  - Tubes enter the airlock collars: the habitat's central collar, the terminal's collar on the pads' side. The terminal stands 4.58 m aside, so every collar lies on one axis.
+  - A tube end sits 5 cm past the collar's ring face, 1.04 m inside a habitat's end and 1.64 m inside the terminal's; both depths are ray-cast on the sources.
+  - Two segments overlap 0.4 m: their chamfered end bands close into one joint band, with no gap between two flanges.
+  - Two landing pads 240 to 290 m south, a shuttle on each deck; the hangar between them and the street, its office airlock towards the pads.
+  - Four pads graded into the moon's relief; a land mask keeps rocks off them. A landing pad's earthwork is round: a square one drew a terrace's corners under a grazing Sun.
+  - The planner checks that every building and landing pad stands level on its pad, within 5 cm, as the engine grades it.
+- **Engine:** a second bank, `MYPLANETENGINE_CITY_MOON_ASSETS` (`tools/lance.ps1 -VilleLune`), loaded with Exolune's.
+  - It draws in moon 1's frame: `CityBend` takes the body's radius from `cityCamera.w`.
+  - Near moon 1 it owns what Exolune's bank owns elsewhere: the earthworks in the relief (`CityGrade` in `AirlessRelief.hlsli`; `Airless::MoonGrades` for contact, walking and the camera's ground), the land mask, the terrain's shadow map and walking collision.
+  - Cost: one more 4096-pixel shadow map, 64 MB. Not a measurement; no benchmark was run.
+- **Bank:** `G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-02/bank`, 6 models and 18 placements. Route: `tools/tests/2026-11-14-spatioport-lunaire.txt`. `delivery-01` keeps the first pass, with its displayed atlases.
+- **Named defects** (written inventory beside the bank, `revue/inventaire-2026-11-14.md`):
+  - Soft doors at close range; front facades mirrored onto the back; three round collars at each habitat end, two of them open; an orange mat crossed by the fitted threshold under the hangar's office door.
+  - Panes follow a 4 cm staircase at their edge; a few spill a few centimetres past a curved frame.
+  - Six windows stay open niches, split by the terminal's strap or too shallow: two low ones at the terminal, two high ones at the habitat's back, two small ones by the hangar's office door.
+  - Rooms behind the panes are dark: interior mapping lights them with the sky, black on a moon. The validated views show warm-lit rooms.
+  - The yellow-and-black door frames read as steel with a few amber flecks.
+  - No flight collision with buildings, as on Exolune.
+- Review captures use the free camera: without a ship, the camera keeps the hidden ship's hull and stays about 19 m above the ground.
+- Art and performance acceptance stay false.
 
 **Field terraces**
 

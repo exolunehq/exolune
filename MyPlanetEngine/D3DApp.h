@@ -626,6 +626,13 @@ protected:
     Ship mShip;
     City mCity;
     Characters mCharacters;
+    // A second bank standing on moon 1 (the lunar spaceport, MYPLANETENGINE_CITY_MOON_ASSETS), drawn in that moon's frame;
+    // near moon 1 it owns the grading, land mask and shadows that Exolune's bank owns elsewhere (D3DAppCity.cpp).
+    City mMoonCity;
+    static constexpr unsigned MoonCityBody = 0;
+    // The bank that stands on the body holding `position`, with its body's centre; nullptr where none does.
+    City* CityAt(const Vec3d& position, Vec3d& centre);
+    void GradeMoonSurface(); // moon 1's CPU field meets its bank's earthworks (Airless::MoonGrades)
     void UpdateCityFrame(const Vec3d&,const Vec3d&,const Vec3d&,DirectX::FXMMATRIX);
     void ApplyCityWalking();
     void ConstrainCityWalking(Vec3d& next);

@@ -223,9 +223,9 @@ def classify(atlas, covered, up, surface):
     distance = np.full((len(CLASSES),) + covered.shape, np.inf, 'f4')
     allowed = np.empty((len(CLASSES),) + covered.shape, bool)
     for k, name in enumerate(CLASSES):
-        low, high = classes[name].get('up', (-1, 1))
+        low, high = classes.get(name, {}).get('up', (-1, 1))
         allowed[k] = covered & (up >= low) & (up <= high)
-        if 'reference' in classes[name]:
+        if 'reference' in classes.get(name, {}):
             distance[k] = np.linalg.norm((lab - oklab(classes[name]['reference'])) * weight, axis=-1)
     painted = distance.argmin(0)
     nearest = np.take_along_axis(distance, painted[None], 0)[0]
@@ -255,14 +255,15 @@ def classify(atlas, covered, up, surface):
     # a pane cannot be a soffit, but cladding in the glazing colour can. A second choice is never asserted.
     for k, name in enumerate(CLASSES):
         barred = (labels == k) & ~allowed[k]
-        other = CLASSES.index(classes[name]['else']) if 'else' in classes[name] else k
+        other = CLASSES.index(classes[name]['else']) if 'else' in classes.get(name, {}) else k
         labels[barred] = np.where(allowed[other][barred], other, UNKNOWN)
     distance[~allowed] = np.inf
     best = distance.argmin(0)
     colours = []
     for k, name in enumerate(CLASSES):
         chosen = atlas[labels == k]
-        named = classes[name].get('reference') or classes[next(n for n in CLASSES if classes[n].get('else') == name)]['reference']
+        # A class the rule leaves out is never read; its colour only fills the kit.
+        named = classes.get(name, {}).get('reference') or next((classes[n]['reference'] for n in CLASSES if classes.get(n, {}).get('else') == name), (128, 128, 128))
         colours.append(linear(np.median(chosen, 0) if len(chosen) else named).tolist())
     coarse = labels[::step, ::step]
     # A wide unread zone is a painted fade. It continues the readable surface it touches most,
@@ -281,7 +282,7 @@ def classify(atlas, covered, up, surface):
     removed = np.zeros(covered.shape, bool)
     for k, name in enumerate(CLASSES):
         mask = labels == k
-        steps = int(round(classes[name].get('thin_texels', surface.get('thin_texels', 3)) * scale))
+        steps = int(round(classes.get(name, {}).get('thin_texels', surface.get('thin_texels', 3)) * scale))
         if not mask.any() or steps < 1:
             continue
         core = mask & ~grow(covered & ~mask, steps)
@@ -290,8 +291,20 @@ def classify(atlas, covered, up, surface):
     labels[removed] = UNKNOWN
     labels = spread(labels, removed, allowed)
     labels = np.where(labels == UNKNOWN, before, labels).astype('u1')
-    # Majority in a square window: a ragged painted border becomes a clean curve. Light lines keep their width.
+    # A light is a line. A lit region thicker than twice the class's `max_texels` is painted glow or
+    # hazard paint: it takes the classes around it.
     light = CLASSES.index('light')
+    widest = int(round(classes.get('light', {}).get('max_texels', 0) * scale))
+    if widest:
+        lit = labels == light
+        thick = grow(lit & ~grow(covered & ~lit, widest), widest + 1, lit)
+        before = labels.copy()
+        labels[thick] = UNKNOWN
+        unlit = allowed.copy()
+        unlit[light] = False
+        labels = spread(labels, thick, unlit)
+        labels = np.where(labels == UNKNOWN, before, labels).astype('u1')
+    # Majority in a square window: a ragged painted border becomes a clean curve. Light lines keep their width.
     radius = int(round(surface.get('smooth_texels', 3) * scale))
     for _ in range(2 if radius else 0):
         labels = majority(labels, covered, allowed, radius, light)
@@ -366,17 +379,19 @@ def preview(atlas, labels, colours, path):
 
 
 def demo():
-    """A light stroke survives, a hairline does not, a glazed ceiling is cladding and borders sit at mid-grey."""
+    """A light stroke survives, a hairline does not, a lit patch is not a lamp, a glazed ceiling is cladding
+    and borders sit at mid-grey."""
     # Stroke limits are stated for a 2048 atlas; this one is 256.
     surface = {'thin_texels': 24,
                'classes': {'shell': {'reference': [240, 230, 215]}, 'timber': {'reference': [180, 130, 80]},
                            'glazing': {'reference': [45, 80, 90], 'up': [-.35, .7], 'else': 'cladding'},
-                           'light': {'reference': [250, 238, 170], 'thin_texels': 8},
+                           'light': {'reference': [250, 238, 170], 'thin_texels': 8, 'max_texels': 16},
                            'solar': {'reference': [20, 50, 105], 'up': [.25, 1]}, 'cladding': {}}}
     atlas = np.zeros((256, 256, 3), 'u1')
     atlas[:] = surface['classes']['shell']['reference']
     atlas[32:128, 32:128] = surface['classes']['timber']['reference']
     atlas[64:68, 40:120] = surface['classes']['light']['reference']
+    atlas[232:252, 150:200] = surface['classes']['light']['reference']  # a lit patch, not a line
     atlas[100, 40:120] = surface['classes']['glazing']['reference']
     atlas[160:224, 32:128] = surface['classes']['glazing']['reference']
     atlas[160:224, 144:240] = surface['classes']['glazing']['reference']
@@ -386,6 +401,7 @@ def demo():
     up[:, 136:] = -1  # A ceiling cannot be glazed: the glazing colour is cladding there.
     labels, colours = classify(atlas, covered, up, surface)
     assert labels[80, 80] == 1 and labels[66, 80] == 3 and labels[100, 80] == 1, 'strokes'
+    assert labels[242, 175] == 0, 'a lit patch takes the class around it'
     assert labels[190, 80] == 2 and labels[190, 190] == 5 and labels[4, 4] == UNCOVERED, 'orientation'
     packed = np.asarray(masks(labels, 128)[0])
     assert packed[40, 40, 0] > 200 and packed[2, 60, 0] < 60 and abs(int(packed[16, 40, 0]) - 127) < 40, 'distance'

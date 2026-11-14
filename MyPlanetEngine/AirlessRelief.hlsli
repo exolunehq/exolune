@@ -2,6 +2,8 @@
 #define AIRLESS_RELIEF_HLSLI
 #include "PlanetSettings.hlsli"
 #include "AirlessField.hlsli"
+// A bank standing on this moon grades its relief (the lunar spaceport); the CPU field does the same (Airless::MoonGrades).
+#include "CityGrade.hlsli"
 static float gMaxFrequency=NO_LIMIT,gCreaseMaxFrequency=NO_LIMIT;
 static bool gExactLattice=true;
 static float gRoughness=.35,gVolcanic=0,gAirlessAlbedo=.145,gWaterLevel=-1e9,gWaterDistance=1e9;
@@ -14,6 +16,6 @@ bool ErosionRiverMapReady(){return false;}
 float ErosionRiverMapCell(){return 1e30;}
 float ReliefElevation(double3 p) {
     const AirlessGround sample=AirlessSample(p,faceParams.y,uint(nadir.w),max(.25,faceParams.y/(MESH_BAND_LIMIT*gMaxFrequency)));
-    gAirlessAlbedo=sample.albedo;return sample.height;
+    gAirlessAlbedo=sample.albedo;return CityGrade(p*AirlessInverseLength(p),sample.height);
 }
 #endif

@@ -117,8 +117,9 @@ python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs
 - **`-Ville <bank>`:** load a generated settlement library and placement scene; see `spec-ville-procedurale.md` and the dated city review route.
 - **`-Personnages <bank>`:** load a cooked character bank and any `sequences/*.txt` choreography (`spec-gameplay.md`); auto-discovered from `assets/characters` or sibling `personnages/` when omitted.
 - **Generic profile (`[Monde]` in `MyPlanetEngine.ini`):** optional `Ville`, `Personnages`, `Vaisseau`, and `Camera` defaults beside the executable; `sequence=shuttle_boarding` arms scripted boarding on a test view.
+- **`-VilleLune <bank>`:** load a second bank standing on moon 1, with `-Ville`: the [lunar spaceport](spec-ville-procedurale.md#lunar-spaceport).
 
-**The launcher clears the session's `MYPLANETENGINE_*` variables during launch, then restores them.** It sets only `MYPLANETENGINE_TESTS`, `_SUN`, `_RESOLUTION` and `_FULLSCREEN`, `_SCANS`, `_MODELE_VAISSEAU`, `_VAISSEAU` with `-Camera`, and `_CLOUD_FULL` with `-PassePleine`, `_NO_CLOUDS` with `-SansNuages`, and `_FOLIAGE_ASSETS` with an explicit `-Plantes`, and `_CITY_ASSETS` with an explicit `-Ville`.
+**The launcher clears the session's `MYPLANETENGINE_*` variables during launch, then restores them.** It sets only `MYPLANETENGINE_TESTS`, `_SUN`, `_RESOLUTION` and `_FULLSCREEN`, `_SCANS`, `_MODELE_VAISSEAU`, `_VAISSEAU` with `-Camera`, and `_CLOUD_FULL` with `-PassePleine`, `_NO_CLOUDS` with `-SansNuages`, and `_FOLIAGE_ASSETS` with an explicit `-Plantes`, and `_CITY_ASSETS` with an explicit `-Ville`, `_CITY_MOON_ASSETS` with an explicit `-VilleLune`.
 
 ## Default game and benchmark variables
 

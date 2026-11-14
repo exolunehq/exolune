@@ -1,0 +1,15 @@
+# Lunar spaceport, direction B, on moon 1 (site D, 50.25 S 69.16 W), loaded with the hill city. Launch with
+# -Ville G:/ExoluneAssets/city-tripo-2026-11-11/delivery-08/bank -VilleLune G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-02/bank
+# and -Camera libre. Near and far, grazing sun, Exolune at 45 deg to the north-north-east. Walk: J. The last row is the hill city, unchanged.
+Spatioport depuis le sud, Exolune au-dessus | 40.000 -50.2711349 -69.1566052 -20.000 16.000 lune1 | -59.7664 51.5299
+Rue pressurisée, de près | 2.000 -50.2584785 -69.1489381 2.000 0.000 lune1 | -59.7664 51.5299
+Terminal, entrée et sas | 1.800 -50.2580648 -69.1504318 -2.000 0.000 lune1 | -59.7664 51.5299
+Aire 1 et navette, soleil rasant | 6.000 -50.2678690 -69.1559081 4.000 50.000 lune1 | 11.4422 -3.3753
+Hangar, porte du bureau | 1.800 -50.2618968 -69.1447798 0.000 23.000 lune1 | -59.7664 51.5299
+Tubes entre deux habitats | 3.000 -50.2578104 -69.1550123 8.000 20.000 lune1 | -59.7664 51.5299
+Vue de haut | 300.000 -50.2710519 -69.1504298 40.000 0.000 lune1 | -59.7664 51.5299
+Crépuscule rasant | 25.000 -50.2621394 -69.1608875 -4.000 60.000 lune1 | 14.6717 -0.9522
+Exolune au-dessus du terminal | 3.000 -50.2613434 -69.1504313 -24.000 16.000 lune1 | -60.3977 149.7088
+De loin, 1,5 km | 120.000 -50.3086124 -69.1504239 1.000 0.000 lune1 | -55.7701 57.1753
+Marche devant le terminal | 0.000 -50.2579375 -69.1504318 0.000 0.000 lune1 marche | -59.7664 51.5299
+Ville des collines, paroi habitée (contrôle) | 572.628 -10.9908315986 63.6756780228 3.814 0.000 | -5.996997 33.681051

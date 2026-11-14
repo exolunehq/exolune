@@ -54,7 +54,8 @@ namespace
                              SkyTransportSrv = ContactSrv + 4, CelestialSrv = SkyTransportSrv + 1,
                              AirlessMaterialSrv = CelestialSrv + 1,
                              CitySrv = AirlessMaterialSrv + Celestial::AirlessAtlasSlots,
-                             GlareSrv = CitySrv + City::DescriptorCount, // the summed glare, then an empty view without it
+                             MoonCitySrv = CitySrv + City::DescriptorCount, // the bank on moon 1 (D3DAppCity.cpp)
+                             GlareSrv = MoonCitySrv + City::DescriptorCount, // the summed glare, then an empty view without it
                              AdaptationSrv = GlareSrv + 2, // the local adaptation's pyramid (Adaptation.h)
                              VelocitySrv = AdaptationSrv + 1,
                              CharactersSrv = VelocitySrv + 1,
@@ -1427,6 +1428,11 @@ bool D3DApp::InitDirect3D() {
     const std::wstring charFolder = resolveOptionalBank(mSettings.characterAssets, L"assets\\characters\\characters.bin", L"personnages\\characters.bin", wcslen(L"\\characters.bin"));
     mCity.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CitySrv, cityFolder, mSettings.seed, HdrFormat, SunFormat);
     mCharacters.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CharactersSrv, charFolder, HdrFormat, SunFormat, VelocityFormat);
+    // The bank on moon 1: its scene carries that moon's seed and its anchor in the moon's frame.
+    const auto& moonBody=Celestial::Moons[MoonCityBody];
+    mMoonCity.Initialize(md3dDevice.Get(),mCommandList.Get(),mSrvHeap.Get(),MoonCitySrv,mSettings.cityMoonAssets,moonBody.seed,
+                         HdrFormat,SunFormat,float(moonBody.radius));
+    GradeMoonSurface();
     if (!mShip.Ready()) mView = View::Free;
     // The plants' catalogue (docs/arbustes-climatiques.md): MYPLANETENGINE_FOLIAGE_ASSETS; else the first built one above
     // the executable, the repository's, then the one shared beside the repositories, `plantes`, which tools\plantes.ps1
@@ -1547,6 +1553,7 @@ bool D3DApp::InitDirect3D() {
     mShip.ReleaseUploads();
     mCity.ReleaseUploads();
     mCharacters.ReleaseUploads();
+    mMoonCity.ReleaseUploads();
     mPlanetFoliage.ReleaseUploads();
 
     mOcean=std::make_unique<Ocean>();
@@ -2952,6 +2959,7 @@ void D3DApp::Draw() {
     mCharacters.DrawShadows(mCommandList.Get());
     if (shipDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables);
     mCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
+    mMoonCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
     mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
     mCommandList->ClearRenderTargetView(hdrRtv, kClearColor, 0, nullptr);
     mCommandList->ClearRenderTargetView(sunRtv, kClearColor, 0, nullptr);
@@ -2965,6 +2973,9 @@ void D3DApp::Draw() {
     if (shipDrawn)
         mShip.DrawOpaque(mCommandList.Get(), shipTables); // cockpit first; mirror skins need the world behind them
     mCity.Draw(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv());
+    mMoonCity.Draw(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv());
+    // The terrain receives the shadows of the bank on its own body (citySunShadow, D3DAppCity.cpp).
+    const City& shadowCity=mActiveMoon==int(MoonCityBody)&&mMoonCity.Ready()?mMoonCity:mCity;
 
     ID3D12DescriptorHeap* heaps[] = { mSrvHeap.Get() };
     const auto bindTerrain = [&](ID3D12PipelineState* pso) {
@@ -2983,7 +2994,7 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootDescriptorTable(9,GpuDescriptor(OceanSrv));
         mCommandList->SetGraphicsRootDescriptorTable(10, mShip.SunMapSrv());
         mCommandList->SetGraphicsRootDescriptorTable(11, GpuDescriptor(TectonicSrv));
-        mCommandList->SetGraphicsRootDescriptorTable(13,mCity.Ready()?mCity.ShadowSrv():mShip.SunMapSrv());
+        mCommandList->SetGraphicsRootDescriptorTable(13,shadowCity.Ready()?shadowCity.ShadowSrv():mShip.SunMapSrv());
         mCommandList->SetGraphicsRootDescriptorTable(14,mCharacters.ShadowSrv());
         mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         mCommandList->IASetIndexBuffer(&mIndexBufferView);

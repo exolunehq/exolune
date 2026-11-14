@@ -3,6 +3,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 #include "CelestialManifest.h"
@@ -23,9 +24,12 @@ double Length(Vec p);
 Vec Unit(Vec p);
 Vec Cross(Vec a,Vec b);
 
+// Earthworks of a city bank standing on a body (City::Grade): a direction and its natural height give the graded height.
+using Grade=std::function<double(const Vec&,double)>;
 struct Surface {
     double radius=Celestial::Moons[0].radius;
     uint32_t seed=Celestial::Moons[0].seed;
+    Grade grade; // empty: the natural field, as the GPU without a bank (CityGrade.hlsli in AirlessRelief.hlsli)
     // The same filtered field supplies sliding-plane vertices, contact and the far proxy.
     double Height(Vec direction,double footprint=0.25) const;
     double Albedo(Vec direction,double footprint=0.25) const;
@@ -36,9 +40,12 @@ struct Surface {
     Vec Sweep(Vec start,Vec end,double hullRadius,unsigned* samplesRemaining=nullptr) const;
 };
 
+// One grading per moon, set by the application that loads a bank there; every surface of that moon carries it, so
+// contact, walking and the camera's ground meet the graded relief the terrain shaders draw.
+inline std::array<Grade,Celestial::Moons.size()>& MoonGrades() {static std::array<Grade,Celestial::Moons.size()> grades;return grades;}
 inline Surface MoonSurface(unsigned index) {
     const auto& manifest=Celestial::Moons.at(index);
-    return {manifest.radius,manifest.seed};
+    return {manifest.radius,manifest.seed,MoonGrades()[index]};
 }
 // Metres in a shared inertial frame. Only one body owns the detailed terrain buffers.
 inline int NearbyMoon(const std::array<Vec,Celestial::Moons.size()>& centres,Vec position) {

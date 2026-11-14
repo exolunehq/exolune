@@ -36,9 +36,10 @@ struct CityPixel {
 float3 CityRotate(float3 p,float a){float s,c;sincos(a,s,c);return float3(c*p.x-s*p.y,s*p.x+c*p.y,p.z);}
 // The city's frame is the tangent plane at its anchor, but its points stand on the planet: x and y give the ground's
 // direction and z the height above sea level, as the terrain export samples them (CityGround.hlsl). A flat frame would
-// lift everything by r^2/2R: 18 cm at 1.5 km from the anchor, 5 m at 8 km.
+// lift everything by r^2/2R: 18 cm at 1.5 km from the anchor, 5 m at 8 km. R is the body's radius (cityCamera.w): Exolune's,
+// or the moon's for a lunar bank, where the same 1.5 km bends 62 cm.
 float3 CityBend(float3 p){
-    const float R=PLANET_RADIUS_KM*1000.0,u=dot(p.xy,p.xy)/(R*R);
+    const float R=cityCamera.w,u=dot(p.xy,p.xy)/(R*R);
     return float3(p.xy*(1.0+p.z/R-0.5*u),p.z-0.5*u*(R+p.z));
 }
 float3 CityPoint(CityVertex v,CityInstance instance){return CityBend(CityRotate(v.pos,instance.originYaw.w)+instance.originYaw.xyz);}

@@ -59,7 +59,7 @@
 
 **Ship and execution**
 - [Flight, canopy and suit](spec-vol-immersion.md) covers assisted spaceflight, banked atmospheric flight, the exterior shock layer, cockpit glass and suit audio.
-- **`spec-ville-procedurale.md`:** generated architecture, neutral house/public-building series and native integration, generated first-draft buildings whose atlas is read as material classes, shared junctions and bounded variants, braided-archipelago masterplan, shared paths, suspended transport, five LODs and native validation.
+- **`spec-ville-procedurale.md`:** generated architecture, neutral house/public-building series and native integration, generated first-draft buildings whose atlas is read as material classes, shared junctions and bounded variants, braided-archipelago masterplan, shared paths, suspended transport, five LODs and native validation; the lunar spaceport, a second bank on moon 1.
 - **`recherche-generation-architecture.md`:** tested local methods, rejected house reconstructions, original-reference master and exploratory series, hosted first-draft decision and house pilot, separate technical/artistic promotion gates.
 - **`spec-marche-ambiances.md`:** instant disembarkation, FPS walking, contextual foot contacts, environmental audio and shared keyboard/button controls.
 - **`spec-gameplay.md`:** pure state separation, scripted sequences (`Dormant -> Armed -> Running -> Completed`), shuttle boarding (`shuttle_boarding`) and generic launch discovery.

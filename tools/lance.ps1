@@ -6,6 +6,7 @@
 # powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 [-Build] [-NoLaunch] [-Parcours tools\tests\<date>.txt]
 #     [-Position '<alt> <lat> <lon> <tangage> <cap>'] [-Soleil '<lat> <lon>'] [-Resolution '1920 1080' | fenetre]
 #     [-ModeleVaisseau chasseur | classique | navigateur | navette] [-PassePleine] [-SansNuages] [-Exe <exécutable>] [-Scans <dossier>] [-Plantes <catalogue>] [-Ville <dossier>] [-Personnages <dossier>]
+#     [-VilleLune <banque posée sur la lune 1>]
 #     [-Camera cockpit | poursuite | sans | libre | orbite | altitude-fixe | marche]
 param(
     [switch]$Build,
@@ -32,6 +33,8 @@ param(
     [string]$Plantes = '',
     [string]$Ville = '',
     [string]$Personnages = '',
+    # Banque d'une ville posée sur la lune 1 (le spatioport lunaire), chargée avec -Ville.
+    [string]$VilleLune = '',
     [string]$Scans = $(if ($env:MYPLANETENGINE_SCANS) { $env:MYPLANETENGINE_SCANS } else { Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'scans' })
 )
 $ErrorActionPreference = 'Stop'
@@ -61,6 +64,7 @@ try {
     if ($Plantes) { $env:MYPLANETENGINE_FOLIAGE_ASSETS = (Resolve-Path -LiteralPath $Plantes).Path }
     if ($Ville) { $env:MYPLANETENGINE_CITY_ASSETS = (Resolve-Path -LiteralPath $Ville).Path }
     if ($Personnages) { $env:MYPLANETENGINE_CHARACTER_ASSETS = (Resolve-Path -LiteralPath $Personnages).Path }
+    if ($VilleLune) { $env:MYPLANETENGINE_CITY_MOON_ASSETS = (Resolve-Path -LiteralPath $VilleLune).Path }
     $env:MYPLANETENGINE_SUN = $Soleil
     $env:MYPLANETENGINE_MODELE_VAISSEAU = $ModeleVaisseau
     if ($Verriere) { $env:MYPLANETENGINE_VERRIERE = $Verriere }

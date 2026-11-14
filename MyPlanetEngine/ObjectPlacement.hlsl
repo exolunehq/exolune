@@ -551,9 +551,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         counters.InterlockedMax(GAP_PIXELS * 4, (uint)(abs(gap) / (length(pos) * pixelAngle) * 100.0)); // on screen, 0.01 px
     }
 
-#ifndef AIRLESS_SURFACE
+    // No stone or tuft on a bank's land: Exolune's city, or the lunar spaceport near its moon (D3DAppCity.cpp).
     if(CityOccupied(pos))return;
-#endif
     // Stones from the start of the instances, tufts from CLASS_CAPACITY; each its own draw's instance count.
     uint slot;
     counters.InterlockedAdd((stone ? COUNT_PLACED : COUNT_TUFTS) * 4, 1u, slot);

@@ -25,8 +25,9 @@ bool Ground(const std::string& name){return name=="streets"||name.rfind("ground_
 XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&mFrame->shadow)):XMMatrixIdentity(); }
 
 void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12DescriptorHeap* heap,UINT base,
-                      const std::wstring& folder,UINT worldSeed,DXGI_FORMAT hdr,DXGI_FORMAT sunFormat) {
+                      const std::wstring& folder,UINT worldSeed,DXGI_FORMAT hdr,DXGI_FORMAT sunFormat,float radius) {
     if(folder.empty())return;
+    mRadius=radius;
     Reader lib(folder+L"\\library.bin");lib.magic("CITYLIB1");
     const UINT version=lib.read<UINT>();if(version<1||version>3)throw std::runtime_error("Unsupported city library version.");
     const UINT count=lib.read<UINT>(),materials=lib.read<UINT>(),nv=lib.read<UINT>(),ni=lib.read<UINT>();
@@ -261,7 +262,8 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
 
 void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,const XMFLOAT3& sun,UINT screenHeight){
     if(!mReady)return;
-    XMStoreFloat4x4(&mFrame->model,XMMatrixTranspose(model));mFrame->sun={sun.x,sun.y,sun.z,0};mFrame->camera={camera.x,camera.y,camera.z,0};
+    // camera.w carries the body's radius to CityBend (City.hlsli).
+    XMStoreFloat4x4(&mFrame->model,XMMatrixTranspose(model));mFrame->sun={sun.x,sun.y,sun.z,0};mFrame->camera={camera.x,camera.y,camera.z,mRadius};
     // Centre the light volume on the viewer, clamped to the city: on a slope a fixed
     // mid-height centre would slide the shadowed area away along the sun's azimuth.
     const float sx=std::min(std::max(camera.x,mBoundsLo.x),mBoundsHi.x),sy=std::min(std::max(camera.y,mBoundsLo.y),mBoundsHi.y);
@@ -292,7 +294,7 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
         const float extent=Size(m.lo,m.hi),radius=.5f*sqrtf(powf(m.hi.x-m.lo.x,2)+powf(m.hi.y-m.lo.y,2)+powf(m.hi.z-m.lo.z,2));
         for(UINT level=0;level<m.levels.size();++level){Batch batch={modelIndex,level,at,0};
             for(UINT index:mByModel[modelIndex]){const auto& p=mPlacements[index];auto q=p.instance.originYaw;
-                q.z-=(q.x*q.x+q.y*q.y)/(2*PlanetRadiusM); // instances stand on the planet (City.hlsli CityBend)
+                q.z-=(q.x*q.x+q.y*q.y)/(2*mRadius); // instances stand on their body (City.hlsli CityBend)
                 const float distance=std::max(1.0f,sqrtf(powf(q.x-camera.x,2)+powf(q.y-camera.y,2)+powf(q.z+(m.hi.z+m.lo.z)*.5f-camera.z,2))-radius*.3f);
                 XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(q.x,q.y,q.z+(m.hi.z+m.lo.z)*.5f,1),cityClip));
                 if(clip.w+radius<=0||std::abs(clip.x)>clip.w+radius*2||std::abs(clip.y)>clip.w+radius*2)continue;

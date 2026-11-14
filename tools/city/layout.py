@@ -168,7 +168,7 @@ def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=
     mesh=supports.Mesh(vertices,indices)
     # The curb's rings: on the paths' outer edge a stone side down into the ground, on its inner edge the curb's step.
     inner=unary_union([shape for shape,_,lift,*angle in surfaces if not angle and lift<CURB_M])
-    wall=(materials or {}).get('wall',surfaces[0][1])
+    wall=(materials or {}).get('wall',surfaces[0][1] if surfaces else 0)  # a plan without paths (the lunar spaceport)
     for poly in rims:
         for ring in [poly.exterior,*poly.interiors]:
             coords=list(ring.coords)
