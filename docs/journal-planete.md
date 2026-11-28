@@ -308,6 +308,38 @@ History of field adjustments: what changed, why, what it cost or brought, and ho
 
 - The ground material benchmark completed 30 paired sites at 1280 × 720 with clouds disabled. All 3,687 crops are byte-identical and all 57 paired p95 values match exactly. Both builds exceed the historical limit on the same 19 of 55 comparable metrics. The historical rock group at 3 km has no crop in this survey.
 - `tools/tests/2026-11-19.txt` provides the flight review. The local `piste/nuages-altitude-2026-11-19-base` tag anchors the measured baseline at `06c04fc`. Captures and per-frame traces are in `x64/cloud-perf/`.
+**2026-11-14 · A small spaceport on moon 1, in steel and armour**
+
+- **Why.** The user asked for a lunar spaceport, inspired by the planet's, adapted to an airless moon, with more buildings around. After three directions on the terminal, the user chose steel and armour as a trial, and a small spaceport before anything larger.
+- **Site.** Moon 1, −50.2545 / −69.1579: Exolune at 45° in its sky at weather 0. The film's take-off site has Exolune 0.3° above the horizon.
+- **Settings.** `MYPLANETENGINE_CITY_MOON_ASSETS`, or `tools/lance.ps1 -VilleLune`, loads a second bank on moon 1 beside Exolune's.
+- **Rules.**
+  - A bank draws on its own body: `CityBend` takes the body's radius (`cityCamera.w`, `City::Radius`).
+  - Near moon 1 its bank owns the earthworks, the land mask, the terrain's shadow map and walking collision (`D3DAppCity.cpp`).
+  - The moon's relief is graded on the GPU (`CityGrade` in `AirlessRelief.hlsli`) and on the CPU (`Airless::MoonGrades`) alike.
+  - Rocks keep off a bank's land on a moon too (`ObjectPlacement.hlsl`).
+- **Result.** Five generated families, 250 Tripo credits; 18 placements on four pads. Bank `G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-01/bank`. Flight review: `tools/tests/2026-11-14-spatioport-lunaire.txt`.
+- **Second pass, the same day.** Five defects seen on the first captures, fixed without credits. Bank `delivery-02/bank`; `delivery-01` stays as the first pass.
+  - Chrome steel and black regolith: the atlas is now read as lunar material classes with a matte kit (`surface` in `assets/city/lunar-spaceport.json`). The draft's metal-roughness map is no longer used.
+  - Orange window interiors: the drafts modelled open niches with furniture. A room-glass pane now closes each window (`"glaze": "niches"`, 31 of 37), with rooms by interior mapping. A light thicker than 8 texels takes the classes around it (`max_texels`): hazard paint and painted glow no longer emit.
+  - Tubes beside the airlocks: each tube now enters a collar; the terminal stands 4.58 m aside (`COLLAR` in `lunar_spaceport.py`).
+  - Open portholes and gaps between flanges: a pane in each porthole (`"glaze": "portholes"`); segments overlap 0.4 m.
+  - Diagonal facets on the tube: the reduction folded its panels at 20,000 triangles; the tube now has 40,000.
+  - Go back: `-VilleLune …/delivery-01/bank`.
+- **Go back.** Launch without `-VilleLune`: Exolune's bank and the moons behave as before. The code: the `mMoonCity` lines in `D3DApp.cpp`, the grade hook in `AirlessTerrain`, the include in `AirlessRelief.hlsli` and the guard in `ObjectPlacement.hlsl`.
+- **Milestone.** `jalon/spatioport-lunaire-main-2026-11-14`: the lunar spaceport, its bank on moon 1 and its glazed generated sources merged into `main`.
+- **Third pass, the same evening.** Nine defects seen on the second pass, fixed without credits. Bank `delivery-04/bank`; `delivery-02` stays as the merged pass, `delivery-03` was an intermediate bank.
+  - Dark rooms: a room has its own light. Under a black sky in sunshine its lamps take the sky's place (`ROOM_LAMP` 2.5, `ROOM_SKY_SHARE` 0.02 in `CityInteriors.hlsli`). A bank's ambient and reflections follow its own vertical.
+  - Lamps lost to the width rule: a lamp is judged by its shape (`bar` 3, `core` 0.05 over lightness 0.9) instead of `max_texels`.
+  - Hazard stripes read as steel: they are paint, read as a pattern (`stripes`) and shown in the draft's colours (`paint` in the kit).
+  - Regolith in patches: a compact steel highlight on the regolith becomes regolith (`islands` 30,000 texels), even against a strap; a strap stays steel by its bevel in the normal map (`bevel` 0.15). Regolith lies on any face that does not overhang (`up` from 0, was 0.2); a small dark stain on a steel wall stays steel (`stains` 3,000 texels).
+  - Open collars beside the tube, and the dark bore at the terminal's junction: a steel hatch closes each round opening on the ends (`"hatch": true`), the habitat's 6, the terminal's 4 and both ends of the tube.
+  - Dark slit at the tube joint: segments overlap 1.16 m (`TUBE_OVERLAP_M`).
+  - Six open niches: every window has its pane, 10, 18 and 9. A room without a clean frame takes a plane facing the facade.
+  - A flat white window per habitat: rays and a split of the glass's light show the Sun's reflection on a pane facing between the Sun and the camera. Room glass is 0.23 rough, so the reflection covers the pane. Named, not changed: the glass is shared with Exolune's city.
+  - The hill city by day is unchanged: four views, `main` against this branch, at most one level apart.
+  - Go back: `-VilleLune …/delivery-02/bank`; the room light alone: `ROOM_LAMP` 0.
+  - Milestone: `jalon/spatioport-lunaire-passe3-main-2026-11-14`, the third pass merged into `main` at the user's request, before the flight review.
 
 **2026-11-13 · Exolune hides the Sun at every level of detail; the moons' relief keeps two cells**
 

@@ -18,6 +18,8 @@ public:
     bool Ready() const { return mReady; }
     double Latitude() const { return mLatitude; }
     double Longitude() const { return mLongitude; }
+    // The body the bank stands on: Exolune's radius, or a moon's for a bank drawn in that moon's frame.
+    float Radius() const { return mRadius; }
     const DirectX::XMFLOAT4& LandGrid() const { return mLandGrid; }
     const std::array<DirectX::XMUINT4,512>& LandBits() const { return mLandBits; }
     // Earthworks (grading.bin): pads graded into the relief. The shaders apply them in CityGrade.hlsli;
@@ -34,7 +36,8 @@ public:
     float Round() const { return mRound; }
     double Grade(double x,double y,double height) const;
     DirectX::XMMATRIX Shadow() const;
-    void Initialize(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12DescriptorHeap*,UINT,const std::wstring&,UINT worldSeed,DXGI_FORMAT,DXGI_FORMAT);
+    void Initialize(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12DescriptorHeap*,UINT,const std::wstring&,UINT worldSeed,DXGI_FORMAT,DXGI_FORMAT,
+                    float radius=PlanetRadiusM);
     void ReleaseUploads() { mUploads.clear(); }
     void Update(DirectX::FXMMATRIX model,DirectX::FXMMATRIX viewProj,const DirectX::XMFLOAT3& camera,
                 const DirectX::XMFLOAT3& sun,UINT screenHeight);
@@ -69,7 +72,7 @@ private:
     DirectX::XMFLOAT4 mCorridorInfo={};
     std::vector<DirectX::XMFLOAT4> mCorridorBoxes,mCorridor;
     std::vector<std::vector<UINT>> mByModel; // placement indices per model
-    float mKnee=0,mRound=0;
+    float mKnee=0,mRound=0,mRadius=PlanetRadiusM;
     std::vector<std::vector<UINT>> mRoadCells;
     std::array<DirectX::XMUINT4,512> mLandBits={};
     DirectX::XMFLOAT4 mLandGrid={};

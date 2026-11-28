@@ -38,6 +38,10 @@ int main() {
     Require(Length(surface.Sweep(start,tangent,4)-tangent)<.001,"clear orbital motion is preserved");
     Surface other=surface;other.seed+=1;
     Require(std::abs(other.Height({1,0,0})-surface.Height({1,0,0}))>1,"body seed changes its field");
+    // A bank's earthworks (the lunar spaceport): heights and contact meet the graded ground, not the natural one.
+    Surface graded=surface;graded.grade=[](const Vec&,double){return 123.0;};
+    Require(graded.Height({0,0,1})==123.0,"a bank's grading replaces the natural height");
+    Require(std::abs(Length(graded.Sweep(start,end,4))-graded.radius-123.0-10.0)<.1,"contact meets the graded ground");
     const std::array<Vec,3> centres={Vec{280000000,0,0},Vec{0,110000000,0},Vec{0,0,42000000}};
     Require(NearbyMoon(centres,{6378000,0,0})==-1,"Exolune does not activate a moon's terrain");
     for(unsigned i=0;i<Celestial::Moons.size();++i) {

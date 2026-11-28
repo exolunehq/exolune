@@ -321,6 +321,17 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Retain the acquired mesh separately; a final projection must not reintroduce its surface noise.
 - Inspect exported geometry in neutral shading and under reflection stripes from several directions, including the underside.
 
+**A generated asset is shown only with its written defect inventory** (`spec-vaisseau.md`, `spec-ville-procedurale.md`, `spec-pipeline-creation3d.md`; since 2026-11-13).
+- Review close-up views of every part, its junctions and its openings: near, far, in wireframe and with its material classes in flat colour.
+- Write the inventory before offering any image or test: fix each defect or name it with its cause.
+- Never call an asset clean while its inventory holds a defect; a passing automated check does not outweigh the image.
+- Measure what can be measured: class islands under a minimum area or width, unwanted open borders, self-intersections, and bumps of large panels against a smooth local fit.
+- Tell a part from paint by its edge: a strap's border runs on a bevel of the draft's normal map; a painted highlight or stain has none and belongs to the surface around it. Judge a lamp by its shape, not its width. Atlas neighbours may lie on other charts: never read geometry across a chart's edge.
+
+**A room has its own light** (`spec-ville-procedurale.md#lunar-spaceport`, since 2026-11-14).
+- Where no sky lights a room, its lamps do; under a sky, daylight through the window lights it as before.
+- Check a lighting rule where it must not change: the hill city by day, before and after.
+
 **A reflective material uses the scene's light** (`spec-reflets-vaisseau.md`).
 - Keep photographed lighting out of albedo and geometry.
 - Trace against a read-only scene without the receiving hull; composite the opaque result before temporal smoothing.

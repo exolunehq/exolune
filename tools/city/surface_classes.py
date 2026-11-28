@@ -125,6 +125,15 @@ def raster(uv, value, height, width):
     return covered, field
 
 
+def bevels(normal_map, turn):
+    """Texels where the draft's tangent-space normal map turns by more than `turn` from its 3 x 3 mean: an edge."""
+    n = np.asarray(normal_map.convert('RGB'), 'f4') / 127.5 - 1
+    rows, cols = n.shape[:2]
+    padded = np.pad(n, ((1, 1), (1, 1), (0, 0)), mode='edge')
+    mean = sum(padded[1 + dy:1 + dy + rows, 1 + dx:1 + dx + cols] for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9
+    return np.linalg.norm(n - mean, axis=-1) > turn
+
+
 def linear(rgb):
     c = np.asarray(rgb, 'f4') / 255
     return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
@@ -204,6 +213,19 @@ def components(mask):
     return index.reshape(height, width), regions
 
 
+def shapes(index, count, ys, xs):
+    """Texel count and elongation (major over minor axis) of each labelled region, from its second moments."""
+    k = index[ys, xs]
+    n = np.bincount(k, minlength=count + 1).astype('f8')
+    m = np.maximum(n, 1)
+    mx, my = np.bincount(k, xs, count + 1) / m, np.bincount(k, ys, count + 1) / m
+    cxx = np.bincount(k, xs * xs, count + 1) / m - mx * mx + 1 / 12
+    cyy = np.bincount(k, ys * ys, count + 1) / m - my * my + 1 / 12
+    cxy = np.bincount(k, xs * ys, count + 1) / m - mx * my
+    half, root = (cxx + cyy) / 2, np.sqrt(((cxx - cyy) / 2) ** 2 + cxy ** 2)
+    return n, np.sqrt((half + root) / np.maximum(half - root, 1e-6))
+
+
 def majority(labels, covered, allowed, radius, fixed):
     """Most frequent class in a square window; the `fixed` class neither votes nor changes."""
     votes = np.stack([np.asarray(Image.fromarray((labels == k).astype('u1') * 255).filter(ImageFilter.BoxBlur(radius)), 'f4')
@@ -213,7 +235,7 @@ def majority(labels, covered, allowed, radius, fixed):
     return np.where(covered & (labels != fixed), votes.argmax(0), labels).astype('u1')
 
 
-def classify(atlas, covered, up, surface):
+def classify(atlas, covered, up, surface, edges=None):
     """Class index of every covered texel; UNCOVERED elsewhere. Also returns the median colour of each class."""
     classes = surface['classes']
     scale = covered.shape[1] / 2048  # Texel limits are stated for a 2048 atlas.
@@ -223,9 +245,9 @@ def classify(atlas, covered, up, surface):
     distance = np.full((len(CLASSES),) + covered.shape, np.inf, 'f4')
     allowed = np.empty((len(CLASSES),) + covered.shape, bool)
     for k, name in enumerate(CLASSES):
-        low, high = classes[name].get('up', (-1, 1))
+        low, high = classes.get(name, {}).get('up', (-1, 1))
         allowed[k] = covered & (up >= low) & (up <= high)
-        if 'reference' in classes[name]:
+        if 'reference' in classes.get(name, {}):
             distance[k] = np.linalg.norm((lab - oklab(classes[name]['reference'])) * weight, axis=-1)
     painted = distance.argmin(0)
     nearest = np.take_along_axis(distance, painted[None], 0)[0]
@@ -255,14 +277,15 @@ def classify(atlas, covered, up, surface):
     # a pane cannot be a soffit, but cladding in the glazing colour can. A second choice is never asserted.
     for k, name in enumerate(CLASSES):
         barred = (labels == k) & ~allowed[k]
-        other = CLASSES.index(classes[name]['else']) if 'else' in classes[name] else k
+        other = CLASSES.index(classes[name]['else']) if 'else' in classes.get(name, {}) else k
         labels[barred] = np.where(allowed[other][barred], other, UNKNOWN)
     distance[~allowed] = np.inf
     best = distance.argmin(0)
     colours = []
     for k, name in enumerate(CLASSES):
         chosen = atlas[labels == k]
-        named = classes[name].get('reference') or classes[next(n for n in CLASSES if classes[n].get('else') == name)]['reference']
+        # A class the rule leaves out is never read; its colour only fills the kit.
+        named = classes.get(name, {}).get('reference') or next((classes[n]['reference'] for n in CLASSES if classes.get(n, {}).get('else') == name), (128, 128, 128))
         colours.append(linear(np.median(chosen, 0) if len(chosen) else named).tolist())
     coarse = labels[::step, ::step]
     # A wide unread zone is a painted fade. It continues the readable surface it touches most,
@@ -281,7 +304,7 @@ def classify(atlas, covered, up, surface):
     removed = np.zeros(covered.shape, bool)
     for k, name in enumerate(CLASSES):
         mask = labels == k
-        steps = int(round(classes[name].get('thin_texels', surface.get('thin_texels', 3)) * scale))
+        steps = int(round(classes.get(name, {}).get('thin_texels', surface.get('thin_texels', 3)) * scale))
         if not mask.any() or steps < 1:
             continue
         core = mask & ~grow(covered & ~mask, steps)
@@ -290,8 +313,27 @@ def classify(atlas, covered, up, surface):
     labels[removed] = UNKNOWN
     labels = spread(labels, removed, allowed)
     labels = np.where(labels == UNKNOWN, before, labels).astype('u1')
-    # Majority in a square window: a ragged painted border becomes a clean curve. Light lines keep their width.
+    # A light is a lamp: a bar, at least `bar` times longer than wide, or a region with a hot core (a beacon), where
+    # `core` of its texels pass the lightness `core_lightness`. A flat, compact lit region is painted glow: it takes
+    # the classes around it. Shape decides, not thickness.
     light = CLASSES.index('light')
+    lamp = classes.get('light', {})
+    if 'bar' in lamp:
+        lit = labels == light
+        index, count = components(lit)
+        ys, xs = np.nonzero(lit)
+        n, elongation = shapes(index, count, ys, xs)
+        hot = np.bincount(index[ys, xs], lab[ys, xs, 0] > lamp.get('core_lightness', .9), count + 1) / np.maximum(n, 1)
+        patch = (elongation < lamp['bar']) & (hot < lamp.get('core', .05))
+        patch[0] = False
+        glow = patch[index] & lit
+        before = labels.copy()
+        labels[glow] = UNKNOWN
+        unlit = allowed.copy()
+        unlit[light] = False
+        labels = spread(labels, glow, unlit)
+        labels = np.where(labels == UNKNOWN, before, labels).astype('u1')
+    # Majority in a square window: a ragged painted border becomes a clean curve. Light lines keep their width.
     radius = int(round(surface.get('smooth_texels', 3) * scale))
     for _ in range(2 if radius else 0):
         labels = majority(labels, covered, allowed, radius, light)
@@ -301,6 +343,56 @@ def classify(atlas, covered, up, surface):
         labels[covered & (labels == light) & ~lit] = UNKNOWN
         labels = spread(labels, labels == UNKNOWN, allowed)
         labels[lit & covered] = light
+    # Regolith is one coat: a compact patch of shell on the cladding, under `islands` texels, is a highlight painted on
+    # it, where the cladding may be. A strap is a part of its own: the draft's normal map draws a bevel (`edges`) along
+    # its border. Shell is cut along the bevels (within `reach` texels), so a highlight that touches a strap or a lip
+    # stands apart from it. A patch is a highlight when its border off the bevels is cladding and the bevels hold under
+    # `bevel_share` of its border: a strap is bevelled all along. The same holds the other way for a patch of cladding
+    # on the shell under `stains` texels: a stain painted on steel. A chart's piece of the coat can be large and
+    # bordered by steel paint: stains stay small. Island edges count for nothing. Without a normal map, nothing changes.
+    cladding = CLASSES.index('cladding')
+    coat = classes.get('cladding', {})
+    if coat.get('islands') and edges is not None:
+        bevel = grow(edges, max(1, int(round(coat.get('reach', 3) * scale))))
+        for paint, ground, most in ((CLASSES.index('shell'), cladding, coat['islands']),
+                                    (cladding, CLASSES.index('shell'), coat.get('stains', 0))):
+            inner = covered & (labels == paint) & ~bevel
+            index, count = components(inner)
+            n = np.bincount(index.ravel(), minlength=count + 1)
+            near = np.zeros(index.shape, 'i4')
+            for axis, step in ((0, 1), (0, -1), (1, 1), (1, -1)):
+                near = np.maximum(near, np.roll(index, step, axis))
+            ring = covered & ~inner & (near > 0)
+            edged = np.bincount(near[ring & bevel], minlength=count + 1)
+            free = np.bincount(near[ring & ~bevel], minlength=count + 1)
+            around = np.bincount(near[ring & ~bevel & (labels == ground)], minlength=count + 1)
+            island = ((n <= most * scale * scale) & (free > 0) & (around >= .9 * free)
+                      & (edged < coat.get('bevel_share', .6) * (edged + free)))
+            island[0] = False
+            labels[island[index] & inner & allowed[ground]] = ground
+    # Hazard paint is a pattern: a warm colour and a dark one in alternation. Where a window of `texels` holds both,
+    # each over `share` of it, and their borders over `edges` of it, those texels are paint, the class whose kit shows
+    # the draft's own colours. A lamp beside a dark recess has one border, not a run of them; a lamp keeps its light.
+    stripes = classes.get('timber', {}).get('stripes')
+    if stripes:
+        r = max(1, int(round(stripes['texels'] * scale)))
+        chroma = np.hypot(lab[..., 1], lab[..., 2])
+        warm = covered & (chroma > .08) & (lab[..., 0] > .5)
+        black = covered & (chroma < .06) & (lab[..., 0] < stripes.get('dark_lightness', .42))
+        # A painted stripe's edge is soft: its colours meet within a few texels, not side by side.
+        reach = max(1, int(round(stripes.get('blend_texels', 3) * scale)))
+        border = (warm & grow(black, reach)) | (black & grow(warm, reach))
+        share = lambda mask: np.asarray(Image.fromarray(mask.astype('u1') * 255).filter(ImageFilter.BoxBlur(r)), 'f4') / 255
+        pattern = (share(warm) >= stripes['share']) & (share(black) >= stripes['share']) & (share(border) >= stripes.get('edges', .12))
+        pattern &= warm | black | (grow(warm, reach) & grow(black, reach))  # the stripes and the soft edges between them
+        hot = labels == light
+        if hot.any():
+            index, count = components(hot)
+            ys, xs = np.nonzero(hot)
+            n = np.bincount(index[ys, xs], minlength=count + 1)
+            core = np.bincount(index[ys, xs], lab[ys, xs, 0] > lamp.get('core_lightness', .9), count + 1) / np.maximum(n, 1)
+            hot = (core >= lamp.get('core', .05))[index] & hot
+        labels[pattern & ~hot] = CLASSES.index('timber')
     return labels, colours
 
 
@@ -352,7 +444,13 @@ def read(source, surface):
     atlas = np.asarray(Image.open(io.BytesIO(blob[start:start + view['byteLength']])).convert('RGB'))
     uv, up = shell_triangles(doc, blob, index)
     covered, field = raster(uv, up, *atlas.shape[:2])
-    labels, colours = classify(atlas, covered, field, surface)
+    edges = None
+    turn = surface['classes'].get('cladding', {}).get('bevel')
+    if turn and 'normalTexture' in material:
+        view = doc['bufferViews'][doc['images'][doc['textures'][material['normalTexture']['index']]['source']]['bufferView']]
+        start = view.get('byteOffset', 0)
+        edges = bevels(Image.open(io.BytesIO(blob[start:start + view['byteLength']])).resize(atlas.shape[1::-1]), turn)
+    labels, colours = classify(atlas, covered, field, surface, edges)
     return atlas, labels, colours
 
 
@@ -366,17 +464,24 @@ def preview(atlas, labels, colours, path):
 
 
 def demo():
-    """A light stroke survives, a hairline does not, a glazed ceiling is cladding and borders sit at mid-grey."""
+    """A light stroke survives, a hairline does not, a lit patch is not a lamp, a glazed ceiling is cladding,
+    a highlight on the coat is coat, a strap is not, and borders sit at mid-grey."""
     # Stroke limits are stated for a 2048 atlas; this one is 256.
     surface = {'thin_texels': 24,
                'classes': {'shell': {'reference': [240, 230, 215]}, 'timber': {'reference': [180, 130, 80]},
                            'glazing': {'reference': [45, 80, 90], 'up': [-.35, .7], 'else': 'cladding'},
-                           'light': {'reference': [250, 238, 170], 'thin_texels': 8},
+                           'light': {'reference': [250, 238, 170], 'thin_texels': 8, 'bar': 3, 'core_lightness': .97},
                            'solar': {'reference': [20, 50, 105], 'up': [.25, 1]}, 'cladding': {}}}
+    stripes = dict(surface, classes={**surface['classes'], 'timber': {'reference': [180, 130, 80], 'stripes': {'texels': 48, 'share': .2}}})
     atlas = np.zeros((256, 256, 3), 'u1')
     atlas[:] = surface['classes']['shell']['reference']
     atlas[32:128, 32:128] = surface['classes']['timber']['reference']
     atlas[64:68, 40:120] = surface['classes']['light']['reference']
+    atlas[232:252, 150:200] = surface['classes']['light']['reference']  # a lit patch, not a line
+    hazard = atlas.copy()
+    hazard[8:40, 150:250] = [20, 20, 20]
+    for c in range(150, 250, 8):
+        hazard[8:40, c:c + 4] = [240, 190, 40]  # yellow and black stripes
     atlas[100, 40:120] = surface['classes']['glazing']['reference']
     atlas[160:224, 32:128] = surface['classes']['glazing']['reference']
     atlas[160:224, 144:240] = surface['classes']['glazing']['reference']
@@ -386,7 +491,24 @@ def demo():
     up[:, 136:] = -1  # A ceiling cannot be glazed: the glazing colour is cladding there.
     labels, colours = classify(atlas, covered, up, surface)
     assert labels[80, 80] == 1 and labels[66, 80] == 3 and labels[100, 80] == 1, 'strokes'
-    assert labels[190, 80] == 2 and labels[190, 190] == 5 and labels[4, 4] == UNCOVERED, 'orientation'
+    assert labels[242, 175] == 0, 'a flat lit patch takes the class around it'
+    assert labels[190, 80] == 2 and labels[190, 160] == 5 and labels[4, 4] == UNCOVERED, 'orientation'
+    assert classify(hazard, covered, up, stripes)[0][24, 200] == 1, 'hazard stripes are paint'
+    flat = {'classes': {'shell': {'reference': [142] * 3}, 'cladding': {'reference': [88] * 3, 'islands': 120000, 'stains': 12000}}}
+    isle = np.full((256, 256, 3), 88, 'u1')
+    isle[40:80, 40:80] = 142  # a highlight painted on the coat
+    isle[150:190, 40:80] = 142  # a strap piece, a bevel under its border
+    isle[150:170, 80:100] = 142  # a highlight touching the strap
+    isle[200:224, 150:174] = 142  # a steel plate
+    isle[208:216, 158:166] = 88  # a stain on it
+    edges = np.zeros((256, 256), bool)
+    edges[149:191, 39:81] = True
+    edges[151:189, 41:79] = False
+    edges[199:225, 149:175] = True
+    edges[201:223, 151:173] = False  # the plate is a part: bevelled all round
+    isled = classify(isle, covered, np.ones((256, 256), 'f4'), flat, edges)[0]
+    assert isled[60, 60] == 5 and isled[170, 60] == 0 and isled[160, 92] == 5, 'a highlight is coat, a strap stays steel'
+    assert isled[212, 162] == 0, 'a stain on steel is steel'
     packed = np.asarray(masks(labels, 128)[0])
     assert packed[40, 40, 0] > 200 and packed[2, 60, 0] < 60 and abs(int(packed[16, 40, 0]) - 127) < 40, 'distance'
     print('surface_classes: self-check passed')

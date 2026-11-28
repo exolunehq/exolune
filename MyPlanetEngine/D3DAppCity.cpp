@@ -3,67 +3,107 @@
 #include <fstream>
 #include <cstring>
 
+namespace {
+// A bank's anchor on its body: the direction of its latitude and longitude from the body's centre, and its tangent
+// frame. A moon's surface does not rotate (D3DAppCelestial.cpp), so its frame keeps the world's axes, as Exolune's.
+struct Anchor { Vec3d up,east,north; };
+Anchor AnchorOf(const City& city) {
+    const double a=city.Latitude()*XM_PI/180.0,b=city.Longitude()*XM_PI/180.0;
+    return {{cos(a)*cos(b),sin(a),cos(a)*sin(b)},{-sin(b),0,cos(b)},{-sin(a)*cos(b),cos(a),-sin(a)*sin(b)}};
+}
+}
+
+void D3DApp::GradeMoonSurface() {
+    if(!mMoonCity.Ready())return;
+    // The terrain shaders grade the moon's relief with this bank's pads (CityGrade.hlsli in AirlessRelief.hlsli); the
+    // CPU field does the same for contact, walking and the camera's ground, in the same tangent coordinates.
+    const City* city=&mMoonCity;const Anchor k=AnchorOf(mMoonCity);const double radius=mMoonCity.Radius();
+    Airless::MoonGrades()[MoonCityBody]=[city,k,radius](const Airless::Vec& p,double natural){
+        const Airless::Vec u=Airless::Unit(p);const Vec3d d={u.x-k.up.x,u.y-k.up.y,u.z-k.up.z};
+        return city->Grade(radius*Dot(d,k.east),radius*Dot(d,k.north),natural);
+    };
+}
+
+City* D3DApp::CityAt(const Vec3d& position,Vec3d& centre) {
+    const int moon=MoonAt(position);
+    centre=SurfaceCentre(position);
+    City* city=moon<0?&mCity:moon==int(MoonCityBody)?&mMoonCity:nullptr;
+    return city&&city->Ready()?city:nullptr;
+}
+
 void D3DApp::UpdateCityFrame(const Vec3d& faceX,const Vec3d& faceY,const Vec3d& faceZ,FXMMATRIX viewProj) {
     mConstants->cityLandGrid={};mConstants->cityCorridorInfo={};
     // No earthworks unless a city is loaded here: the frame and the flight contact read the pad count first.
     mCityGrade.north.w=mConstants->cityGrade.north.w=0;
-    if(!mCity.Ready())return;
-    const double a=mCity.Latitude()*XM_PI/180.0,b=mCity.Longitude()*XM_PI/180.0;
-    const Vec3d up={cos(a)*cos(b),sin(a),cos(a)*sin(b)},east={-sin(b),0,cos(b)},north={-sin(a)*cos(b),cos(a),-sin(a)*sin(b)};
     auto local=[&](const Vec3d& p){return XMVectorSet(float(Dot(p,faceX)),float(Dot(p,faceY)),float(Dot(p,faceZ)),0);};
-    const XMMATRIX model(local(east),local(north),local(up),XMVectorSetW(local(up*PlanetRadius-mCamPos),1));
-    const Vec3d offset=mCamPos-up*PlanetRadius;
-    const XMFLOAT3 camera={float(Dot(offset,east)),float(Dot(offset,north)),float(Dot(offset,up))};
-    const XMFLOAT3 sun={float(Dot(mSunDir,east)),float(Dot(mSunDir,north)),float(Dot(mSunDir,up))};
-    mCity.Update(model,viewProj,camera,sun,mClientHeight);
-    if(NearMoon(mCamPos))return; // This bank belongs to Exolune, not an airless body's contact frame.
+    // Each bank draws in its body's frame; the one on the body under the camera also owns the relief's earthworks, the
+    // land mask and the terrain's shadow map (D3DApp.cpp binds that bank's).
+    const City* owner=nullptr;Anchor here={};XMMATRIX ownerModel=XMMatrixIdentity();
+    auto frame=[&](City& city,const Vec3d& centre,bool owns){
+        if(!city.Ready())return;
+        const Anchor k=AnchorOf(city);const Vec3d origin=centre+k.up*double(city.Radius());
+        const XMMATRIX model(local(k.east),local(k.north),local(k.up),XMVectorSetW(local(origin-mCamPos),1));
+        const Vec3d offset=mCamPos-origin;
+        const XMFLOAT3 camera={float(Dot(offset,k.east)),float(Dot(offset,k.north)),float(Dot(offset,k.up))};
+        const XMFLOAT3 sun={float(Dot(mSunDir,k.east)),float(Dot(mSunDir,k.north)),float(Dot(mSunDir,k.up))};
+        city.Update(model,viewProj,camera,sun,mClientHeight);
+        if(owns){owner=&city;here=k;ownerModel=model;}
+    };
+    frame(mCity,{},!NearMoon(mCamPos));
+    if(mMoonFrameValid){
+        const auto& c=mMoonCentres[MoonCityBody];
+        frame(mMoonCity,{c.x,c.y,c.z},mActiveMoon==int(MoonCityBody));
+    }
+    if(!owner)return;
+    const City& city=*owner;const Vec3d up=here.up,east=here.east,north=here.north;const XMMATRIX model=ownerModel;
     const XMMATRIX inverse=XMMatrixInverse(nullptr,model);
     XMStoreFloat4x4(&mConstants->cityFromFace,XMMatrixTranspose(inverse));
-    XMStoreFloat4x4(&mConstants->citySunShadow,XMMatrixTranspose(inverse*mCity.Shadow()));
-    mConstants->cityLandGrid=mCity.LandGrid();
-    memcpy(mConstants->cityLandBits,mCity.LandBits().data(),sizeof(mConstants->cityLandBits));
-    mConstants->cityCorridorInfo=mCity.CorridorInfo();
-    if(!mCity.Corridor().empty()){
-        memcpy(mConstants->cityCorridorBoxes,mCity.CorridorBoxes().data(),mCity.CorridorBoxes().size()*sizeof(XMFLOAT4));
-        memcpy(mConstants->cityCorridor,mCity.Corridor().data(),mCity.Corridor().size()*sizeof(XMFLOAT4));
+    XMStoreFloat4x4(&mConstants->citySunShadow,XMMatrixTranspose(inverse*city.Shadow()));
+    mConstants->cityLandGrid=city.LandGrid();
+    memcpy(mConstants->cityLandBits,city.LandBits().data(),sizeof(mConstants->cityLandBits));
+    mConstants->cityCorridorInfo=city.CorridorInfo();
+    if(!city.Corridor().empty()){
+        memcpy(mConstants->cityCorridorBoxes,city.CorridorBoxes().data(),city.CorridorBoxes().size()*sizeof(XMFLOAT4));
+        memcpy(mConstants->cityCorridor,city.Corridor().data(),city.Corridor().size()*sizeof(XMFLOAT4));
     }
     // Earthworks: the relief shaders grade the ground under the city (CityGrade.hlsli).
-    const auto& pads=mCity.Pads();
+    const auto& pads=city.Pads();
     if(pads.empty())return;
     auto& g=mCityGrade;
-    g.up[0]=up.x;g.up[1]=up.y;g.up[2]=up.z;g.up[3]=mCity.Round();
-    g.east={float(east.x),float(east.y),float(east.z),mCity.Knee()};
+    g.up[0]=up.x;g.up[1]=up.y;g.up[2]=up.z;g.up[3]=city.Round();
+    g.east={float(east.x),float(east.y),float(east.z),city.Knee()};
     g.north={float(north.x),float(north.y),float(north.z),float(pads.size()/2)};
-    g.grid=mCity.GradeGrid();
+    g.grid=city.GradeGrid();
     memcpy(g.pads,pads.data(),pads.size()*sizeof(XMFLOAT4));
-    memcpy(g.cells,mCity.GradeCells().data(),sizeof(g.cells));
-    memcpy(g.index,mCity.GradeIndex().data(),mCity.GradeIndex().size()*sizeof(UINT16));
+    memcpy(g.cells,city.GradeCells().data(),sizeof(g.cells));
+    memcpy(g.index,city.GradeIndex().data(),city.GradeIndex().size()*sizeof(UINT16));
     memcpy(&mConstants->cityGrade,&g,sizeof(g));
 }
 
 void D3DApp::ApplyCityWalking() {
-    if(!mCity.Ready()||!mWalkPatchValid||NearMoon(mWalkPatchCentre))return;
-    const double a=mCity.Latitude()*XM_PI/180.0,b=mCity.Longitude()*XM_PI/180.0;
-    const Vec3d up={cos(a)*cos(b),sin(a),cos(a)*sin(b)},east={-sin(b),0,cos(b)},north={-sin(a)*cos(b),cos(a),-sin(a)*sin(b)};
-    const Vec3d origin=up*PlanetRadius;
+    Vec3d centre;City* city=mWalkPatchValid?CityAt(mWalkPatchCentre,centre):nullptr;
+    // A moon's surface already carries its bank's grading (Airless::MoonGrades): only Exolune's probe is natural.
+    if(!city||city!=&mCity)return;
+    const Anchor k=AnchorOf(*city);
+    const Vec3d origin=centre+k.up*double(city->Radius());
     for(int y=0;y<WalkTerrain::Side;++y)for(int x=0;x<WalkTerrain::Side;++x){
         const Vec3d point=mWalkPatchCentre+mWalkPatchX*((x-WalkTerrain::Side/2)*WalkTerrain::Cell)+mWalkPatchY*((y-WalkTerrain::Side/2)*WalkTerrain::Cell);
-        const Vec3d offset=point-origin;const double cx=Dot(offset,east),cy=Dot(offset,north);
+        const Vec3d offset=point-origin;const double cx=Dot(offset,k.east),cy=Dot(offset,k.north);
         // The walking probe reads the natural relief: grade it as the rendered ground, then add paths and decks.
-        double height=mCity.Grade(cx,cy,mWalkTerrain.heights[y*WalkTerrain::Side+x]);
-        mCity.Surface(cx,cy,height,height);mWalkTerrain.heights[y*WalkTerrain::Side+x]=float(height);
+        double height=city->Grade(cx,cy,mWalkTerrain.heights[y*WalkTerrain::Side+x]);
+        city->Surface(cx,cy,height,height);mWalkTerrain.heights[y*WalkTerrain::Side+x]=float(height);
     }
 }
 
 void D3DApp::ConstrainCityWalking(Vec3d& next) {
-    if(!mCity.Ready()||NearMoon(mWalkFoot))return;
-    const double a=mCity.Latitude()*XM_PI/180.0,b=mCity.Longitude()*XM_PI/180.0;
-    const Vec3d up={cos(a)*cos(b),sin(a),cos(a)*sin(b)},east={-sin(b),0,cos(b)},north={-sin(a)*cos(b),cos(a),-sin(a)*sin(b)};
-    const Vec3d origin=up*PlanetRadius,old=mWalkFoot-origin,wanted=next*PlanetRadius-origin;
-    double x=Dot(wanted,east),y=Dot(wanted,north);
-    if(!mCity.ResolveMovement(Dot(old,east),Dot(old,north),x,y,mWalker.elevation))return;
-    next=Normalize(origin+east*x+north*y);
-    const Vec3d foot=next*PlanetRadius-mWalkPatchCentre;
+    Vec3d centre;City* city=CityAt(mWalkFoot,centre);
+    if(!city)return;
+    const Anchor k=AnchorOf(*city);const double radius=city->Radius();
+    const Vec3d origin=k.up*radius,old=mWalkFoot-centre-origin,wanted=next*radius-origin;
+    double x=Dot(wanted,k.east),y=Dot(wanted,k.north);
+    if(!city->ResolveMovement(Dot(old,k.east),Dot(old,k.north),x,y,mWalker.elevation))return;
+    next=Normalize(origin+k.east*x+k.north*y);
+    const Vec3d foot=next*radius-(mWalkPatchCentre-centre);
     mWalker.x=Dot(foot,mWalkPatchX);mWalker.y=Dot(foot,mWalkPatchY);
     mWalker.vx=mWalker.vy=0;
 }

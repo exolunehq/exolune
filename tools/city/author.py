@@ -41,6 +41,8 @@ MATERIALS = [
     ('service_panel', (.10, .20, .19), .47, .45),
     ('control_panel', (.12, .23, .22), .43, .35),
     ('slatted_timber', (.38, .19, .065), .48, 0),
+    # A matte steel hatch shutting an unused airlock collar on a generated shell (generated_source.py).
+    ('hatch_steel', (.15, .15, .145), .6, .2),
 ]
 MATS = []
 PART = 0

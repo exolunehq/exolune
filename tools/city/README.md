@@ -40,6 +40,36 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 `
 - A second bank on another terrain reuses the cooked files: copy `library.*`, `materials.json`, `texture*.bin`, `atlas*.bin`, `cook-state.json` and `overrides.json` into a new bank folder, then run `produce.py` with `--bank` and the other `--terrain`. The cook is skipped.
 - `bc.py` compresses displayed atlases at cook time; run it alone for its self-check.
 
+<a id="lunar-spaceport"></a>
+
+**Lunar spaceport**
+
+- Contract: [lunar spaceport](../../docs/spec-ville-procedurale.md#lunar-spaceport). Sources, drafts and the bank stay under `G:/ExoluneAssets/spatioport-lunaire-2026-11-14`.
+- Review a draft or a source before anything is shown: textured and clay views all around, close-ups with their edges.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/city/moon_probe.ps1 1 -50.2545 -69.1579 1025 2 '<site>.bin'
+& 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --factory-startup --python tools/city/draft_review.py -- `
+  '<model.glb>' --out '<review>' --front=-y --close .5,.02,.2
+& 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --factory-startup --python-exit-code 1 `
+  --python tools/city/generated_source.py -- --spec assets/city/lunar-spaceport.json --asset lunar_terminal `
+  --model '<draft>/model.glb' --out '<delivery>/models'
+& C:/Python313/python.exe tools/city/lunar_spaceport.py --delivery '<delivery>' --terrain '<site>.bin' --cook
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours tools/tests/2026-11-14-spatioport-lunaire.txt `
+  -Ville G:/ExoluneAssets/city-tripo-2026-11-11/delivery-08/bank -VilleLune '<delivery>/bank' -Resolution fenetre
+```
+
+- `moon_probe.ps1` builds its CPU sampler beside the output and writes the planner's CITYGRD1 layout with the moon's seed.
+- `--cook` writes the delivery's recipe and overrides, then runs the common producer with `--assets-only`; without it, only the plan is placed again.
+- `--cook` copies the spaceport's `surface` rule into each recipe entry, as `integrate_generated.py` does. Its glazing reference is the painted window interior, so those drafts keep their classes.
+- Review a source's classes before cooking: `surface_classes.py --source '<master.glb>' --spec assets/city/lunar-spaceport.json --preview '<png>'`. The tool reads the spec's shared rule, not a piece's own `classes`.
+- `generated_source.py` glazes what a draft left open, and prints how many panes it set. Check both sides in the review.
+  - `"glaze": "portholes"`, the tube: a pane mid-wall in each opening through its wall, found by rays from its axis.
+  - `"glaze": "niches"`, a building: a pane across each window niche of the front and back, where the draft modelled a lit room. The constants `NICHE_*` say what makes a window; an airlock collar, a lit strip and an eave stay open.
+  - `"hatch": true`, a building or a tube: a steel hatch across each round opening on its ends (±X), a blind collar or a bore open through, printed as `HATCH n collars`. A collar shut by a hatch takes no pane.
+- The regolith's island rule reads the source's normal map for bevels (`bevel` in the cladding class): keep the draft's normal texture on the generated shell.
+- A source changes only in a new delivery folder: copy the unchanged pieces' folders as they are, so their hashes stay.
+
 <a id="clean-views-and-variants-with-chatgpt"></a>
 
 **Clean views and variants with ChatGPT**

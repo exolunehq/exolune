@@ -83,6 +83,7 @@
 - Every redirected segment is swept again; the correction does not permit endpoint-only escape through intervening terrain.
 - Walking samples the shared terrain at 0.5 m and uses the selected manifest's gravity without a sea-level restriction.
 - No lunar wind, rain, ocean or terrestrial environmental sound is queried.
+- A city bank on moon 1 (the [lunar spaceport](spec-ville-procedurale.md#lunar-spaceport)) grades the field with its pads: `CityGrade` in `AirlessRelief.hlsli` on the GPU, `Airless::MoonGrades` on the CPU. Mesh, contact, walking and the camera's ground meet the same graded relief; rocks keep off its land mask.
 - The incident exposure meter uses the lunar horizon and planet shine without temporal exposure smoothing.
 
 **Current limits**

@@ -9,7 +9,10 @@ Vec Cross(Vec a,Vec b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
 }
 #include "AirlessField.hlsli"
 namespace Airless {
-double Surface::Height(Vec direction,double footprint) const {return AirlessField::AirlessHeight(direction,float(radius),seed,float(footprint));}
+double Surface::Height(Vec direction,double footprint) const {
+    const double natural=AirlessField::AirlessHeight(direction,float(radius),seed,float(footprint));
+    return grade?grade(direction,natural):natural;
+}
 double Surface::Albedo(Vec direction,double footprint) const {return AirlessField::AirlessSample(direction,float(radius),seed,float(footprint)).albedo;}
 Vec Surface::Point(Vec direction,double footprint) const {
     direction=Unit(direction); return direction*(radius+Height(direction,footprint));

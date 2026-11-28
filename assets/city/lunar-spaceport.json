@@ -1,0 +1,336 @@
+{
+  "schema": 1,
+  "stage": "lunar spaceport trial, direction B; art and performance acceptance false",
+  "body": {
+    "id": "moon-1",
+    "latitude": -50.2545,
+    "longitude": -69.1579
+  },
+  "surface": {
+    "classes": {
+      "shell": {
+        "reference": [
+          142,
+          142,
+          142
+        ]
+      },
+      "glazing": {
+        "reference": [
+          196,
+          132,
+          46
+        ],
+        "up": [
+          -0.35,
+          0.85
+        ],
+        "else": "shell"
+      },
+      "light": {
+        "reference": [
+          246,
+          190,
+          84
+        ],
+        "thin_texels": 1,
+        "bar": 3,
+        "core_lightness": 0.9,
+        "core": 0.05
+      },
+      "cladding": {
+        "reference": [
+          88,
+          88,
+          88
+        ],
+        "up": [
+          0.0,
+          1.0
+        ],
+        "else": "shell",
+        "islands": 30000,
+        "stains": 3000,
+        "bevel": 0.15
+      },
+      "timber": {
+        "stripes": {
+          "texels": 12,
+          "share": 0.12,
+          "edges": 0.12,
+          "dark_lightness": 0.42,
+          "blend_texels": 3
+        }
+      }
+    },
+    "kit": {
+      "shell": {
+        "rough": 0.6,
+        "metal": 0.2,
+        "detail": null,
+        "baked": 0.3
+      },
+      "cladding": {
+        "rough": 0.95,
+        "baked": 0.6
+      },
+      "timber": {
+        "paint": true,
+        "rough": 0.6,
+        "metal": 0.0,
+        "detail": null,
+        "baked": 0.3
+      }
+    },
+    "confidence": 0.08,
+    "lightness_weight": 0.6,
+    "stroke_lightness": 0.22,
+    "thin_texels": 3,
+    "smooth_texels": 9,
+    "mullion_m": 1.4,
+    "storey_m": 3.2
+  },
+  "assets": {
+    "lunar_terminal": {
+      "kind": "terminal",
+      "floors": 1,
+      "label": "Terminal lunaire",
+      "reference": {
+        "direction": "B, steel and armour, chosen by the user on 2026-11-14 as a trial",
+        "style_reference": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b_terminal-clean.png",
+        "style_reference_sha256": "ac951af43efdbc5552ffc5cf8ee45666a929fda725e43feb76e3deb7f7f1c27b"
+      },
+      "draft": {
+        "service": "Tripo",
+        "input": {
+          "edit": "ChatGPT, user account",
+          "image": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b2_terminal-clean.png",
+          "image_sha256": "856af4bc32e0423a9bcbb14e6c29bd959705e294419cf0281c7f76c668919e71",
+          "intent": "lunar spaceport, direction B, corrected views (no rust, wire mesh, hanging cables, fine corrugation or text plates)"
+        },
+        "generation": {
+          "model": "v3.1-20260211",
+          "task_id": "dcc0fb40-4ca8-4319-ad93-f5cf9d506cb2",
+          "geometry_quality": "detailed",
+          "enable_image_autofix": true,
+          "pbr": true,
+          "model_sha256": "5a57e24290b43ac839e692949f3d14b08e3382e329c3dec4825a541e6aba96cf",
+          "credits": 50
+        },
+        "source_mesh": "draft, reduced by generated_source.py",
+        "model_path": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/drafts/lunar_terminal/tripo-out/lunar-terminal-dcc0fb40/model.glb"
+      },
+      "yaw_degrees": -90.0,
+      "triangles": 56000,
+      "height_m": 10.8,
+      "entry": {
+        "x": 0.2,
+        "z_floor": 0.64,
+        "width": 2.1,
+        "height": 2.2
+      },
+      "glaze": "niches",
+      "hatch": true
+    },
+    "lunar_landing_pad": {
+      "kind": "landing_pad",
+      "floors": 1,
+      "label": "Aire d'atterrissage lunaire",
+      "reference": {
+        "direction": "B, steel and armour, chosen by the user on 2026-11-14 as a trial",
+        "style_reference": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b_terminal-clean.png",
+        "style_reference_sha256": "ac951af43efdbc5552ffc5cf8ee45666a929fda725e43feb76e3deb7f7f1c27b"
+      },
+      "draft": {
+        "service": "Tripo",
+        "input": {
+          "edit": "ChatGPT, user account",
+          "image": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b_landing_pad-clean.png",
+          "image_sha256": "fb6ede3afdc39ff78fb84c56b20784308599fcc93d077b4a90e6f34249866626",
+          "intent": "lunar spaceport, direction B, corrected views (no rust, wire mesh, hanging cables, fine corrugation or text plates)"
+        },
+        "generation": {
+          "model": "v3.1-20260211",
+          "task_id": "9598a88b-9170-4aa0-9831-60a2d810b046",
+          "geometry_quality": "detailed",
+          "enable_image_autofix": true,
+          "pbr": true,
+          "model_sha256": "469c1c8a4eaee4227841ca59603aa54f38c4751c99150df86ec5a257801c97dc",
+          "credits": 50
+        },
+        "source_mesh": "draft, reduced by generated_source.py",
+        "model_path": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/drafts/lunar_landing_pad/tripo-out/lunar-landing-pad-9598a88b/model.glb"
+      },
+      "yaw_degrees": 0.0,
+      "triangles": 24000,
+      "length_m": 40.0,
+      "align": true,
+      "stretch": [
+        1.0,
+        1.0,
+        0.62
+      ],
+      "stretch_reason": "The draft raised its deck 5.4 m with a 52 % ramp; the validated view shows a berm about 3.4 m high on 40 m. Vertical fit only."
+    },
+    "lunar_hangar": {
+      "kind": "hangar",
+      "floors": 1,
+      "label": "Hangar lunaire",
+      "reference": {
+        "direction": "B, steel and armour, chosen by the user on 2026-11-14 as a trial",
+        "style_reference": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b_terminal-clean.png",
+        "style_reference_sha256": "ac951af43efdbc5552ffc5cf8ee45666a929fda725e43feb76e3deb7f7f1c27b"
+      },
+      "draft": {
+        "service": "Tripo",
+        "input": {
+          "edit": "ChatGPT, user account",
+          "image": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b2_hangar-clean.png",
+          "image_sha256": "b51eb30ce614fef44cb8b1c690a051e23a5d8fe1c1b9295fb2e638f906483766",
+          "intent": "lunar spaceport, direction B, corrected views (no rust, wire mesh, hanging cables, fine corrugation or text plates)"
+        },
+        "generation": {
+          "model": "v3.1-20260211",
+          "task_id": "5869aa8e-54f1-48c4-8cff-0ac561859f66",
+          "geometry_quality": "detailed",
+          "enable_image_autofix": true,
+          "pbr": true,
+          "model_sha256": "86296e28dd75751349fd001530b3df46ef8ff74e3fa1c131d083472aa19f61a0",
+          "credits": 50
+        },
+        "source_mesh": "draft, reduced by generated_source.py",
+        "model_path": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/drafts/lunar_hangar/tripo-out/lunar-hangar-5869aa8e/model.glb"
+      },
+      "yaw_degrees": 0.0,
+      "triangles": 56000,
+      "height_m": 11.75,
+      "entry": {
+        "x": 6.67,
+        "z_floor": 0.31,
+        "width": 1.9,
+        "height": 2.4
+      },
+      "glaze": "niches"
+    },
+    "lunar_habitat": {
+      "kind": "habitat",
+      "floors": 1,
+      "label": "Habitat lunaire",
+      "reference": {
+        "direction": "B, steel and armour, chosen by the user on 2026-11-14 as a trial",
+        "style_reference": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b_terminal-clean.png",
+        "style_reference_sha256": "ac951af43efdbc5552ffc5cf8ee45666a929fda725e43feb76e3deb7f7f1c27b"
+      },
+      "draft": {
+        "service": "Tripo",
+        "input": {
+          "edit": "ChatGPT, user account",
+          "image": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b2_habitat-clean.png",
+          "image_sha256": "7521bbac91b8bcc308c76230101182af43bcc0ec15d3c3f1225dd360deab4534",
+          "intent": "lunar spaceport, direction B, corrected views (no rust, wire mesh, hanging cables, fine corrugation or text plates)"
+        },
+        "generation": {
+          "model": "v3.1-20260211",
+          "task_id": "bee9c81b-08a5-4d4a-91f3-ceea3a7159dc",
+          "geometry_quality": "detailed",
+          "enable_image_autofix": true,
+          "pbr": true,
+          "model_sha256": "e189a51ab2843bd45fd3ab166b859f522ed794614966a4553ee33c54495d85df",
+          "credits": 50
+        },
+        "source_mesh": "draft, reduced by generated_source.py",
+        "model_path": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/drafts/lunar_habitat/tripo-out/lunar-habitat-bee9c81b/model.glb"
+      },
+      "yaw_degrees": -90.0,
+      "triangles": 56000,
+      "height_m": 8.6,
+      "entry": {
+        "x": 0.0,
+        "z_floor": 0.76,
+        "width": 1.6,
+        "height": 2.1
+      },
+      "glaze": "niches",
+      "hatch": true
+    },
+    "lunar_tube": {
+      "kind": "tube",
+      "floors": 1,
+      "label": "Tube pressurisé",
+      "reference": {
+        "direction": "B, steel and armour, chosen by the user on 2026-11-14 as a trial",
+        "style_reference": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b_terminal-clean.png",
+        "style_reference_sha256": "ac951af43efdbc5552ffc5cf8ee45666a929fda725e43feb76e3deb7f7f1c27b"
+      },
+      "draft": {
+        "service": "Tripo",
+        "input": {
+          "edit": "ChatGPT, user account",
+          "image": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/inputs-b/b2_tube-clean.png",
+          "image_sha256": "045637c5f490ec8b8e3b03d14e8b1043cc03f596b5d123d147157dd696add5fe",
+          "intent": "lunar spaceport, direction B, corrected views (no rust, wire mesh, hanging cables, fine corrugation or text plates)"
+        },
+        "generation": {
+          "model": "v3.1-20260211",
+          "task_id": "6ba5bf3f-e349-442c-9928-8ccb932d950a",
+          "geometry_quality": "detailed",
+          "enable_image_autofix": true,
+          "pbr": true,
+          "model_sha256": "456fd7b2368dd67ca58c3193f9a5d7ab55fa7d429a1aee75658ef1fb3a01c3c4",
+          "credits": 50
+        },
+        "source_mesh": "draft, reduced by generated_source.py",
+        "model_path": "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/drafts/lunar_tube/tripo-out/lunar-tube-6ba5bf3f/model.glb"
+      },
+      "yaw_degrees": 0.0,
+      "triangles": 40000,
+      "length_m": 14.0,
+      "align": true,
+      "surface": {
+        "classes": {
+          "shell": {
+            "reference": [
+              142,
+              142,
+              142
+            ]
+          },
+          "glazing": {
+            "reference": [
+              196,
+              132,
+              46
+            ],
+            "up": [
+              -0.35,
+              0.85
+            ],
+            "else": "shell"
+          },
+          "light": {
+            "reference": [
+              246,
+              190,
+              84
+            ],
+            "thin_texels": 1,
+            "bar": 3,
+            "core_lightness": 0.9,
+            "core": 0.05
+          },
+          "timber": {
+            "stripes": {
+              "texels": 12,
+              "share": 0.12,
+              "edges": 0.12,
+              "dark_lightness": 0.42,
+              "blend_texels": 3
+            }
+          }
+        }
+      },
+      "glaze": "portholes",
+      "hatch": true
+    }
+  }
+}
