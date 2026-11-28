@@ -81,6 +81,17 @@ void WorldAudio::Initialize(const std::wstring& directory) {
             stem.pcm=LoadWave(file,stem.channels);
         stem.frames=unsigned(stem.pcm.size()/stem.channels);
     }
+    // A missing cue take stays silent: source-only checkouts keep every continuous layer.
+    const wchar_t* cues[]={L"hatch_open",L"hatch_close",L"gear_down",L"gear_up",L"wings",L"ignition",L"touchdown",L"boom"};
+    static_assert(sizeof(cues)/sizeof(cues[0])==unsigned(ShipCue::Count),"Each ship cue needs a bank role.");
+    for(unsigned i=0;i<unsigned(ShipCue::Count);++i) {
+        const unsigned gain=GetPrivateProfileIntW(cues[i],L"gain_percent",999,bank.c_str());
+        const unsigned reach=GetPrivateProfileIntW(cues[i],L"reach_m",0,bank.c_str());
+        if(gain>200 || reach<1) throw std::runtime_error("Invalid ship cue in the immersion audio manifest.");
+        mCueGain[i]=gain*.01f; mCueReach[i]=float(reach);
+        const std::wstring file=folder+cues[i]+L".wav";
+        if(GetFileAttributesW(file.c_str())!=INVALID_FILE_ATTRIBUTES) mClips[Cue0+i].samples=LoadWave(file);
+    }
     // A small resonant wetland call; procedural, not a recording of a species absent from the simulation.
     auto& frog=mClips[Frog].samples; frog.resize(Rate);
     double phase=0;
@@ -114,6 +125,13 @@ void WorldAudio::Reset() {
 }
 void WorldAudio::SetMix(float steps,float ambience,float ship) {
     mFootMix=Clamp(steps); mAmbienceMix=Clamp(ambience); mShipMix=Clamp(ship);
+}
+void WorldAudio::Cue(ShipCue cue,const double position[3],float gain,float pitch) {
+    const unsigned i=unsigned(cue);
+    Event e; e.clip=Cue0+i; e.epoch=mEpoch.load(); e.ship=true;
+    e.gain=gain*mCueGain[i]; e.pitch=pitch; e.reach=mCueReach[i];
+    for(int j=0;j<3;++j) e.position[j]=position[j];
+    Push(e);
 }
 void WorldAudio::RequestRadio() { mRadioRequest.store(mEpoch.load()+1); }
 
@@ -316,12 +334,14 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         // Keep foot contacts audible under fauna; never steal another footstep to add an ambient call.
         Voice* slot=nullptr;
         for (auto& v:mVoices) if (!v.active) { slot=&v; break; }
-        if (!slot && e.foot) for (auto& v:mVoices) if (!v.event.foot) { slot=&v; break; }
+        if (!slot && (e.foot || e.ship)) for (auto& v:mVoices) if (!v.event.foot && !v.event.ship) { slot=&v; break; }
         if (slot) { *slot={}; slot->event=e; slot->active=true; }
     }
     mRead.store(read,std::memory_order_release);
     double pos[3]; float right[3],forward[3];
     for (int j=0;j<3;++j) { pos[j]=mPosition[j].load(); right[j]=mRight[j].load(); forward[j]=mForward[j].load(); }
+    const bool cockpit=mListener.load()==SoundListener::Cockpit;
+    const float shipMix=mShipMix.load();
     for (auto& v:mVoices) if (v.active) {
         float pan=v.event.pan, distance=1, front=1;
         if (!v.event.foot) {
@@ -330,9 +350,20 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             distance=float(std::sqrt(d2)); pan=std::min(std::max(side/std::max(distance,1.0f),-0.92f),0.92f);
             front=ahead/std::max(distance,1.0f);
         }
-        const float gain=v.event.gain*(v.event.foot?stepMix:ambienceMix*12.0f/std::max(distance,12.0f)*mLevel[Presence]);
+        // Sound reaches the listener after its flight time; a new voice waits for its first wavefront.
+        if (!v.placed) { v.placed=true; v.cursor=v.event.ship ? -double(distance)/343.0*Rate : 0; }
+        float gain=v.event.gain*(v.event.foot?stepMix:ambienceMix*12.0f/std::max(distance,12.0f)*mLevel[Presence]);
+        float cutoff=v.event.foot?v.event.cutoff:std::min(v.event.cutoff,12000.0f/(1+distance*0.015f))*(front<0?0.65f:1.0f);
+        if (v.event.ship) {
+            // The pilot hears the own ship through its frame, in vacuum too. Outside, air carries and darkens it.
+            v.direct=cockpit && distance<40;
+            if (v.direct) { v.cursor=std::max(v.cursor,0.0); pan*=0.25f; gain=v.event.gain*shipMix; cutoff=4200; }
+            else {
+                gain=v.event.gain*shipMix*v.event.reach/std::max(distance,v.event.reach)*mLevel[Presence];
+                cutoff=16000.0f/(1+distance*0.0025f)*(front<0?0.7f:1.0f);
+            }
+        }
         v.gain[0]=gain*std::sqrt(0.5f*(1-pan)); v.gain[1]=gain*std::sqrt(0.5f*(1+pan));
-        const float cutoff=v.event.foot?v.event.cutoff:std::min(v.event.cutoff,12000.0f/(1+distance*0.015f))*(front<0?0.65f:1.0f);
         v.coefficient=Coefficient(cutoff);
     }
     constexpr double Tau=6.283185307179586;
@@ -347,7 +378,7 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         mInsectPhase=std::fmod(mInsectPhase+Tau*4100.0/Rate,Tau);
         mInsectPulse=std::fmod(mInsectPulse+Tau*27.3/Rate,Tau);
         const float insects=float(std::sin(mInsectPhase))*std::max(0.0f,float(std::sin(mInsectPulse)))*0.007f*mLevel[Insects];
-        float out[2]={};
+        float out[2]={}, direct[2]={};
         for (int c=0;c<2;++c) {
             const float n=Noise(); mLow[c]+=(n-mLow[c])*kl; mAir[c]+=(n-mAir[c])*ka;
             mWater[c]+=(n-mWater[c])*kwater;
@@ -357,17 +388,19 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             out[c]=(air+rain+surf+insects)*mLevel[Presence]*ambienceMix;
         }
         for (auto& v:mVoices) if (v.active) {
+            if (v.cursor<0) { v.cursor=std::min(v.cursor+1.0,0.0); continue; }
             const auto& pcm=mClips[v.event.clip].samples;
             const size_t index=size_t(v.cursor);
             if (index+1>=pcm.size()) { v.active=false; continue; }
             const float sample=pcm[index]+(pcm[index+1]-pcm[index])*float(v.cursor-index);
             v.filter+=(sample-v.filter)*v.coefficient;
-            out[0]+=v.filter*v.gain[0]; out[1]+=v.filter*v.gain[1];
+            float* bus=v.direct?direct:out;
+            bus[0]+=v.filter*v.gain[0]; bus[1]+=v.filter*v.gain[1];
             v.cursor+=v.event.pitch;
         }
         for (int c=0;c<2;++c) {
             mHull[c]+=(out[c]-mHull[c])*hull;
-            stereo[2*i+c]+=mHull[c]*(1.0f-0.75f*mLevel[Insulation]);
+            stereo[2*i+c]+=mHull[c]*(1.0f-0.75f*mLevel[Insulation])+direct[c];
         }
     }
     RenderImmersion(stereo,frames,alive,epoch);

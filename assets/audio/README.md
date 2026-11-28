@@ -6,11 +6,20 @@
 - The ElevenLabs flow contains the seven generated takes. The radio uses the French library voice Antoine and the script “Ici le relais. Votre signal est clair. À vous.” [Production flow](https://elevenlabs.io/app/flows/HLq6tgk5WcJPC1FliFbW)
 - The game and cooker both read channel counts from `immersion/bank.ini`. The mixer reads its gain for each role. The file records each model, prompt, generation ID and source hash. [Manifest](immersion/bank.ini)
 - The production archive is `E:\ExoluneAssets\audio\vol-immersion-2026-11-20\masters`. Each `<role>.master` is the original ElevenLabs download.
-- From another worktree, run `python assets/audio/immersion/prepare.py --masters "E:\ExoluneAssets\audio\vol-immersion-2026-11-20\masters"`. The cooker checks each source hash, joins the loops, shapes the radio and writes the same seven WAVs beside the manifest. Its default input is the local `x64/ImmersionAudio/masters` cache.
+- From another worktree, run `python assets/audio/immersion/prepare.py --masters "E:\ExoluneAssets\audio\vol-immersion-2026-11-20\masters"`. The cooker checks each source hash, joins the loops, shapes the radio, trims the cues and writes every WAV beside the manifest. Its default input is the local `x64/ImmersionAudio/masters` cache.
 - Run `python assets/audio/immersion/prepare.py --check` to verify the cooked WAVs against their sample counts and SHA-256 hashes. [Cooked receipt](immersion/cooked.json)
 - Game distributions may incorporate these effects into the production under the generating workspace's terms. The source repository holds the recipe and hashes. Isolated generated WAVs stay local. Commercial use depends on the plan at generation. [ElevenCreative terms, Exhibit 4](https://elevenlabs.io/creative-terms) [EEA account terms](https://elevenlabs.io/terms-of-use-eu)
 - A source checkout synthesizes an original texture for each missing production take at startup. The receiver uses a two-tone acknowledgement in that configuration.
 - Enter and the Radio button share a single receiver action in cockpit, bare pilot and walking views. [Runtime mix](../../docs/recherche-son.md)
+
+**Ship cue bank**
+
+- Eight ElevenLabs Sound Effects v3 one-shots: hatch opening and closing, gear down and up, wing actuators, take-off ignition, touchdown and sonic boom. Each has four takes in the same flow; the manifest records the chosen generation.
+- Each `cue=true` section of `immersion/bank.ini` holds its gain and its reach, the distance below which it keeps full level.
+- The cooker starts each cue 5 ms before its first transient. It stops 0.25 s after a 50 dB decay, with a 0.2 s fade, and normalizes the peak to 0.8.
+- The masters sit beside the flight bank in `E:\ExoluneAssets\audio\vol-immersion-2026-11-20\masters`. All 32 takes and their signed source links are in `E:\ExoluneAssets\audio\bruitages-2026-11-28`.
+- A checkout without the cooked cue WAVs plays every other layer and leaves the cues silent.
+- Films and edits can use the cooked WAVs directly: mono PCM16 at 48 kHz, each named after its role.
 
 **Credits and licenses**
 - **`step-soil-*.wav`:** congusbongus, [Footsteps on different surfaces](https://opengameart.org/content/footsteps-on-different-surfaces), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Mastered from swuing, [footstep-grass.wav](https://freesound.org/people/swuing/sounds/38874/), CC BY 3.0. The pack describes this soft contact as grass, dirt or leaves.

@@ -133,6 +133,7 @@ void D3DApp::GroundTransport(const LandingSite& site) {
     mShipPos=mShipPos-site.normal*gap;
     mShipUp=site.normal;
     mShipForward=Normalize(mShipForward-mShipUp*Dot(mShipForward,mShipUp));
+    ShipSound(ShipCue::Touchdown,float(std::min(.55+Length(mShipVelocity)*.35,1.2)));
     mTransport.SetPhase(TransportEquipment::Phase::Parked);
     mTransportExhaust={}; mFlightLoads={}; mFlightPilot={};
     mShipRate=mShipVelocity=mShipContactImpulse=mHeadSway=mHeadSwayRate=mEyeSpin={};
@@ -223,8 +224,10 @@ void D3DApp::UpdateShip(float dt) {
         MeasureShipAir(mShipPos,{},Length(mShipPos)-PlanetRadius,dt);
         mTransport.Advance(dt,TransportClearance(),0,0,mFlightCues.density,mFlightCues.equivalentAirspeed,
             mFlightCues.dynamicPressurePa,mFlightCues.heat,0,false);
-        if (mTransport.phase==Phase::Closing && mTransport.position[TransportEquipment::Hatch]==0)
+        if (mTransport.phase==Phase::Closing && mTransport.position[TransportEquipment::Hatch]==0) {
             mTransport.SetPhase(Phase::Takeoff);
+            ShipSound(ShipCue::Ignition);
+        }
         UpdateShipCamera(dt);
         return;
     }

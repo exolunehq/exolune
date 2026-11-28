@@ -1,4 +1,4 @@
-// Focused behavioural checks. No renderer, GPU, audio device, or performance/quality benchmark.
+﻿// Focused behavioural checks. No renderer, GPU, audio device, or performance/quality benchmark.
 #include "../../MyPlanetEngine/WalkController.h"
 #include "../../MyPlanetEngine/WorldAudio.h"
 #include "../../MyPlanetEngine/Audio.h"
@@ -217,6 +217,36 @@ int wmain(int argc,wchar_t** argv) {
         std::fill(std::begin(pcm),std::end(pcm),0.0f); audio.Step(FootSurface::Gravel); audio.Update(sound,0.02f); audio.Render(pcm,960);
         for(int i=0;i<50;++i) { std::fill(std::begin(pcm),std::end(pcm),0.0f); audio.Update(sound,0.02f); audio.Render(pcm,960); }
         for(float f:pcm) Require(std::abs(f)<1e-6,"independent category gains mute the mix");
+        {
+            // Ship cues: flight time, air propagation and the cockpit's structure path.
+            auto run=[&](WorldAudio& a,WorldSound& w,int blocks,std::vector<float>* keep){
+                double e=0; for(int b=0;b<blocks;++b){ std::fill(std::begin(pcm),std::end(pcm),0.0f); a.Update(w,0.02f); a.Render(pcm,960);
+                    for(float f:pcm){ Require(std::isfinite(f)&&std::abs(f)<1,"ship cues remain finite and unclipped"); e+=f*f; }
+                    if(keep) keep->insert(keep->end(),std::begin(pcm),std::end(pcm)); } return e; };
+            WorldAudio ship; ship.Initialize(argv[1]); WorldSound outside; outside.presence=1;
+            const double distant[]={0,0,343}, beside[]={0,0,5};
+            for(int i=0;i<20;++i) run(ship,outside,1,nullptr);
+            ship.Cue(ShipCue::Boom,distant);
+            Require(run(ship,outside,45,nullptr)<1e-9,"a boom 343 m away is silent for its flight time");
+            Require(run(ship,outside,40,nullptr)>1e-3,"the boom then arrives");
+            WorldSound vacuum; ship.Reset(); for(int i=0;i<20;++i) run(ship,vacuum,1,nullptr);
+            ship.Cue(ShipCue::HatchOpen,beside);
+            Require(run(ship,vacuum,60,nullptr)<1e-4,"vacuum carries no exterior ship cue"); // below -90 dB once the air has gone
+            WorldSound pilot; pilot.listener=SoundListener::Cockpit; ship.Reset(); ship.Update(pilot,0.02f);
+            ship.Cue(ShipCue::GearDown,beside);
+            Require(run(ship,pilot,60,nullptr)>1e-3,"the pilot hears the own ship through the frame in vacuum");
+            if(argc>2) {
+                std::vector<float> audition; ship.Reset();
+                for(unsigned c=0;c<unsigned(ShipCue::Count);++c) {
+                    const bool boom=c==unsigned(ShipCue::Boom);
+                    WorldSound& w=boom?outside:pilot; for(int i=0;i<20;++i) run(ship,w,1,nullptr);
+                    const double at[]={0,0,boom?60.0:5.0}; ship.Cue(ShipCue(c),at);
+                    run(ship,w,boom?600:300,&audition);
+                }
+                WriteAudition(std::wstring(argv[2])+L"\\bruitages-navette.wav",audition);
+            }
+            std::printf("Ship cues: flight time, vacuum, cockpit structure path and level pass.\n");
+        }
         std::printf("Audio: six distinct banks, wet/dry contacts, mixed coatings, habitat, teleport reset and independent gains pass.\n");
         ImmersionChecks(argv[1],argc>2?argv[2]:nullptr);
     }

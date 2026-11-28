@@ -12,6 +12,9 @@ inline bool HasRadio(SoundListener listener) {
     return listener == SoundListener::Cockpit || listener == SoundListener::Helmet;
 }
 
+// One-shot vehicle events. Their recordings are the cue sections of immersion/bank.ini.
+enum class ShipCue { HatchOpen, HatchClose, GearDown, GearUp, Wings, Ignition, Touchdown, Boom, Count };
+
 struct WorldSound {
     float wind = 0, leaves = 0, rain = 0, surf = 0, birds = 0, insects = 0, frogs = 0;
     float presence = 0;
@@ -30,6 +33,8 @@ public:
     void Update(const WorldSound&, float dt); // game thread; also schedules sparse, world-anchored animal calls
     void Step(FootSurface surface, float strength = 1.0f);
     void Step(const FootContact&, float strength = 1.0f);
+    // World-anchored on the ship bus. From the cockpit, the own ship's events arrive through the structure.
+    void Cue(ShipCue, const double position[3], float gain = 1.0f, float pitch = 1.0f);
     void Reset(); // discard old-location calls after a teleport
     void SetMix(float footsteps, float ambience, float ship = 1.0f);
     float RadioLevel() const { return mRadioLevel.load(std::memory_order_relaxed); }
@@ -38,13 +43,14 @@ public:
 
 private:
     static constexpr unsigned FootVariants=6, BirdCount=6, Bird0=FootContact::Count*FootVariants,
-        Frog=Bird0+BirdCount, Thunder=Frog+1, ClipCount=Thunder+1;
+        Frog=Bird0+BirdCount, Thunder=Frog+1, Cue0=Thunder+1, ClipCount=Cue0+unsigned(ShipCue::Count);
     enum { Wind, Rain, Surf, Insects, Presence, Insulation, TargetCount };
     struct Clip { std::vector<float> samples; };
     std::array<Clip,ClipCount> mClips;
-    struct Event { unsigned clip = 0, epoch = 0; float gain = 0, pitch = 1, pan = 0, cutoff = 16000; bool foot = false; double position[3] = {}; };
-    struct Voice { Event event; double cursor = 0; float gain[2] = {}, filter = 0, coefficient = 1; bool active = false; };
-    static constexpr unsigned Queue = 32, Voices = 12;
+    std::array<float,unsigned(ShipCue::Count)> mCueGain = {}, mCueReach = {};
+    struct Event { unsigned clip = 0, epoch = 0; float gain = 0, pitch = 1, pan = 0, cutoff = 16000; bool foot = false, ship = false; float reach = 12; double position[3] = {}; };
+    struct Voice { Event event; double cursor = 0; float gain[2] = {}, filter = 0, coefficient = 1; bool active = false, direct = false, placed = false; };
+    static constexpr unsigned Queue = 32, Voices = 16;
     std::array<Event,Queue> mQueue = {};
     std::array<Voice,Voices> mVoices = {};
     std::atomic<unsigned> mRead{0}, mWrite{0}, mEpoch{0};

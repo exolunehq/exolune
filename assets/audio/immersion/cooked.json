@@ -26,5 +26,37 @@
   "radio.wav": {
     "frames": 151955,
     "sha256": "7cb2fe37d2d4754a8ff554be226b6f450b3bfdbe105e61bf8f160c5b71b38a89"
+  },
+  "hatch_open.wav": {
+    "frames": 219166,
+    "sha256": "5af3673ac860094c90d1ae41c38290915c2608e4ad1dd1c7080a9ae6d784a335"
+  },
+  "hatch_close.wav": {
+    "frames": 162056,
+    "sha256": "f34c08e9225491347c5a6fdf6e33a37843cee7c6b333191a1d7f8f7bcee6d1b6"
+  },
+  "gear_down.wav": {
+    "frames": 191425,
+    "sha256": "2f439798cd2c815c8769f4122c51f178b6d4103a02dea8a532adb7c7951f62b3"
+  },
+  "gear_up.wav": {
+    "frames": 191664,
+    "sha256": "62bd881e411151ec448d022380d0ccd70823f3687b3af42bb4d14f632e532a8c"
+  },
+  "wings.wav": {
+    "frames": 188661,
+    "sha256": "a4e21236d00657d4263dc106b82ce800bfcaf19fd348e7be4a0fbf0d63a94e9a"
+  },
+  "ignition.wav": {
+    "frames": 236724,
+    "sha256": "cb9e1c373b44d7dce9148e9b83f704d8b32d85634c8d338e958af2d4c8097292"
+  },
+  "touchdown.wav": {
+    "frames": 322449,
+    "sha256": "3f3b37319a66c3fbc467d5970baa61498d73ecd083f1096797f5c2c359c003cb"
+  },
+  "boom.wav": {
+    "frames": 540558,
+    "sha256": "719b8f20a7e7509bdcb85e665d1660de0ab4d2e97b80d765e0aeafa4082df2e1"
   }
 }
