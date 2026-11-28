@@ -61,6 +61,13 @@ public:
         DirectX::XMFLOAT4 automation; // manual switch mask, transport flag, exhaust deflection (radians), ventral trim power
         Nozzle nozzles[2]; // the shuttle's two authored main exhausts
         ExhaustPort ports[SHIP_TRANSPORT_PORT_PAIRS];
+        // The mission computer on the shuttle's navigation glass (Mission.h's Display, ShipShuttleGuide.hlsli).
+        DirectX::XMFLOAT4 guide, guideBody, guideFlow; // ship axes: the aim and the distance, the nearest body, the travel
+        DirectX::XMFLOAT4 guideState; // mode, time to go (s), brake cue, standby
+        DirectX::XMFLOAT4 guidePad;   // the pad to the right and ahead (m), the plan's outer ring (m), the height (m)
+        DirectX::XMFLOAT4 guideCue;   // automatic approach capture, refused command flash
+        DirectX::XMFLOAT4 textState[2];
+        DirectX::XMUINT4 text[8];     // eight lines of twenty glyphs, six bits each
     };
     // The moving parts' pivots, ship frame, from the pack (pieces_mobiles.py, design_chasseur.py): the stick's twist axis,
     // the throttle's, the elevons' hinges, running outwards.

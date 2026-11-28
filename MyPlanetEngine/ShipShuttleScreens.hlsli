@@ -9,6 +9,8 @@
 
 float3 ShuttlePaper(float y) { return Srgb(lerp(float3(15,33,43), float3(20,43,53), saturate(y/512.0))); }
 
+#include "ShipShuttleGuide.hlsli"
+
 // The receiver takes over the drawing area of the console. Preserve the outer bezel
 // and the printed instrument header. The lamp holds during pauses, the VU follows speech.
 float3 ShuttleReceiver(float2 p, float3 image)
@@ -32,9 +34,10 @@ float3 ShuttleReceiver(float2 p, float3 image)
     return lerp(image, ink, shipRadio.x);
 }
 
-float3 ShuttleScreen(uint role, float2 texel, float3 c)
+float3 ShuttleInstruments(uint role, float2 texel, float3 c)
 {
     const float2 p = texel * float2(1.25, 1);
+    const float guide = shipGuideState.x; // the mission computer on the NAV glass: 0 off, 1 scope, 2 plan, 3 page
     const float heading = frac(shipCourse.x / 360.0) * 360.0;
     const float altitude = shipGauges.z > 0.0 ? shipGauges.y : shipUp.w;
     if (shipAutomation.y > .5 && role == SCREEN_SYSTEMS) {
@@ -62,7 +65,7 @@ float3 ShuttleScreen(uint role, float2 texel, float3 c)
         Paint(c,SHUTTLE_GOLD,Fill(length(p-float2(492,447))-4.5));
         return c;
     }
-    if (shipAutomation.y > .5 && role == SCREEN_NAV && In(p, float4(19,119,145,154)))
+    if (shipAutomation.y > .5 && role == SCREEN_NAV && guide < .5 && In(p, float4(19,119,145,154)))
         Paint(c,SHUTTLE_IVORY,Stroke(Number(p,float2(27,123),16,shipCourse.z,6,1,false),2.0));
     if (p.y > 461.0 && p.y < 501.0)
     {
@@ -116,11 +119,19 @@ float3 ShuttleScreen(uint role, float2 texel, float3 c)
             Paint(c, SHUTTLE_IVORY, Stroke(Number(p,float2(left ? 34 : 554,237),12.0,display,6,left?0:1,false),1.7));
         }
     }
+    else if (role == SCREEN_NAV && guide > 2.5)
+        c = GuidePage(p, c);
     else if (role == SCREEN_NAV)
     {
         const float2 q = p - float2(320,241);
         const float r = length(q);
-        if (r < 164.5)
+        if (guide > .5)
+            GuideMargins(c, p);
+        if (r < 164.5 && guide > 1.5)
+            c = GuidePlan(q, p.y, heading);
+        else if (r < 164.5 && guide > .5)
+            c = GuideScope(q, p.y);
+        else if (r < 164.5)
         {
             const float bearing = degrees(atan2(q.x,-q.y)) + heading;
             const float tick = round(bearing / 5.0);
@@ -159,5 +170,19 @@ float3 ShuttleScreen(uint role, float2 texel, float3 c)
         }
     }
     return c;
+}
+
+// Standby leaves a trace of the print on dark glass. The picture then wipes down behind a bright line.
+float3 ShuttleScreen(uint role, float2 texel, float3 c)
+{
+    const float power = 1.0 - shipGuideState.w;
+    const float3 dark = c * 0.04;
+    if (power <= 0.0)
+        return dark;
+    c = ShuttleInstruments(role, texel, c);
+    if (power >= 1.0)
+        return c;
+    const float edge = power * 540.0 - texel.y;
+    return lerp(dark, c, saturate(edge / 8.0)) + SCREEN_CYAN * (Stroke(edge, 5.0) * 0.7);
 }
 #endif

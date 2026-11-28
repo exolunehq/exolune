@@ -92,6 +92,7 @@ void D3DApp::ReadWalkGround() {
 void D3DApp::ToggleWalking() {
     if (!mWalkGroundPSO) return;
     if (mView==View::Walk) {
+        if (!MissionMayBoard()) return; // during a mission the pilot boards from beside the shuttle
         SetView(mWalkReturnView);
         if (mView==View::Free) { mCamPos=mWalkReturnPos; mCamForward=mWalkReturnForward; mCamUp=mWalkReturnUp; }
         else UpdateShip(0);

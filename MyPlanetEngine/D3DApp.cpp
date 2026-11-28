@@ -2220,6 +2220,7 @@ void D3DApp::Draw() {
         if (mView == View::Walk) UpdateWalking(dt);
         else if (mView == View::Free) UpdateCamera(dt);
         else if (!mTransportMenu) UpdateShip(dt);
+        if (!mTransportMenu) AdvanceMission(dt);
     }
     if (!mTransportMenu) PrepareFlightContact(flightBefore);
     if (mView == View::Free && mCameraMode != CameraMode::Free) {
@@ -2322,7 +2323,7 @@ void D3DApp::Draw() {
     mConstants->coordinateInfo.z = (mSettings.Automated() || mFlightTake.Connected()) ? 0u : 1u | (mView==View::Walk ? 2u : 0u)
         | (mAudioMuted || !mAudioReady ? 4u : 0u) | (mClock<mWalkNoticeUntil ? 8u : 0u)
         | (mView == View::Free ? unsigned(mCameraMode) << 4 : 0u) | (RadioAvailable()?64u:0u)
-        | (TransportInView() && !mTransport.CanWalk() ? 128u : 0u);
+        | (TransportInView() && !mTransport.CanWalk() ? 128u : 0u) | (mClock<mMissionFarUntil ? 256u : 0u);
     if (mView==View::Walk) {
         const unsigned surface=CurrentFootContact().Primary();
         mConstants->coordinateInfo.w=surface<FootContact::Count?surface+1:0;
@@ -2429,7 +2430,7 @@ void D3DApp::Draw() {
         XMStoreFloat3(&sunFace, toLocal(mSunDir));
         const bool shuttleValid = shipDrawn && mShip.HasTransportRig();
         const bool boardingReady = shuttleValid && mTransport.phase == TransportEquipment::Phase::Parked
-            && mTransport.position[TransportEquipment::Hatch] >= 0.96;
+            && mTransport.position[TransportEquipment::Hatch] >= 0.96 && MissionBoardingCalled();
         mGameplay.Advance(Gameplay::SequenceId::ShuttleBoarding, charDt, boardingReady);
         const auto& boardState = mGameplay.State(Gameplay::SequenceId::ShuttleBoarding);
         Characters::SequenceFrame seq = {};
@@ -3723,6 +3724,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
         }
         const WPARAM equipmentKey = wParam>=VK_NUMPAD2 && wParam<=VK_NUMPAD6 ? wParam-VK_NUMPAD0+'0' : wParam;
+        if (MissionKey(wParam)) return 0; // a mission's checklist takes or refuses its own commands first
         if (wParam=='L' && TransportInView()) { TransportLandingCommand(); return 0; }
         if (mShip.HasTransportRig() && mView!=View::Free && mView!=View::Walk && equipmentKey>='2' && equipmentKey<='6') {
             if (equipmentKey=='6') {
@@ -3807,8 +3809,8 @@ void D3DApp::TriggerSequence(Gameplay::SequenceId id) {
     mTransportPanelRefresh = -1;
 }
 
-void D3DApp::ParkTransportAtSpaceport(bool resetHatch) {
-    if (!mShip.HasTransportRig()) return;
+// The bank's parking anchor in the world: the apron under the shuttle, the parked nose, the apron above the sea (m).
+void D3DApp::SpaceportPark(Vec3d& ground, Vec3d& flatFwd, double& surfZ) const {
     double parkX = -198.0, parkY = -724.0, parkZ = 561.01, parkYaw = 0.78539816;
     const auto anchor = mCharacters.SequenceOrigin(Gameplay::SequenceId::ShuttleBoarding);
     if (anchor.valid) {
@@ -3823,7 +3825,7 @@ void D3DApp::ParkTransportAtSpaceport(bool resetHatch) {
     const Vec3d up = { std::cos(lat) * std::cos(lon), std::sin(lat), std::cos(lat) * std::sin(lon) };
     const Vec3d east = { -std::sin(lon), 0.0, std::cos(lon) };
     const Vec3d north = { -std::sin(lat) * std::cos(lon), std::cos(lat), -std::sin(lat) * std::sin(lon) };
-    double surfZ = parkZ;
+    surfZ = parkZ;
     if (mCity.Ready()) {
         double sampled = parkZ;
         if (mCity.Surface(parkX, parkY, parkZ, sampled) && std::abs(sampled - parkZ) < 3.0)
@@ -3832,10 +3834,23 @@ void D3DApp::ParkTransportAtSpaceport(bool resetHatch) {
     const double R = PlanetRadius;
     const double u = (parkX * parkX + parkY * parkY) / (R * R);
     const Vec3d bent = { parkX * (1.0 + surfZ / R - 0.5 * u), parkY * (1.0 + surfZ / R - 0.5 * u), surfZ - 0.5 * u * (R + surfZ) };
-    const Vec3d ground = up * R + east * bent.x + north * bent.y + up * bent.z;
-    const Vec3d localUp = Normalize(ground);
-    const Vec3d flatFwd = east * std::cos(parkYaw) + north * std::sin(parkYaw);
+    ground = up * R + east * bent.x + north * bent.y + up * bent.z;
+    flatFwd = east * std::cos(parkYaw) + north * std::sin(parkYaw);
+}
 
+void D3DApp::ParkTransportAtSpaceport(bool resetHatch) {
+    if (!mShip.HasTransportRig()) return;
+    Vec3d ground = {}, flatFwd = {};
+    double surfZ = 0;
+    SpaceportPark(ground, flatFwd, surfZ);
+    ParkTransport(ground, Normalize(ground), flatFwd, resetHatch);
+    mTransportGroundKnown = true;
+    mTransportGround = surfZ;
+    mGroundHeight = surfZ;
+}
+
+// The transport at rest on `ground`, gear down and engines off, on any body.
+void D3DApp::ParkTransport(Vec3d ground, Vec3d localUp, Vec3d flatFwd, bool resetHatch) {
     mShip.ResetSurfaceWeather();
     mShipUp = localUp;
     mShipForward = flatFwd;
@@ -3850,9 +3865,6 @@ void D3DApp::ParkTransportAtSpaceport(bool resetHatch) {
     mPlume = 0.0;
     for (double& jet : mJets) jet = 0.0;
     mTransportExhaust = {};
-    mTransportGroundKnown = true;
-    mTransportGround = surfZ;
-    mGroundHeight = surfZ;
 
     mTransport = {};
     mTransport.SetPhase(TransportEquipment::Phase::Parked);
