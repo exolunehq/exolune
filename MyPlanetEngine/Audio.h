@@ -20,6 +20,7 @@ public:
     void RequestRadio() { mWorld.RequestRadio(); }
     void Footstep(FootSurface s, float strength = 1.0f) { mWorld.Step(s, strength); }
     void Footstep(const FootContact& c, float strength = 1.0f) { mWorld.Step(c, strength); }
+    void Cue(ShipCue c, const double position[3], float gain = 1.0f, float pitch = 1.0f) { mWorld.Cue(c, position, gain, pitch); }
     void ResetWorld() { mLastUpdate=0; mWorld.Reset(); }
     void SetMix(float master, float footsteps, float ambience, float ship);
     void Render(float* stereo, UINT frames); // XAudio2 callback, or offline after Initialize(false)

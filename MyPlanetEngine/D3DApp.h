@@ -716,6 +716,11 @@ protected:
     void QueueWorldSound();
     void ReadWorldSound();
     void UpdateWorldSound(float dt);
+    void ShipSound(ShipCue cue, float gain = 1.0f, float pitch = 1.0f);
+    void UpdateShipSounds();
+    std::array<double, TransportEquipment::Count> mSoundPart{};
+    std::array<int, TransportEquipment::Count> mSoundMotion{};
+    bool mSoundPartsKnown = false, mSoundSupersonic = false;
     void ToggleAudio();
     SoundListener AudioListener() const;
     bool RadioAvailable() const;

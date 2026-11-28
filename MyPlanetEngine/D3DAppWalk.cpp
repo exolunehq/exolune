@@ -250,8 +250,38 @@ void D3DApp::RequestRadio() {
     if(RadioAvailable()) mAudio.RequestRadio();
 }
 
+void D3DApp::ShipSound(ShipCue cue, float gain, float pitch) {
+    const double at[]={mShipPos.x,mShipPos.y,mShipPos.z};
+    if (mAudioReady && !mSettings.Automated()) mAudio.Cue(cue,at,gain,pitch);
+}
+
+// Equipment motion starts and the sound barrier are edges of the shared state, whoever drives it.
+void D3DApp::UpdateShipSounds() {
+    using Part=TransportEquipment::Part;
+    if (!mShip.HasTransportRig()) { mSoundPartsKnown=false; return; }
+    for (unsigned i=0; i<TransportEquipment::Count; ++i) {
+        const double step=mTransport.position[i]-mSoundPart[i];
+        const int motion=step>0 ? 1 : step<0 ? -1 : 0;
+        // A placement jumps the parts; only a continuous actuation sounds.
+        if (mSoundPartsKnown && motion && motion!=mSoundMotion[i] && std::abs(step)<.2) {
+            switch (Part(i)) {
+            case Part::Hatch: ShipSound(motion>0 ? ShipCue::HatchOpen : ShipCue::HatchClose); break;
+            case Part::Gear: ShipSound(motion>0 ? ShipCue::GearDown : ShipCue::GearUp); break;
+            case Part::Wings: ShipSound(ShipCue::Wings); break;
+            case Part::Brake: ShipSound(ShipCue::Wings,.6f,1.35f); break;
+            default: break;
+            }
+        }
+        mSoundMotion[i]=motion; mSoundPart[i]=mTransport.position[i];
+    }
+    const bool supersonic=mFlightCues.density>.05 && Length(mShipVelocity)>340;
+    if (mSoundPartsKnown && supersonic && !mSoundSupersonic && AudioListener()!=SoundListener::Cockpit) ShipSound(ShipCue::Boom);
+    mSoundSupersonic=supersonic; mSoundPartsKnown=true;
+}
+
 void D3DApp::UpdateWorldSound(float dt) {
     if (mSettings.Automated()) return;
+    UpdateShipSounds();
     if(NearMoon(mCamPos)) mWorldValid=mWorldPending=false;
     const bool focused=GetForegroundWindow()==mhMainWnd;
     const Vec3d up=SurfaceUp(mCamPos);

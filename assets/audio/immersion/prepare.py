@@ -26,10 +26,23 @@ def squelch(rate, duration, opening):
     return (0.065 * body * np.exp(-t * 34) * np.minimum(t * 350, 1))[:, None]
 
 
+def cue(pcm, rate):
+    """Start a one-shot at its first transient and end it once it has decayed 50 dB."""
+    level = np.convolve(np.abs(pcm[:, 0]), np.ones(240) / 240, "same")
+    active = np.flatnonzero(level > level.max() * 10 ** (-50 / 20))
+    start = max(active[0] - round(.005 * rate), 0)
+    pcm = pcm[start:active[-1] + round(.25 * rate)].copy()
+    for edge, ramp in ((slice(0, round(.003 * rate)), np.linspace(0, 1, round(.003 * rate))),
+                       (slice(-round(.2 * rate), None), np.linspace(1, 0, round(.2 * rate)))):
+        pcm[edge] *= ramp[:, None] ** 2
+    return np.rint(pcm * .8 / np.abs(pcm).max() * 32767).astype("<i2")
+
+
 def cook(master, section, rate):
     channels = section.getint("channels")
     loop = section.getboolean("loop")
-    filters = "highpass=f=28" if loop else "highpass=f=300,lowpass=f=3200"
+    oneshot = section.getboolean("cue", False)
+    filters = "highpass=f=28" if loop or oneshot else "highpass=f=300,lowpass=f=3200"
     decoded = subprocess.run(["ffmpeg", "-v", "error", "-i", str(master), "-af", filters,
                               "-ar", str(rate), "-ac", str(channels), "-f", "f32le", "-"],
                              check=True, stdout=subprocess.PIPE).stdout
@@ -37,6 +50,8 @@ def cook(master, section, rate):
     if not len(pcm) or not np.isfinite(pcm).all():
         raise ValueError(f"Invalid decoded samples in {master}")
     pcm -= pcm.mean(axis=0)
+    if oneshot:
+        return cue(pcm, rate)
     if loop:
         # Join the end to the beginning at matching slopes, then rotate the splice away from the wrap.
         pcm = pcm[:round(section.getfloat("seconds") * rate)]

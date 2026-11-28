@@ -1,0 +1,14 @@
+# Bruitages ElevenLabs de la navette V9 : trappe, train, ailes, allumage, poser, bang supersonique.
+# Launch: powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -DepartTest 1 -ModeleVaisseau navette -Ville E:/ExoluneAssets/city-tripo-2026-11-11/delivery-07/bank -Personnages E:/ExoluneAssets/characters-m1-2026-11-21/bank-cast-20-painterly -Parcours tools\tests\2026-11-28-bruitages-navette.txt
+# Trappe : la sequence ouvre la trappe ; dehors, le son vient de la navette et se deplace avec la tete.
+Trappe ouverte par la sequence (dehors) | 563.312 -11.0033079943 63.6789801946 7.494 80.943 sequence=shuttle_boarding | 5.003003 43.681051
+# Marche : 5 ferme puis rouvre la trappe ; s'eloigner pour entendre le son baisser et s'assombrir.
+Trappe a la main en marchant (touche 5) | 562.712 -11.0033965605 63.6790073735 4.529 86.497 navette-fixe marche | 5.003003 43.681051
+# Cockpit : L ferme la trappe (par la structure), puis allumage au decollage, puis train rentre en montee.
+Decollage depuis le cockpit (L) | 563.312 -11.0033393916 63.6791251489 0.895 45.000 navette-fixe cockpit | 5.003003 43.681051
+# Vue d'ensemble : le meme decollage entendu de loin, avec le retard du son.
+Spatioport vue ensemble (decollage au loin) | 574.162 -11.0033927480 63.6788378294 20.530 95.195 navette-fixe | 5.003003 43.681051
+# Approche lente : le train sort sous 80 a 380 m ; L engage l'atterrissage, le poser sonne au contact.
+Approche basse, train et poser (L) | 760.000 -11.0034000000 63.6789000000 10.000 80.000 v=45 | 5.003003 43.681051
+# Air dense et Mach : Retour arriere detache la camera ; le passage de 340 m/s donne le bang, absent du cockpit.
+Passage du mur du son (Retour arriere) | 2500.000 -11.0400000000 63.6400000000 2.000 80.000 v=330 | 5.003003 43.681051

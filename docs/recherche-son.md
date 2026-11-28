@@ -20,10 +20,20 @@
 - Ground distance drives walking effort with a 1.8 s rise and 4 s recovery. Effort controls regulator level and playback speed up to 1.32 times the resting rate.
 - Ship volume governs flight layers and cockpit radio. Ambience governs foliage, regulator and suit radio. Footsteps retain their own volume. Y controls the master.
 
+**Ship events**
+
+- Equipment motion starts, ignition, touchdown and the sound barrier trigger one-shot cues from the shared transport state. The cockpit panel, the keys and the automatic sequences all produce the same sounds. [Cue bank](../assets/audio/README.md#ship-cue-bank)
+- A cue sits at the ship's world position. Pan and front darkening follow the listener. Level stays full within the cue's reach, then falls as reach over distance.
+- Sound travels at 343 m/s. A boom heard 3 km away arrives 8.7 s after the crossing.
+- Air carries exterior cues in proportion to local density, so a vacuum silences them. From the cockpit, the own ship's cues within 40 m come through the frame, with a 4.2 kHz low-pass, even in vacuum.
+- The pilot does not hear the own boom; any other listener hears it when the ship passes 340 m/s in dense air.
+- Ship cues use the ship volume. They take a free voice or replace an ambient call, never a footstep.
+
 **Verification**
 
 - `python assets/audio/immersion/prepare.py --check` compares every local production WAV with its receipt and checks channel layout and loop joins.
 - `tools/tests/check_walking.ps1` exercises the production mixer without a sound device. It writes a 21 s stereo audition to `x64/WalkingChecks/immersion-vol-casque.wav`.
+- The same check proves the boom's flight time, vacuum silence and the cockpit structure path. It writes the eight cues to `x64/WalkingChecks/bruitages-navette.wav`.
 - `tools/tests/check_navigator_sound.ps1` checks propulsion continuity, finite output and exterior vacuum attenuation.
 - In the audition, the engine builds into entry, an exterior view crosses into vacuum, then a pilot walks beneath trees and receives a radio reply.
 - The pilot's judgement of wind balance, regulator loudness and radio intelligibility belongs to the in-flight review. [Earlier ship sound experiments](log/recherche-son-historique.md)
