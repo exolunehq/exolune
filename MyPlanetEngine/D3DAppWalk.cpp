@@ -162,13 +162,22 @@ void D3DApp::EmitFootstep(float strength) {
 void D3DApp::UpdateWalking(float dt) {
     const Vec3d up=SurfaceUp(mWalkFoot),centre=SurfaceCentre(mWalkFoot);
     const double radius=SurfaceRadius(mWalkFoot);
+    // A live take walks with the pilot's controls: mouse turns, burn and brake step, roll strafes, boost runs.
+    const auto& take=mFlightTake.input; const bool piped=mFlightTake.Connected();
+    if (piped) { mRawDx=take[FlightTake::MouseX]; mRawDy=take[FlightTake::MouseY]; }
     mCamForward=Normalize(Rotate(mCamForward,up,mRawDx*0.002));
     Vec3d right=Normalize(Cross(up,mCamForward));
     const double pitch=std::asin(std::min(std::max(Dot(mCamForward,up),-1.0),1.0));
     const double wanted=std::min(std::max(pitch-mRawDy*0.002,-1.45),1.45);
     mCamForward=Normalize(Rotate(mCamForward,right,pitch-wanted)); mRawDx=mRawDy=0;
     const bool focused=GetForegroundWindow()==mhMainWnd && mMouseHeld;
-    auto held=[&](UINT key) { return focused && (GetAsyncKeyState(key)&0x8000)?1.0:0.0; };
+    auto held=[&](UINT key) {
+        if (!piped) return focused && (GetAsyncKeyState(key)&0x8000)?1.0:0.0;
+        if (key==mMoveKeys[0]) return take[FlightTake::Burn]!=0?1.0:0.0;
+        if (key==mMoveKeys[1]) return take[FlightTake::Brake]!=0?1.0:0.0;
+        if (key==mMoveKeys[3]) return take[FlightTake::Roll]>0?1.0:0.0;
+        if (key==mMoveKeys[2]) return take[FlightTake::Roll]<0?1.0:0.0;
+        return key==VK_SHIFT && take[FlightTake::Boost]!=0?1.0:0.0; };
     const double forward=held(mMoveKeys[0])+held(VK_UP)-held(mMoveKeys[1])-held(VK_DOWN);
     const double strafe=held(mMoveKeys[3])+held(VK_RIGHT)-held(mMoveKeys[2])-held(VK_LEFT);
     const Vec3d ahead=Normalize(mCamForward-up*Dot(mCamForward,up)), move=ahead*forward+right*strafe;

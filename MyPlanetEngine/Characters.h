@@ -41,6 +41,8 @@ public:
         double clock = 0.0;
         bool shuttleValid = false;
         bool cockpitCamera = false;
+        // Seconds since the passengers were released to leave; negative while they stay aboard.
+        double leaveClock = -1.0;
         Vec3d pos = {}, left = {}, back = {}, up = {};
     };
     struct SequenceAnchor {
@@ -149,7 +151,7 @@ private:
         uint32_t waitClip = 0, seatClip = 3;
         float startDelay = 0.0f, seatYaw = -1.5707963f, sitBlend = 0.0f;
         double boardDist = 0.0;
-        int boardPhase = 0; // 0=Wait, 1=Walk, 2=Turn, 3=Sit/Seated
+        int boardPhase = 0; // 0=Wait, 1=Walk, 2=Turn, 3=Sit/Seated, 4=Stand, 5=Walk out, 6=Arrived
         std::vector<BoneMatrix> prevBones;
     };
 
@@ -170,6 +172,7 @@ private:
     bool mReady = false, mVisible = false, mShadowReadable = false, mSkinnedReadable = false;
     SequenceAnchor mBoardingOrigin;
     uint32_t mBoardingActorCount = 0;
+    float mBoardingLastDelay = 0.0f; // the last boarder leaves first
 
     std::vector<std::string> mJointNames;
     std::vector<Model> mModels;

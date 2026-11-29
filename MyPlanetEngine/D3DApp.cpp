@@ -830,7 +830,7 @@ bool D3DApp::InitDirect3D() {
             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP) }; // s4: erosion's climate
     CD3DX12_DESCRIPTOR_RANGE oceanRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,11);
     CD3DX12_DESCRIPTOR_RANGE planetMapRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 29);
-    CD3DX12_DESCRIPTOR_RANGE shipSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 44); // the ship's map towards the sun
+    CD3DX12_DESCRIPTOR_RANGE shipSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 44); // the ship's map towards the sun, then its parked twin's
     // The tectonic map and its views (Tectonics.hlsli), the climate map (Climate.hlsli), the volcanoes and their index
     // (Volcanoes.hlsli), and the erosion map (Erosion.hlsli): t18..t23.
     // The courses built at startup follow them in the same table (Erosion.hlsli, ErosionCourseRecord): t60.
@@ -1418,6 +1418,19 @@ bool D3DApp::InitDirect3D() {
     const std::wstring shipPack = FindAbove(mShip.Profile().packPath);
     if (!shipPack.empty()) mShip.Load(shipPack);
     mShip.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), ShipSrv, mClientWidth, mClientHeight, HdrFormat, SunFormat, mDepthStencilBuffer.Get());
+    mDome.Initialize(md3dDevice.Get(), HdrFormat, SunFormat, Ship::OverlayFormat, DXGI_FORMAT_D32_FLOAT);
+    mTrail.Initialize(md3dDevice.Get(), Ship::OverlayFormat, DXGI_FORMAT_D32_FLOAT);
+    LoadShuttleTraffic();
+    {
+        char spec[512] = {};
+        if (GetEnvironmentVariableA("MYPLANETENGINE_DOME", spec, sizeof(spec)) > 0)
+            for (const char* at = spec; at && mDomes.size() < Dome::Count; at = strchr(at, ';') ? strchr(at, ';') + 1 : nullptr) {
+                PadDome dome;
+                if (sscanf_s(at, "%lf %lf %lf %lf %lf %lf", &dome.spec[0], &dome.spec[1], &dome.spec[2], &dome.spec[3], &dome.spec[4], &dome.spec[5]) < 5) break;
+                dome.open = dome.spec[5] > 0.5 ? 1.0 : 0.0;
+                mDomes.push_back(dome);
+            }
+    }
     auto resolveOptionalBank = [&](const std::wstring& explicitPath, const wchar_t* repoMarker, const wchar_t* sharedMarker, size_t suffixLen) {
         if (!explicitPath.empty()) return explicitPath;
         std::wstring found = FindAbove(repoMarker);
@@ -2423,6 +2436,30 @@ void D3DApp::Draw() {
     }
     if (mShip.Ready()) UpdateShipFrame(dt, faceX, faceY, faceZ);
     UpdateCityFrame(faceX,faceY,faceZ,view*proj);
+    UpdateShuttleTwin(dt, faceX, faceY, faceZ);
+    // The lunar pads' domes (Dome.h). A dome holds its air once the player's shuttle, parked under it, has opened its
+    // hatch; it comes down when that hatch is sealed again and stays down behind the shuttle. For the second shuttle it
+    // stands open while that one flies in, and closes over it once it is parked.
+    for (size_t i = 0; i < mDomes.size(); ++i) {
+        PadDome& pad = mDomes[i];
+        Vec3d deck, east, north, up;
+        pad.drawn = CityPoint(int(MoonCityBody), pad.spec[0], pad.spec[1], pad.spec[2], deck, east, north, up) && Length(deck - mCamPos) < 6000.0;
+        if (!pad.drawn) continue;
+        const double step = double(dt) / Dome::OpenSeconds;
+        const bool under = mShip.Ready() && mShip.HasTransportRig() && Length(mShipPos - deck) < pad.spec[3];
+        const double hatch = mTransport.position[TransportEquipment::Hatch];
+        if (under && mTransport.phase == TransportEquipment::Phase::Parked && hatch > 0.5) pad.held = true;
+        else if (pad.held && (!under || hatch <= 0.0)) pad.open = std::min(1.0, pad.open + step);
+        else if (!pad.held && mTwinDrawn && Length(mTwinPos - deck) < pad.spec[3])
+            pad.open = mTwinFlying ? std::min(1.0, pad.open + step) : std::max(0.0, pad.open - step);
+        const double turn = pad.spec[4] * XM_PI / 180.0, eased = pad.open * pad.open * (3.0 - 2.0 * pad.open);
+        Dome::Constants& dome = mDome.Frame(UINT(i));
+        dome.viewProj = mConstants->viewProj;
+        XMStoreFloat4(&dome.centre, toLocal(deck + up * DomeFootAboveDeck - mCamPos)); dome.centre.w = float(pad.spec[3]);
+        XMStoreFloat4(&dome.up, toLocal(up)); dome.up.w = float(eased);
+        XMStoreFloat4(&dome.axis, toLocal(east * cos(turn) + north * sin(turn))); dome.axis.w = float(std::fmod(mClock, 3600.0));
+        dome.sun = mConstants->lightDir; dome.sun.w = float(DomeFootAboveDeck);
+    }
     {
         const double charDt = !mCine.empty() ? 1.0 / mCineFps : mSettings.Automated() ? 1.0 / 60.0 : dt;
         XMFLOAT3 sunFace;
@@ -2431,10 +2468,13 @@ void D3DApp::Draw() {
         const bool boardingReady = shuttleValid && mTransport.phase == TransportEquipment::Phase::Parked
             && mTransport.position[TransportEquipment::Hatch] >= 0.96;
         mGameplay.Advance(Gameplay::SequenceId::ShuttleBoarding, charDt, boardingReady);
+        mGameplay.Advance(Gameplay::SequenceId::ShuttleDisembark, charDt, boardingReady);
         const auto& boardState = mGameplay.State(Gameplay::SequenceId::ShuttleBoarding);
+        const auto& leaveState = mGameplay.State(Gameplay::SequenceId::ShuttleDisembark);
         Characters::SequenceFrame seq = {};
         seq.phase = boardState.phase;
         seq.clock = boardState.clock;
+        if (leaveState.phase == Gameplay::SequencePhase::Running) seq.leaveClock = leaveState.clock;
         if (shuttleValid) {
             seq.shuttleValid = true;
             seq.cockpitCamera = (mView == View::Cockpit);
@@ -2958,6 +2998,7 @@ void D3DApp::Draw() {
     mCharacters.Skin(mCommandList.Get());
     mCharacters.DrawShadows(mCommandList.Get());
     if (shipDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables);
+    if (mTwinDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables, true);
     mCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
     mMoonCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
     mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
@@ -2972,8 +3013,10 @@ void D3DApp::Draw() {
     mCommandList->RSSetScissorRects(1, &scissor);
     if (shipDrawn)
         mShip.DrawOpaque(mCommandList.Get(), shipTables); // cockpit first; mirror skins need the world behind them
+    if (mTwinDrawn) mShip.DrawOpaque(mCommandList.Get(), shipTables, true);
     mCity.Draw(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv());
     mMoonCity.Draw(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv());
+    for (size_t i = 0; i < mDomes.size(); ++i) if (mDomes[i].drawn) mDome.DrawSteel(mCommandList.Get(), UINT(i));
     // The terrain receives the shadows of the bank on its own body (citySunShadow, D3DAppCity.cpp).
     const City& shadowCity=mActiveMoon==int(MoonCityBody)&&mMoonCity.Ready()?mMoonCity:mCity;
 
@@ -2992,7 +3035,7 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(airless?AirlessMaterialSrv+unsigned(mActiveMoon):PlanetMapSrv));
         mCommandList->SetGraphicsRootConstantBufferView(8,mOcean->ConstantsAddress());
         mCommandList->SetGraphicsRootDescriptorTable(9,GpuDescriptor(OceanSrv));
-        mCommandList->SetGraphicsRootDescriptorTable(10, mShip.SunMapSrv());
+        mCommandList->SetGraphicsRootDescriptorTable(10, mShip.SunPairSrv());
         mCommandList->SetGraphicsRootDescriptorTable(11, GpuDescriptor(TectonicSrv));
         mCommandList->SetGraphicsRootDescriptorTable(13,shadowCity.Ready()?shadowCity.ShadowSrv():mShip.SunMapSrv());
         mCommandList->SetGraphicsRootDescriptorTable(14,mCharacters.ShadowSrv());
@@ -3270,6 +3313,14 @@ void D3DApp::Draw() {
     mCommandList->ResourceBarrier(1,&celestialToRead);
     // The ship's glass, over the composite read as an image, into the overlay the tone map applies after the smoothing.
     mShip.ClearOverlay(mCommandList.Get());
+    {   // the domes' panes and the second shuttle's trail first, against the scene's depth: the canopy then lies over them
+        const D3D12_CPU_DESCRIPTOR_HANDLE overlay = mShip.OverlayTarget();
+        mCommandList->OMSetRenderTargets(1, &overlay, FALSE, &dsvHandle);
+        mCommandList->RSSetViewports(1, &viewport);
+        mCommandList->RSSetScissorRects(1, &scissor);
+        if (mTrailDrawn) mTrail.Draw(mCommandList.Get());
+        for (size_t i = 0; i < mDomes.size(); ++i) if (mDomes[i].drawn) mDome.DrawGlass(mCommandList.Get(), UINT(i));
+    }
     if (shipDrawn) {
         *mShipCloudConstants = *mCloudConstants;
         mShipCloudConstants->cameraKm[0] = mShipPos.x * 0.001;
@@ -3281,6 +3332,11 @@ void D3DApp::Draw() {
         mCommandList->RSSetViewports(1, &viewport);
         mCommandList->RSSetScissorRects(1, &scissor);
         mShip.DrawGlass(mCommandList.Get(), shipTables, dsvHandle);
+    }
+    if (mTwinDrawn) {
+        mCommandList->RSSetViewports(1, &viewport);
+        mCommandList->RSSetScissorRects(1, &scissor);
+        mShip.DrawTwinGlass(mCommandList.Get(), shipTables, dsvHandle, mTwinPlumes);
     }
     mShip.OverlayToRead(mCommandList.Get());
     {   // The local adaptation: its first level with the tone map's bindings, then its pyramid (Adaptation.h).
@@ -3737,6 +3793,13 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             TriggerSequence(Gameplay::SequenceId::ShuttleBoarding);
             return 0;
         }
+        // Temporary manual test key, like 7: release the seated passengers once the shuttle is parked.
+        if ((wParam == '8' || wParam == VK_NUMPAD8) && mShip.HasTransportRig() && mTransport.GroundLocked()
+            && mGameplay.Active(Gameplay::SequenceId::ShuttleBoarding)) {
+            TriggerSequence(Gameplay::SequenceId::ShuttleDisembark);
+            return 0;
+        }
+        if (wParam == '9') for (TrafficFlight& flight : mTraffic) if (flight.keyed && flight.begun < 0) flight.begun = mTrafficClock;
         if (wParam == 'J') ToggleWalking();
         if (wParam == 'Y') ToggleAudio();
         if (wParam == VK_RETURN) RequestRadio();
@@ -3798,12 +3861,15 @@ void D3DApp::TriggerSequence(Gameplay::SequenceId id) {
     if (!mCharacters.HasSequence(id)) return;
     mGameplay.Trigger(id, true);
     mCharacters.ResetSequence(id);
-    if (id == Gameplay::SequenceId::ShuttleBoarding && mShip.HasTransportRig()
+    if (id == Gameplay::SequenceId::ShuttleBoarding) mGameplay.Stop(Gameplay::SequenceId::ShuttleDisembark);
+    if (mShip.HasTransportRig()
         && mTransport.phase == TransportEquipment::Phase::Parked) {
         mTransport.manual[TransportEquipment::Hatch] = -1;
     }
     if (TransportInView())
-        TransportNotice(L"S\u00e9quence d\u00e9clench\u00e9e : embarquement navette.");
+        TransportNotice(id == Gameplay::SequenceId::ShuttleDisembark
+            ? L"S\u00e9quence d\u00e9clench\u00e9e : d\u00e9barquement navette."
+            : L"S\u00e9quence d\u00e9clench\u00e9e : embarquement navette.");
     mTransportPanelRefresh = -1;
 }
 

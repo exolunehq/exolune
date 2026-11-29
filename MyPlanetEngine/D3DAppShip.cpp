@@ -1,4 +1,7 @@
 // D3DAppShip.cpp - D3DApp's ship (Ship.h): its flight, the views around it, and its frame for the shaders.
+#include <string>
+#include <sstream>
+#include <fstream>
 #include "D3DApp.h"
 #include "Ocean.h"
 #include <algorithm>
@@ -189,8 +192,9 @@ void D3DApp::UpdateShip(float dt) {
         if (vk == 'X') return input[FlightTake::Brake] != 0;
         if (vk == VK_UP) return input[FlightTake::Burn] != 0;
         if (vk == VK_SHIFT) return input[FlightTake::Boost] != 0;
-        if (vk == mMoveKeys[5]) return input[FlightTake::Roll] > 0;
-        if (vk == mMoveKeys[4]) return input[FlightTake::Roll] < 0;
+        // A remote pilot may hold a roll key partly, as an analogue stick would: -1 to 1.
+        if (vk == mMoveKeys[5]) return std::min(std::max(input[FlightTake::Roll], 0.0), 1.0);
+        if (vk == mMoveKeys[4]) return std::min(std::max(-input[FlightTake::Roll], 0.0), 1.0);
         return 0.0;
     };
     const double dx = mRawDx, dy = mRawDy, rest = mView != View::Chase ? (mShip.HasTransportRig() ? -.265 : kHeadRest) : 0.0;
@@ -451,6 +455,186 @@ void D3DApp::SetView(View view) {
 }
 
 // The ship's frame for its shaders, in the face-local frame of the camera (faceX, faceY, faceZ), and its shadow on the
+void D3DApp::LoadShuttleTraffic() {
+    wchar_t path[MAX_PATH] = {};
+    if (GetEnvironmentVariableW(L"MYPLANETENGINE_SHUTTLE_TRAFFIC", path, MAX_PATH) == 0) return;
+    std::ifstream file(path);
+    std::string line;
+    while (std::getline(file, line)) {
+        std::istringstream row(line);
+        std::string word, start, after;
+        row >> word;
+        if (word == "flight") {
+            TrafficFlight flight;
+            row >> flight.bank >> start >> flight.ground >> after;
+            flight.keyed = start == "key";
+            if (!flight.keyed) flight.start = std::stod(start);
+            flight.leaves = after == "leave";
+            mTraffic.push_back(flight);
+        } else if (word == "at" && !mTraffic.empty()) {
+            TrafficPoint p = {};
+            row >> p.t >> p.x >> p.y >> p.h >> p.heading >> p.pitch >> p.ahead >> p.lift;
+            if (row) mTraffic.back().path.push_back(p);
+        }
+    }
+    mTraffic.erase(std::remove_if(mTraffic.begin(), mTraffic.end(), [](const TrafficFlight& f) { return f.path.size() < 2; }), mTraffic.end());
+}
+
+// The second shuttle: the player's model again (Ship.h, the twin), on a written flight. Its pose is a function of the
+// time since the flight began: a cubic through the rows, level where a row repeats. Nothing is simulated. It stands on its
+// gear at height 0, lights its jets from the rows' thrust, and its main engines leave a trail in air (Trail.h).
+void D3DApp::UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ) {
+    mConstants->twinShadowInfo = {};
+    mTwinDrawn = mTwinFlying = mTwinPlumes = mTrailDrawn = false;
+    mTrafficClock += dt;
+    if (mTraffic.empty() || !mShip.Ready() || !mShip.HasTransportRig() || mView == View::Bare) return;
+    auto toLocal = [&](const Vec3d& v) {
+        return XMVectorSet((float)Dot(v, faceX), (float)Dot(v, faceY), (float)Dot(v, faceZ), 0.0f);
+    };
+    struct Sample { double x, y, h, heading, pitch, ahead, lift, speed, turning; };
+    auto sample = [](const TrafficFlight& f, double time) {
+        const auto& p = f.path;
+        const size_t n = p.size();
+        time = std::max(p.front().t, std::min(p.back().t, time));
+        size_t i = 0;
+        while (i + 2 < n && time >= p[i + 1].t) ++i;
+        const double span = p[i + 1].t - p[i].t, u = span > 0 ? (time - p[i].t) / span : 0;
+        const double u2 = u * u, u3 = u2 * u;
+        double rate = 0;
+        auto cubic = [&](double TrafficPoint::*m) {
+            // A monotone tangent: level at a row that repeats or turns back, so a wait stays a wait.
+            auto tangent = [&](size_t k) {
+                if (k == 0 || k + 1 >= n) return 0.0;
+                const double before = p[k].*m - p[k - 1].*m, after = p[k + 1].*m - p[k].*m;
+                return before * after <= 0 ? 0.0 : (p[k + 1].*m - p[k - 1].*m) / (p[k + 1].t - p[k - 1].t);
+            };
+            const double a = p[i].*m, b = p[i + 1].*m, ma = tangent(i) * span, mb = tangent(i + 1) * span;
+            rate = span > 0 ? ((6 * u2 - 6 * u) * a + (3 * u2 - 4 * u + 1) * ma + (6 * u - 6 * u2) * b + (3 * u2 - 2 * u) * mb) / span : 0;
+            return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * ma + (3 * u2 - 2 * u3) * b + (u3 - u2) * mb;
+        };
+        Sample s = {};
+        s.x = cubic(&TrafficPoint::x); const double vx = rate;
+        s.y = cubic(&TrafficPoint::y); const double vy = rate;
+        s.h = std::max(0.0, cubic(&TrafficPoint::h)); const double vh = rate;
+        s.heading = cubic(&TrafficPoint::heading); s.turning = rate;
+        s.pitch = cubic(&TrafficPoint::pitch);
+        s.ahead = p[i].ahead + (p[i + 1].ahead - p[i].ahead) * u;
+        s.lift = p[i].lift + (p[i + 1].lift - p[i].lift) * u;
+        s.speed = std::sqrt(vx * vx + vy * vy + vh * vh);
+        return s;
+    };
+    // One twin is drawn: the flight nearest the camera on its body.
+    TransportEquipment gearDown;
+    gearDown.position[TransportEquipment::Gear] = 1;
+    const double rest = double(mShip.TransportDepth({0, 0, 1}, gearDown));
+    struct Pose { Vec3d position, forward, up, left; };
+    auto poseOf = [&](const TrafficFlight& f, const Sample& s, Pose& pose) {
+        Vec3d origin, east, north, cityUp;
+        if (!CityPoint(f.bank, s.x, s.y, f.ground + s.h + rest, origin, east, north, cityUp)) return false;
+        const Vec3d up = f.bank < 0 ? SurfaceUp(origin) : cityUp;
+        const double turn = s.heading * XM_PI / 180.0, pitch = s.pitch * XM_PI / 180.0;
+        Vec3d level = east * cos(turn) + north * sin(turn);
+        level = Normalize(level - up * Dot(level, up));
+        const Vec3d side = Cross(level, up);
+        // Banked into its turns once it flies: the lift tilts with the turn rate and the speed.
+        const double bank = std::max(-0.6, std::min(0.6, std::atan(s.speed * s.turning * XM_PI / 180.0 / 9.81))) * std::min(1.0, s.speed / 40.0);
+        pose.forward = level * cos(pitch) + up * sin(pitch);
+        const Vec3d over = up * cos(pitch) - level * sin(pitch);
+        pose.up = over * cos(bank) + side * sin(bank);
+        pose.left = Cross(pose.forward, pose.up);
+        pose.position = origin;
+        return true;
+    };
+    const TrafficFlight* flight = nullptr;
+    Sample now = {};
+    Pose pose = {};
+    double time = 0, nearest = 20000.0;
+    for (TrafficFlight& f : mTraffic) {
+        if (!f.keyed && f.begun < 0 && mTrafficClock >= f.start) f.begun = f.start;
+        const double t = f.begun < 0 ? f.path.front().t : f.path.front().t + (mTrafficClock - f.begun);
+        if (f.leaves && t > f.path.back().t + 70.0) continue; // gone, and its trail with it
+        const Sample s = sample(f, t);
+        Pose p;
+        if (!poseOf(f, s, p)) continue;
+        const double distance = Length(p.position - mCamPos);
+        if (distance < nearest) { nearest = distance; flight = &f; now = s; pose = p; time = t; }
+    }
+    if (!flight) return;
+    const bool gone = flight->leaves && time > flight->path.back().t;
+    mTwinFlying = flight->begun >= 0 && time < flight->path.back().t;
+    mTwinPos = pose.position;
+
+    // The trail: one parcel a second from the main engines, the youngest at the nozzles. Air only.
+    if (flight->bank < 0 && flight->begun >= 0) {
+        ShuttleTrail::Constants& trail = mTrail.Frame();
+        trail.viewProj = mConstants->viewProj;
+        const Vec3d vertical = SurfaceUp(pose.position);
+        XMStoreFloat4(&trail.sun, toLocal(mSunDir)); trail.sun.w = float(Dot(mSunDir, vertical));
+        XMStoreFloat4(&trail.up, toLocal(vertical));
+        UINT count = 0;
+        Vec3d previous = {};
+        const double first = flight->path.front().t, last = std::min(time, flight->path.back().t);
+        auto add = [&](double born) {
+            if (count >= ShuttleTrail::Points || born < first) return;
+            const Sample s = sample(*flight, born);
+            Pose p;
+            if (s.ahead < 0.2 || !poseOf(*flight, s, p)) return;
+            const double age = time - born, formed = std::min(1.0, age / 0.6);
+            const double half = 5.0 + std::sqrt(36.0 * age); // a film's plume: it spreads faster than a jet's own turbulence would
+            const double fade = std::max(0.0, std::min(1.0, (70.0 - age) / 20.0)) * std::exp(-age / 20.0); // gone in a minute
+            // A ribbon needs its points apart: where the shuttle still hovers, parcels closer than their own width merge.
+            const Vec3d nozzle = p.position - p.forward * 7.0;
+            if (count && Length(nozzle - previous) < 0.7 * half) return;
+            previous = nozzle;
+            XMStoreFloat4(&trail.point[count], toLocal(nozzle - mCamPos));
+            trail.point[count].w = float(half * (0.35 + 0.65 * formed));
+            trail.state[count] = { float(5.0 * s.ahead * (5.0 / half) * fade * formed), float(born), 0, 0 };
+            ++count;
+        };
+        if (!gone) add(last);
+        for (double born = std::floor(last); born >= first && count < ShuttleTrail::Points; born -= 1.0) add(born);
+        if (count) trail.state[count - 1].x = 0; // its oldest end thins out to nothing
+        trail.up.w = float(count);
+        mTrailDrawn = count >= 2;
+    }
+    if (gone) return;
+    mTwinDrawn = true;
+    mTwinPlumes = mTwinFlying && (now.ahead > 0.01 || now.lift > 0.01);
+
+    TransportEquipment equipment;
+    equipment.phase = mTwinFlying ? TransportEquipment::Phase::Flight : TransportEquipment::Phase::Parked;
+    equipment.position[TransportEquipment::Gear] = std::max(0.0, std::min(1.0, (45.0 - now.h) / 20.0));
+    equipment.position[TransportEquipment::Wings] = std::max(0.0, std::min(1.0, (now.speed - 25.0) / 17.0));
+    Ship::Constants& twin = mShip.TwinFrame();
+    twin = mShip.Frame();
+    const Vec3d back = pose.forward * -1.0;
+    const XMMATRIX model(toLocal(pose.left), toLocal(back), toLocal(pose.up), XMVectorSetW(toLocal(pose.position - mCamPos), 1.0f));
+    XMStoreFloat4x4(&twin.model, XMMatrixTranspose(model));
+    auto inShip = [&](const Vec3d& v) { return XMFLOAT3((float)Dot(v, pose.left), (float)Dot(v, back), (float)Dot(v, pose.up)); };
+    const Vec3d vertical = flight->bank < 0 ? SurfaceUp(pose.position) : pose.up;
+    const XMFLOAT3 sunInShip = inShip(mSunDir), upInShip = inShip(vertical);
+    mShip.SetTwinLights(sunInShip, upInShip);
+    XMStoreFloat4x4(&mConstants->twinSunShadow, XMMatrixTranspose(XMMatrixInverse(nullptr, model)
+                                                * XMMatrixTranspose(XMLoadFloat4x4(&twin.shadow[0]))));
+    mConstants->twinShadowInfo = { 1, 0, 0, 0 };
+    twin.sun = { sunInShip.x, sunInShip.y, sunInShip.z, 0.0f };
+    twin.up = { upInShip.x, upInShip.y, upInShip.z, twin.up.w };
+    twin.options.x = twin.options.y = 0;
+    twin.air.x = float(now.speed);
+    twin.velocity = { 0, 0, 0, float(now.speed) };
+    twin.airflow = { 0, 1, 0, 0 };
+    twin.gauges = twin.radio = {};
+    twin.turn.x = twin.turn.y = 0;
+    // The jets as the player's (UpdateShipFrame): the main exhausts vector between forward burn and hover.
+    const double trim = now.lift * TransportExhaust::TrimShare, carried = std::max(0.0, now.lift - trim);
+    twin.thrust = { float(std::sqrt(std::min(1.0, std::hypot(now.ahead, carried)))), 0, float(now.lift), 0 };
+    twin.automation = { 0, 1, float(std::atan2(carried, std::max(0.0, now.ahead))), float(now.lift) };
+    twin.supportExhaust = { 0, 0, -1, float(1.0 - equipment.position[TransportEquipment::Wings]) };
+    twin.airframe = {};
+    twin.equipment = { float(equipment.position[TransportEquipment::Wings]), float(equipment.position[TransportEquipment::Gear]), 0, 0 };
+    mShip.SetTwinPose(equipment);
+}
+
 // ground in the frame's constants.
 void D3DApp::UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ) {
     auto toLocal = [&](const Vec3d& v) {

@@ -22,7 +22,10 @@ public:
     static constexpr UINT MaxImages = SHIP_MAX_IMAGES;
     // The images, the two shadow maps, the overlay, then the water's: its drops, map, film and merges as UAVs, its map and
     // film as SRVs; then the climate map (Climate.hlsli), its view made by D3DApp.
-    static constexpr UINT DescriptorCount = MaxImages + 12; // climate, then the shock hull cube and the actual scene depth
+    // climate, then the shock hull cube and the actual scene depth; then the two maps towards the sun, the ship's and its
+    // parked twin's, for their shadows on the ground; then the twin's own table: the images again and its two shadow maps.
+    static constexpr UINT SunPair = MaxImages + 12, TwinTable = MaxImages + 14;
+    static constexpr UINT DescriptorCount = TwinTable + MaxImages + 2;
     // The canopy's water (ShipWater.hlsli): profile-specific chart and pitch, shared simulated drop capacity.
     static constexpr UINT DropCount = 8192;
     static constexpr UINT ShadowSize = 2048;
@@ -78,6 +81,11 @@ public:
     void ReleaseUploads() { mUploads.clear(); }
     bool Ready() const { return mReady; }
     Constants& Frame() { return *mConstants; }
+    // A parked twin of the shuttle: the same pack drawn a second time, with its own frame and shadow maps. Its frame
+    // starts each time from the ship's, then takes the twin's pose and lights.
+    Constants& TwinFrame() { return *mTwinConstants; }
+    void SetTwinLights(const DirectX::XMFLOAT3& sun, const DirectX::XMFLOAT3& up);
+    void SetTwinPose(const TransportEquipment& equipment);
     // The shadow maps' frames from the sun's and the vertical's directions, in the ship frame.
     void SetLights(const DirectX::XMFLOAT3& sun, const DirectX::XMFLOAT3& up);
     void SetFlightSurfaces(float wings, float airbrakes);
@@ -91,17 +99,21 @@ public:
         D3D12_GPU_VIRTUAL_ADDRESS terrain; // the mesh after its horizon pass: the relief's shadow on the ship (ShipWeather)
         D3D12_GPU_DESCRIPTOR_HANDLE luts, planetMap, composite, cloudTextures; // cloudTextures: the clouds' four, t24..t27
     };
-    void DrawShadows(ID3D12GraphicsCommandList*, const Tables&);
-    void DrawOpaque(ID3D12GraphicsCommandList*, const Tables&);     // into the bound scene targets, depth tested
+    void DrawShadows(ID3D12GraphicsCommandList*, const Tables&, bool twin = false);
+    void DrawOpaque(ID3D12GraphicsCommandList*, const Tables&, bool twin = false); // into the bound scene targets, depth tested
+    void DrawTwinGlass(ID3D12GraphicsCommandList*, const Tables&, D3D12_CPU_DESCRIPTOR_HANDLE dsv, bool plumes); // into the overlay
     void ResetSurfaceWeather() { mResetSurfaceWeather = true; }
     void UpdateWeather(ID3D12GraphicsCommandList*, const Tables&, ID3D12CommandSignature* dispatch);
     void ClearOverlay(ID3D12GraphicsCommandList*);
     void DrawGlass(ID3D12GraphicsCommandList*, const Tables&, D3D12_CPU_DESCRIPTOR_HANDLE dsv); // into the overlay
+    D3D12_CPU_DESCRIPTOR_HANDLE OverlayTarget() const { return mRtvHeap->GetCPUDescriptorHandleForHeapStart(); } // while it is written
     void OverlayToRead(ID3D12GraphicsCommandList*);
     void OverlayToTarget(ID3D12GraphicsCommandList*);
     D3D12_GPU_DESCRIPTOR_HANDLE OverlaySrv() const { return Gpu(MaxImages + 2); }
     // The map towards the sun, for the ship's shadow on the ground; the overlay stands in without the ship.
     D3D12_GPU_DESCRIPTOR_HANDLE SunMapSrv() const { return Gpu(mReady ? MaxImages : MaxImages + 2); }
+    // The ship's map, then its twin's (TerrainShipShadow.hlsli); the overlay twice without the ship.
+    D3D12_GPU_DESCRIPTOR_HANDLE SunPairSrv() const { return Gpu(SunPair); }
 
 private:
     ShipProfile mProfile = FighterShip;
@@ -114,9 +126,9 @@ private:
     std::vector<Draw> mDraws;
     std::vector<uint32_t> mModes; // 0 opaque, 1 blended, 2 canopy, 3 alpha-tested
     std::vector<uint32_t> mRoles; // VSX3 role 10: late reflective hull; 11: the Navigator's lit interior
-    bool VisibleInView(const Draw& draw) const {
+    bool VisibleInView(const Draw& draw, bool twin = false) const {
         constexpr uint32_t pilotOccupant = 13; // VSX3, the seated pilot visible through the exterior glass
-        return mConstants->options.y < .5f || mRoles[draw.material] != pilotOccupant;
+        return (!twin && mConstants->options.y < .5f) || mRoles[draw.material] != pilotOccupant; // a parked twin is empty
     }
     void ReadShuttleControls(const std::vector<uint8_t>& data, size_t& at);
     struct RigidKey { DirectX::XMFLOAT3 translation; DirectX::XMFLOAT4 rotation; };
@@ -152,13 +164,14 @@ private:
     UINT mBase = 0, mStride = 0, mDsvStride = 0;
     D3D12_CPU_DESCRIPTOR_HANDLE Cpu(UINT i) const;
     D3D12_GPU_DESCRIPTOR_HANDLE Gpu(UINT i) const;
-    void Bind(ID3D12GraphicsCommandList*, const Tables&, bool compute) const;
+    void Bind(ID3D12GraphicsCommandList*, const Tables&, bool compute, bool twin = false) const;
     using FieldRadii = float[SHIP_FIELD_COLUMNS][SHIP_FIELD_ROWS];
     void FitFieldToHull(FieldRadii& radii) const;
     DirectX::XMFLOAT4 CreateShockHull(ID3D12Device*, ID3D12GraphicsCommandList*);
     void BuildFlightSurfaces();
 
     Resource mVertices, mIndexBuffer, mMaterials, mTextures[MaxImages], mShadowMaps[2], mOverlay, mWeather, mConstantsBuffer;
+    Resource mTwinShadowMaps[2], mTwinConstantsBuffer;
     Resource mDrops, mWaterMap, mWaterFilm, mGathered;
     Resource mFieldRadii, mPaneChart, mLipBuffer, mShockHull, mSceneDepth;
     std::vector<Resource> mUploads;
@@ -166,6 +179,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mDsvHeap, mRtvHeap;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mOpaquePSO, mReflectionPSO, mShadowPSO, mMaskedShadowPSO, mGlassPSO, mEntryParticlesPSO, mEntryVolumePSO, mPlumePSO, mWeatherPSO, mWaterPSO[3];
-    Constants* mConstants = nullptr;
+    Constants* mConstants = nullptr, *mTwinConstants = nullptr;
+    bool mTwinShadowsReadable = false;
     bool mShadowsReadable = false, mWaterReadable = false, mResetSurfaceWeather = true;
 };

@@ -168,9 +168,11 @@ class Grading:
         covers the point, in order. The grid's bilinear values smooth a steep bank's crest and toe."""
         t, half = self.terrain, self.terrain.side // 2
         gx, gy = x / t.cell + half, y / t.cell + half
-        i, j = int(math.floor(gx)), int(math.floor(gy))
-        u, v = gx - i, gy - j
         n = self.natural
+        # A point on the export's last row or column reads its last cell: no node lies beyond the edge.
+        i = min(max(int(math.floor(gx)), 0), n.shape[1] - 2)
+        j = min(max(int(math.floor(gy)), 0), n.shape[0] - 2)
+        u, v = gx - i, gy - j
         h = (n[j, i] * (1 - u) + n[j, i + 1] * u) * (1 - v) + (n[j + 1, i] * (1 - u) + n[j + 1, i + 1] * u) * v
         if not self.pads:
             return float(h)

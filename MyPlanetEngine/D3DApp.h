@@ -14,6 +14,8 @@
 #include <vector>
 #include <array>
 #include "Ship.h"
+#include "Dome.h"
+#include "Trail.h"
 #include "City.h"
 #include "Characters.h"
 #include "Gameplay.h"
@@ -173,6 +175,8 @@ protected:
         XMFLOAT4 cityCorridor[192];
         XMFLOAT4X4 charSunShadow;
         XMFLOAT4 charShadowInfo;
+        XMFLOAT4X4 twinSunShadow;
+        XMFLOAT4 twinShadowInfo;
     };
     static_assert(sizeof(FrameConstants) <= 65536, "The frame constants must fit one constant buffer view.");
 
@@ -624,6 +628,28 @@ protected:
     enum class View { Free, Cockpit, Chase, Bare, Walk }; // Walk leaves the stationary ship at its saved pose
     View mView = View::Free;
     Ship mShip;
+    // The lunar pad's pressurised dome: set where the shuttle first parks on a moon, opened once it is sealed to leave.
+    Dome mDome;
+    // MYPLANETENGINE_SHUTTLE_TRAFFIC: a file of written flights for a second shuttle, the player's own model drawn twice
+    // (Ship.h, the twin). One flight a block: `flight <bank: -1 Exolune's, 0 moon 1's> <start: seconds, or key>
+    // <ground: the pad's height in the bank's frame> <stay|leave>`, then `at` rows: seconds, x, y (bank metres), height
+    // of the gear over that ground, heading (degrees from east), pitch (degrees), forward and lift thrust (0 to 1).
+    // Key 9 starts the flights that wait for it. Before its start a flight stands at its first row; after its last
+    // it stays there or has left.
+    struct TrafficPoint { double t, x, y, h, heading, pitch, ahead, lift; };
+    struct TrafficFlight { int bank = -1; bool keyed = false, leaves = false; double start = 0, ground = 0, begun = -1; std::vector<TrafficPoint> path; };
+    std::vector<TrafficFlight> mTraffic;
+    double mTrafficClock = 0.0;
+    bool mTwinDrawn = false, mTwinFlying = false, mTwinPlumes = false, mTrailDrawn = false;
+    Vec3d mTwinPos = {};
+    ShuttleTrail mTrail;
+    void LoadShuttleTraffic();
+    void UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);
+    // MYPLANETENGINE_DOME: per dome, separated by semicolons: the deck's centre (x, y, z), the dome's radius (m), its
+    // axis (degrees from east) and its first state (0 closed, 1 open), in the moon bank's frame.
+    struct PadDome { double spec[6] = {}; double open = 0.0; bool held = false, drawn = false; };
+    std::vector<PadDome> mDomes;
+    static constexpr double DomeFootAboveDeck = 2.08; // the lunar pad's blast wall over its deck (m)
     City mCity;
     Characters mCharacters;
     // A second bank standing on moon 1 (the lunar spaceport, MYPLANETENGINE_CITY_MOON_ASSETS), drawn in that moon's frame;
@@ -633,6 +659,9 @@ protected:
     // The bank that stands on the body holding `position`, with its body's centre; nullptr where none does.
     City* CityAt(const Vec3d& position, Vec3d& centre);
     void GradeMoonSurface(); // moon 1's CPU field meets its bank's earthworks (Airless::MoonGrades)
+    // A point of a bank's frame (metres east, north, above the body's radius) in the world, with that frame's axes;
+    // moon < 0 is Exolune's bank. False without that bank.
+    bool CityPoint(int moon, double x, double y, double z, Vec3d& point, Vec3d& east, Vec3d& north, Vec3d& up) const;
     void UpdateCityFrame(const Vec3d&,const Vec3d&,const Vec3d&,DirectX::FXMMATRIX);
     void ApplyCityWalking();
     void ConstrainCityWalking(Vec3d& next);
