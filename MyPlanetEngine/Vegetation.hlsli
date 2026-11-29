@@ -143,9 +143,12 @@ float PresenceReach(float sigma)
 // Fbm3's sum otherwise, its x alone, the same octaves in the same order.
 float PresenceField(float3 q, float pixel, uint seed, float widest, float threshold, float reach)
 {
-    const float unitLog = log2(detailOrigin.w), gain = 0.6;
+    const float unitLog = log2(detailOrigin.w), gain = widest == PRESENCE_SCALES.x ? 0.52 : 0.6;
     const int first = (int)ceil(unitLog - log2(widest)), last = (int)floor(unitLog - log2(8.0));
-    const float norm = (1.0 - gain) / (1.0 - pow(gain, (float)(last - first + 1)));
+    const float count = float(last - first + 1);
+    // A broader octave spectrum retains the calibrated field variance at an unchanged cover threshold.
+    const float norm = widest == PRESENCE_SCALES.x ? 0.5 * sqrt((1.0 - gain * gain) / (1.0 - pow(gain, 2.0 * count)))
+                                                   : (1.0 - gain) / (1.0 - pow(gain,count));
     float sum = 0.0, amplitude = 1.0;
     [loop]
     for (int j = first; j <= min(last, first + 15); ++j)
@@ -161,12 +164,15 @@ float PresenceField(float3 q, float pixel, uint seed, float widest, float thresh
         if (abs(sum * norm - threshold) > 1.01 * NOISE3_BOUND * amplitude / (1.0 - gain) * norm + reach)
             break;
     }
-    return sum * (1.0 - gain) / (1.0 - pow(gain, (float)(last - first + 1)));
+    return sum * norm;
 }
 
 float PresenceSigma(float pixel, float widest)
 {
-    return PRESENCE_SIGMA * sqrt(FbmLostShare(log2(widest), log2(8.0), pixel, 0.6));
+    const bool regional = widest == PRESENCE_SCALES.x;
+    const float variance = FbmLostShare(log2(widest), log2(8.0), pixel, regional ? 0.52 : 0.6);
+    // Regional tree cover varies inside the climate cell, even at ground level.
+    return PRESENCE_SIGMA * sqrt(variance + (regional ? WOOD_DENSITY_SPREAD * WOOD_DENSITY_SPREAD : 0.0));
 }
 
 float Presence(float field, float sigma, float share, float drive)
@@ -191,7 +197,11 @@ float Stands(Vegetation v)
 // forest's edge, the stands seen at FOREST_EDGE.x m; the shrubs, on a patches' field of their own, raised at the edge.
 void WoodsAt(float3 q, float pixel, inout Vegetation v)
 {
-    const float drive = -EXPOSED_DRIVE * v.exposure, woods = 1.0 - v.treeless, stands = Stands(v) / max(woods, 1e-3);
+    const float3 direction = normalize((float3)detailAnchor.xyz * detailOrigin.w + q);
+    const float drainage = planetMap.SampleLevel(materialSampler, direction, MapLevel(direction, max(16000.0, exp2(pixel)))).z;
+    const float valleyMoisture = 0.38 * smoothstep(7.0, 13.0, drainage) * (1.0 - saturate(v.exposure));
+    const float drive = valleyMoisture - EXPOSED_DRIVE * v.exposure;
+    const float woods = 1.0 - v.treeless, stands = Stands(v) / max(woods, 1e-3);
     const float edge = max(pixel, log2(FOREST_EDGE.x));
     const float2 regionSigma = float2(PresenceSigma(pixel, PRESENCE_SCALES.x), PresenceSigma(edge, PRESENCE_SCALES.x));
     const float2 patchSigma = float2(PresenceSigma(pixel, PRESENCE_SCALES.y), PresenceSigma(edge, PRESENCE_SCALES.y));
@@ -347,10 +357,15 @@ float BiomeClass(Vegetation v, float temperature)
 // alike: CANOPY_ALBEDO for the trees, darker for conifers (PLANT_TINT); for the shrubs, SHRUB_ALBEDO in dry lands, the
 // broadleaves' in humid ones (SHRUB_ARIDITY.z to w); a little brighter or darker from place to place as the ground's
 // colour is, its hue drifting with it by region. species: conifer, broadleaf, shrub, or a mix as weights (x, y, z).
+float ForestLitterCover(Vegetation v)
+{
+    return smoothstep(0.35, 0.75, TreeLightCover(v));
+}
+
 float3 VegetatedGroundColor(Materials m, Vegetation v) {
     // Blue Marble describes a whole biome, including its dark forest canopy.
     // It is not the reflectance of the exposed leaf litter underneath it.
-    const float litter=smoothstep(0.35,0.75,TreeLightCover(v));
+    const float litter=ForestLitterCover(v);
     const float3 dry=lerp(float3(0.24,0.18,0.105),float3(0.20,0.145,0.09),v.conifer);
     const float moisture=lerp(1.0,0.78,smoothstep(0.55,0.95,m.humidity));
     const float3 organic=dry*moisture*(1.0+0.3*m.local.z)*(1.0+float3(0.2,0,-0.2)*m.regional.z);
@@ -359,8 +374,8 @@ float3 VegetatedGroundColor(Materials m, Vegetation v) {
 float3 CanopyColor(Materials m, float3 species, float aridity)
 {
     const float3 shrub = lerp(SHRUB_ALBEDO, CANOPY_ALBEDO, SpreadStep(SHRUB_ARIDITY.z, SHRUB_ARIDITY.w, aridity, 0.0));
-    return (CANOPY_ALBEDO * (species.x * PLANT_TINT.x + species.y) + shrub * species.z) * (1.0 + m.local.z)
-         * (1.0 + float3(0.4, 0.0, -0.4) * m.regional.z);
+    return (CANOPY_ALBEDO * (species.x * PLANT_TINT.x + species.y) + shrub * species.z) * (1.0 + 0.35 * m.local.z + 0.25 * m.regional.y)
+         * (1.0 + float3(0.25, 0.0, -0.25) * m.regional.z);
 }
 
 #endif

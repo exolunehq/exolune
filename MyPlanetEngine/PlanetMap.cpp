@@ -125,7 +125,9 @@ namespace PlanetMap
         std::vector<__m128> levelStore(Cells), smallerStore;
         for (uint32_t c = 0; c < Cells; ++c) {
             const float ground = std::fmax(e[c], 0.0f);
-            levelStore[c] = _mm_setr_ps(ground, drainage.filled[c] - ground, std::log2(std::fmax(drainage.area[c], 1.0f)), 0.0f);
+            const float heightKm = 0.001f * ground;
+            levelStore[c] = _mm_setr_ps(ground, drainage.filled[c] - ground,
+                std::log2(std::fmax(drainage.area[c], 1.0f)), heightKm * heightKm);
         }
         size_t offsets[6][Mips], total = 0;
         for (uint32_t f = 0; f < 6; ++f)

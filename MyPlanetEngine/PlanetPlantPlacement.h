@@ -14,7 +14,7 @@ public:
     void Run(ID3D12GraphicsCommandList*, ID3D12RootSignature* objectRoot, ID3D12CommandSignature* dispatchSignature,
              D3D12_GPU_VIRTUAL_ADDRESS frame, ID3D12Resource* mesh, ID3D12Resource* instances, ID3D12Resource* counters,
               D3D12_GPU_DESCRIPTOR_HANDLE materials, D3D12_GPU_DESCRIPTOR_HANDLE planetMap, D3D12_GPU_DESCRIPTOR_HANDLE tectonics,
-             const void* placementConstants, UINT constantWords, UINT planes);
+             const void* placementConstants, UINT constantWords, UINT planes, UINT activeSlices = 7);
     // A jump of the camera: the kept ground starts again, its tables cleared at the next Run, so that a place's plants do
     // not depend on the places seen before it, to the last bit.
     void Reset() { mGroundReset = true; }

@@ -1,0 +1,7 @@
+# Seed 0. Absolute altitude in metres above sea level.
+Riviere - bord droit signale | 1534.9 -6.299561 125.335448 10.62 -116.19 | 20 120
+Riviere - meme berge recentree | 1534.9 -6.299561 125.335448 10.62 -99.19 | 20 120
+Riviere - lit a 2,8 m | 1515.5 -6.29505 125.33821 14.0 -65.7 | 20 120
+Lac calme - reflet de la berge basse | 436.8 -23.70582 171.16010 14.0 44.4 | -20 150
+Haut-fond - 34 cm d'eau | 1514.50 -6.29484338 125.33794790 54.0 20.6 | 12 107
+Riviere - stabilite au pied des arbres | 1536.2 -6.298899 125.335559 13.89 -126.00 | 20 120

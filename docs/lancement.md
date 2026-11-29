@@ -120,7 +120,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\plantes.ps1
 python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs_v2 game_broadleaf game_fir shrub_boreal_0 shrub_boreal_1 shrub_desert_0 shrub_desert_1 shrub_montane_0 shrub_montane_1 shrub_steppe_0 shrub_steppe_1 shrub_temperate_0 shrub_temperate_1 shrub_tropical_0 shrub_tropical_1
 ```
 
-- **Scans:** `..\scans` alongside the repository by default, or `-Scans <dossier>`, or `MYPLANETENGINE_SCANS`. Sand and layered rock come from them; `tools\telecharger_scans.ps1` downloads them again.
+- **Ground photos** live in `..\scans` alongside the repository by default. Use `-Scans <dossier>` or `MYPLANETENGINE_SCANS` for another location. The launcher fills in missing Poly Haven maps for rock, sediment, litter, soil and snow.
 - **Cloud data:** `assets/clouds`, found above the executable like the ship; provenance in its `manifest.json`.
 - **Build:** `-Build` compiles the solution in Release x64, placing the executable and shaders in `x64\Release`. A worktree without `x64/` rebuilds everything, about 8 minutes. For Debug, MSBuild with `/p:Configuration=Debug` produces `x64\Debug\MyPlanetEngine.exe`.
 

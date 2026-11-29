@@ -46,7 +46,7 @@ static const uint COUNT_PLACED = 5, COUNT_MEASURED = 6, GAP_SUM = 7, GAP_BELOW =
                   TUFT_ARGUMENTS = 16, PLANT_FLOATING = 27, PLANT_GAP = 28;
 // D3DApp::ObjectCandidates; the census writes one record per candidate, from the start.
 static const uint CANDIDATES = 262144;
-static const int WINDOW = 224; // cells per side of the tufts' windows, the stones' half; D3DApp::ObjectWindow must match
+static const int WINDOW = GROUND_OBJECT_WINDOW;
 // The plants' windows, in tiles of the octave's smallest height: trees keep their volume down to 5 pixels.
 // D3DApp::PlanetPlantWindow.
 static const int PLANET_PLANT_WINDOW = 512;
@@ -170,20 +170,30 @@ float ExactElevation(double3 u)
     return max(ReliefElevation(u), TERRAIN_MIN_HEIGHT);
 }
 
-// The lattice's slices: one per class and octave, stones (OBJECT_OCTAVES), tufts (TUFT_OCTAVES), then plants (PLANT_OCTAVES).
-static const uint STONES = 0, TUFTS = 1, PLANTS = 2;
+// The lattice's slices: one per class and octave, stones (OBJECT_OCTAVES), tufts (TUFT_OCTAVES), deadwood (DEADWOOD_OCTAVES), then plants (PLANT_OCTAVES).
+static const uint STONES = 0, TUFTS = 1, DEADWOOD = 2, PLANTS = 3;
 static const uint STONE_SLICES = (uint)(OBJECT_OCTAVES.y - OBJECT_OCTAVES.x + 1);
-static const uint PLANT_SLICE = STONE_SLICES + (uint)(TUFT_OCTAVES.y - TUFT_OCTAVES.x + 1); // D3DApp::ObjectSlices must match
+static const uint TUFT_SLICES = (uint)(TUFT_OCTAVES.y - TUFT_OCTAVES.x + 1);
+static const uint DEADWOOD_SLICES = (uint)(DEADWOOD_OCTAVES.y - DEADWOOD_OCTAVES.x + 1);
+static const uint DEADWOOD_SLICE = STONE_SLICES + TUFT_SLICES;
+static const uint PLANT_SLICE = DEADWOOD_SLICE + DEADWOOD_SLICES; // D3DApp::ObjectSlices must match
 static const float FINEST_CELL = 4.0 * exp2((float)OBJECT_OCTAVES.x); // the stones' finest cell (m); D3DApp::ObjectFinestCell
 
-uint SliceClass(uint slice) { return slice < STONE_SLICES ? STONES : slice < PLANT_SLICE ? TUFTS : PLANTS; }
+uint SliceClass(uint slice)
+{
+    return slice < STONE_SLICES ? STONES
+         : slice < DEADWOOD_SLICE ? TUFTS
+         : slice < PLANT_SLICE ? DEADWOOD : PLANTS;
+}
 int SliceOctave(uint slice)
 {
     return slice < STONE_SLICES ? OBJECT_OCTAVES.x + (int)slice
-         : slice < PLANT_SLICE ? TUFT_OCTAVES.x + (int)(slice - STONE_SLICES) : PLANT_OCTAVES.x + (int)(slice - PLANT_SLICE);
+         : slice < DEADWOOD_SLICE ? TUFT_OCTAVES.x + (int)(slice - STONE_SLICES)
+         : slice < PLANT_SLICE ? DEADWOOD_OCTAVES.x + (int)(slice - DEADWOOD_SLICE)
+         : PLANT_OCTAVES.x + (int)(slice - PLANT_SLICE);
 }
-float CellsPerSize(uint kind) { return kind == STONES ? 4.0 : kind == TUFTS ? 2.0 : 0.25; }
-int Window(uint kind) { return kind == STONES ? WINDOW / 2 : kind == TUFTS ? WINDOW : PLANET_PLANT_WINDOW; } // cells per side
+float CellsPerSize(uint kind) { return (kind == STONES || kind == DEADWOOD) ? 4.0 : kind == TUFTS ? 2.0 : 0.25; }
+int Window(uint kind) { return (kind == STONES || kind == DEADWOOD) ? WINDOW / 2 : kind == TUFTS ? WINDOW : PLANET_PLANT_WINDOW; } // cells per side
 
 // A cell's candidate: its place in the cell, its size within the octave, its draw, its looks; its point on the sphere.
 struct Candidate
@@ -209,6 +219,18 @@ float Stoniness(float field, float drive)
 float WoodlandBoulderBound(Candidate k)
 {
     return 0.007*k.patches*smoothstep(0.32,0.62,k.size)*(1.0-smoothstep(1.4,1.95,k.size));
+}
+
+// Cliff-foot talus, coastal boulders and alpine outcrops: peaks in 0.5-4 m boulders.
+float TalusBoulderShare(float d)
+{
+    return 0.075 * smoothstep(0.20, 0.50, d) * exp(-0.38 * d);
+}
+
+// Riverbank cobbles and small stream stones: 6 cm - 0.5 m.
+float RiverCobbleShare(float d)
+{
+    return 0.015 * smoothstep(0.05, 0.16, d) * exp(-2.0 * d);
 }
 
 // Golombek and Rapp's law: the share of the ground covered by rocks of width d to 2d, for the abundance k.
@@ -239,7 +261,17 @@ bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
     k.c = (pl.x + 2) % 3;
     k.d = exp2((float)k.octave);
     k.cell = CellsPerSize(k.kind) * k.d;
-    const uint seed = (slice + 16u) * 8u + (uint)pl.x * 2u + (pl.y > 0 ? 1u : 0u);
+    // Class-stable seed slice: adding boulder octave +1, tuft octave -1 or deadwood never shifts existing objects or trees.
+    uint seedSlice;
+    if (k.kind == PLANTS)
+        seedSlice = 8u + (uint)(k.octave - PLANT_OCTAVES.x);
+    else if (k.kind == STONES)
+        seedSlice = k.octave <= 0 ? (uint)(k.octave - OBJECT_OCTAVES.x) : 20u + (uint)(k.octave - 1);
+    else if (k.kind == DEADWOOD)
+        seedSlice = 28u + (uint)(k.octave - DEADWOOD_OCTAVES.x);
+    else
+        seedSlice = k.octave <= -2 ? 6u + (uint)(k.octave - TUFT_OCTAVES.x) : 24u + (uint)(k.octave + 1);
+    const uint seed = (seedSlice + 16u) * 8u + (uint)pl.x * 2u + (pl.y > 0 ? 1u : 0u);
     const uint3 h = Hash(uint3((uint)index.x, (uint)index.y, seed * 0x9E3779B9u));
     k.looks = Hash(h ^ 0x5BD1E995u);
     const float2 jitter = float2(h.xy >> 8) / 16777216.0;
@@ -272,22 +304,48 @@ bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
     if (k.kind == PLANTS) // the plants: their light pass bounds them by the climate, CullMain
         return true;
     const float3 q = (float3)(k.p - (double3)detailAnchor.xyz * (double)detailOrigin.w);
-    const float field = Fbm3(q, log2(64.0), log2(8.0), -16.0, 0.6, k.kind == STONES ? 71u : 73u).x;
+    if (k.kind == TUFTS)
+    {
+        const float3 tuftField = Fbm3(q, log2(64.0), log2(4.0), -16.0, 0.58, 73u);
+        k.clumps = OBJECT_CLUMPS.z + (2.0 - 2.0 * OBJECT_CLUMPS.z) * smoothstep(OBJECT_CLUMPS.x, OBJECT_CLUMPS.y, tuftField.x);
+        k.patches = tuftField.z; // carries patch warm/emerald micro-variation to Pass 2
+        k.size *= lerp(0.80, TUFT_MAX_WIDTH_SCALE, smoothstep(-0.6, 0.6, tuftField.y));
+        const float octaveWeight = k.octave == -1 ? 0.88 : 1.0;
+        const float most = k.clumps * octaveWeight * 0.52;
+        return census || k.accept < most * k.chance;
+    }
+    if (k.kind == DEADWOOD)
+    {
+#ifdef AIRLESS_SURFACE
+        return false;
+#else
+        const float fieldD = Fbm3(q, log2(48.0), log2(6.0), -16.0, 0.58, 79u).x;
+        k.patches = smoothstep(-0.10, 0.35, fieldD) * 2.2 + 0.25;
+        k.clumps = 0.5 + 0.5 * fieldD;
+        const float mostD = 0.022 * k.patches; // rejects >95% of open/forest cells before Pass 2
+        return !census && k.accept < mostD * k.chance;
+#endif
+    }
+    const float field = Fbm3(q, log2(64.0), log2(8.0), -16.0, 0.6, 71u).x;
     k.patches = smoothstep(OBJECT_PATCHES.x, OBJECT_PATCHES.y, field) / OBJECT_PATCHES.z;
     k.clumps = OBJECT_CLUMPS.z + (2.0 - 2.0 * OBJECT_CLUMPS.z) * smoothstep(OBJECT_CLUMPS.x, OBJECT_CLUMPS.y, field);
     // The most any ground gives this octave.
-    const float most = k.kind == STONES ? k.patches * (GolombekShare(DEBRIS_ABUNDANCE.x, k.d) + GolombekShare(DEBRIS_ABUNDANCE.y, k.d)
-                                                       + GolombekShare(GRASS_ROCKS, k.d)) + k.clumps * PebbleShare(k.d)
-                                        : k.clumps * max(TUFT_COVER.x, TUFT_COVER.y);
-    const float woodland = k.kind==STONES ? WoodlandBoulderBound(k) : 0.0;
-    if (!census && k.accept >= (most+woodland) * k.chance)
+    const float most = k.patches * (GolombekShare(DEBRIS_ABUNDANCE.x, k.d) + GolombekShare(DEBRIS_ABUNDANCE.y, k.d)
+                                    + GolombekShare(GRASS_ROCKS, k.d)) + k.clumps * PebbleShare(k.d);
+#ifdef AIRLESS_SURFACE
+    const float extraStones = WoodlandBoulderBound(k);
+#else
+    // Habitat boulders (cliff talus, coastal sea-boulders, alpine outcrops, riverbank cobbles) bypass regional stoniness.
+    const float extraStones = WoodlandBoulderBound(k)
+                            + k.patches * TalusBoulderShare(k.d) * 1.45
+                            + k.clumps * RiverCobbleShare(k.d);
+#endif
+    if (!census && k.accept >= (most + extraStones) * k.chance)
         return false;
-    if (k.kind == TUFTS)
-        return true;
     // A stone, then, only where its region is stony, at the most its ground's drivers give (4: scree on a slope near
     // repose). Regions of 0.5 to 32 km, the same for every camera.
     k.stony = Fbm3(q, log2(32000.0), log2(500.0), -16.0, 0.5, 83u).x;
-    return census || k.accept < (most*Stoniness(k.stony,4.0)+woodland)*k.chance;
+    return census || k.accept < (most * Stoniness(k.stony, 4.0) + extraStones) * k.chance;
 }
 
 // First pass, light: every cell of every slice's window, on each plane. The candidates that may be seen go to a list,
@@ -313,8 +371,9 @@ void CullMain(uint3 id : SV_DispatchThreadID)
 {
     const uint plane = id.z % planeCount, slice = sliceBase + id.z / planeCount;
 #ifdef PLANET_STABLE_PLANTS
-    // All threads in this variant are plant tiles; larger octaves precede smaller ones.
-    const uint tileIndex = (((6u - id.z / planeCount) * planeCount + plane) * 512u + id.y) * 512u + id.x;
+    // All threads in this variant are plant tiles; larger octaves precede smaller ones within activeSlices.
+    const uint activePlantSlices = 7u - (sliceBase - PLANT_SLICE);
+    const uint tileIndex = ((((activePlantSlices - 1u) - id.z / planeCount) * planeCount + plane) * 512u + id.y) * 512u + id.x;
     stableValues[tileIndex] = uint2(0, 0);
     CullPlantTile(id, slice, plane);
     return;
@@ -334,20 +393,33 @@ void CullMain(uint3 id : SV_DispatchThreadID)
     const float3 centred = sea + float3(camPlane.xy, R + faceParams.z);
     const float2 xy = R * centred.xy / centred.z;
     const bool census = (flags & 2u) != 0;
-    if (MeshCell(xy) > OBJECT_CELLS.y * k.size && !census) // the mesh cannot carry its foot (OBJECT_CELLS)
+    const float2 pix = k.kind == TUFTS ? TUFT_PIXELS : OBJECT_PIXELS;
+    const float2 cellLim = k.kind == TUFTS ? TUFT_CELLS : OBJECT_CELLS;
+    if (MeshCell(xy) > cellLim.y * k.size && !census) // the mesh cannot carry its foot
         return;
-    float low = TERRAIN_MIN_HEIGHT, high = TERRAIN_MAX_HEIGHT, meshElevation, horizon;
+    float low = TERRAIN_MIN_HEIGHT, high = TERRAIN_MAX_HEIGHT, meshElevation, horizon, meshWater;
     float3 meshNormal;
-    const bool onMesh = MeshElevationAt(xy, meshElevation, horizon, meshNormal);
+    const bool onMesh = MeshElevationAt(xy, meshElevation, horizon, meshNormal, meshWater);
     if (onMesh)
     {
         const float margin = 1.0 + 0.05 * length(sea + upFace * meshElevation);
         low = max(meshElevation - margin, TERRAIN_MIN_HEIGHT);
         high = meshElevation + margin;
+        // Conservative Pass-1 water rejection: skip deeply submerged ocean/lake/river cells before expensive Pass-2 ExactElevation!
+        if (!census && (meshElevation + margin <= TERRAIN_MIN_HEIGHT || (meshWater > 0.0 && meshElevation + margin < meshWater - 0.05)))
+            return;
     }
-    const float reach = min(k.size / (OBJECT_PIXELS.x * pixelAngle), (window / 2 - 1) * k.cell);
+    float reach = min(k.size / (pix.x * pixelAngle), (window / 2 - 1) * k.cell);
+    if (k.kind == TUFTS)
+        reach = min(reach, 80.0);
+    else if (k.kind == DEADWOOD)
+        reach = min(reach, 95.0);
     const float along = clamp(-dot(sea, upFace), low, high);
-    if ((length(sea + along * upFace) > reach || !MaybeVisible(sea + low * upFace, sea + (high + 2.0 * k.d) * upFace, 0.0, 2.0 * k.d))
+    const float dist = length(sea + along * upFace);
+    const float3 shadowSweep = ((k.kind == STONES && k.d >= 0.25) || (k.kind == DEADWOOD && k.d >= 0.5))
+                             && foliageShadowInfo.x > 0.5 && dist < 44.0
+        ? -lightDir.xyz * min(1.8 * k.size / max(dot(upFace, lightDir.xyz), 0.18), 28.0) : 0.0;
+    if ((dist > reach || !MaybeVisible(sea + low * upFace, sea + (high + 2.0 * k.d) * upFace, shadowSweep, 2.0 * k.d))
         && !census)
         return;
     uint slot;
@@ -392,14 +464,17 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     const float meshElevation = asfloat(record.w);
     const float R = faceParams.y;
     const double3 cam = Double3(camX, camY, camZ);
-    const bool census = (flags & 2u) != 0, stone = k.kind == STONES;
+    const bool census = (flags & 2u) != 0, stone = k.kind == STONES, deadwood = k.kind == DEADWOOD;
 
-    // The exact ground and its slope, over 1 m.
+    // The exact ground at the candidate foot first: reject submerged, out-of-fade, off-screen or city-occupied
+    // candidates before running the 2 slope and 4 stone-landform ExactElevation probes.
     counters.InterlockedAdd(COUNT_EVALUATED * 4, 1u);
     const float3 up = k.up, t1 = normalize(Axis(k.b) - up * dot(up, Axis(k.b))), t2 = cross(up, t1);
     const double3 u = k.p * INV_R;
     const float e0 = ExactElevation(u), waterLevel = gWaterLevel, riverBank = gRiverBank;
-    const float e1 = ExactElevation(u + (double3)t1 * INV_R), e2 = ExactElevation(u + (double3)t2 * INV_R);
+#ifndef AIRLESS_SURFACE
+    const float volcanic = gVolcanic;
+#endif
     ObjectInstance r = (ObjectInstance)0; // the census's record: see tools/banc_objets.py
     r.pos.z = k.chance * 1.47 * k.d * k.d; // the cell's ground (m^2)
     r.size = k.size;
@@ -412,43 +487,71 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
             instances[id.x] = r;
         return;
     }
-    const float3 normal = normalize(cross(t1 * (1.0 + e1 / R) + up * (e1 - e0), t2 * (1.0 + e2 / R) + up * (e2 - e0)));
-    const float2 gradient = float2(e1 - e0, e2 - e0); // m per m
-    const float steepness = length(gradient);
-    // A stone reads the ground's form over OBJECT_LANDFORM m: the mean slope uphill, steeper than repose, sends its debris
-    // down here; the curvature, a crest or a cliff top, which loose debris leaves.
-    float uphill = 0.0, curvature = 0.0;
-    if (stone)
-    {
-        const float3 towards = steepness > 1e-4 ? (gradient.x * t1 + gradient.y * t2) / steepness : t1, across = cross(up, towards);
-        const double reach = OBJECT_LANDFORM * INV_R;
-        const float above = ExactElevation(u + (double3)towards * reach), below = ExactElevation(u - (double3)towards * reach);
-        const float left = ExactElevation(u + (double3)across * reach), right = ExactElevation(u - (double3)across * reach);
-        uphill = (above - e0) / OBJECT_LANDFORM;
-        curvature = (above + below + left + right - 4.0 * e0) / (OBJECT_LANDFORM * OBJECT_LANDFORM);
-    }
-    r.pos.xy = float2(steepness, uphill);
 
     // Its foot, and the camera's say: how far, how large on screen, whether the mesh carries it, whether in view.
     const double3 footPoint = k.p + (double3)(up * e0);
     const float3 pos = FaceLocal((float3)(footPoint - cam));
-    const float span = k.size / (length(pos) * pixelAngle);
+    const float dist = length(pos);
+    const float span = k.size / (dist * pixelAngle);
     const float3 centred = pos + float3(camPlane.xy, R + faceParams.z);
     const float cells = MeshCell(R * centred.xy / centred.z) / k.size;
-    const float fade = census ? 1.0
-                     : flags & 1u ? step(lerp(OBJECT_PIXELS.x, OBJECT_PIXELS.y, 0.5), span) * step(cells, lerp(OBJECT_CELLS.x, OBJECT_CELLS.y, 0.5))
-                                  : smoothstep(OBJECT_PIXELS.x, OBJECT_PIXELS.y, span) * smoothstep(OBJECT_CELLS.y, OBJECT_CELLS.x, cells);
-    if ((fade <= 0.0 || !MaybeVisible(pos, pos, 0.0, k.size)) && !census)
+    const float2 pix = (stone || deadwood) ? OBJECT_PIXELS : TUFT_PIXELS;
+    const float2 cellLim = (stone || deadwood) ? OBJECT_CELLS : TUFT_CELLS;
+    float fade = census ? 1.0
+               : flags & 1u ? step(lerp(pix.x, pix.y, 0.5), span) * step(cells, lerp(cellLim.x, cellLim.y, 0.5))
+                            : smoothstep(pix.x, pix.y, span) * smoothstep(cellLim.y, cellLim.x, cells);
+    if (!stone && !deadwood && !census)
+    {
+        const float safeR = min((WINDOW * 0.5 - 2.5) * k.cell, 80.0);
+        fade *= 1.0 - smoothstep(0.58 * safeR, safeR, dist);
+    }
+    else if (deadwood && !census)
+    {
+        const float safeR = min((Window(DEADWOOD) * 0.5 - 2.5) * k.cell, 95.0);
+        fade *= 1.0 - smoothstep(0.62 * safeR, safeR, dist);
+    }
+    const float3 upLocal = FaceLocal(up);
+    const float3 shadowSweep = ((stone && k.d >= 0.25) || (deadwood && k.d >= 0.5)) && foliageShadowInfo.x > 0.5 && dist < 44.0
+        ? -lightDir.xyz * min(1.8 * k.size / max(dot(upLocal, lightDir.xyz), 0.18), 28.0) : 0.0;
+    if ((fade <= 0.0 || !MaybeVisible(pos, pos, shadowSweep, k.size)) && !census)
+        return;
+    // Both Exolune's city and the airless spaceport reserve their occupied ground.
+    if (!census && CityOccupied(pos))
         return;
 
-    // The ground's materials at its place, filtered to its cell: the ground cover each ground holds, never on bare rock,
-    // which is the geometry's, nor under snow.
-    const float3 upLocal = FaceLocal(up), normalLocal = FaceLocal(normal);
+    // The habitat samples are fixed to the planetary lattice. Group directions around one terrain evaluation per loop.
+    float2 adjacent;
+    [loop] for (uint axis = 0; axis < 2; ++axis)
+        adjacent[axis] = ExactElevation(u + (double3)(axis == 0 ? t1 : t2) * INV_R);
+    const float e1 = adjacent.x, e2 = adjacent.y;
+    const float3 normal = normalize(cross(t1 * (1.0 + e1 / R) + up * (e1 - e0), t2 * (1.0 + e2 / R) + up * (e2 - e0)));
+    const float2 gradient = float2(e1 - e0, e2 - e0); // m per m
+    const float steepness = length(gradient);
+    float uphill = 0.0, curvature = 0.0;
+    if (stone)
+    {
+        const float3 towards = steepness > 1e-4 ? (gradient.x * t1 + gradient.y * t2) / steepness : t1, across = cross(up, towards);
+        float4 heights;
+        [loop] for (uint probe = 0; probe < 4; ++probe)
+        {
+            const float3 direction = probe < 2 ? towards : across;
+            const double reach = ((probe & 1u) ? -OBJECT_LANDFORM : OBJECT_LANDFORM) * INV_R;
+            heights[probe] = ExactElevation(u + (double3)direction * reach);
+        }
+        uphill = (heights.x - e0) / OBJECT_LANDFORM;
+        curvature = (dot(heights, 1.0) - 4.0 * e0) / (OBJECT_LANDFORM * OBJECT_LANDFORM);
+    }
+    r.pos.xy = float2(steepness, uphill);
+
+    // The ground's materials at its place, filtered to its cell: mean albedos without expensive triplanar fetches.
+    const float3 normalLocal = FaceLocal(normal);
     const float3 q = (float3)(footPoint - (double3)detailAnchor.xyz * (double)detailOrigin.w);
     const float3 north = float3(faceX.y, faceY.y, faceZ.y);
     const float sinLat = dot(upLocal, north);
     const float3 tangentNorth = north - sinLat * upLocal;
     const float3 poleward = (sinLat < 0.0 ? -1.0 : 1.0) * tangentNorth * rsqrt(max(dot(tangentNorth, tangentNorth), 1e-12));
+    uint variantBits = k.looks.z & 7u;
+    bool isStump = false;
 #ifdef AIRLESS_SURFACE
     // Impact ejecta and regolith support the same deterministic size populations as terrestrial debris.
     const float repose=1-smoothstep(.45,.85,steepness);
@@ -458,41 +561,124 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     const float share=presence*repose*(k.patches*GolombekShare(DEBRIS_ABUNDANCE.x*scree+DEBRIS_ABUNDANCE.y*.25,k.d)+k.clumps*PebbleShare(k.d));
 #else
     gHeightBlend = 0.0;
-    gBedLens = BedLenses(q, k.cell);
+    gMaterialTextures = 0.0;
+    gBedLens = 0.0;
     gCellSize = k.cell;
-    // No normal across SHORE_BASELINE is available here; the tile's normal is taken at roughly the mesh cell's scale.
+    // Pass 0.0 for strataShift (gMaterialTextures == 0.0 skips rock strata completely -> saves 88 dead 3D hashes/candidate!).
     const Materials m = GroundMaterials(q, e0, upLocal, normalLocal, normalLocal, sinLat, poleward, log2(k.cell),
-                                        t1 * k.cell, t2 * k.cell, 0.0, 0.0, StrataShift(q, k.cell));
+                                        t1 * k.cell, t2 * k.cell, 0.0, 0.0, 0.0);
     // The ground's shares as the pixels layer them (PixelShader.hlsl, GroundAt): soils, scree, rock, the beach's sand, snow.
     const float loose = (1.0 - m.snow) * (1.0 - m.beach) * (1.0 - m.rock), soils = loose * (1.0 - m.screeWeight);
-    // Under the trees' crowns, the floor is their litter, not a meadow's tufts and rocks (docs/recherche-vegetation.md).
+    // Under the trees' crowns, the floor supports woodland ferns/sedges and deadwood rather than open-meadow grass.
     Vegetation v = VegetationAt(m.temperature, m.humidity, m.coldSigma, m.amplitude, Exposure(up, e0));
     v.able = PlantGround(m);
     if (soils > 0.0)
         WoodsAt(q, log2(k.cell), v);
-    const float scree = loose * m.screeWeight, grass = soils * m.grassAmount * (1.0 - TreesHere(v));
+    const float treeCover = TreesHere(v);
+    const float scree = loose * m.screeWeight, grass = soils * m.grassAmount * (1.0 - treeCover);
     const float sand = soils * m.sandAmount + (1.0 - m.snow) * m.beach, soil = soils * m.soilAmount, bare = sand + soil;
     const float wet=MossClimate(v.aridity,v.season)*(1.0-max(m.snow,m.beach));
     float share, presence = 1.0;
+    float tuftHabitatWeight = 0.0; // 0: meadow, 1: woodland fern, 2: riverbank reed, 3: boreal understory
+    bool isDriftwood = false;
     if (stone)
     {
-        // Only in stony regions, which scree, debris itself, then dry bare ground and the slope make likelier. Pebbles on sand and bare soil;
-        // rocks half-buried in grass; scree's stones and the rockfall at the foot of steep ground, where it eases, which
-        // crests and cliff tops lose; all in patches, none past repose.
+        // Classic Golombek debris + pebbles in stony regions, plus 5 natural boulder habitats:
+        // cliff-foot talus (bypassing the 33-deg small-pebble repose drop), coastal sea-boulders,
+        // alpine snow-emergent outcrops, riverbank cobbles/boulders, and mossy woodland boulders.
         const float2 easing = tan(radians(OBJECT_GATHER));
         const float foot = loose * (1.0 - smoothstep(easing.x, easing.y, steepness)) * smoothstep(0.7, 1.0, uphill);
         const float crest = smoothstep(OBJECT_CREST.x, OBJECT_CREST.y, -curvature);
-        const float repose = radians(OBJECT_REPOSE.x - OBJECT_REPOSE.y * (k.octave - OBJECT_OCTAVES.x));
+        const float repose = radians(OBJECT_REPOSE.x - OBJECT_REPOSE.y * min(k.octave - OBJECT_OCTAVES.x, 5));
         const float rest = 1.0 - smoothstep(tan(repose - radians(OBJECT_REPOSE.z)), tan(repose), steepness);
+        const float boulderRest = 1.0 - smoothstep(0.62, 1.15, steepness);
         presence = Stoniness(k.stony, max(3.0 * scree + bare * (1.0 - saturate(m.humidity)), 2.5 * riverBank * loose) + steepness);
-        share = presence * rest * (k.patches * (lerp(1.0, OBJECT_CREST.z, crest) * (GolombekShare(DEBRIS_ABUNDANCE.x * scree, k.d)
-                                                                         + GolombekShare(DEBRIS_ABUNDANCE.y * foot, k.d))
-                                     + GolombekShare(GRASS_ROCKS * grass, k.d))
-                        + k.clumps * PebbleShare(k.d) * max(bare, 0.6 * riverBank * loose));
-        share += WoodlandBoulderBound(k)*rest*soils*wet*MossShelter(GroundLightCover(v));
+        const float screePart = presence * rest * k.patches * lerp(1.0, OBJECT_CREST.z, crest)
+            * (GolombekShare(DEBRIS_ABUNDANCE.x * scree, k.d) + GolombekShare(DEBRIS_ABUNDANCE.y * foot, k.d));
+        const float grassPart = presence * rest * k.patches * GolombekShare(GRASS_ROCKS * grass, k.d);
+        const float pebblePart = presence * rest * k.clumps * PebbleShare(k.d) * max(bare, 0.6 * riverBank * loose);
+
+        const float talusMask = (1.0 - 0.7 * m.snow) * (1.0 - smoothstep(0.60, 1.05, steepness))
+            * smoothstep(0.38, 0.88, uphill) * lerp(1.0, OBJECT_CREST.z, crest);
+        const float talusPart = k.patches * TalusBoulderShare(k.d) * talusMask * 1.15;
+
+        const float coastalMask = (1.0 - m.snow) * smoothstep(14.0, 0.5, e0) * max(m.rock, smoothstep(0.28, 0.65, uphill));
+        const float coastalPart = k.patches * TalusBoulderShare(k.d) * coastalMask * boulderRest * 1.10;
+
+        const float alpineMask = smoothstep(0.30, 0.75, m.rock) * smoothstep(1200.0, 2600.0, e0) * (1.0 - 0.65 * m.snow);
+        const float alpinePart = k.patches * TalusBoulderShare(k.d) * alpineMask * boulderRest * 0.95;
+
+        const float riverCobbleMask = riverBank * (1.0 - m.snow) * (1.0 - smoothstep(0.42, 0.82, steepness));
+        const float riverCobblePart = (k.clumps * RiverCobbleShare(k.d) + k.patches * TalusBoulderShare(k.d) * 0.45) * riverCobbleMask;
+
+        const float woodlandPart = WoodlandBoulderBound(k) * rest * soils * wet * MossShelter(GroundLightCover(v));
+
+        share = screePart + grassPart + pebblePart + talusPart + coastalPart + alpinePart + riverCobblePart + woodlandPart;
+        // Variants 0..3: weathered/rounded (coastal, river, woodland, meadow); 4..7: angular/fractured (talus, alpine, scree).
+        const bool angular = (talusPart + alpinePart + screePart) > (coastalPart + riverCobblePart + woodlandPart + grassPart);
+        variantBits = (angular ? 4u : 0u) + (k.looks.z & 3u);
     }
-    else // tufts, in grass and a few dry ones on sand and bare soil, clumped
-        share = k.clumps * (TUFT_COVER.x * grass + lerp(TUFT_COVER.y, TUFT_COVER.x, riverBank * (1.0 - TreesHere(v))) * bare);
+    else if (deadwood)
+    {
+        // Forest floor deadwood: fallen mossy nurse logs (0..2), decaying hollow stumps (3..4), branches & driftwood (5..7).
+        const float forestMask = soils * smoothstep(0.22, 0.68, treeCover) * (1.0 - smoothstep(0.42, 0.82, steepness)) * (1.0 - m.snow);
+        const float driftMask = (1.0 - m.snow) * (1.0 - m.rock) * max(riverBank * 0.85, m.shoreBands.y * 0.95)
+                              * (1.0 - smoothstep(0.22, 0.52, steepness));
+        const float forestShare = forestMask * (k.octave < 0 ? 0.015 : k.octave == 0 ? 0.014 : 0.010);
+        const float driftShare = (k.octave <= 0 ? 0.012 : 0.005) * driftMask;
+        share = k.patches * min(forestShare + driftShare, 0.022);
+        isDriftwood = driftShare > forestShare;
+        if (isDriftwood || k.octave < 0)
+        {
+            variantBits = 5u + (k.looks.z % 3u); // fallen branches & coastal/river driftwood
+        }
+        else if ((k.looks.z & 7u) < 2u && k.octave == 0)
+        {
+            variantBits = 3u + ((k.looks.z >> 3u) & 1u); // decaying hollow stumps
+            isStump = true;
+        }
+        else
+        {
+            variantBits = k.looks.z % 3u; // mossy fallen nurse logs
+        }
+    }
+    else
+    {
+        // 6 rich botanical tuft habitats across 16 variants:
+        // 0..3 interlocking meadow swards, 4..5 riverbank reeds, 6..7 alpine/dry tussock,
+        // 8..11 lush woodland ferns & sedge, 12..13 wildflower-flecked warm clearings, 14..15 boreal mossy floor cover.
+        const float octaveWeight = k.octave == -1 ? 0.88 : 1.0;
+        const float openGrass = TUFT_COVER.x * soils * m.grassAmount * (1.0 - 0.82 * treeCover);
+        const float fernCluster = pow(saturate(k.clumps * 0.72), 1.35);
+        const float forestUnder = TUFT_HABITAT_COVER.x * fernCluster * soils * treeCover * smoothstep(0.14, 0.48, m.humidity)
+            * (1.0 - smoothstep(0.45, 0.85, steepness));
+        const float alpineTussock = TUFT_HABITAT_COVER.y * (1.0 - m.snow) * (1.0 - m.beach) * smoothstep(0.25, 0.70, m.rock)
+            * smoothstep(0.12, 0.40, m.humidity) * (1.0 - smoothstep(0.50, 0.95, steepness));
+        const float bankCover = TUFT_HABITAT_COVER.z * loose * riverBank * (1.0 - 0.45 * treeCover)
+            * (1.0 - smoothstep(0.55, 1.0, steepness));
+        const float bareTufts = TUFT_COVER.y * bare * (1.0 - 0.7 * treeCover);
+        share = k.clumps * octaveWeight * min(openGrass + forestUnder + alpineTussock + bankCover + bareTufts, 0.52);
+        if (forestUnder > max(openGrass, max(bankCover, alpineTussock)))
+        {
+            const bool borealFloor = v.conifer > 0.55 && ((k.looks.z & 3u) < 2u);
+            variantBits = borealFloor ? (14u + (k.looks.z & 1u)) : (8u + (k.looks.z & 3u));
+            tuftHabitatWeight = borealFloor ? 3.0 : 1.0;
+        }
+        else if (bankCover > max(openGrass, alpineTussock))
+        {
+            variantBits = 4u + (k.looks.z & 1u);
+            tuftHabitatWeight = 2.0;
+        }
+        else if (alpineTussock + bareTufts > openGrass || m.humidity < 0.28)
+        {
+            variantBits = 6u + (k.looks.z & 1u);
+        }
+        else
+        {
+            const bool flowers = m.temperature > 6.0 && m.humidity > 0.35 && ((k.looks.z & 7u) == 0u);
+            variantBits = flowers ? (12u + ((k.looks.z >> 3u) & 1u)) : (k.looks.z & 3u);
+        }
+    }
 #endif
     const float chance = share * k.chance;
     if (census)
@@ -506,11 +692,21 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     if (k.accept >= chance)
         return;
 
-    // Its frame: up between the vertical and the ground's normal, turned at random around it; a tuft stands straighter.
-    const float3 axisY = normalize(lerp(upLocal, normalLocal, stone ? 0.85 : 0.4));
+    // Its frame: logs rest tangent to slope (aligned partially across slope contours), stumps stand upright, tufts upright.
+    const float3 axisY = normalize(lerp(upLocal, normalLocal,
+                                        stone ? 0.85 : deadwood ? (isStump ? 0.25 : 0.92) : 0.35));
     const float turn = 6.2831853 * float(k.looks.y >> 8) / 16777216.0;
     const float3 side = normalize(cross(axisY, abs(axisY.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
-    const float3 axisX = cos(turn) * side + sin(turn) * cross(axisY, side);
+    float3 axisX = cos(turn) * side + sin(turn) * cross(axisY, side);
+#ifndef AIRLESS_SURFACE
+    if (deadwood && !isStump && steepness > 0.16)
+    {
+        // Bias fallen logs partly across slope contours so they cradle naturally against hillsides.
+        const float3 contour = normalize(cross(upLocal, normalLocal) + 1e-5 * side);
+        axisX = normalize(lerp(axisX, (dot(axisX, contour) >= 0.0 ? contour : -contour), smoothstep(0.16, 0.55, steepness) * 0.55));
+        axisX = normalize(axisX - dot(axisX, axisY) * axisY);
+    }
+#endif
     float3 albedo;
     float burial;
 #ifdef AIRLESS_SURFACE
@@ -519,18 +715,45 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
 #else
     if (stone)
     {
-        // Partly buried in soft ground, barely seated on rock (OBJECT_BURIAL); the colour of the ground's scree there.
+        // Partly buried in soft ground, deeply wedged on slopes for boulders > 0.4 m so cliff talus sits naturally.
         burial = max(lerp(OBJECT_BURIAL.x, OBJECT_BURIAL.y, 1.0 - m.rock), OBJECT_BURIAL.z / (0.6 * k.size));
-        const float3 rockColor = RockColor(Geology(q, k.cell), m.humidity) * (1.0 + 0.7 * m.local.z);
+        if (k.size > 0.4)
+            burial = max(burial, lerp(0.24, 0.46, saturate(steepness * 1.1)));
+        float3 geology = Geology(q, k.cell);
+        geology.x = lerp(geology.x, -0.6, volcanic);
+        const float3 rockColor = RockColor(geology, m.humidity) * (1.0 + 0.35 * m.local.z);
         albedo = 1.15 * rockColor * m.scree.color * (1.0 + 0.15 * LatticeRandom(k.looks).z);
+        // Coastal splash zone (< 2.5 m) and wet river edge (< 0.8 m above water stage) porosity darkening.
+        const float seaSplash = 1.0 - smoothstep(0.4, 2.5, e0);
+        const float riverSplash = waterLevel > 0.0 ? (1.0 - smoothstep(0.05, 0.8, max(e0 - waterLevel, 0.0))) : 0.0;
+        const float rockWet = max(seaSplash, riverSplash) * (1.0 - m.snow);
+        albedo *= lerp(1.0, 0.50, rockWet);
+    }
+    else if (deadwood)
+    {
+        const float meshDrop = meshElevation >= 0.0 ? clamp((e0 - meshElevation) / max(0.5 * k.size, 0.08), 0.0, 0.30) : 0.0;
+        burial = (isStump ? 0.24 : lerp(0.26, 0.40, saturate(steepness * 1.2))) + meshDrop;
+        const float3 broadleafBark = float3(0.11, 0.095, 0.075);
+        const float3 coniferBark   = float3(0.085, 0.062, 0.048);
+        const float3 driftBark     = float3(0.26, 0.23, 0.19);
+        const float3 baseWood = isDriftwood ? driftBark : lerp(broadleafBark, coniferBark, v.conifer);
+        albedo = baseWood * (0.82 + 0.36 * saturate(0.5 + 0.5 * LatticeRandom(k.looks).z));
     }
     else
     {
-        // Its foot in the ground; the ground's grass colour there, a little different from tuft to tuft.
-        burial = OBJECT_BURIAL.z / (0.8 * k.size);
-        albedo = ClimateColor(m) * m.grass.color * (1.0 + 0.2 * LatticeRandom(k.looks).z);
+        // Seated into the mesh ground; seamless VegetatedGroundColor base + patch golden/emerald variation.
+        const float meshDrop = meshElevation >= 0.0 ? clamp((e0 - meshElevation) / max(0.8 * k.size, 0.05), 0.0, 0.22) : 0.0;
+        burial = max(0.05, OBJECT_BURIAL.z / (0.8 * k.size)) + meshDrop;
+        const float3 patchTint = lerp(float3(1.08, 0.99, 0.84), float3(0.86, 1.07, 0.88), smoothstep(-0.5, 0.5, k.patches));
+        const float3 groundCol = VegetatedGroundColor(m, v);
+        albedo = lerp(ClimateColor(m), groundCol, 0.55) * patchTint * (1.0 + 0.18 * LatticeRandom(k.looks).z);
+        if (tuftHabitatWeight > 2.5)
+            albedo *= float3(0.86, 1.12, 0.72); // boreal bilberry / mossy forest floor cover
+        else if (tuftHabitatWeight > 1.5)
+            albedo *= float3(0.88, 1.00, 0.78); // riverbank reeds & sedge
+        else if (tuftHabitatWeight > 0.5)
+            albedo *= float3(1.16, 1.34, 0.90); // woodland ferns & forest-floor sedge (lush in canopy shade)
     }
-
 #endif
     // Store cover separately from reflectance; the material pass transports
     // actual sun and sky independently, including under clouds and at night.
@@ -548,20 +771,21 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         if (-gap > depth)
             counters.InterlockedAdd(COUNT_FLOATING * 4, 1u);
         counters.InterlockedMax(SINK_RATIO * 4, (uint)(max(gap, 0.0) / ((1.0 - burial) * 0.6 * k.size) * 1000.0)); // of its visible height
-        counters.InterlockedMax(GAP_PIXELS * 4, (uint)(abs(gap) / (length(pos) * pixelAngle) * 100.0)); // on screen, 0.01 px
+        counters.InterlockedMax(GAP_PIXELS * 4, (uint)(abs(gap) / (dist * pixelAngle) * 100.0)); // on screen, 0.01 px
     }
 
-    // No stone or tuft on a bank's land: Exolune's city, or the lunar spaceport near its moon (D3DAppCity.cpp).
-    if(CityOccupied(pos))return;
-    // Stones from the start of the instances, tufts from CLASS_CAPACITY; each its own draw's instance count.
+    // Stones [0], tufts [CLASS_CAPACITY], deadwood [4 * CLASS_CAPACITY .. +DEADWOOD_CAPACITY].
     uint slot;
-    counters.InterlockedAdd((stone ? COUNT_PLACED : COUNT_TUFTS) * 4, 1u, slot);
-    if (slot >= CLASS_CAPACITY)
+    const uint countOff = stone ? COUNT_PLACED : deadwood ? COUNT_DEADWOOD : COUNT_TUFTS;
+    const uint argOff   = stone ? 1u : deadwood ? (DEADWOOD_ARGUMENTS + 1u) : (TUFT_ARGUMENTS + 1u);
+    const uint cap      = deadwood ? DEADWOOD_CAPACITY : CLASS_CAPACITY;
+    counters.InterlockedAdd(countOff * 4, 1u, slot);
+    if (slot >= cap)
         return;
-    counters.InterlockedAdd((stone ? 1 : TUFT_ARGUMENTS + 1) * 4, 1u); // the draw's instance count
+    counters.InterlockedAdd(argOff * 4, 1u); // the draw's instance count
     ObjectInstance o;
     o.pos = pos;
-    o.size = k.size * fade;
+    o.size = (stone || deadwood) ? k.size * fade : k.size; // tufts use anisotropic fade packed in albedo.r!
     o.axisX = axisX;
     o.burial = burial;
     o.axisY = axisY;
@@ -571,9 +795,11 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     o.albedo.b=PackObjectCanopy(o.albedo.b,0);
     o.albedo.r=PackObjectCanopy(o.albedo.r,0);
 #else
-    o.albedo.b=PackObjectCanopy(o.albedo.b,GroundLightCover(v));
-    o.albedo.r=PackObjectCanopy(o.albedo.r,stone && e0>0.0 ? wet : 0.0);
+    o.albedo.b = PackObjectCanopy(o.albedo.b, GroundLightCover(v));
+    o.albedo.r = PackObjectCanopy(o.albedo.r,
+                                  (stone || deadwood) ? (e0 > 0.0 && !isDriftwood ? wet : 0.0) : saturate(fade));
 #endif
-    o.seed = k.looks.z;
-    instances[(stone ? 0 : CLASS_CAPACITY) + slot] = o;
+    o.seed = (k.looks.z & ~15u) | variantBits;
+    const uint baseOff = stone ? 0u : deadwood ? (4u * CLASS_CAPACITY) : CLASS_CAPACITY;
+    instances[baseOff + slot] = o;
 }

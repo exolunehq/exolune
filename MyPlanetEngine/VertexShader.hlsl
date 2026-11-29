@@ -113,6 +113,7 @@ PSInput VSMain(uint id : SV_VertexID)
     output.seaHeight=displacement.y;
     output.dir = v.dir;
     output.elevation = v.elevation;
+    output.cornice = float4(f16tof32(v.corniceSite & 0xffffu), f16tof32(v.corniceSite >> 16), v.corniceOffset, 0.0);
     output.water = v.water;
     output.inland = float4(InlandSample(v.water.w, v.waterDepth, v.waterCoverage), v.waterDistance);
     output.water.xyz *= output.inland.x;
@@ -134,6 +135,6 @@ PSInput VSMain(uint id : SV_VertexID)
     output.geology = float4(Geology(q, cellSize), v.volcanic);
     output.geology.x = lerp(output.geology.x, -0.6, v.volcanic);
 #endif
-    output.horizon = v.horizon;
+    output.horizon = float2(v.horizon, v.skyVis);
     return output;
 }

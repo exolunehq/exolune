@@ -673,19 +673,25 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     }
     // The draws: the frame, the plants, the mesh's vertices, the model's settings, the atmosphere's tables, the planet map,
     // the model's textures, its vertices' precomputed light, the impostors left visible by the HiZ.
-    CD3DX12_DESCRIPTOR_RANGE lutRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,3,1), mapRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29), impostorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,7,32);
-    CD3DX12_ROOT_PARAMETER gp[11]; gp[0].InitAsConstantBufferView(0); gp[1].InitAsShaderResourceView(0);
+    CD3DX12_DESCRIPTOR_RANGE lutRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,3,1), mapRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),
+        impostorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,7,32), shadowRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,55);
+    CD3DX12_ROOT_PARAMETER gp[13]; gp[0].InitAsConstantBufferView(0); gp[1].InitAsShaderResourceView(0);
     gp[2].InitAsShaderResourceView(30); gp[3].InitAsConstants(sizeof(Settings)/4,1);
     gp[4].InitAsDescriptorTable(1,&lutRange,D3D12_SHADER_VISIBILITY_PIXEL); gp[5].InitAsDescriptorTable(1,&mapRange,D3D12_SHADER_VISIBILITY_PIXEL);
     gp[6].InitAsDescriptorTable(1,&impostorRange,D3D12_SHADER_VISIBILITY_PIXEL);
     gp[7].InitAsShaderResourceView(39,0,D3D12_SHADER_VISIBILITY_VERTEX);
     gp[8].InitAsShaderResourceView(41,0,D3D12_SHADER_VISIBILITY_VERTEX);
     gp[9].InitAsShaderResourceView(42,0,D3D12_SHADER_VISIBILITY_VERTEX);gp[10].InitAsShaderResourceView(43,0,D3D12_SHADER_VISIBILITY_VERTEX);
-    const CD3DX12_STATIC_SAMPLER_DESC samplers[2] = {
+    gp[11].InitAsDescriptorTable(1,&shadowRange,D3D12_SHADER_VISIBILITY_PIXEL);
+    gp[12].InitAsConstants(4,2,0,D3D12_SHADER_VISIBILITY_VERTEX);
+    const CD3DX12_STATIC_SAMPLER_DESC samplers[3] = {
         CD3DX12_STATIC_SAMPLER_DESC(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
-        CD3DX12_STATIC_SAMPLER_DESC(1,D3D12_FILTER_ANISOTROPIC,D3D12_TEXTURE_ADDRESS_MODE_WRAP,D3D12_TEXTURE_ADDRESS_MODE_WRAP,D3D12_TEXTURE_ADDRESS_MODE_WRAP,0,8)
+        CD3DX12_STATIC_SAMPLER_DESC(1,D3D12_FILTER_ANISOTROPIC,D3D12_TEXTURE_ADDRESS_MODE_WRAP,D3D12_TEXTURE_ADDRESS_MODE_WRAP,D3D12_TEXTURE_ADDRESS_MODE_WRAP,0,8),
+        CD3DX12_STATIC_SAMPLER_DESC(5,D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,D3D12_TEXTURE_ADDRESS_MODE_BORDER,
+            D3D12_TEXTURE_ADDRESS_MODE_BORDER,D3D12_TEXTURE_ADDRESS_MODE_BORDER,0,1,D3D12_COMPARISON_FUNC_LESS_EQUAL,
+            D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,0,D3D12_FLOAT32_MAX,D3D12_SHADER_VISIBILITY_PIXEL)
     };
-    mDrawRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(11,gp,2,samplers));
+    mDrawRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(13,gp,3,samplers));
     auto proxyVs=LoadShader(L"PlanetFoliageProxyVertex.cso"), proxyPs=LoadShader(L"PlanetFoliageImpostorPixel.cso");
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p={}; p.pRootSignature=mDrawRoot.Get();
     p.VS=CD3DX12_SHADER_BYTECODE(proxyVs.Get()); p.PS=CD3DX12_SHADER_BYTECODE(proxyPs.Get());
@@ -705,6 +711,13 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         D3D12_GRAPHICS_PIPELINE_STATE_DESC e=p;
         e.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_EQUAL; e.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
         Check(device->CreateGraphicsPipelineState(&e,IID_PPV_ARGS(&mMeshShadePso)),"Planetary foliage mesh shading pipeline failed.");
+        auto shadowVs=LoadShader(L"PlanetFoliageShadowVS.cso"), shadowPs=LoadShader(L"PlanetFoliageShadowPS.cso");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC s=p;
+        s.VS=CD3DX12_SHADER_BYTECODE(shadowVs.Get()); s.PS=CD3DX12_SHADER_BYTECODE(shadowPs.Get());
+        s.NumRenderTargets=0; s.RTVFormats[0]=s.RTVFormats[1]=DXGI_FORMAT_UNKNOWN;
+        s.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_LESS;
+        s.RasterizerState.DepthBias=120; s.RasterizerState.SlopeScaledDepthBias=1.6f; s.RasterizerState.DepthBiasClamp=0.01f;
+        Check(device->CreateGraphicsPipelineState(&s,IID_PPV_ARGS(&mMeshShadowPso)),"Planetary foliage shadow pipeline failed.");
     }
     D3D12_INDIRECT_ARGUMENT_DESC arg[2]={}; arg[0].Type=D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW;
     arg[0].ShaderResourceView.RootParameterIndex=1; arg[1].Type=D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
@@ -712,6 +725,15 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     Check(device->CreateCommandSignature(&sig,mDrawRoot.Get(),IID_PPV_ARGS(&mIndirect)),"Planetary foliage indirect signature failed.");
     arg[0].ShaderResourceView.RootParameterIndex=9;
     Check(device->CreateCommandSignature(&sig,mDrawRoot.Get(),IID_PPV_ARGS(&mMeshIndirect)),"Foliage mesh LOD signature failed.");
+    D3D12_INDIRECT_ARGUMENT_DESC reflectionArgs[2]={};
+    reflectionArgs[0].Type=D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+    reflectionArgs[0].Constant.RootParameterIndex=12;
+    reflectionArgs[0].Constant.Num32BitValuesToSet=3;
+    reflectionArgs[1].Type=D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+    sig.pArgumentDescs=reflectionArgs;
+    sig.ByteStride=FOLIAGE_REFLECTION_STRIDE;
+    Check(device->CreateCommandSignature(&sig,mDrawRoot.Get(),IID_PPV_ARGS(&mReflectionIndirect)),
+          "Foliage water reflection signature failed.");
     mReady=true;
 }
 
@@ -750,11 +772,76 @@ void PlanetFoliage::Classify(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_
     list->ResourceBarrier(4,after); list->CopyResource(mReadback.Get(),mArguments.Get());
 }
 
+void PlanetFoliage::DrawShadows(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS frame, UINT cascade) {
+    if (!Enabled() || !mMeshShadowPso) return;
+    list->SetGraphicsRootSignature(mDrawRoot.Get()); list->SetGraphicsRootConstantBufferView(0,frame);
+    list->SetPipelineState(mMeshShadowPso.Get());
+    const UINT cascadeData[4]={cascade,0,0,0};
+    list->SetGraphicsRoot32BitConstants(12,4,cascadeData,0);
+    list->SetGraphicsRootShaderResourceView(8,mVisibility->GetGPUVirtualAddress());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    for (UINT modelId=0;modelId<mModelCount;++modelId) {
+        const Model& model=mModel[modelId];
+        for (UINT level=0;level<model.levelCount;++level) {
+            const Detail* detail=level?&model.details[level-1]:nullptr;
+            list->SetGraphicsRootShaderResourceView(1,mQueues->GetGPUVirtualAddress()+UINT64(model.meshSettings.species*2)*QueueCapacity*64);
+            list->SetGraphicsRootShaderResourceView(2,detail?detail->vertices->GetGPUVirtualAddress():model.meshVertices->GetGPUVirtualAddress());
+            list->SetGraphicsRootDescriptorTable(6,mImpostorTables[modelId][level]);
+            list->SetGraphicsRootShaderResourceView(7,detail?detail->lighting->GetGPUVirtualAddress():model.meshLighting->GetGPUVirtualAddress());
+            list->SetGraphicsRootShaderResourceView(9,mMeshOrder->GetGPUVirtualAddress());
+            list->SetGraphicsRootShaderResourceView(10,detail?detail->extra->GetGPUVirtualAddress():model.extra->GetGPUVirtualAddress());
+            Settings settings=model.meshSettings; settings.lodForm[0]=float(level);
+            list->SetGraphicsRoot32BitConstants(3,sizeof(Settings)/4,&settings,0);
+            const auto& view=detail?detail->view:model.meshView;
+            list->IASetIndexBuffer(&view);
+            const UINT64 offset=UINT64(modelId*FOLIAGE_REPRESENTATIONS+level)*ArgStride;
+            list->ExecuteIndirect(mMeshIndirect.Get(),1,mArguments.Get(),offset,mArguments.Get(),offset+12);
+        }
+    }
+}
+
+void PlanetFoliage::DrawWaterReflection(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS guardFrame,
+    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
+    D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow) {
+    if (!Enabled()) return;
+    constexpr auto readable=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    auto before=CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,readable);
+    list->ResourceBarrier(1,&before);
+    list->SetGraphicsRootSignature(mDrawRoot.Get());
+    list->SetGraphicsRootConstantBufferView(0,guardFrame);
+    list->SetGraphicsRootDescriptorTable(4,atmosphere);
+    list->SetGraphicsRootDescriptorTable(5,planetMap);
+    list->SetGraphicsRootDescriptorTable(11,foliageShadow);
+    list->SetGraphicsRootShaderResourceView(8,mVisibility->GetGPUVirtualAddress());
+    list->SetPipelineState(mProxyPso.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->IASetIndexBuffer(&mQuadView);
+    // These spans were classified before the main view's HiZ. Its screen mask
+    // does not determine visibility outside the main viewport.
+    for (UINT modelId=0;modelId<mModelCount;++modelId) {
+        const Settings& settings=mModel[modelId].proxySettings;
+        const UINT64 queue=UINT64(settings.species*2+1)*QueueCapacity*64;
+        list->SetGraphicsRootShaderResourceView(1,mQueues->GetGPUVirtualAddress()+queue);
+        list->SetGraphicsRootDescriptorTable(6,mImpostorTables[modelId][0]);
+        list->SetGraphicsRoot32BitConstants(3,sizeof(Settings)/4,&settings,0);
+        const UINT64 offset=FOLIAGE_REFLECTION_ARGS+UINT64(modelId)*FOLIAGE_REFLECTION_STRIDE;
+        list->ExecuteIndirect(mReflectionIndirect.Get(),1,mArguments.Get(),offset,mArguments.Get(),offset+16);
+    }
+    auto after=CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),readable,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    list->ResourceBarrier(1,&after);
+}
+
 void PlanetFoliage::DrawRepresentation(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS frame,
-    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap, UINT rep, bool masked) {
+    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
+    D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow, UINT rep, bool masked) {
     list->SetGraphicsRootSignature(mDrawRoot.Get()); list->SetGraphicsRootConstantBufferView(0,frame);
     list->SetGraphicsRootDescriptorTable(4,atmosphere); list->SetGraphicsRootDescriptorTable(5,planetMap);
+    list->SetGraphicsRootDescriptorTable(11,foliageShadow);
     list->SetGraphicsRootShaderResourceView(8,mVisibility->GetGPUVirtualAddress());
+    if (rep) {
+        const UINT spans[3]={};
+        list->SetGraphicsRoot32BitConstants(12,3,spans,0);
+    }
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     // Les maillages en profondeur matérielle : leur profondeur d'abord, leur couleur ensuite, une fois par pixel montré
     // (optimisation.md, round 3).
@@ -782,18 +869,18 @@ void PlanetFoliage::DrawRepresentation(ID3D12GraphicsCommandList* list, D3D12_GP
     }
 }
 void PlanetFoliage::Draw(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTUAL_ADDRESS frame,
-    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap) {
+    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow) {
     if (!Enabled()) return;
-    DrawRepresentation(list,frame,atmosphere,planetMap,0,false);
-    DrawRepresentation(list,frame,atmosphere,planetMap,1,false);
+    DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,0,false);
+    DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,1,false);
     auto writable=CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     list->ResourceBarrier(1,&writable);
     auto orderWritable=CD3DX12_RESOURCE_BARRIER::Transition(mMeshOrder.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     list->ResourceBarrier(1,&orderWritable);
 }
 void PlanetFoliage::DrawOccluders(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTUAL_ADDRESS frame,
-    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap) {
-    if (Enabled()) DrawRepresentation(list,frame,atmosphere,planetMap,0,false);
+    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow) {
+    if (Enabled()) DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,0,false);
 }
 void PlanetFoliage::CullOccluded(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTUAL_ADDRESS frame,
     D3D12_GPU_DESCRIPTOR_HANDLE hiz,UINT width,UINT height,UINT mips,UINT viewportWidth,UINT viewportHeight) {
@@ -829,9 +916,9 @@ void PlanetFoliage::CullOccluded(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTU
     list->ResourceBarrier(1,&statsWrite);
 }
 void PlanetFoliage::DrawRemaining(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTUAL_ADDRESS frame,
-    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap) {
+    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow) {
     if (!Enabled()) return;
-    DrawRepresentation(list,frame,atmosphere,planetMap,1,true);
+    DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,1,true);
     auto writable=CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     list->ResourceBarrier(1,&writable);
     auto orderWritable=CD3DX12_RESOURCE_BARRIER::Transition(mMeshOrder.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);

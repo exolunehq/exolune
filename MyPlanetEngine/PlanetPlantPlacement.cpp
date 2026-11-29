@@ -60,8 +60,9 @@ void PlanetPlantPlacement::Scan(ID3D12GraphicsCommandList* list,UINT length) {
 void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignature* objectRoot,ID3D12CommandSignature* dispatchSignature,
     D3D12_GPU_VIRTUAL_ADDRESS frame,ID3D12Resource* mesh,ID3D12Resource* instances,ID3D12Resource* counters,
     D3D12_GPU_DESCRIPTOR_HANDLE materials,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE tectonics,
-    const void* placementConstants,UINT constantWords,UINT planes) {
-    const UINT tileCount=512*512*7*planes;
+    const void* placementConstants,UINT constantWords,UINT planes,UINT activeSlices) {
+    if (activeSlices == 0) return;
+    const UINT tileCount=512*512*activeSlices*planes;
 
     auto bindObject=[&](bool heavy) {
         list->SetComputeRootSignature(objectRoot); list->SetComputeRootConstantBufferView(0,frame);
@@ -104,7 +105,7 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     }
     bindObject(false); bindGround();
     list->SetComputeRootUnorderedAccessView(6,mMisses->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(7,mMissArgs->GetGPUVirtualAddress());
-    list->SetPipelineState(mCull.Get()); list->Dispatch(512/8,512/8,7*planes); Barrier(list);
+    list->SetPipelineState(mCull.Get()); list->Dispatch(512/8,512/8,activeSlices*planes); Barrier(list);
     Scan(list,tileCount);
     auto bindCompact=[&](UINT length,UINT capacity) {
         list->SetComputeRootSignature(mCompactRoot.Get());

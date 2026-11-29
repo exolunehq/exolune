@@ -50,9 +50,12 @@ if ($Build) {
 }
 if ($NoLaunch) { return }
 if (!(Test-Path -LiteralPath $exe)) { throw "Exécutable absent, lancer avec -Build : $exe" }
-# Les scans, à côté du dépôt par défaut : téléchargés une fois s'ils manquent, 28 Mo.
-if (!(Test-Path -LiteralPath $Scans)) { & (Join-Path $PSScriptRoot 'telecharger_scans.ps1') -Scans $Scans | Out-Null }
-# Les banques cuites du jeu (assets/banques.json) : téléchargées et vérifiées si elles manquent ; sans réseau, le jeu part sans elles.
+# Complete older scan sets as well as new installations.
+try {
+    & (Join-Path $PSScriptRoot 'telecharger_scans.ps1') -Scans $Scans | Out-Null
+} catch {
+    Write-Warning "Scans incomplets. Les matières manquantes seront procédurales. $($_.Exception.Message)"
+}
 try { & (Join-Path $PSScriptRoot 'banques.ps1') } catch { Write-Warning "Banques non téléchargées : $_" }
 $tests = (Resolve-Path -LiteralPath $Parcours).Path
 
@@ -62,7 +65,9 @@ try {
     Get-ChildItem Env: | Where-Object { $_.Name -like 'MYPLANETENGINE_*' } | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
     $env:MYPLANETENGINE_TESTS = $tests
     if ($DepartTest) { $env:MYPLANETENGINE_FIRST_TEST = "$DepartTest" }
-    $env:MYPLANETENGINE_SCANS = (Resolve-Path -LiteralPath $Scans).Path
+    if (Test-Path -LiteralPath $Scans -PathType Container) {
+        $env:MYPLANETENGINE_SCANS = (Resolve-Path -LiteralPath $Scans).Path
+    }
     if ($Plantes) { $env:MYPLANETENGINE_FOLIAGE_ASSETS = (Resolve-Path -LiteralPath $Plantes).Path }
     if ($Ville) { $env:MYPLANETENGINE_CITY_ASSETS = (Resolve-Path -LiteralPath $Ville).Path }
     if ($Personnages) { $env:MYPLANETENGINE_CHARACTER_ASSETS = (Resolve-Path -LiteralPath $Personnages).Path }

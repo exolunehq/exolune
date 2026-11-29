@@ -116,8 +116,17 @@
 - Lakes follow a sphere at constant sea-level altitude; they do not receive ocean FFT displacement.
 - A valid fine stencil can certify that all its samples are outside terminal lake support. When the stencil is absent, read the existing drainage stage where it can change contour refinement or river halo removal.
 - Rivers share the atmosphere reflection and depth attenuation used by the sea.
-- Planet-anchored ripple slopes span 1 to 32 m. The 1 to 4 m bands carry most of the slope variance. The 8 to 32 m bands supply a quieter distant texture.
+- Nearby water traces reflected scenery at half resolution. Each sample carries the distance to the water that produced it. The full-resolution pass uses that distance to keep reflections on the receiving bank or water surface.
+- The wet pixels on one surface locate each half-resolution ray. Reproject the planar reflection at that receiver before applying the current ripple slope. Wet coverage and radial depth validate each previous sample. History fades over 0.5 to 6 pixels of camera motion and restarts after a cut or a dry frame.
+- The ripple samples the planar colour and ray travel at subpixel positions. Water coverage blends the displaced sample back to the local reflection at a dry bank. F6 holds the camera on the reported tree line. [Flight route](../tools/tests/2026-11-29-eau-riviere.txt)
+- Wave slopes distort the image according to the distance between water and reflector. Off-screen rays continue through the same frame into a wider colour and depth image of the terrain and foliage. Its projection spans 1.65 times the view width and 2.25 times its height with four display pixels per texel. Sky supplies directions without a solid hit.
+- The camera sees shallow sediment through the wave normal at a refractive index of 1.333. Stage, depth and local slope locate the bed intersection. The refracted footprint filters the 2 m cobble scan and the sand. Flow and 8 m patches vary the mineral mixture. Direct sunlight and diffuse sky each travel through the water to the bed and back towards the eye.
+- Resolved rock faces receive refracted sunlight. The scan's cavities shade the light from the sky. Subpixel wave slopes and scattering along the underwater path soften the stones as optical depth increases.
+- Close views measure bed depth and stage gradients on opposite sides of the same terrain point. Each side spans at least 0.75 m or one mesh cell. The stage is centred locally before interpolation to preserve small height differences.
+- Review the same riverbank at the frame edge and near the centre, a 2.8 m channel, an independent calm lake and a 0.34 m shoal. Depths come from the native terrain at the camera nadir. [Flight route](../tools/tests/2026-11-29-eau-riviere.txt) · [Earlier edge treatment](log/spec-eaux-interieures-historique.md)
+- Planet-anchored ripple slopes span 0.125 to 8 m. The coarse and fine fields advect over 32 s and 6 s. Each channel has zero weight and zero weight derivative when its coordinates wrap.
 - Each band's resolved amplitude fades between eight and two pixels across its wavelength. Add the unresolved slope variance to the reflection. Mark moving water from the resolved ripple power.
+- Whitewater coverage follows the longitudinal water-surface gradient and the local Froude number. Fast flow over a level shoal leaves a thin contribution. The pore texture redistributes the coverage continuously around its mean.
 - Review the transition in low flight, at a grazing angle and on independent lakes and a flowing river. [Flight review](../tools/tests/2026-11-20-eau-calme.txt)
 - Two 64-second advection phases blend continuously; this is surface animation, not fluid transport.
 - Dry floodplains at the drainage stage stay dry.
@@ -186,7 +195,7 @@
 - Long uniform reaches and angular coarse-network bends remain visible; water makes their regularity more apparent.
 - Only terminal water-balance lakes are filled; small perched lakes and fine tributaries are not invented.
 - Catchment boundaries still come from level 0; their connecting water bands can slope and need further in-flight review.
-- No waterfalls, river ice, swimming, underwater view, bank sediment textures or water interaction are included.
+- Waterfalls, river ice, swimming, underwater views and flow interaction remain open. Exposed bank deposits use the terrain material.
 - Full wet-area conservation below a pixel is not implemented; very narrow distant channels can still fade or disappear.
 
 **Volcanic context**

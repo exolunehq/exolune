@@ -10,30 +10,7 @@
 // 5433f0a6), Copyright (c) 2026 Turánszki János, MIT license: third_party/WickedEngine/LICENSE.txt and NOTICE.
 #ifndef CLOUDS_HLSLI
 #define CLOUDS_HLSLI
-
-Texture2D<float4> sunPart : register(t17); // the surface's direct sunlight (D3DApp's sunlit part): what the shadow takes off
-SamplerState cloudWrap : register(s2);     // the noise volumes, wrapping
-
-cbuffer CloudFrame : register(b1)
-{
-    double4 cloudCameraKm; // w: 1 with the clouds (key N)
-    double4 cloudForward;
-    double4 cloudRightTan;
-    double4 cloudUpTan;
-    double4 cloudWind;     // xy: wind sine/cosine; z: reference quality (C); w: share fresh tile rays with quads
-    double4 cloudSun;
-    // The cloud temporal pass (CloudsTemporal.hlsli): the previous camera's right, up and forward rows, w its
-    // offset, applied to a current camera-relative offset (km); for a point carried by the weather, then fixed to the ground.
-    float4 cloudPrevQ[3];
-    float4 cloudPrevGround[3];
-    float4 cloudTemporal; // xy: fresh 4x4 pixel; z: valid history; w: quad tracing off (0), near (1) or fast (2)
-};
-
-Texture3D<float4> cloudShape : register(t24);    // R: low shape; G: cirrus fibres; B: twice the shape's subtexel sigma, computed at upload
-Texture3D<float4> cloudDetail : register(t25);   // R: erosion; B: twice its subtexel sigma, computed at upload
-Texture3D<float4> cloudProfiles : register(t26); // the vertical profiles, by kind and height
-Texture2D<float4> cloudWeather : register(t27);  // R coverage, G kind, B cirrus, mip-0 A packed empty radii
-SamplerState cloudWeatherSampler : register(s3);
+#include "CloudBindings.hlsli"
 
 // The clouds' diagnostic views (MYPLANETENGINE_VIEW, D3DApp): their opacity, drawn by CloudComposite in both passes; the
 // weather map, flat over the screen, and the shadow they cast on every surface facing the sun, lit or not, drawn by the
@@ -90,6 +67,7 @@ static const double CLOUD_ANCHOR_KM = 32.0l;
 static const float CLOUD_SHAPE_TEXELS_PER_KM = 4.0;
 static const float CLOUD_CIRRUS_SHAPE_TEXELS_PER_KM = 16.0;
 static const float CLOUD_DETAIL_TEXELS_PER_KM = 8.0;
+static const float CLOUD_FINE_DETAIL_TEXELS_PER_KM = 32.0; // 31.25 m near cumulus billow crispness (skipped past ~25 km)
 // The noises are read CLOUD_BAND_LIMIT pixels to a texel, as the relief keeps its octaves down to a few of its samples:
 // at one pixel to a texel, their features of one or two pixels stood in the mean, the coverage's threshold made each pixel
 // cloud or sky, and the grain moved with the view. Below the texel, the stored and unresolved deviations hold the rest.
@@ -185,6 +163,7 @@ struct CloudContext
     float3 shapeBase;
     float3 shapeBigBase;
     float3 detailBase;
+    float3 fineDetailBase;
     float3 cirrusBase;
     float2 cirrusFrameKmBase;
 };
@@ -209,6 +188,7 @@ CloudContext CloudPrepareContext(double3 entryQKm, double3 viewQ, double3 sunQ)
     context.shapeBase = CloudWrapDP3(anchorQKm / 32.0l);
     context.shapeBigBase = CloudWrapDP3(anchorQKm / 128.0l);
     context.detailBase = CloudWrapDP3(anchorQKm / 4.0l);
+    context.fineDetailBase = CloudWrapDP3(anchorQKm / 1.0l);
     // The cirrus' fixed east and north frame, accumulated in DP from the world anchor, never from the camera or from the
     // weather map's mapping.
     const double3 anchorFromScene = anchorQKm - CLOUD_CIRRUS_ORIGIN_QKM;
@@ -239,12 +219,6 @@ float CloudRemap(float value, float oldMin, float oldMax, float newMin, float ne
 
 
 
-
-float2 CloudWeatherUv(float3 up)
-{
-    return float2(atan2(up.z, up.x) * (1.0 / (2.0 * PI)) + 0.5,
-                  acos(clamp(up.y, -1.0, 1.0)) * (1.0 / PI));
-}
 
 float2 CloudWeatherUv(float3 pointOffsetKm, CloudContext context)
 {
@@ -343,7 +317,7 @@ float CloudNormalPdf(float value)
 // profileSpanKm: the height the sample stands for, a light interval's; its profile is that span's mean.
 CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
                       float detailLod, float macroLod, bool inCloud,
-                      float4 weather, float altitudeKm, float profileSpanKm = 0.0)
+                      float4 weather, float altitudeKm, float profileSpanKm = 0.0, float fineLod = 5.0)
 {
     CloudDensitySample result = (CloudDensitySample)0;
     if (altitudeKm + 0.5 * profileSpanKm <= CLOUD_LOW_BOTTOM_KM
@@ -356,13 +330,13 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
     const float3 shapeBigUv = frac(context.shapeBigBase + pointOffsetKm / 128.0).zxy;
     const float3 detailUv = frac(context.detailBase + pointOffsetKm / 4.0);
     float2 shape = 0.0;
-    float2 shapeBig = 0.0;
+    float3 shapeBig = 0.0; // R: macro shape, G: wispy margin breakup, B: subtexel sigma
     float2 detail = 0.0;
     [branch]
     if (inCloud)
     {
         shape = cloudShape.SampleLevel(cloudWrap, shapeUv, macroLod).rb;
-        shapeBig = cloudShape.SampleLevel(cloudWrap, shapeBigUv, max(macroLod - 2.0, 0.0)).rb;
+        shapeBig = cloudShape.SampleLevel(cloudWrap, shapeBigUv, max(macroLod - 2.0, 0.0)).rgb;
         detail = cloudDetail.SampleLevel(cloudWrap, detailUv, min(detailLod, 5.0)).rb;
     }
     const float coverage = weather.r;
@@ -389,15 +363,33 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
     if (!inCloud)
     {
         shape = cloudShape.SampleLevel(cloudWrap, shapeUv, macroLod).rb;
-        shapeBig = cloudShape.SampleLevel(cloudWrap, shapeBigUv, max(macroLod - 2.0, 0.0)).rb;
+        shapeBig = cloudShape.SampleLevel(cloudWrap, shapeBigUv, max(macroLod - 2.0, 0.0)).rgb;
         detail = cloudDetail.SampleLevel(cloudWrap, detailUv, min(detailLod, 5.0)).rb;
+    }
+    // Near cumulus billow crispness (31.25 m detail + divergence-free 1.6 km curl + slow vertical boil); skipped far.
+    [branch]
+    if (fineLod < 4.5 && type > 0.12)
+    {
+        const float fineWeight = (1.0 - smoothstep(3.0, 4.5, fineLod)) * smoothstep(0.12, 0.55, type);
+        const float3 curlPhase = (context.fineDetailBase + pointOffsetKm) * (6.2831853 / 1.6);
+        const float3 curlKm = 0.036 * float3(sin(curlPhase.y) - cos(curlPhase.z),
+                                             sin(curlPhase.z) - cos(curlPhase.x),
+                                             sin(curlPhase.x) - cos(curlPhase.y));
+        const float3 boilOffset = float3(0.0, -foliageWind.w * 0.0018, 0.0);
+        const float3 fineUv = frac(context.fineDetailBase + pointOffsetKm + curlKm + boilOffset);
+        const float2 fineDetail = cloudDetail.SampleLevel(cloudWrap, fineUv, fineLod).rb;
+        detail.x = lerp(detail.x, 0.68 * detail.x + 0.32 * fineDetail.x, fineWeight);
+        detail.y = sqrt(detail.y * detail.y + (0.32 * fineWeight * fineDetail.y) * (0.32 * fineWeight * fineDetail.y));
     }
     const float p = saturate(profile.r), g = saturate(profile.g);
     const float shapeMean = 0.889; // Measured mean R of the shape volume.
-    const float m = shape.x + (shapeBig.x - shapeMean) - (1.0 - coverage);
+    const float lowEdge = saturate((coverage - 0.03) / 0.25);
+    // Wispy margin breakup softens hard weather-map contours at low coverage and convective borders.
+    const float wispBias = (shapeBig.y - 0.5) * 0.14 * (1.0 - lowEdge) * smoothstep(0.30, 0.85, type);
+    const float m = shape.x + (shapeBig.x - shapeMean) + wispBias - (1.0 - coverage);
     // X ~ N(mu, sigma): include scales below the texture even at mip 0, then threshold its two moments.
     const float shapeVariance = 0.25 * shape.y * shape.y
-        + 0.25 * shapeBig.y * shapeBig.y
+        + 0.25 * shapeBig.z * shapeBig.z
         + CLOUD_SHAPE_UNRESOLVED_SIGMA * CLOUD_SHAPE_UNRESOLVED_SIGMA;
     const float sigma = sqrt(shapeVariance);
     const float alpha = -m / sigma, beta = (coverage - m) / sigma;
@@ -440,16 +432,15 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
         result.fraction = 0.0;
     result.density = result.fraction > 0.0
         ? saturate(positiveMean / result.fraction / max(1.0 - erosionMean, 1.0e-6) / coverage) : 0.0;
-    // Sparse cumuli and sheets carry about 0.1-0.2 g/m^3 of water, versus 0.5 in frontal and convective cores.
-    // The weather map carries the regime: scale extinction from 20 to 80 /km.
+    // Soft orbital feathering at low coverage (0.03..0.28 -> 4..20 /km), full 20..80 /km in frontal/convective cores.
     const float e = saturate((coverage - 0.28) / 0.62);
-    result.density *= 0.25 + 0.75 * e;
+    result.density *= lerp(0.05, 0.25, lowEdge * lowEdge) + 0.75 * e;
     return result;
 }
 
 CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
                       float detailLod, float macroLod, bool inCloud,
-                      out float altitudeKm, out float4 weather)
+                      out float altitudeKm, out float4 weather, float fineLod = 5.0)
 {
     altitudeKm = CloudAltitude(pointOffsetKm, context);
     weather = 0.0;
@@ -458,7 +449,7 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
         return (CloudDensitySample)0;
 
     weather = CloudSampleWeather(pointOffsetKm, context);
-    return CloudLowDensity(pointOffsetKm, context, detailLod, macroLod, inCloud, weather, altitudeKm);
+    return CloudLowDensity(pointOffsetKm, context, detailLod, macroLod, inCloud, weather, altitudeKm, 0.0, fineLod);
 }
 
 // localKm: the point in the cirrus' east and north frame.
@@ -524,7 +515,8 @@ CloudDensitySample CloudDensity(float3 pointOffsetKm, CloudContext context,
 
 CloudDensitySample CloudDensity(float3 pointOffsetKm, CloudContext context,
                    float detailLod, float macroLod, bool inCloud,
-                   out float altitudeKm, out float4 weather, out bool cirrus, out float clearanceKm)
+                   out float altitudeKm, out float4 weather, out bool cirrus, out float clearanceKm,
+                   float fineLod = 5.0)
 {
     clearanceKm = 0.0;
     altitudeKm = CloudAltitude(pointOffsetKm, context);
@@ -539,7 +531,7 @@ CloudDensitySample CloudDensity(float3 pointOffsetKm, CloudContext context,
         result.density = CloudCirrusDensity(pointOffsetKm, context, macroLod, altitudeKm, weather, clearanceKm);
         return result;
     }
-    return CloudLowDensity(pointOffsetKm, context, detailLod, macroLod, inCloud, altitudeKm, weather);
+    return CloudLowDensity(pointOffsetKm, context, detailLod, macroLod, inCloud, altitudeKm, weather, fineLod);
 }
 
 // Ground shadows and ship weather consume the mean liquid water, rather than an in-cloud column.
@@ -578,10 +570,20 @@ float3 CloudAirPiece(float3 view, float3 viewFace, float3 sun, float beginKm, fl
     const float r0 = BOTTOM + h0, r = BOTTOM + h;
     const float mu = clamp((r0 * mu0 + beginKm) / r, -1.0, 1.0);
     const float muSun = clamp((r0 * muSun0 + beginKm * nu) / r, -1.0, 1.0);
-    ShadowRay shadow;
+    ShadowRay shadow = (ShadowRay)0;
     shadow.origin = camVertical.xyz * (BOTTOM + camVertical.w) + beginKm * viewFace;
     shadow.direction = viewFace;
     shadow.on = true;
+#ifdef ATMOSPHERE_CLOUD_SHAFTS
+    const double2 windSinCos = cloudWind.xy;
+    const double3 originQKm = CloudWeatherBackDP(cloudCameraKm.xyz, windSinCos);
+    const double3 viewQ = CloudNormalizeDP(CloudWeatherBackDP((double3)view, windSinCos));
+    const double3 sunQ = CloudNormalizeDP(CloudWeatherBackDP((double3)sun, windSinCos));
+    shadow.weatherOriginKm = (float3)(originQKm + viewQ * (double)beginKm);
+    shadow.weatherViewQ = (float3)viewQ;
+    shadow.weatherSunQ = (float3)sunQ;
+    shadow.cloudsOn = cloudCameraKm.w > 0.5l && beginKm < 80.0;
+#endif
     float3 airTransmission;
     const float3 airLight = IntegrateScattering(h, mu, muSun, nu, endKm - beginKm,
         steps, true, shadow, airTransmission, hitsGround);
@@ -804,9 +806,10 @@ void CloudMarch(double3 originQKm, double3 viewQ, double3 sunQ,
             ? CLOUD_CIRRUS_SHAPE_TEXELS_PER_KM
             : CLOUD_SHAPE_TEXELS_PER_KM;
         const float macroLod = clamp(log2(max(CLOUD_BAND_LIMIT * footprintKm * shapeTexelsPerKm, 1.0)), 0.0, 7.0);
+        const float fineLod = clamp(log2(max(CLOUD_BAND_LIMIT * footprintKm * CLOUD_FINE_DETAIL_TEXELS_PER_KM, 1.0)), 0.0, 5.0);
         float clearanceKm;
         const CloudDensitySample sample = CloudDensity(pointOffsetKm, context, detailLod,
-            macroLod, inCloud, altitudeKm, weather, cirrus, clearanceKm);
+            macroLod, inCloud, altitudeKm, weather, cirrus, clearanceKm, fineLod);
         if (filterCirrusStep && clearanceKm > 0.002 && stepKm < 4.0)
         {
             // Bound change in the support gap by the slope of the height envelope and the radial rate.

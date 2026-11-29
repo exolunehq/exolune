@@ -2,7 +2,10 @@
 // Here the single full-resolution pass, PSMain (MYPLANETENGINE_CLOUD_FULL, the clouds' diagnostic views); otherwise the
 // clouds' temporal pass, whose entry points the wrappers CloudTrace.hlsl, CloudTraceHalf.hlsl and CloudResolve.hlsl
 // compile from this file (CloudsTemporal.hlsli).
+#define ATMOSPHERE_LOCAL_MIST
+#define ATMOSPHERE_CLOUD_SHAFTS
 #include "Planet.hlsli"
+#include "CloudBindings.hlsli"
 #include "Atmosphere.hlsli"
 
 Texture2D<float4> hdr : register(t0); // alpha: surface distance (km), negative when ocean motion is visible

@@ -4,7 +4,7 @@
 //
 // Colour: rgb, the colour factor halved (mean about 0.5, so factors up to 2 fit); a, the cavity (1: open,
 // 0: fully occluded). Surface: xy, the height slope along the tile's axes (m per m) * 0.25 + 0.5, which
-// averages correctly into the mips; z, the height around 0.5, over each material's HEIGHT_RANGE; w, unused.
+// averages correctly into the mips; z, the height around 0.5, over each material's HEIGHT_RANGE; w, roughness relative to its mean, centred at 0.5.
 // Every recipe starts from one height field: colour and cavity follow it.
 
 RWTexture2DArray<unorm float4> outColor : register(u0);
@@ -17,15 +17,7 @@ cbuffer Pass : register(b0)
     uint size; // texels per side at this mip
 };
 
-// Materials and their tiles (m), as in Materials.hlsli. A tile divides the pixel shader's 64 m anchor. Each
-// material has a coarse tile, then a fine one of 1 m, 1 mm per texel, MATERIAL_FINE slices further, which holds
-// only wavelengths under 3 cm: grains, crystals, grit.
-// Every rock is one photo (docs/journal-planete.md, 2026-10-24): its drawn structures, granite, basalt and badlands,
-// and its 64 m tile, are gone.
-static const uint MATERIAL_SAND = 0, MATERIAL_ROCK = 1, MATERIAL_SCREE = 2, MATERIAL_FINE = 3;
-// MATERIAL_ROCK_TOP, 6: the rock's top-down photo, a scan only (Scans.cpp, kScans); without it, the default recipe.
-static const float TILES[7] = { 8.0, 8.0, 4.0, 1.0, 1.0, 1.0, 64.0 / 3.0 };
-static const float HEIGHT_RANGE[7] = { 0.06, 0.6, 0.3, 0.01, 0.01, 0.02, 0.6 }; // m per height unit
+#include "GroundMaterialPalette.h"
 static const float PI = 3.14159265;
 
 uint Hash(uint3 v) // pcg3d, Jarzynski & Olano 2020, first component
@@ -219,7 +211,7 @@ void Joints(float u, int n, int bed, uint seed, out int k, out int joint, out fl
 
 Sample Rock(float2 p)
 {
-    const float tile = TILES[MATERIAL_ROCK];
+    const float tile = 8.0;
     const float layers = 16.0; // per tile
     const float strata = p.y * (layers / tile) + 0.6 * PeriodicNoise(p * 0.25, 2, 25u) + 0.15 * PeriodicNoise(p, 8, 26u);
     const int rawLayer = (int)floor(strata);
@@ -375,7 +367,35 @@ Sample Recipe(uint material, float2 p)
         return FineSand(p);
     if (material == MATERIAL_FINE + MATERIAL_ROCK)
         return FineRock(p);
-    return FineScree(p);
+    if (material == MATERIAL_FINE + MATERIAL_SCREE)
+        return FineScree(p);
+
+    // A missing photo falls back to the same physical tile and material class.
+    // Every noise here repeats at the tile boundary, including the slope samples
+    // taken one texel outside it. Clay and litter have centimetric relief.
+    const float2 uv = p / TILES[material];
+    const uint seed = material * 13u + 137u;
+    const float body = PeriodicNoise(uv * 4, 4, seed);
+    const float grain = PeriodicNoise(uv * 32, 32, seed + 1u);
+    float relief = 0.33 * body + 0.055 * grain;
+    if (material == MATERIAL_BASALT || material == MATERIAL_ROCK_TOP)
+        relief += 0.18 * (abs(PeriodicNoise(uv * 8, 8, seed + 2u)) - 0.18);
+    else if (material == MATERIAL_GRANITE)
+        relief += 0.12 * abs(PeriodicNoise(uv * 20, 20, seed + 3u));
+    else if (material == MATERIAL_SANDSTONE || material == MATERIAL_SNOW)
+        relief += 0.075 * sin(2.0 * PI * (uv.y * 6.0 + uv.x + 0.65 * body));
+    else if (material == MATERIAL_LITTER)
+        relief += 0.16 * PeriodicNoise(uv * float2(12, 40), int2(12, 40), seed + 4u);
+    else if (material == MATERIAL_COBBLE)
+    {
+        int2 pebble;
+        relief += Grains(uv * 18.0, 18, seed + 5u, 0.85, float2(0.26, 0.49), pebble) - 0.07;
+    }
+    Sample s;
+    s.height = HEIGHT_RANGE[material] * relief;
+    s.color = 1.0 + 0.55 * relief + 0.19 * grain;
+    s.cavity = saturate(0.96 + 0.32 * relief);
+    return s;
 }
 
 [numthreads(8, 8, 1)]
@@ -401,10 +421,12 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     // Material id.z at mip 0. Slope by centred differences over one texel, wrapping around the tile.
     const float tile = TILES[id.z], texel = tile / size;
     const float2 p = (id.xy + 0.5) * texel;
-    const Sample s = Recipe(id.z, p);
-    const float2 slope = float2(Recipe(id.z, p + float2(texel, 0.0)).height - Recipe(id.z, p - float2(texel, 0.0)).height,
-                                Recipe(id.z, p + float2(0.0, texel)).height - Recipe(id.z, p - float2(0.0, texel)).height)
+    // The legacy sand and limestone recipes were authored on periodic 8 m tiles.
+    const float recipeScale = (id.z == MATERIAL_SAND || id.z == MATERIAL_ROCK) ? 8.0 / tile : 1.0;
+    const Sample s = Recipe(id.z, p * recipeScale);
+    const float2 slope = float2(Recipe(id.z, (p + float2(texel, 0.0)) * recipeScale).height - Recipe(id.z, (p - float2(texel, 0.0)) * recipeScale).height,
+                                Recipe(id.z, (p + float2(0.0, texel)) * recipeScale).height - Recipe(id.z, (p - float2(0.0, texel)) * recipeScale).height)
                        / (2.0 * texel);
     outColor[id] = float4(saturate(0.5 * s.color), saturate(s.cavity));
-    outSurface[id] = float4(saturate(slope * 0.25 + 0.5), saturate(s.height / HEIGHT_RANGE[id.z] + 0.5), 0.0);
+    outSurface[id] = float4(saturate(slope * 0.25 + 0.5), saturate(s.height / HEIGHT_RANGE[id.z] + 0.5), 0.5);
 }

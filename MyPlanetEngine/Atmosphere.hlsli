@@ -178,7 +178,9 @@ float3 SunDiscAboveAir(float h, float muS, float ground)
 // (SunDiscAboveAir): a lit hull and the meter agree to the frame, by a moon or through an orbital sunset.
 float3 SunTransmittance(float h, float muS, float ground)
 {
+#ifndef TERRAIN_BELOW_ATMOSPHERE
     if (h > ATMOSPHERE_HEIGHT_KM) return SunDiscAboveAir(h, muS, ground);
+#endif
     const float3 t = transmittanceLut.SampleLevel(linearClamp, float3(TransmittanceUv(h, muS), GroundCoordinate(ground)), 0.0).rgb;
     return t * smoothstep(-SUN_ANGULAR_RADIUS, SUN_ANGULAR_RADIUS, muS - HorizonCosine(h));
 }
@@ -214,12 +216,16 @@ float3 SkyIrradianceAt(float h, float muS, float ground, float3 vertical)
                                                             GroundCoordinate(ground)), 0.0).rgb;
 #ifndef ATMOSPHERE_TABLE
     sky+=NIGHT_IRRADIANCE;
+    const float dayRef = muS > 0.05 ? SUN_ILLUMINANCE.y * muS : 0.0;
     [unroll] for(uint i=0;i<3;++i) {
+        const float3 moon = Moonlight(i);
+        if (all(moon <= 0.0) || (dayRef > 0.0 && dot(moon, 1.0) < 1e-6 * dayRef)) continue;
         const float mu=dot(MoonDirectionFrom(i,vertical*(PLANET_RADIUS_KM+h)),vertical);
+        if (mu < -0.15) continue;
         const float3 beam=SunTransmittance(h,mu,ground);
         const float3 scattered=skyIrradianceLut.SampleLevel(linearClamp,
             float3(AltitudeSunUv(h,mu,SKY_IRRADIANCE_MAX_HEIGHT,SKY_IRRADIANCE_SIZE),GroundCoordinate(ground)),0).rgb/PI;
-        sky+=Moonlight(i)*(beam*saturate(mu)+scattered);
+        sky+=moon*(beam*saturate(mu)+scattered);
     }
 #endif
     return sky;
@@ -254,6 +260,17 @@ float3 PlanetDirection(float3 p)
     return normalize(p.x * faceX.xyz + p.y * faceY.xyz + p.z * faceZ.xyz);
 }
 
+#ifdef ATMOSPHERE_LOCAL_MIST
+#include "Climate.hlsli"
+#endif
+
+float MiePhaseG(float nu, float g)
+{
+    const float g2 = g * g;
+    return (3.0 / (8.0 * PI)) * ((1.0 - g2) * (1.0 + nu * nu))
+         / ((2.0 + g2) * pow(max(1.0 + g2 - 2.0 * g * nu, 1e-4), 1.5));
+}
+
 // A ray over the relief, through its shadow (the mesh's shadow heights, Horizon.hlsl) and over the haze's ground
 // (PlanetMap.hlsli): its origin, from the planet's centre, and its direction, in the face's frame (km). The tables,
 // without relief, leave it off.
@@ -262,25 +279,37 @@ struct ShadowRay
     float3 origin;
     float3 direction;
     bool on;
+#ifdef ATMOSPHERE_CLOUD_SHAFTS
+    float3 weatherOriginKm;
+    float3 weatherViewQ;
+    float3 weatherSunQ;
+    bool   cloudsOn;
+#endif
 };
 
 // How far the point at distance t along the ray, at altitude h, stands above the shadow height (km): negative in shadow.
-// The shadow height is the one the march toward the sun gave each vertex with its horizon (Shadows.hlsli), bilinear
-// between the four around the point, like the mesh's height: the relief's shadow in the air is that of the image.
-// Beyond the mesh, no relief.
-float ShadowMargin(ShadowRay ray, float t, float h)
+// Also extracts local mesh elevation (km) and inland wetness from the same 4 bilinear vertices for local valley mist.
+void ShadowAndGroundAt(ShadowRay ray, float t, float h, out float margin, out float meshElevKm, out float meshWet)
 {
-    if (!ray.on || erosionMode.w!=0u)
-        return 1.0;
-    if (h > MAX_TERRAIN_HEIGHT / 1000.0)
-        return h; // no relief that high
+    meshElevKm = 0.0;
+    meshWet = 0.0;
+    if (!ray.on || erosionMode.w != 0u) { margin = 1.0; return; }
+    if (h > MAX_TERRAIN_HEIGHT / 1000.0) { margin = h; return; }
     const float3 p = ray.origin + t * ray.direction;
     uint4 ids;
     float2 f;
-    if (!MeshCell(p.xy * (1000.0 * BOTTOM / p.z), ids, f))
-        return h + 1.0;
-    return h - Bilinear(float4(shadowMesh[ids.x].shadow, shadowMesh[ids.y].shadow, shadowMesh[ids.z].shadow,
-                               shadowMesh[ids.w].shadow), f) / 1000.0;
+    if (!MeshCell(p.xy * (1000.0 * BOTTOM / p.z), ids, f)) { margin = h + 1.0; return; }
+    const FaceVertex va = shadowMesh[ids.x], vb = shadowMesh[ids.y], vc = shadowMesh[ids.z], vd = shadowMesh[ids.w];
+    margin = h - Bilinear(float4(va.shadow, vb.shadow, vc.shadow, vd.shadow), f) / 1000.0;
+    meshElevKm = Bilinear(max(float4(va.elevation, vb.elevation, vc.elevation, vd.elevation), 0.0), f) / 1000.0;
+    meshWet = Bilinear(float4(va.waterCoverage, vb.waterCoverage, vc.waterCoverage, vd.waterCoverage), f);
+}
+
+float ShadowMargin(ShadowRay ray, float t, float h)
+{
+    float margin, elevKm, wet;
+    ShadowAndGroundAt(ray, t, h, margin, elevKm, wet);
+    return margin;
 }
 
 // The tables' air is the same everywhere: the haze's ground of the slice being computed (km).
@@ -331,6 +360,29 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         return 0.0;
 
     const float phaseR = RayleighPhase(nu), phaseM = MiePhase(nu);
+#ifdef ATMOSPHERE_LOCAL_MIST
+    const float phaseMist = MiePhaseG(nu, 0.78);
+    // Hoist regional climate & map lookups ONCE per ray (climate varies over ~50 km) instead of 12x inside the loop.
+    float rayHumid = 0.0, rayTempW = 0.0, rayCoastalBase = 0.0, rayMapWater = 0.0;
+    const float hEndRay = HeightAlong(h0, mu, end);
+    const bool rayHasMist = shadow.on && erosionMode.w == 0u && min(h0, hEndRay) < 4.5 && end > start + 0.15;
+    [branch] if (rayHasMist)
+    {
+        const float tMid = start + 0.5 * min(end - start, 24.0);
+        const float hMid = HeightAlong(h0, mu, tMid);
+        const float3 dMid = PlanetDirection(shadow.origin + tMid * shadow.direction);
+        const float4 localMap = planetMap.SampleLevel(linearClamp, dMid, 0.0);
+        const float4 clim0 = ClimateAt(linearClamp, dMid, 10000.0, 0);
+        const float humidity = ClimateHumidity(clim0.x);
+        const float tempC = clim0.y - 6.5 * max(hMid, 0.0);
+        const float continentality = ClimateAt(linearClamp, dMid, 10000.0, 1).z;
+        rayHumid = smoothstep(0.30, 0.75, humidity);
+        rayTempW = smoothstep(-10.0, 4.0, tempC);
+        rayCoastalBase = (1.0 - continentality) * smoothstep(0.22, 0.60, humidity);
+        rayMapWater = max(saturate((localMap.z - log2(600.0)) / log2(256.0)) * 0.55,
+                          smoothstep(1.0, 10.0, localMap.y) * 0.70);
+    }
+#endif
     const float dt = (end - start) / steps;
     float3 light = 0.0;
     float hA = HeightAlong(h0, mu, start), marginA = ShadowMargin(shadow, start, hA), groundA = GroundAlong(shadow, start);
@@ -343,26 +395,74 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         const float muS = clamp((r0 * muS0 + t * nu) / r, -1.0, 1.0);
         const float hB = HeightAlong(h0, mu, t + 0.5 * dt);
         const float groundM = GroundAlong(shadow, t), groundB = GroundAlong(shadow, t + 0.5 * dt);
-        const Medium m = MediumAlong(hA, h, hB, float3(groundA, groundM, groundB));
-        const float marginM = ShadowMargin(shadow, t, h), marginB = ShadowMargin(shadow, t + 0.5 * dt, hB);
-        const float lit = 0.5 * (LitPart(marginA, marginM) + LitPart(marginM, marginB));
+        Medium m = MediumAlong(hA, h, hB, float3(groundA, groundM, groundB));
+        float marginM, meshElevKm, meshWet;
+        ShadowAndGroundAt(shadow, t, h, marginM, meshElevKm, meshWet);
+        const float marginB = ShadowMargin(shadow, t + 0.5 * dt, hB);
+        float lit = 0.5 * (LitPart(marginA, marginM) + LitPart(marginM, marginB));
+#ifdef ATMOSPHERE_CLOUD_SHAFTS
+        // Crepuscular cloud sun shafts through boundary-layer haze & valley mist (skipped in high orbit / far rays).
+        [branch] if (shadow.cloudsOn && lit > 0.01 && h < 3.6 && muS > 0.03 && t < 35.0 && camVertical.w < 18.0)
+            lit *= CloudAirShaftT(shadow.weatherOriginKm + shadow.weatherViewQ * t, shadow.weatherSunQ, h, muS, dt);
+#endif
+        float mistScat = 0.0;
+#ifdef ATMOSPHERE_LOCAL_MIST
+        // Delicate translucent low-lying mist ribbon hugging humid valley floors, rivers & coasts (zero texture fetches).
+        if (rayHasMist && rayTempW > 0.01 && min(hA, min(h, hB)) < max(meshElevKm, 0.0) + 0.35 && t > 0.15)
+        {
+            const float mistFloorKm = max(meshElevKm, 0.0);
+            const float valleyDepthKm = max(groundM - mistFloorKm, 0.0);
+            const float valley = smoothstep(0.06, 0.45, valleyDepthKm);
+            const float waterProx = max(smoothstep(0.04, 0.45, meshWet), rayMapWater);
+            const float coastal = rayCoastalBase * smoothstep(0.18, 0.01, mistFloorKm);
+            const float diurnal = lerp(0.20, 1.0, 1.0 - smoothstep(0.06, 0.42, muS));
+            const float nearFade = smoothstep(0.15, 0.95, t);
+            const float mistStrength = (1.0 - (1.0 - 0.55 * valley * rayHumid)
+                                            * (1.0 - 0.65 * waterProx * (0.35 + 0.65 * rayHumid))
+                                            * (1.0 - 0.30 * coastal)) * rayTempW * diurnal * nearFade;
+            const float mistH = lerp(0.035, 0.095, valley);
+            const float aboveA = max(hA - mistFloorKm, 0.0);
+            const float aboveM = max(h  - mistFloorKm, 0.0);
+            const float aboveB = max(hB - mistFloorKm, 0.0);
+            const float mistMean = 0.5 * (MeanDensity(aboveA, aboveM, mistH) + MeanDensity(aboveM, aboveB, mistH))
+                                 * (1.0 - smoothstep(mistFloorKm + 0.10, mistFloorKm + 0.32, h));
+            const float mistExt = LOCAL_MIST_EXTINCTION * mistStrength * mistMean;
+            mistScat = 0.97 * mistExt;
+            m.extinction += mistExt;
+        }
+#endif
         hA = hB;
         marginA = marginB;
         groundA = groundB;
-        float3 source = SunTransmittance(h, muS, groundM) * lit * (m.rayleigh * phaseR + m.mie * phaseM);
+        float3 singlePhase = m.rayleigh * phaseR + m.mie * phaseM;
+#ifdef ATMOSPHERE_LOCAL_MIST
+        singlePhase += mistScat * phaseMist;
+#endif
+        float3 source = SunTransmittance(h, muS, groundM) * lit * singlePhase;
         if (withMultiScattering)
+        {
+            float3 multiPhase = m.rayleigh + m.mie * (1.0 - MIE_ASYMMETRY);
+#ifdef ATMOSPHERE_LOCAL_MIST
+            multiPhase += mistScat * (1.0 - 0.78);
+#endif
             // Van de Hulst similarity for the isotropic multiple-scattering source.
-            source += MultiScattering(h, muS, groundM) * (m.rayleigh + m.mie * (1.0 - MIE_ASYMMETRY));
+            source += MultiScattering(h, muS, groundM) * multiPhase;
+        }
         source *= SUN_ILLUMINANCE;
 #ifndef ATMOSPHERE_TABLE
-        // Secondary sources scatter through this same air. The finite bodies supply their phase and eclipse flux.
+        // Secondary sources scatter through this same air; skipped in daylight when < 1e-6 of sunlight.
         if (shadow.on) {
+            const float dayRef = muS > 0.05 ? SUN_ILLUMINANCE.y * muS : 0.0;
             const float3 view=normalize(shadow.direction);
             const float3 up=normalize(shadow.origin+view*t);
             [unroll] for(uint moon=0;moon<3;++moon) {
+                const float3 mFlux = Moonlight(moon);
+                if (all(mFlux <= 0.0) || (dayRef > 0.0 && dot(mFlux, 1.0) < 1e-6 * dayRef)) continue;
                 const float3 dir=MoonDirectionFrom(moon,shadow.origin+view*t);
-                const float moonMu=dot(up,dir), moonNu=dot(view,dir);
-                source+=Moonlight(moon)*SunTransmittance(h,moonMu,groundM)
+                const float moonMu=dot(up,dir);
+                if (moonMu < -0.15) continue;
+                const float moonNu=dot(view,dir);
+                source+=mFlux*SunTransmittance(h,moonMu,groundM)
                     *(m.rayleigh*RayleighPhase(moonNu)+m.mie*MiePhase(moonNu));
             }
         }

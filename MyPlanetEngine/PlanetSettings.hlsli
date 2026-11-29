@@ -3,6 +3,7 @@
 // changing a value here and rebuilding brings back any logged configuration.
 #ifndef PLANET_SETTINGS_HLSLI
 #define PLANET_SETTINGS_HLSLI
+#include "GroundObjectLayout.h"
 
 // ---------------------------------------------------------------------------------------------
 // The relief (Relief.hlsli; docs/spec-relief-tectonique.md): the large forms from the tectonic map (Tectonics.h), the
@@ -370,6 +371,15 @@ static const float4 BEACH = float4(2.5, 1.0, 120.0, 0.4);
 static const float2 BEACH_SLOPE = float2(0.12, 0.22);
 // The fetch samples' distances offshore (km), along the ground normal's horizontal component on the sphere.
 static const float3 BEACH_FETCH = float3(3.0, 10.0, 30.0);
+// Shore step 2 bands (Materials.hlsli, docs/recherche-cotes.md), water heights scaled by CoastExposure:
+// WET_SHORE: x top (1.0 m), y softness (+-0.25 m), z width cap on ultra-flat plains (45 m).
+// WRACK_BELT: tide wrack line lo, hi, soft (m), broken by 16 m..50 cm noise.
+// ALGAE_BELT: intertidal rock algae top, soft (m).
+// LICHEN_BELT: dark maritime lichen lo, hi, soft (m), broken by 32 m..1 m noise.
+static const float3 WET_SHORE   = float3(1.0, 0.25, 45.0);
+static const float3 WRACK_BELT  = float3(1.06, 1.16, 0.04);
+static const float2 ALGAE_BELT  = float2(0.4, 0.15);
+static const float3 LICHEN_BELT = float3(0.8, 3.0, 0.35);
 // The strata's perturbation (Materials.hlsli, StrataShift): the beds' slope scale in their 8 km octave, 15 % less at
 // each octave down to 4 m. It replaced a regional dip and folds, which left the other regions' beds level.
 static const float STRATA_SLOPE = 0.4;
@@ -409,8 +419,9 @@ static const float STRATA_FORMATION_CONTRAST = 0.3;
 // of 4 x 2^k m. Tufts, denser: cells of 2 x 2^k m, in windows twice as many cells wide (D3DApp must match).
 // ---------------------------------------------------------------------------------------------
 
-static const int2 OBJECT_OCTAVES = int2(-5, 0);
-static const int2 TUFT_OCTAVES = int2(-3, -2);
+static const int2 OBJECT_OCTAVES = int2(STONE_FIRST_OCTAVE, STONE_LAST_OCTAVE);
+static const int2 TUFT_OCTAVES = int2(TUFT_FIRST_OCTAVE, TUFT_LAST_OCTAVE);
+static const int2 DEADWOOD_OCTAVES = int2(WOOD_FIRST_OCTAVE, WOOD_LAST_OCTAVE);
 // Where debris lies at all: a field of the planet's gradient noise, regions of 0.5 to 32 km, of deviation 0.29, raised by
 // OBJECT_STONY.z times what strips the ground of its fines or feeds it debris: three times the scree's share, bare ground
 // the drier, the slope's tangent. Debris from OBJECT_STONY.x, wholly past y: none on 80 % of the meadows, half the dry sands
@@ -428,8 +439,13 @@ static const float GRASS_ROCKS = 0.03;
 // at the foot of ground steeper than 35 to 45 degrees, where the ground eases under OBJECT_GATHER degrees.
 static const float2 DEBRIS_ABUNDANCE = float2(0.05, 0.25);
 static const float2 OBJECT_GATHER = float2(10.0, 20.0);
-// Tufts: the share of the ground they cover in each octave, x in grass, y on sand and bare soil, dry and few.
-static const float2 TUFT_COVER = float2(0.2, 0.01);
+// Tufts: share of ground covered per octave: x open meadow, y sparse dry sand/soil.
+// TUFT_HABITAT_COVER: x humid woodland ferns/understorey, y alpine/steppe tussock, z riverbank reeds/sedges.
+// TUFT_PIXELS / TUFT_CELLS: smooth visibility out to ~48-65 m with mesh-aware stem burial.
+static const float2 TUFT_COVER = float2(0.42, 0.025);
+static const float3 TUFT_HABITAT_COVER = float3(0.26, 0.22, 0.34);
+static const float2 TUFT_PIXELS = float2(3.0, 6.5);
+static const float2 TUFT_CELLS = float2(2.4, TUFT_MAX_CELLS);
 // The ground's form, read over OBJECT_LANDFORM m around a stone: the mean slope above it, and its curvature, the
 // Laplacian of the height (1/m). Below -OBJECT_CREST.x, from x to y, a crest or a cliff top, which loose debris leaves:
 // a share OBJECT_CREST.z of scree's and rockfall's there.
@@ -452,7 +468,7 @@ static const float2 OBJECT_PIXELS = float2(6.0, 9.0);
 // And only where the mesh carries its foot: where the mesh's cells are under OBJECT_CELLS.y times its width, whole under
 // OBJECT_CELLS.x. Coarser cells draw the ground too far from the exact one: up to 84 cm under 2 m blocks seen from 200 m,
 // in cells of 4 m (docs/spec-objets-proximite.md).
-static const float2 OBJECT_CELLS = float2(1.0, 1.5);
+static const float2 OBJECT_CELLS = float2(1.0, ROCK_MAX_CELLS);
 
 // ---------------------------------------------------------------------------------------------
 // Vegetation (docs/recherche-vegetation.md): trees and shrubs from the climate, objects near the camera on the same
@@ -485,7 +501,8 @@ static const float2 TREE_COVER_MODES = float2(0.2, 0.8);
 // The patches', from y m down to 8 m, within the woods: the forest's stands, the rest its clearings, of 30 m to 1 km, in
 // every forest. Within the stands, the crowns cover STAND_COVER of the ground; the stands fill the share of the forest's
 // land that gives its mode, 80 %: at least a tenth of any forest is clearings.
-static const float2 PRESENCE_SCALES = float2(32768.0, 1024.0);
+static const float2 PRESENCE_SCALES = float2(131072.0, 1024.0);
+static const float  WOOD_DENSITY_SPREAD = 0.45;
 static const float STAND_COVER = 0.9;
 // Shrubs have their own patch field. SHRUB_LAND sets the midpoint threshold. The density transition has an
 // intrinsic spread in units of the field's standard deviation. At full density, SHRUB_COVER.x is desert cover,
@@ -567,6 +584,7 @@ static const float  HAZE_TOP_WIDTH_KM      = 0.3;
 // of its height, a range of ridges 20 km apart under 1 %: the haze thins over the summits and fills the valleys.
 static const float  HAZE_GROUND_SCALE_KM   = 10.0;
 static const float  MIE_ASYMMETRY          = 0.7;
+static const float  LOCAL_MIST_EXTINCTION  = 0.065; // delicate valley/river/coastal mist ribbon extinction (1/km)
 static const float3 OZONE_ABSORPTION       = float3(0.650e-3, 1.881e-3, 0.085e-3);
 static const float  OZONE_CENTRE_KM        = 25.0; // tent profile, 30 km wide
 static const float  OZONE_HALF_WIDTH_KM    = 15.0;

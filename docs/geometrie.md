@@ -2,6 +2,22 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**River reflection and bed optics, 2026-11-29**
+
+- The off-screen reflection samples a reduced drawing of the existing terrain vertices and the same planet-placed trees. The refracted bed uses the slope and depth of that terrain. Both are optical representations of the planetary geometry. [Inland water](spec-eaux-interieures.md)
+
+**Dry rock cornices, 2026-11-29**
+
+- Added relief below the 13.5 m terrain octave. A body-fixed 32 m fold and 12 m joints interrupt a bed with vertical periods of 8 m and 4 m. The two signed components together displace the ground by at most 0.48 m.
+- The shared physical height supplies flight and walking contact, plant roots, rock placement, depth and land silhouettes. The bed fades in above a parent slope of 0.55 and away from water and graded surfaces.
+- Each component fades between twelve and eight samples per period, accounting for the elevation change across a cell. The near pass subdivides the existing triangles fractionally up to five segments per edge in cells 0.32 to 1.60 m wide. Adjacent patches derive edge factors from their shared endpoints. Beyond this band the ordinary mesh carries the part it resolves.
+- The domain shader recomputes the bed on the interpolated parent triangle at each draw. Its input is the current terrain. Contact probes use the full field at their own footprint. The overlay is a radial height field and can form recesses and lips with a single surface height at each ground point.
+
+**Forest floor and scree, 2026-11-29**
+
+- The terrain supports instanced stones, tufts, fallen trunks, branches and stumps. Their footprints follow local slope, cover and water. The texture carries the finer litter and gravel.
+- The botanical review bank supplies generated trunks, crowns and understory for existing plant roles. Model choice preserves the planetary placement and root contact field. [Ground objects](spec-objets-proximite.md)
+
 **Transport flight controls, 2026-11-25.** Manufactured vehicle geometry. Each 0.69 m elevon uses the upper and lower surfaces of the existing outer wing. The fixed wing and moving panel have closed ribs at the cut. Each elevon folds with its parent wing. The two existing fin leaves retain their individual cylinders. Rendering, shadows and contact share the hinge transforms. [Transport controls](spec-vaisseau.md)
 
 **Transport landing support, 2026-11-24.** Vehicle contact geometry. Sample the existing terrain or lunar surface below the three authored gear pads. Their plane supplies the parked attitude and height. Surface water and slopes over 12° exclude a landing site. [Transport landing](spec-vaisseau.md)
@@ -124,6 +140,7 @@ Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it
 
 | Surcouche | Family | Scale | Amplitude | Where | Arrêt | Status |
 |---|---|---|---|---|---|---|
+| Dry rock beds | Added relief | 8 m and 4 m vertical periods | At most 0.48 m either side of the parent surface | Exposed dry slopes, with shore and earthwork fades | Each period reaches zero below eight samples | 2026-11-29 flight candidate, physical field in `TerrainCornice.hlsli` |
 | City earthworks | Local replacement | pads of 6 to 170 m; banks of 1:2, or twice the ground's slope up to 2:1, reached over 2 m, crest and toe rounded over 1.5 m, within 24 m of the pad; one loaded bank's land grid, 1 to 3 km | ground at the pad's level on the pad; within its bank, held to 1:2 from it; nothing beyond | terrain mesh, pixels, screen relief, vegetation, horizons, walking and flight contact near a loaded city; erosion, planet map, city probe and batch cameras read the natural relief | a bank without `grading.bin` | 2026-11-11; `spec-ville-procedurale.md#earthworks` |
 | Rivers' map for wide footprints | Filtering | cells of about 25 km; sampling radius from one cell, alone from √2 cells | the complete evaluation filtered over one cell, beds folded into the ground; area kept, sharper than a much wider footprint's box | mesh vertices, distant screen texels, fine limb samples | without the map, `erosionMode.z = 0`: the courses at every footprint | 2026-11-05; `spec-erosion.md`; route `2026-11-05-orbite-correction.txt` |
 | Composed river-corridor mean | Filtering | physical floor, wall, spur and bank transitions; sample footprint, minimum 2 m | signed local incision averaged with four-point quadrature on each piece; frozen local fields | step B valleys at every sampling resolution | part of the physical profile | 2026-11-03; `spec-erosion.md`; flight route `2026-11-03-approche-berges.txt` |

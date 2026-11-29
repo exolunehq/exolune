@@ -10,6 +10,8 @@
 
 ## What it contains
 
+- [Inland water history](spec-eaux-interieures-historique.md) records the river and lake tests of screen-edge extrapolation, shallow foam and stationary shoreline flicker.
+
 - [Flight and immersion history](spec-vol-immersion-historique.md) records the earlier drive responses, long-lived entry heat and cockpit rendering trials reviewed by the pilot.
 
 - [Ship sound history](recherche-son-historique.md) preserves the first procedural engine, throttle mapping, wind experiments and middleware comparison.
@@ -77,6 +79,7 @@
 |  `spec-hybride-scans.md`  | Photo scans, tag `piste/essai-hybride-scans` ; its conclusions are integrated. |
 |  `spec-textures-generees-historique.md`  | The experiments drawn from the comparison and what they became; the towers of the rock generated and its structure of 64 m, removed the 2026-10-24. |
 |  `spec-texturage-universel-historique.md`  | Retired palette ramps and terrain-cover sampling trials. |
+| [Proximity object experiments](spec-objets-proximite-historique.md) | October 2026 plans, reference photos, placement counts, ground contact and timings. |
 |  `spec-relief-reel.md`  | The relief of materials carried by the mesh: disabled the 2026-10-23, removed from the code the 2026-10-30, tag `piste/parois-gradins` ; geometry track (`../geometrie.md`). |
 |  `spec-parois.md`  | The walls in grades: disabled the 2026-10-23, removed from the code the 2026-10-30, tag `piste/parois-gradins`. |
 |  `spec-normales-spline-historique.md`  | The cardinal spline prefilter and `SPLINE_SHARPENING`, removed the 2026-10-30, tag `jalon/09-normales-spline`; the fine-grid reconstruction's captures, 2026-11-01. |

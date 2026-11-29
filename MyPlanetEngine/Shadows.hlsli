@@ -73,6 +73,71 @@ float SunHorizon(SHADOW_MESH verts, float2 xy, float3 p, float3 up, float h, out
     shadow = h + rise / max(1.0 - sinSun * sinSun, 1e-6);
     return asin(horizon);
 }
+
+// Safe mesh height read: returns false beyond mesh or if any corner vertex was frustum-culled (NaN pos).
+bool MeshHeightValid(SHADOW_MESH verts, float2 xy, out float height)
+{
+    uint4 ids;
+    float2 t;
+    height = 0.0;
+    if (!MeshChartCell(xy, ids, t))
+        return false;
+    const FaceVertex va = verts[ids.x], vb = verts[ids.y], vc = verts[ids.z], vd = verts[ids.w];
+    if ((asuint(va.pos.x) & 0x7fffffffu) > 0x7f800000u || (asuint(vb.pos.x) & 0x7fffffffu) > 0x7f800000u
+        || (asuint(vc.pos.x) & 0x7fffffffu) > 0x7f800000u || (asuint(vd.pos.x) & 0x7fffffffu) > 0x7f800000u)
+        return false;
+    height = Bilinear(max(float4(va.elevation, vb.elevation, vc.elevation, vd.elevation), TERRAIN_MIN_HEIGHT), t);
+    return true;
+}
+
+float3 HorizonNeighbourPos(SHADOW_MESH verts, uint id, float3 self)
+{
+    const float3 p = verts[id].pos;
+    return (asuint(p.x) & 0x7fffffffu) > 0x7f800000u ? self : p;
+}
+
+// Bounded 4-direction relief sky visibility above the local surface's own tangent plane (0..1).
+// Fixed physical radii (8 m..8.5 km) bandwidth-weighted against cellSize prevent mesh-refinement mutation.
+float SkyVisibility(SHADOW_MESH verts, float2 xy, float3 pos, float3 up, float h, uint4 nb, float cellSize)
+{
+    const float3 crossN = cross(HorizonNeighbourPos(verts, nb.y, pos) - HorizonNeighbourPos(verts, nb.x, pos),
+                                HorizonNeighbourPos(verts, nb.w, pos) - HorizonNeighbourPos(verts, nb.z, pos));
+    const float len2 = dot(crossN, crossN);
+    float3 unit = len2 > 0.0 ? crossN * rsqrt(len2) : up;
+    if (dot(unit, up) < 0.0) unit = -unit;
+    const float invUp = rcp(max(dot(unit, up), 0.15));
+
+    const float inv2R = 0.5 / faceParams.y;
+    const float planeStretch = rcp(max(up.z, 0.35)); // face-plane step per tangent metre
+    static const float2 dirs[4] = { float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0) };
+    static const float radii[8] = { 8.0, 22.0, 60.0, 165.0, 450.0, 1200.0, 3200.0, 8500.0 };
+
+    float visSum = 0.0;
+    [unroll]
+    for (uint d = 0u; d < 4u; ++d)
+    {
+        const float3 dRaw = float3(dirs[d], 0.0);
+        const float3 dir3 = normalize(dRaw - dot(dRaw, up) * up);
+        const float localSlope = -dot(unit, dir3) * invUp;
+        const float base = max(localSlope, 0.0);
+        float tMax = base;
+        [unroll]
+        for (uint k = 0u; k < 8u; ++k)
+        {
+            const float u = radii[k];
+            const float w = smoothstep(0.75 * cellSize, 1.5 * cellSize, u);
+            if (w <= 0.0)
+                continue;
+            float e;
+            if (!MeshHeightValid(verts, MeshChartPoint(xy + (u * planeStretch) * dirs[d]), e))
+                break;
+            const float dh = (e - h) - inv2R * u * u;
+            tMax = max(tMax, w * (dh / u));
+        }
+        visSum += (1.0 + base * base) / (1.0 + tMax * tMax);
+    }
+    return clamp(0.25 * visSum, 0.20, 1.0);
+}
 #endif
 
 // The share of the sun's disc above the horizon (rad), its mean over the pixel: sigma, the horizon's spread within it.

@@ -9,6 +9,12 @@ Status: validated the 2026-10-23; steps 1 and 2 done, step 3 in progress. Replac
 - Use the terrain's existing cover weights. Snow has restrained cool variation. Exposed rock and scree carry stronger slopes. Sand carries warmer variation. Canopy colour uses stand-scale contrast over the existing crown and cover model.
 - Use aerial photographs of Denali for snowfield continuity and exposed ribs, Mount St. Helens for vegetation beside exposed rock, and Death Valley for rock and dust contrast. [Alasdair Turner, Denali aerial photographs](https://alasdairturner.com/blog/2016/3/27/oyg9psfvwvuyj6yuyoe36ey8fqlml4), [USGS aerial photograph of Mount St. Helens](https://www.usgs.gov/media/images/aerial-photo-mount-st-helens-june-2024), [USGS Ubehebe Craters](https://www.usgs.gov/media/images/ubehebe-craters-death-valley-california).
 
+**Ground palette and photo detail**
+
+- Regional geology sets both the diffuse colour of loose stones and bedrock and the surface detail on exposed rock. The palette runs from basalt through granite and limestone to ochre and red sandstone. Iron enrichment and dry-region varnish modify the local colour.
+- Fourteen material slices supply sand, rock faces and tops, scree, fine grain, litter, cobbles, bare soil and snow. Ten Poly Haven CC0 scans provide photographed relief and diffuse variation. Each missing scan keeps its procedural slice. [Ground material layout](../MyPlanetEngine/GroundMaterialPalette.h) and [scan manifest](../tools/scans-polyhaven.csv).
+- Place and blend photos in planet coordinates at their physical scale. Their offsets and orientation vary between patches. Bare soil uses dirt. Shallow water can reveal a bed of rounded cobbles. Shaded forest soil carries leaf litter. The pixel footprint filters their detail as the camera climbs. [Terrain materials](../MyPlanetEngine/Materials.hlsli)
+
 **Terrain palette and matte shading, 2026-11-20**
 
 - Use one diffuse palette at every footprint. Preserve linear luminance when changing chroma. Keep more colour in fresh rock than in weathered fragments.
@@ -228,7 +234,7 @@ python tools/valide_bandes.py <exe> <dossier> [--sites 15]
 ![Before, then with textured bare ground: the marked view, a mountain, a desert](images/sol-nu.png)
 
 **The corrections:**
-- **The bare ground has its texture:** the photo `sandy_gravel_02`, a sandy and stony desert soil, without the wrinkles of sand; its detail strips of 50 cm to 64 m, `SOIL_BANDS`. It enters into the slope, relief and cavity like other soils.
+- The October trial used `sandy_gravel_02` on bare soil with detail bands from 50 cm to 64 m. The current bare-soil and sand roles are listed in the ground palette above.
 - **The benchmark and validator have a sixth class,** `soil`, the rest of the floors after the grass and sand laid, pulled and measured like the others.
 - **The rule, in `principes.md`:** every pixel of the ground belongs to a material that has its stack of strips.
 

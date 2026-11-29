@@ -3079,7 +3079,10 @@ def _relief_ground(ctx, p, valleys=True, rivers_enabled=True):
     rough = rough + (1.0 - rough) * youth * _smooth(500.0, 1500.0, relief)
     rough = rough + (0.6 - rough) * np.maximum(mesas, badlands)
 
+    wall_slope = np.linalg.norm(slope - np.sum(slope*p, axis=1)[:, None]*p, axis=1) if cell_km < 0.005 else np.zeros(len(p))
+    wall_slope = np.where(h > 2.0, wall_slope, 0.0)
     return dict(elev=h, large=large, relief=relief, youth=youth, strata=strata, ravines=ravines[0][0], ravine_slope=ravines[0][1],
+                _wall_slope=wall_slope,
                 rivers=rivers, fine=fine[0],
                 channel_bed=v['channel_bed'],channel_surface=v['channel_surface'],lake_level=v['lake_level'],flow=v['flow'],
                 volcanoes=volc, volcanic=volcanic, _fin=fin, _smooth=smooth,
@@ -3117,6 +3120,34 @@ def _relief_finish(ctx, p, h, near, rocky, smooth, cell_km, fin):
     def cap(x):
         return np.where(x > RELIEF_HIGHEST[0], RELIEF_HIGHEST[0] + RELIEF_HIGHEST[1] * np.tanh((x - RELIEF_HIGHEST[0]) / RELIEF_HIGHEST[1]), x)
     return cap(h)
+
+
+def _rock_beds(p, h, slope, cell):
+    """TerrainCornice.hlsli, in metres. Each band needs 8–12 samples per vertical period."""
+    pitch = cell*np.maximum(1.0, slope + 0.35)
+    bed = 1.0 - _smooth(8.0/12.0, 1.0, pitch)
+    fold = gradient_noise(p*(R/32.0), _rseed(8), True)
+    joint = gradient_noise(p*(R/12.0), _rseed(8) + 1, True)
+    lens = _smooth(-0.32, 0.42, joint + 0.35*fold)
+    phase = 2.0*np.pi*np.mod((h - 2.4*fold)/8.0, 1.0)
+    lip = 1.0 - _smooth(4.0/12.0, 0.5, pitch)
+    return lens*(0.38*bed*np.sin(phase) - 0.10*lip*np.sin(2.0*phase))
+
+
+def _add_rock_beds(p, ground, cell):
+    h = ground["elev"]
+    slope = ground.pop("_wall_slope")
+    dry_height = h - np.maximum(0.0, ground["lake_level"])
+    bank = ground.get("river_bank", np.zeros(len(h)))
+    wet = ground.get("water_coverage", ground["water_depth"] > 0.0)
+    sel = ((cell*np.maximum(1.0, slope + 0.35) < 1.0) & (dry_height > 2.0) & (wet == 0.0)
+           & (ground["water_depth"] <= 0.0) & (bank < 1.0) & (slope > 0.55))
+    if np.any(sel):
+        weight = _smooth(0.55, 0.95, slope[sel])*_smooth(2.0, 7.0, dry_height[sel])*(1.0-bank[sel])
+        h[sel] += weight*_rock_beds(p[sel], h[sel], slope[sel], cell)
+        ground["water_level"][sel] = np.minimum(ground["water_level"][sel], h[sel])
+        ground["surface"][sel] = h[sel]
+    return ground
 
 
 def _relief(ctx, p, valleys=True, rivers_enabled=True):
@@ -3161,7 +3192,7 @@ def _relief(ctx, p, valleys=True, rivers_enabled=True):
         ground["water_distance"] = np.minimum(rivers["distance"], np.where(lake > 0.0, np.abs(lake - h), 1e9))
         ground['river_bank'] = rivers['bank']
         ground["river_cost"] = rivers["cost"]
-        return ground
+        return _add_rock_beds(p, ground, 1000.0*args[9])
     channel_surface,channel_bed = ground.pop('channel_surface'),ground.pop('channel_bed')
     river_surface = np.minimum(h,channel_surface)
     h -= erosion_channel_cut(h,channel_bed,channel_surface)
@@ -3171,7 +3202,7 @@ def _relief(ctx, p, valleys=True, rivers_enabled=True):
     ground['flow'] = np.where((lake|(ground['water_level']<=0.))[:,None],0.,ground['flow'])
     ground['water_depth'] = np.maximum(ground['water_level']-h,0.)
     ground['surface'] = np.maximum(ground['water_level'],h)
-    return ground
+    return _add_rock_beds(p, ground, 1000.0*args[9])
 
 
 def elevation(ctx, p, extra=False, valleys=True):

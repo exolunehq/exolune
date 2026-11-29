@@ -33,6 +33,8 @@
 #include "AirlessTerrain.h"
 #include "FlightFrame.h"
 #include "FlightDynamics.h"
+#include "GroundMaterialPalette.h"
+#include "GroundObjectLayout.h"
 class Ocean;
 namespace Tectonics { struct Map; }
 
@@ -183,6 +185,9 @@ protected:
         XMFLOAT4 charShadowInfo;
         XMFLOAT4X4 twinSunShadow;
         XMFLOAT4 twinShadowInfo;
+        XMFLOAT4X4 foliageSunShadow[2];
+        XMFLOAT4 foliageShadowInfo;
+        XMFLOAT4 foliageShadowBias;
     };
     static_assert(sizeof(FrameConstants) <= 65536, "The frame constants must fit one constant buffer view.");
 
@@ -211,10 +216,14 @@ protected:
         float volcanic; // the fresh volcanic ground (Planet.hlsli)
         float horizon; // toward the sun, for the terrain's cast shadow (Horizon.hlsl)
         float shadow;  // the column's shadow height, for the air (Horizon.hlsl)
+        float skyVis;  // relief sky visibility above local tangent plane [0..1] (Horizon.hlsl)
         XMFLOAT4 water; // downstream velocity (planet frame), water stage (m)
         float waterDistance; // Planet.hlsli: contour candidate distance
         float waterDepth, waterCoverage; // footprint mean depth and physical wet fraction
+        uint32_t corniceSite;
+        float corniceOffset;
     };
+    static_assert(sizeof(FaceVertex) == 84, "FaceVertex layout mismatch with Planet.hlsli.");
 
     static constexpr double PlanetRadius = 6378000.0;
     // The mesh: a face of FaceCells x FaceCells cells, then up to MaxRings square rings of 4 x FaceCells
@@ -273,6 +282,8 @@ protected:
     // Both near the ground, with the rock's near detail (PixelShaderNear.hlsl): under NearDetailClearance (m) above it,
     // where its pixels come under 25 cm; higher up its code, never run, cost up to 0.1 ms.
     ComPtr<ID3D12PipelineState> mTerrainShadeNearPSO, mTerrainShadeScreenNearPSO;
+    ComPtr<ID3D12PipelineState> mCorniceDepthPSO, mCorniceWirePSO;
+    ComPtr<ID3D12PipelineState> mCorniceShadePSO, mCorniceScreenPSO, mCorniceNearPSO, mCorniceScreenNearPSO;
     static constexpr double NearDetailClearance = 1000.0;
     ComPtr<ID3D12PipelineState> mComputePSO;
     ComPtr<ID3D12PipelineState> mComputePairsPSO; // the same, in a flight: the lattice in pairs of floats (round 8)
@@ -300,6 +311,29 @@ protected:
     ComPtr<ID3D12PipelineState> mLocalContactPso,mLocalContactResolvePso;
     bool mLocalContactsEnabled=true;
     void ApplyLocalContacts();
+    // Half-res water screen-space reflections (WaterSsr.hlsli): runs right after ApplyLocalContacts.
+    ComPtr<ID3D12Resource> mWaterSsr[2];
+    UINT mWaterSsrWrite = 0;
+    XMFLOAT2 mWaterSsrPreviousFov = {}; // tangents of the last traced view, zero after a skipped view
+    ComPtr<ID3D12RootSignature> mWaterSsrRoot;
+    ComPtr<ID3D12PipelineState> mWaterSsrTracePso, mWaterSsrResolvePso;
+    bool mWaterSsrEnabled = true;
+    ComPtr<ID3D12Resource> mWaterGuardColor, mWaterGuardSun, mWaterGuardDepth, mWaterGuardFrame, mWaterGuardIndices;
+    ComPtr<ID3D12PipelineState> mWaterGuardTerrainPso, mWaterGuardDemandPso;
+    ComPtr<ID3D12Resource> mWaterGuardDemand, mWaterGuardZero;
+    FrameConstants* mWaterGuardConstants = nullptr;
+    D3D12_INDEX_BUFFER_VIEW mWaterGuardIndexView = {};
+    UINT mWaterGuardWidth = 0, mWaterGuardHeight = 0;
+    void DrawWaterGuard(UINT ringCount);
+    void ApplyWaterSsr(UINT ringCount);
+    // 2-cascade planet-locked local foliage & rock shadow map (0..120 m, Komorebi).
+    static const UINT FoliageShadowSize = 1024;
+    ComPtr<ID3D12Resource> mFoliageShadowMap;
+    ComPtr<ID3D12DescriptorHeap> mFoliageShadowDsvHeap;
+    ComPtr<ID3D12PipelineState> mObjectShadowPSO;
+    // Stateless GPU ambient micro-life (soaring bird flocks, pollen motes, falling leaves, sea spray).
+    ComPtr<ID3D12RootSignature> mAmbientRoot;
+    ComPtr<ID3D12PipelineState> mAmbientBirdsPSO, mAmbientParticlesPSO;
 
     // Temporal smoothing (key T, MYPLANETENGINE_TAA at startup): the tone map pass blends the composite image with the
     // previous result, reprojected, and writes the new result into the other history image.
@@ -338,7 +372,7 @@ protected:
     // Close-up materials, generated once at startup (docs/spec-textures-generees.md): two texture arrays,
     // colour and cavity, then slope and height, one slice per material, with their mips. Must match
     // MaterialGenerator.hlsl and PixelShader.hlsl.
-    static const UINT MaterialCount = 7; // sand, rock, scree, their fine tiles, the rock's top-down photo
+    static const UINT MaterialCount = GROUND_MATERIAL_COUNT;
     static const UINT MaterialSize = 1024;
     static const UINT MaterialMips = 11;  // 1024 down to 1
     ComPtr<ID3D12Resource> mMaterials[2];
@@ -402,7 +436,7 @@ protected:
     ComPtr<ID3D12Resource> mScreenRiverFallback;
     static const UINT ScreenTimestampCount = 39;
     UINT mScreenWorkTexels = 0;
-    static const UINT ScreenWorkBytes = (4 + 39) * sizeof(float); // ScreenReliefWork.hlsli
+    static const UINT ScreenWorkBytes = (4 + 40) * sizeof(float); // ScreenReliefWork.hlsli
     struct ScreenInputs {
         XMFLOAT4 faceX, faceY, faceZ;
         double nadir[4];
@@ -453,15 +487,21 @@ protected:
     struct ShapeVertex { XMFLOAT3 pos; float height; XMFLOAT3 normal; float shade; };
     static void BuildRocks(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static void BuildTufts(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
-    static const UINT RockVariants = 8, RockVertices = 642; // an icosphere cut three times
-    static const UINT TuftVariants = 4, TuftBlades = 40, TuftVertices = TuftBlades * 7;
+    static void BuildDeadwood(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
+    static const UINT RockVariants = ROCK_VARIANTS, RockVertices = ROCK_VERTICES;
+    static const UINT TuftVariants = TUFT_VARIANTS, TuftBlades = TUFT_BLADES, TuftVertices = TUFT_VERTICES;
+    static const UINT DeadwoodVariants = DEADWOOD_VARIANTS, DeadwoodVertices = DEADWOOD_VERTICES;
     // The stones' instances, then the tufts' from ObjectClassCapacity, the plants' from twice it, the far ones' from three
     // times it (PlanetPlantPlacement); the census writes one record per candidate.
-    static const UINT ObjectClassCapacity = 262144, ObjectCandidates = 262144;
-    static const UINT ObjectCapacity = ObjectCandidates > 4 * ObjectClassCapacity ? ObjectCandidates : 4 * ObjectClassCapacity;
-    static const UINT ObjectSlices = 8;    // the lattice's slices, one per class and octave: OBJECT_OCTAVES, TUFT_OCTAVES
+    static const UINT ObjectClassCapacity = CLASS_CAPACITY, ObjectCandidates = 262144;
+    static const UINT DeadwoodBase = 4 * ObjectClassCapacity, DeadwoodCapacity = DEADWOOD_CAPACITY;
+    static const UINT ObjectCapacity = DeadwoodBase + DeadwoodCapacity;
+    static const UINT RockSlices = STONE_LAST_OCTAVE - STONE_FIRST_OCTAVE + 1;
+    static const UINT TuftSlices = TUFT_LAST_OCTAVE - TUFT_FIRST_OCTAVE + 1;
+    static const UINT DeadwoodSlices = WOOD_LAST_OCTAVE - WOOD_FIRST_OCTAVE + 1;
+    static const UINT ObjectSlices = RockSlices + TuftSlices + DeadwoodSlices;
     static constexpr double ObjectFinestCell = 0.125; // the finest lattice cell, the stones' at OBJECT_OCTAVES.x
-    static const UINT ObjectWindow = 224;  // lattice cells per side of the tufts' windows, the stones' half
+    static const UINT ObjectWindow = GROUND_OBJECT_WINDOW;
     static const UINT PlanetPlantWindow = 512; // the plants' tiles per side: trees keep their volume down to 5 pixels
     // The counters: the stones' indirect draw's arguments, then the measures of the gap between their feet and the
     // ground the mesh draws: placed, measured, sum of |gap| (0.01 mm), largest drop of the ground under a foot and rise
@@ -471,7 +511,8 @@ protected:
     // screen (0.01 px), the far ones placed and kept; at 37 to 39, the tiles and plants over the capacities.
     enum ObjectStat : UINT { DrawInstances = 1, Placed = 5, Measured, GapSum, GapBelow, GapAbove, FloatRatio, Floating, Evaluated,
                              SinkRatio, GapPixels, TuftsPlaced, TuftArguments, TuftInstances, PlantsPlaced = 21, PlantInstances = 23,
-                             PlantFloating = 27, PlantGap, PlantsCoarse, PlantCoarseInstances = 31, ObjectCounters = 40 };
+                             PlantFloating = 27, PlantGap, PlantsCoarse, PlantCoarseInstances = 31,
+                             DeadwoodPlaced = COUNT_DEADWOOD, DeadwoodArguments = DEADWOOD_ARGUMENTS, ObjectCounters = DeadwoodArguments + 5 };
     static constexpr float ObjectsView = 13.0f; // the objects' diagnostic view, MYPLANETENGINE_VIEW=objects
     static constexpr float HeightView = 25.0f;  // the height seen over the ground, then the distance: every object drawn
     ComPtr<ID3D12RootSignature> mObjectRootSignature;
@@ -480,6 +521,7 @@ protected:
     ComPtr<ID3D12CommandSignature> mObjectDispatchSignature;
     ComPtr<ID3D12PipelineState> mObjectPSO;
     ComPtr<ID3D12PipelineState> mTuftPSO;
+    ComPtr<ID3D12PipelineState> mDeadwoodPSO, mDeadwoodShadowPSO;
     ComPtr<ID3D12CommandSignature> mObjectCommandSignature;
     ComPtr<ID3D12Resource> mObjectInstances;
     ComPtr<ID3D12Resource> mObjectCounters;
@@ -491,7 +533,7 @@ protected:
     ComPtr<ID3D12Resource> mShapeVertices; // the rocks', then the tufts' from mTuftShapeOffset bytes
     ComPtr<ID3D12Resource> mShapeIndices;  // the same, one index list per class
     D3D12_INDEX_BUFFER_VIEW mShapeIndexView = {};
-    UINT64 mTuftShapeOffset = 0;
+    UINT64 mTuftShapeOffset = 0, mDeadwoodShapeOffset = 0;
     bool mFoliageFade = true; // key H: impostor-mesh fade of the plants (PlanetFoliageLod.hlsli)
     UINT mFoliageFadeFrame = 0;
     // The plants (docs/vegetation-planetaire.md): placed on the planet's lattice, sorted by model and representation,

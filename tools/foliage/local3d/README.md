@@ -1,5 +1,39 @@
 # Local vegetation production
 
+**Planetary tree review bank**
+
+- `procedural_trees.py` generates seven seeded woody masters. Each source folder contains the GLB, recipe fingerprint, geometry audit and SHA-256.
+- Spruce, Scots pine and a broken conifer occupy boreal and montane tree roles. Acacia, birch, palm and tree fern occupy steppe, temperate and tropical roles.
+- Use a fresh external output directory and a prepared 31-role base. The 2026-11-29 review bank is `E:/ExoluneAssets/biome-diversity-v1/review-bank-v2`.
+- Rebuild with the offline Python and Blender environments used by the shared foliage pipeline.
+
+```powershell
+$work = 'E:/ExoluneAssets/planetary-trees-new'
+$base = 'E:/ExoluneAssets/biome-diversity-v1/base31'
+$previous = 'E:/ExoluneAssets/understory-2026-11-04/review-bank-generated-ground'
+$tools = 'tools/foliage/local3d'
+$python = 'C:/Python313/python.exe'
+$blender = 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe'
+& $blender --background --factory-startup --threads 4 --python-exit-code 1 --python "$tools/procedural_trees.py" -- --out "$work/sources"
+if ($LASTEXITCODE) { throw 'Master generation failed' }
+foreach ($item in @(@('compact',34614),@('windshaped',34615))) {
+    & $python "$tools/variations.py" --source "$work/sources/boreal_spruce/plant.glb" --out "$work/sources/boreal_spruce_$($item[0])/plant.glb" --profile $item[0] --seed $item[1]
+    if ($LASTEXITCODE) { throw 'Structural variation failed' }
+}
+foreach ($species in Get-ChildItem -Directory "$work/sources") {
+    $source = Join-Path $species.FullName 'plant.glb'
+    & $blender --background --factory-startup --threads 4 --python-exit-code 1 --python "$tools/topology.py" -- $source --out "$($species.FullName)/topology.json"
+    if ($LASTEXITCODE) { throw 'Topology check failed' }
+    $options = if ($species.Name -eq 'tropical_tree_fern') { '--tile','1024','--shrub-family','5' } else { '--tile','2048' }
+    & $python "$tools/native.py" --source $source --out "$work/native/$($species.Name)" --name $species.Name --base $base --lods @options
+    if ($LASTEXITCODE) { throw 'Native cook failed' }
+}
+& $python "$tools/compose_tree_review.py" --base $previous --native "$work/native" --out "$work/review-bank"
+```
+
+- Composition checks each source, topology report, material, wind stream and LOD. It retains every model already in the base and records the exact runtime hashes in `bank-report.json`.
+- Review the assembled bank in Exolune with the rendering route and `lance.ps1 -Plantes <review-bank>`. Artistic acceptance belongs to that bank and its sources.
+
 **Complete native chain**
 
 ```powershell

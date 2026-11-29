@@ -1,9 +1,11 @@
 // The channel rung's queries list their rivers' nodes by wave (Erosion.hlsli); the whole relief's do not, its helper
 // lanes feeding the ocean's derivatives.
 #define EROSION_WAVE_LIST
+#define TERRAIN_BELOW_ATMOSPHERE
 #include "Planet.hlsli"
 #include "PlanetSettings.hlsli"
 #include "Atmosphere.hlsli"
+#include "SurfaceLighting.hlsli"
 #include "Materials.hlsli"
 #include "Shadows.hlsli"
 #include "Objects.hlsli"
@@ -27,6 +29,46 @@ float3 SrgbToLinear(float3 c)
 // ---------------------------------------------------------------------------------------------
 
 #include "TerrainNormals.hlsli"
+
+// Reconstruct stage relative to the local water level before interpolation.
+// Absolute kilometre-scale heights lose the millimetre differences between neighbouring screen pixels.
+float3 BedSlopeMoment(uint id, float stageOrigin)
+{
+    const FaceVertex v = splineVertices[id];
+    const float wet = v.water.w > 0.0 && v.waterDepth > 0.0 ? saturate(v.waterCoverage) : 0.0;
+    return float3(wet, wet * (v.water.w - stageOrigin), wet > 0.0 ? v.waterDepth : 0.0);
+}
+
+float3 BedSlopeSample(float2 xy, float stageOrigin, float centreDepth)
+{
+    uint4 ids;
+    float2 t;
+    if (!MeshCell(xy, ids, t)) return float3(1.0, 0.0, centreDepth);
+    const float3 m = lerp(lerp(BedSlopeMoment(ids.x, stageOrigin), BedSlopeMoment(ids.y, stageOrigin), t.x),
+                          lerp(BedSlopeMoment(ids.z, stageOrigin), BedSlopeMoment(ids.w, stageOrigin), t.x), t.y);
+    return m.x > 0.01 ? float3(1.0, m.yz / m.x) : 0.0;
+}
+
+void InlandOpticalSlopes(float3 up, float cell, float level, float depth, float footprint, float3 dx, float3 dy,
+                         inout float2 depthStep, inout float2 levelStep)
+{
+    const float weight = 1.0 - smoothstep(0.25, 1.0, footprint);
+    [branch] if (weight <= 0.0 || up.z <= 0.0) return;
+    const float2 xy = up.xy * (faceParams.y / up.z);
+    const float span = max(0.75, cell);
+    const float3 east = BedSlopeSample(xy + float2(span, 0), level, depth);
+    const float3 west = BedSlopeSample(xy - float2(span, 0), level, depth);
+    const float3 north = BedSlopeSample(xy + float2(0, span), level, depth);
+    const float3 south = BedSlopeSample(xy - float2(0, span), level, depth);
+    // A dry neighbour has zero water depth. Only wet samples participate in the stage gradient.
+    const float2 bed = float2(east.z - west.z, north.z - south.z) / (2.0 * span);
+    const float2 stage = float2((east.y - west.y) / max(east.x + west.x, 1.0),
+                                (north.y - south.y) / max(north.x + south.x, 1.0)) / span;
+    const float2 u = float2(dot(dx, faceX.xyz), dot(dx, faceY.xyz));
+    const float2 v = float2(dot(dy, faceX.xyz), dot(dy, faceY.xyz));
+    depthStep = lerp(depthStep, float2(dot(bed, u), dot(bed, v)), weight);
+    levelStep = lerp(levelStep, float2(dot(stage, u), dot(stage, v)), weight);
+}
 
 bool FineCoverHeight(float2 index, int cells, out float height)
 {
@@ -82,6 +124,8 @@ struct Ground
     float  canopy;      // the share of the pixel the canopy beyond the objects covers, seen from the camera
     float  nearer;      // how much nearer the camera than the ground the canopy is met, on average over the pixel (m)
     float3 canopyAlbedo;
+    float4 surface;     // x: base roughness [0.08..0.95], y: wetness [0..1], z: snow [0..1], w: macro exposure [-1..1]
+    float  treesDrawn;  // fraction of local canopy represented by drawn casters (for unbiased Komorebi shadow blend)
 };
 
 // The view of the pixel, for the plants the objects draw (Vegetation.hlsli): its distance (m), its angle (rad), the
@@ -101,10 +145,10 @@ float3 WithAlbedoChroma(float3 albedo, float chroma)
 // tangent direction towards the nearer pole, face-local; pixel: log2 of the pixel size (m).
 Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shoreNormal, float sinLat, float3 poleward, float pixel,
                float3 dqdx, float3 dqdy, float3 geology, float volcanic, float slopeSpread, float elevationSpread,
-               float cellSize, float footprint)
+               float cellSize, float footprint, float inlandWet)
 {
     const Materials m = GroundMaterials(q, elevation, up, normal, shoreNormal, sinLat, poleward, pixel, dqdx, dqdy, slopeSpread,
-                                        elevationSpread, 0.0); // gMesh* and gStrata* set by PSMain
+                                        elevationSpread, 0.0, geology.x); // gMesh* and gStrata* set by PSMain
 
     // Vegetation (docs/recherche-vegetation.md): the plants' canopy over the open land, below.
     Vegetation v = VegetationAt(m.temperature, m.humidity, m.coldSigma, m.amplitude, Exposure(PlanetDirection(up), elevation, elevationSpread));
@@ -114,7 +158,15 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     if (v.able > 0.0 && (v.trees > 0.0 || v.shrubs * v.shrubCold > 0.0))
         WoodsAt(q, pixel, v);
     float3 color = VegetatedGroundColor(m,v);
-    color *= lerp(1.0, m.grass.color, m.grassAmount) * lerp(1.0, m.sand.color, m.sandAmount) * lerp(1.0, m.soil.color, m.soilAmount);
+    const float litterCover = TEXTURE_DETAIL * ForestLitterCover(v);
+    const float litterDetail = litterCover * (1.0 - smoothstep(TILES[MATERIAL_LITTER], 2.0 * TILES[MATERIAL_LITTER], footprint));
+    Texture litter = FlatTexture();
+    [branch] if (litterDetail > 0.0 && m.snow < 1.0)
+        litter = GeneratedTexture(MATERIAL_LITTER, TILES[MATERIAL_LITTER], MATERIAL_FINE + MATERIAL_SAND,
+            q, dqdx, dqdy, PlanetDirection(normal), PlanetDirection(up), 8.0 * m.regional.z, false);
+    const float3 soilDetail = lerp(1.0, m.grass.color, m.grassAmount) * lerp(1.0, m.sand.color, m.sandAmount)
+                            * lerp(1.0, m.soil.color, m.soilAmount);
+    color *= lerp(soilDetail, litter.color, litterDetail);
     // On fresh volcanic ground (Volcanoes.hlsli), the soil gives way to ash and scoria, dark grey, under their textures.
     const float3 ash = VOLCANIC_ASH * lerp(1.0, m.sand.color, m.sandAmount) * lerp(1.0, m.soil.color, m.soilAmount);
     color = lerp(color, ash, VOLCANIC_COVER * volcanic);
@@ -133,15 +185,23 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     color = lerp(color, 0.58 * dust, paletteWeight * openDust);
     const float rockTexture = paletteWeight * smoothstep(0.02, 0.14, m.rockAll);
     const float3 rockAlbedo = bedrock * lerp(1.0, m.stone.color, rockTexture);
+    // Coastal rock belts (docs/recherche-cotes.md step 2): dark maritime lichen & intertidal algae.
+    const float rockLuma = dot(m.stone.color, ALBEDO_LUMINANCE);
+    const float3 algaeAlbedo = float3(0.045, 0.058, 0.022) * lerp(0.8, 1.2, rockLuma);
+    const float3 lichenAlbedo = float3(0.038, 0.040, 0.036) * lerp(0.75, 1.25, rockLuma);
+    float3 coastRockAlbedo = lerp(rockAlbedo, lichenAlbedo, 0.72 * m.shoreBands.w);
+    coastRockAlbedo = lerp(coastRockAlbedo, algaeAlbedo, 0.78 * m.shoreBands.z);
     // Where soil blankets the bedrock, it also dilutes the loose fragments.
     // The scree texture varies the mix within the luminance of its constituents.
     const float3 fragments = WithAlbedoChroma(rockAlbedo, 1.0 - 0.25 * paletteWeight);
     const float baseFragmentShare = lerp(0.28, 0.58, smoothstep(0.0, 0.25, m.rock));
     const float fragmentShare = saturate(baseFragmentShare + 0.40 * paletteWeight * (dot(m.scree.color, ALBEDO_LUMINANCE) - 1.0));
     const float3 screeAlbedo = lerp(color, fragments, fragmentShare);
-    color = lerp(lerp(color, screeAlbedo, m.screeWeight), rockAlbedo, m.rock);
+    color = lerp(lerp(color, screeAlbedo, m.screeWeight), coastRockAlbedo, m.rock);
 
     color = lerp(color, lerp(float3(0.50, 0.42, 0.30), VOLCANIC_ASH, volcanic) * lerp(1.0, m.sand.color, m.sandAmount), m.beach); // beach, black on lava
+    const float3 wrackAlbedo = float3(0.065, 0.055, 0.036) * lerp(0.7, 1.3, dot(m.sand.color, ALBEDO_LUMINANCE));
+    color = lerp(color, wrackAlbedo, 0.82 * m.shoreBands.y);
     color = lerp(color, float3(0.85, 0.86, 0.90) * m.snowColor, m.snow);
     // The canopy the objects do not draw, the trees' in their stands and the shrubs' in the open, a Boolean canopy: of the
     // footprint -log(1 - cover), the share not drawn; the ground under a drawn crown is hidden by it anyway; seen from the
@@ -213,10 +273,41 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
                          (1.0-max(m.snow,max(m.beach,m.rock)))*saturate(dot(up,normal))*v.able;
     const MossMaterial moss=GroundMoss(q,pixel,mossSite);
     color=lerp(color,moss.albedo,moss.weight);
-    g.detailScale = lerp(1.0, 0.5, max(m.snow, m.beach));
-    const float3 soilSlope=lerp(m.textureSlope*(1.0-m.snow)+m.snow*m.snowSlope,
+
+    // Per-material base roughness, combined coastal + riverbank wetness, and Lagarde porosity darkening.
+    float soilRough = lerp(0.80, 0.88, m.grassAmount);
+    soilRough = lerp(soilRough, 0.82, m.sandAmount) + m.grassAmount * m.grass.roughness
+             + m.sandAmount * m.sand.roughness + m.soilAmount * m.soil.roughness;
+    soilRough = lerp(soilRough, 0.85 + litter.roughness, litterCover);
+    soilRough = lerp(soilRough, 0.86, VOLCANIC_COVER * volcanic);
+    const float rockCavityRough = saturate(lerp(0.74, 0.82, weathering) + m.stone.roughness + 0.10 * (1.0 - m.stone.cavity));
+    float coastRockRough = lerp(rockCavityRough, 0.88, 0.72 * m.shoreBands.w);
+    coastRockRough = lerp(coastRockRough, 0.26, 0.78 * m.shoreBands.z);
+    float rough = lerp(lerp(soilRough, 0.78 + m.scree.roughness, m.screeWeight), coastRockRough, m.rock);
+    rough = lerp(rough, 0.80 + m.sand.roughness, m.beach);
+    rough = lerp(rough, 0.88, 0.82 * m.shoreBands.y);
+    rough = lerp(rough, 0.90, moss.weight);
+    const float snowRough = lerp(0.40, 0.52, smoothstep(-10.0, -1.0, m.temperature));
+    rough = clamp(lerp(rough, snowRough + m.snowRoughness, m.snow), 0.16, 0.95);
+
+    const float wet = saturate(max(m.shoreBands.x, inlandWet)) * (1.0 - m.snow);
+    if (wet > 0.001)
+    {
+        float porosity = lerp(lerp(0.85, 0.55, m.rock), 0.85, m.beach);
+        porosity = lerp(porosity, 0.45, m.grassAmount * (1.0 - m.rock) * (1.0 - m.beach));
+        color *= lerp(1.0, 1.0 - 0.58 * porosity, wet);
+        color = lerp(color, color * color * 1.35, 0.25 * wet * porosity);
+        rough = lerp(rough, lerp(0.10, 0.18, m.rock), smoothstep(0.15, 0.95, wet));
+    }
+
+    g.detailScale = lerp(1.0, 0.5, max(m.snow, m.beach)) * lerp(1.0, 0.40, wet);
+    const float wetFlat = lerp(1.0, 0.35, wet * (1.0 - 0.60 * m.rock));
+    const float3 substrateSlope = lerp(m.textureSlope, TangentSlope(litter.slope,normal), litterDetail * v.able);
+    const float3 soilSlope=lerp(lerp(substrateSlope,m.snowSlope,m.snow)*wetFlat,
                                 TangentSlope(moss.slope,normal),moss.weight);
     g.slope = lerp(soilSlope, TangentSlope(crowns.slope, normal), canopySeen);
+    g.surface = float4(rough, wet, m.snow, v.exposure);
+    g.treesDrawn = treesDrawn;
     const float aerial = TEXTURE_DETAIL * smoothstep(2.0, 5.0, pixel);
     [branch] if (aerial > 0.0 && pixel < 10.0)
     {
@@ -237,7 +328,8 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
         g.slope += TangentSlope(bands.slope * (aerial * lerp(roughness, canopySlope, canopySeen)), normal);
     }
     g.albedo = saturate(color);
-    const float cavity = lerp(lerp(lerp(1.0, m.sand.cavity, m.sandAmount) * lerp(1.0, m.soil.cavity, m.soilAmount), lerp(1.0, m.scree.cavity, TEXTURE_DETAIL), m.screeWeight),
+    const float soilCavity = lerp(lerp(1.0, m.sand.cavity, m.sandAmount) * lerp(1.0, m.soil.cavity, m.soilAmount), litter.cavity, litterDetail);
+    const float cavity = lerp(lerp(soilCavity, lerp(1.0, m.scree.cavity, TEXTURE_DETAIL), m.screeWeight),
                               lerp(1.0, m.stone.cavity, TEXTURE_DETAIL), m.rock);
     g.cavity = lerp(1.0, cavity, 1.0 - m.snow);
     // The diagnostic views, in the order of D3DApp's names: the decisions' weights, before the layers cover
@@ -257,10 +349,11 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
 }
 
 #include "TerrainShipShadow.hlsli"
+#include "FoliageShadow.hlsli"
 Texture2D<float> citySunMap : register(t53);
 Texture2D<float> charSunMap : register(t54);
 float CityShadowOn(float3 p){
-    if(cityLandGrid.w<.5)return 1;
+    [branch] if(cityLandGrid.w<.5)return 1;
     float4 c=mul(float4(p,1),citySunShadow);float3 q=c.xyz/c.w;
     float2 uv=q.xy*float2(.5,-.5)+.5;
     if(any(uv<0)||any(uv>1)||q.z<0||q.z>1)return 1;
@@ -274,7 +367,7 @@ float CityShadowOn(float3 p){
     return lerp(1,lit/9,smoothstep(0,.045,edge));
 }
 float CharShadowOn(float3 p){
-    if(charShadowInfo.x<.5)return 1;
+    [branch] if(charShadowInfo.x<.5)return 1;
     float4 c=mul(float4(p,1),charSunShadow);float3 q=c.xyz/max(c.w,1e-6);
     float2 uv=q.xy*float2(.5,-.5)+.5;
     if(any(uv<0)||any(uv>1)||q.z<0||q.z>1)return 1;
@@ -321,19 +414,8 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     }
     // The sun's share the relief leaves lit (Shadows.hlsli): its disc above the mesh's horizon, interpolated between the
     // vertices, its mean over the horizons the pixel spans; times what the relief finer than the mesh leaves lit.
-    const float horizonSpread = sqrt((ddx(input.horizon) * ddx(input.horizon) + ddy(input.horizon) * ddy(input.horizon)) / 12.0);
-    float3 splineSurface;
-    float splineElevation, splineWeight;
-    const float3 splineNormal = SplineNormal(input.chart, input.corner, up, splineSurface, splineElevation, splineWeight);
-    float fineWeight, fineElevation, fineUncertainty;
-    float4 fineInland;
-    float3 fineFlow;
-    uint4 fineNear;
-    const float3 fineNormal = FineNormal(up, fineWeight, fineElevation, fineInland, fineFlow, fineUncertainty, fineNear);
-    const float fineCell = FineGridCell();
-    // The fine grid lights the ground from face cells of FINE_LIGHT_MIN_CELL; the materials are decided on it further down.
-    const float lightWeight = fineWeight * smoothstep(FINE_LIGHT_MIN_CELL, 2.0 * FINE_LIGHT_MIN_CELL, 2.0 * faceParams.x / faceParams.w);
-    // The screen relief, where on, takes over from both: the true relief down to its texels, whatever the grid's cells.
+    const float horizonSpread = sqrt((ddx(input.horizon.x) * ddx(input.horizon.x) + ddy(input.horizon.x) * ddy(input.horizon.x)) / 12.0);
+    // Evaluate screen relief first so SplineNormal + FineNormal are skipped when screenWeight == 1.0 (orbit).
     float screenWeight, screenElevation;
     float4 screenInland;
     float3 screenPosition;
@@ -341,8 +423,36 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     float3 screenFlow;
     const float3 screenNormal = ScreenNormal(input.position.xy, up, screenWeight, screenElevation, screenInland, screenPosition,
                                              screenGround, screenFlow);
-    const float3 vertexNormal = normalize(lerp(normalize(lerp(normalize(lerp(normalize(input.normal), splineNormal, splineWeight)),
+    float3 splineSurface = input.pos, splineNormal = up;
+    float splineElevation = input.elevation, splineWeight = 0.0;
+    float fineWeight = 0.0, fineElevation = input.elevation, fineUncertainty = 0.0;
+    float4 fineInland = input.inland;
+    float3 fineFlow = input.water.xyz, fineNormal = up;
+    uint4 fineNear = (uint4)0x80u;
+    [branch] if (screenWeight < 1.0)
+    {
+        if (input.elevation >= -300.0 || input.inland.x > 0.0)
+            splineNormal = SplineNormal(input.chart, input.corner, up, splineSurface, splineElevation, splineWeight);
+        fineNormal = FineNormal(up, fineWeight, fineElevation, fineInland, fineFlow, fineUncertainty, fineNear);
+    }
+    const float fineCell = FineGridCell();
+    // The fine grid lights the ground from face cells of FINE_LIGHT_MIN_CELL; the materials are decided on it further down.
+    const float lightWeight = fineWeight * smoothstep(FINE_LIGHT_MIN_CELL, 2.0 * FINE_LIGHT_MIN_CELL, 2.0 * faceParams.x / faceParams.w);
+    float3 vertexNormal = normalize(lerp(normalize(lerp(normalize(lerp(normalize(input.normal), splineNormal, splineWeight)),
                                                               fineNormal, lightWeight)), screenNormal, screenWeight));
+#ifdef PIXEL_NEAR_DETAIL
+    // The spline and fine grid carry the parent terrain. Add only the change of
+    // inclination introduced by an actual subdivided triangle.
+    const float2 extraSlope = float2(ddx(input.cornice.w), ddy(input.cornice.w));
+    [branch] if (any(extraSlope != 0.0))
+    {
+        const float3 parentFace = cross(dpdy - up * extraSlope.y, dpdx - up * extraSlope.x);
+        const float parentArea = dot(parentFace, parentFace);
+        if (parentArea > 1e-20)
+            vertexNormal = normalize(vertexNormal + outwardFace
+                - parentFace * (dot(parentFace, up) < 0.0 ? -rsqrt(parentArea) : rsqrt(parentArea)));
+    }
+#endif
     // The grain starts below the lighting's cells, and fewer slopes hide within them.
     const float cellSize = lerp(rcp(lerp(rcp(input.cellSize), rcp(fineCell), lightWeight)), max(footprint * screenRelief.w, CREASE_MIN_CELL),
                                 screenWeight);
@@ -354,7 +464,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                                    screenSpread, screenWeight);
     // On the screen relief, what the relief finer than its texels leaves lit, about its own normal: the mesh's, its cells
     // sliding under the view, made the light tremble with them.
-    const float sunShare = SunAboveHorizon(dot(up, lightDir.xyz), input.horizon, horizonSpread)
+    const float sunShare = SunAboveHorizon(dot(up, lightDir.xyz), input.horizon.x, horizonSpread)
                          * FinerReliefLit(dot(normalize(lerp(normalize(input.normal), screenNormal, screenWeight)), lightDir.xyz),
                                           lerp(input.slopeSpread, slopeSpread, screenWeight))
                          * ShipShadowOn(input.pos) * CityShadowOn(input.pos) * CharShadowOn(input.pos);
@@ -372,7 +482,9 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     // the grid slides (docs/principes.md). The coast keeps its own per-pixel contour.
     const float gridUncertainty = (1.0 - screenWeight) * fineWeight * fineUncertainty;
     const float materialSpread = sqrt(elevationSpread * elevationSpread + gridUncertainty * gridUncertainty);
-    float oceanCoverage = 1.0 - SpreadStep(-1.0, 1.0, elevation, elevationSpread);
+    const float shoreMeshSlope = SlopeOf(dot(vertexNormal, up));
+    const float oceanShoreSigma = ShoreSpread(elevationSpread, shoreMeshSlope, log2(max(footprint, 1e-4)));
+    float oceanCoverage = 1.0 - LandShare(elevation, oceanShoreSigma);
     // On the screen relief the sea's edge is its contour at the texels, antialiased across the pixel: spread over the
     // heights of a whole cell, the coast blurred into a band where the shelf is flat.
     const float screenOceanAA = max(abs(ddx(elevation)) + abs(ddy(elevation)), 0.02);
@@ -398,7 +510,11 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     const bool lakeBands = !ErosionRivers();
     const float bandScale = lakeBands ? 1.0 : lerp(CONTOUR_CHANNEL_BAND.x, CONTOUR_CHANNEL_BAND.z,
                                                    smoothstep(CONTOUR_CHANNEL_BAND.y, CONTOUR_CHANNEL_BAND.w, sampleCell));
-    const float riverSupport = 1.0 - smoothstep(2.0 * bandScale * sampleCell, 3.0 * bandScale * sampleCell, abs(inlandSample.w));
+    // Skip false-positive refinement deep inside open lakes or wide river interiors.
+    const bool deepInlandInterior = inlandSample.x >= 0.999
+        && (waterDepth > 3.0 * heightBand || inlandSample.w < -3.0 * bandScale * sampleCell);
+    const float riverSupport = deepInlandInterior ? 0.0
+        : (1.0 - smoothstep(2.0 * bandScale * sampleCell, 3.0 * bandScale * sampleCell, abs(inlandSample.w)));
     float mixedShore = smoothstep(0.0, 0.02, inlandSample.x) * (1.0 - smoothstep(0.98, 1.0, inlandSample.x));
     // Keep the cancellation-free nadir offset used by TerrainAt; no planet-sized float position.
     const float3 offset = up.x * faceX.xyz + up.y * faceY.xyz - (dot(up.xy, up.xy) / max(1.0 + up.z, 1e-6)) * faceZ.xyz;
@@ -422,29 +538,20 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         if (riverHalo) inlandCoverage *= 1.0 - unresolved * (1.0 - screenWeight);
     }
     // The screen relief already holds the contour at its texels: no per-pixel query under it.
-    // At the limb a screen stencil may miss the sphere. Its fallback is the filtered mesh/fine-grid water,
-    // not an unbounded second terrain evaluation inside the pixel shader. Both use the same wet moments.
-#ifdef PIXEL_SCREEN_RELIEF
-    // The screen relief at full weight (PixelShaderScreen.hlsl, D3DApp::Draw): never refined; known to the compiler.
-    const float refine = 0.0;
-#else
-    const float refine = (1.0 - screenRelief.z) * unresolved * max(coastSupport, max(riverSupport, mixedShore));
-#endif
+    // Truly strip ReliefElevation + ErosionRiversNear in PIXEL_SCREEN_RELIEF (avoiding ddx_fine(0) blocking DXC DCE).
     const float dryBound = max(2.0 * footprint, 20.0);
     float preciseElevation = elevation, preciseClearance = -dryBound;
     float preciseLevel = waterLevel, preciseDepth = waterDepth;
     float preciseRiverCoverage = 0.0, preciseLakeClearance = -dryBound;
     float3 preciseFlow = waterFlow;
+#ifdef PIXEL_SCREEN_RELIEF
+    const float refine = 0.0;
+#else
+    const float refine = (1.0 - screenRelief.z) * unresolved * max(coastSupport, max(riverSupport, mixedShore));
     // Two fine-derivative reductions broadcast any candidate across its 2x2 quad, without requiring wave ops.
     const float candidate = refine > 0.0 ? 1.0 : 0.0;
     const float rowCandidate = saturate(candidate + abs(ddx_fine(candidate)));
     const float evaluateContour = rowCandidate + abs(ddy_fine(rowCandidate));
-    // The contour's rung by what it places (docs/spec-eaux-interieures.md). A shore is the terrain's own level line: near
-    // the sea's level or a lake's, the whole relief at the pixel. A channel is narrower than the grid's samples, its
-    // valley is not: the grid's ground, and the channels alone at the pixel (gErosionWater), the same wet fraction.
-    // A channel's candidate takes the whole relief only within two height bands of a shore's level, where that shore is
-    // a full candidate itself: in the band's fade the grid's height lies past any shore, and the steep walls of a valley
-    // the grid cannot resolve widen that band along every river. Decided per wave, so that its lanes never run both.
     float shore = 0.0;
     [branch] if (refine > 0.0)
     {
@@ -476,8 +583,6 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             const ErosionRiver river = ErosionRiversNear(at, max(ReliefCellKm(), gRiverCellKm), elevation, elevation, 0.0,
                                                          fineWeight > 0.0 ? fineNear : (uint4)EROSION_NEAR_UNKNOWN);
             gErosionWater = false;
-            // The channels' water as ReliefFinishGround draws it, without the terrain's clamps: their wet fraction and
-            // mean cut at the pixel; the terminal lake's clearance from the grid's height, off the lake's level here.
             preciseRiverCoverage = river.stage > 0.0 ? river.coverage : 0.0;
             preciseLakeClearance = river.lakeLevel > 0.0 ? max(river.lakeLevel - elevation, -dryBound) : -dryBound;
             const float depth = max(river.stage > 0.0 ? river.cut : 0.0, max(preciseLakeClearance, 0.0));
@@ -486,13 +591,12 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             preciseFlow = preciseLevel > 0.0 ? river.flow * saturate(river.cut / max(depth, 1e-3)) : 0.0;
         }
     }
+#endif
     // Every lane of a derivative quad evaluates together, including a mixed lake shore at the end of a candidate
     // band. A dry fallback must never participate in a derivative of the freshly evaluated water field.
     const float oceanAA = max(abs(ddx(preciseElevation)) + abs(ddy(preciseElevation)), 0.02);
     const float liquidAA = max(abs(ddx(preciseClearance)) + abs(ddy(preciseClearance)), 0.02);
     const float preciseOcean = 1.0 - smoothstep(-0.5 * oceanAA, 0.5 * oceanAA, preciseElevation);
-    // A dry plane can coincide exactly with its drainage stage. Zero clearance is dry, never half water;
-    // centre-symmetric AA would flood every such floor with a 50% reflective ribbon in distant views.
     const float lakeAA = max(abs(ddx(preciseLakeClearance)) + abs(ddy(preciseLakeClearance)), 0.02);
     const float preciseInland = ErosionRivers() ? max(preciseRiverCoverage, smoothstep(0.0, 0.5 * lakeAA, preciseLakeClearance))
                                               : smoothstep(0.0, 0.5 * liquidAA, preciseClearance);
@@ -554,12 +658,14 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     const float3 north = float3(faceX.y, faceY.y, faceZ.y);
     const float sinLat = dot(up, north);
     float3 albedo = 0.0; // the ground's
-    float cavity = 1.0, under = 0.0, canopy = 0.0, nearer = 0.0;
+    float cavity = 1.0, under = 0.0, canopy = 0.0, nearer = 0.0, treesDrawn = 0.0;
     float3 canopyAlbedo = 0.0;
+    float4 groundSurface = float4(0.85, 0.0, 0.0, 0.0);
     gPlantView = float3(length(input.pos), taa.w, saturate(-dot(ray, up))); // the placement's pixel angle
     gRay = ray;
     float diagnostic = 0.0; // the diagnostic view's weight
-    if (sea < 1.0)
+    float inlandWetBank = 0.0;
+    [branch] if (sea < 1.0)
     {
         // The tangent direction towards the nearer pole.
         const float3 tangentNorth = north - sinLat * up;
@@ -615,15 +721,29 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         const float wideOctaves = lerp(coarseOctaves, fineOctaves, coverWeight);
         const float wallOctaves = max(log2(sampleCell / DETAIL_MIN_WAVELENGTH), 0.0);
         const float decisionSpread = lerp(slopePerOctave * sqrt(lerp(wideOctaves, wallOctaves, wallWeight)), screenSpread, screenWeight);
+        // Scale-filtered wet riverbank & lake margin (strictly footprint-driven: zero mesh mutation).
+        const float bankSigma = sqrt(footprint * footprint / 12.0 + 0.04);
+        const float bankDist = refine > 0.0 && preciseLakeClearance > -dryBound
+                             ? min(inlandSample.w, max(-preciseLakeClearance, 0.0))
+                             : inlandSample.w;
+        const float dryOfBank = SpreadStep(0.0, 0.0, bankDist, bankSigma);
+        const float steepBankFade = lerp(0.40, 1.0, 1.0 - smoothstep(0.6, 1.8, shoreMeshSlope));
+        const float distBankWet = saturate(1.0 - SpreadStep(0.05, 0.72, bankDist, bankSigma) / max(dryOfBank, 1e-3))
+                                * steepBankFade;
+        const float mixedEdgeWet = smoothstep(0.0, 0.35, inlandCoverage) * (1.0 - smoothstep(0.0, 12.0, footprint));
+        const float inlandWet = saturate(max(distBankWet, 0.55 * mixedEdgeWet));
+        inlandWetBank = inlandWet;
         const Ground ground = GroundAt(q, elevation, up, coverNormal, shoreNormal, sinLat, poleward, log2(footprint),
                                        dqdx, dqdy, geology, lerp(input.geology.w, screenGround.y, screenWeight), decisionSpread,
-                                       materialSpread, input.cellSize, footprint);
+                                       materialSpread, input.cellSize, footprint, inlandWet);
         albedo = ground.albedo;
         cavity = ground.cavity;
         under = ground.under * (1.0 - sea);
         canopy = ground.canopy * (1.0 - sea);
         nearer = ground.nearer * (1.0 - sea);
         canopyAlbedo = ground.canopyAlbedo;
+        groundSurface = ground.surface;
+        treesDrawn = ground.treesDrawn;
         diagnostic = ground.diagnostic * (1.0 - sea);
         if (lightDir.w < 0.5)
         {
@@ -637,13 +757,20 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     }
 
     // The sea's surface (Sea.hlsli): the water's own normal, its waves on the vertical, never the coast's.
+    // Differentiate the conditional depth before the water branch. At a dry neighbour the two moments cancel.
+    float2 depthStep = (float2(ddx(waterMoments.z), ddy(waterMoments.z))
+                            - waterDepth * float2(ddx(waterMoments.x), ddy(waterMoments.x))) / max(waterMoments.x, 1e-5);
+    float2 levelStep = (float2(ddx(waterMoments.y), ddy(waterMoments.y))
+                            - waterLevel * float2(ddx(waterMoments.x), ddy(waterMoments.x))) / max(waterMoments.x, 1e-5);
     SeaSurface water = (SeaSurface)0;
-    if (oceanCoverage > 0.0 && inlandCoverage < 1.0)
-        water = SeaSurfaceAt(input.pos, dpdx, dpdy, q, log2(footprint), up, ClimateAt(materialSampler, PlanetDirection(up), footprint).y,
-                             0.0, waterBedElevation, elevationSpread, sunShare,input.seaParam,seaDx,seaDy,input.seaHeight);
-    if (inlandCoverage > 0.0)
+    [branch] if (oceanCoverage > 0.0 && inlandCoverage < 1.0)
+        water = SeaSurfaceAt(input.pos, dpdx, dpdy, q, dqdx, dqdy, log2(footprint), up, ClimateAt(materialSampler, PlanetDirection(up), footprint).y,
+                             0.0, waterBedElevation, oceanShoreSigma, sunShare, input.seaParam, seaDx, seaDy, input.seaHeight);
+    [branch] if (inlandCoverage > 0.0)
     {
-        const SeaSurface river = InlandWaterAt(input.pos, q, log2(footprint), up, waterLevel, waterDepth, waterFlow, sunShare);
+        InlandOpticalSlopes(up, input.cellSize, waterLevel, waterDepth, footprint, dqdx, dqdy, depthStep, levelStep);
+        const SeaSurface river = InlandWaterAt(input.pos, q, dqdx, dqdy, log2(footprint), up, vertexNormal, waterLevel,
+                                               waterDepth, depthStep, levelStep, waterFlow, sunShare);
         const float blend = inlandCoverage / max(sea, 1e-8);
         water.radiance = lerp(water.radiance, river.radiance, blend);
         water.sunRadiance = lerp(water.sunRadiance, river.sunRadiance, blend);
@@ -654,6 +781,9 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         water.foamFresh = lerp(water.foamFresh, river.foamFresh, blend);
         water.foamOld = lerp(water.foamOld, river.foamOld, blend);
         water.crest = lerp(water.crest, river.crest, blend);
+        water.ssrReflectivity = lerp(water.ssrReflectivity, river.ssrReflectivity, blend);
+        water.ssrRoughness = lerp(water.ssrRoughness, river.ssrRoughness, blend);
+        water.ssrSlope = lerp(water.ssrSlope, river.ssrSlope, blend);
     }
 
     // Continuous validation channels distinguish a dark material, cavity and
@@ -696,30 +826,136 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         return float4((weight > threshold ? 1.0 : 0.0).xxx, 1e-3);
     }
 
-    // Lighting through the atmosphere (docs/log/spec-rendu.md, step B): the sun, filtered by the air above the
-    // point, plus the light of the whole sky, less on slopes that face away from it.
-    const float3 sun = lightDir.xyz;
-    const float h = max(input.elevation, 0.0) / 1000.0, muS = dot(up, sun), ground = RegionalGround(planetUp);
-    // Micro-shadows: the cavity closes a cone around the normal that also cuts the sun's light (after Naughty
-    // Dog, Uncharted 4), relative to the cavity's mean so that far ground, where textures fade, keeps its light.
-    const float lit = abs(dot(normal, sun)), occlusion = saturate(0.85 * cavity);
-    const float microShadow = saturate(saturate(lit + 2.0 * occlusion * occlusion - 1.0) / max(saturate(lit + 2.0 * 0.85 * 0.85 - 1.0), 1e-3));
-    const float3 sunLight = SUN_ILLUMINANCE * SunTransmittance(h, muS, ground) * saturate(dot(normal, sun)) * sunShare;
-    const float3 skyLight = SkyIrradiance(h, muS, ground) * (0.5 + 0.5 * dot(normal, up));
-    // Under the plants' crowns, drawn or not, which cast no shadow: the ground's light through their gaps, toward the sun
-    // and the sky, as a Boolean canopy lets it through; the canopy beyond the objects over it (docs/recherche-vegetation.md).
-    const CanopyTransport canopyLight=CanopyLight(under,0.0,muS);
-    const float3 canopyBounce=SUN_ILLUMINANCE*SunTransmittance(h,muS,ground)*sunShare*canopyLight.sunScatter*float3(0.45,0.65,0.32);
-    const float3 floorLight = sunLight * microShadow * canopyLight.direct + skyLight * cavity * canopyLight.sky + canopyBounce*cavity;
-    const float sideLight = 1.0 - CANOPY_SIDE_LIGHT.x * pow(1.0 - gPlantView.z, CANOPY_SIDE_LIGHT.y); // as the drawn plants seen from there
-    const float3 groundRadiance = lerp(albedo * floorLight, canopyAlbedo * (sunLight + skyLight) * sideLight, canopy) / PI;
+    // Uniform-flow normal variance for alias-free GGX roughness filtering (must stay outside branches).
+    const float3 dndx = ddx(normal), dndy = ddy(normal);
+    const float screenVar = min(max(dot(dndx, dndx), dot(dndy, dndy)), 1.0);
 
-    // The direct solar share is kept separately for cloud shadows (AtmospherePass.hlsl). For water, include its
-    // specular sun glint; the reflected sky remains in the non-solar part and is not darkened by the cloud.
-    const float3 groundSunLight = sunLight * microShadow * canopyLight.direct + canopyBounce*cavity;
-    const float3 groundSunRadiance = lerp(albedo * groundSunLight,
-        canopyAlbedo * sunLight * sideLight, canopy) / PI;
-    sunOut = float4(lerp(groundSunRadiance, water.sunRadiance, sea), 0.0);
+    // Terrain PBR BRDF, directional sky + relief skyVis + 1-bounce GI, wet film, snow SSS/glint, and Komorebi shadows.
+    // Skipped completely on 100% water pixels (sea >= 1.0).
+    float3 groundRadiance = 0.0, groundSunRadiance = 0.0;
+    [branch]
+    if (sea < 1.0)
+    {
+        const float3 sun = lightDir.xyz, view = -ray;
+        const float h = max(input.elevation, 0.0) / 1000.0, muS = dot(up, sun), regGround = RegionalGround(planetUp);
+        const float roughness = groundSurface.x, wetness = groundSurface.y, snow = groundSurface.z;
+        const float subCellSkyVis = rcp(1.0 + 0.55 * slopeSpread * slopeSpread);
+        const float macroSkyVis = 1.0 - 0.12 * saturate(-groundSurface.w);
+        const float skyVis = clamp(input.horizon.y * subCellSkyVis * macroSkyVis, 0.25, 1.0);
+
+        const float3 sunTrans = SunTransmittance(h, muS, regGround);
+        const float3 sunBeam = SUN_ILLUMINANCE * sunTrans;
+        const float3 skyIrr = SkyIrradiance(h, muS, regGround);
+
+        const float nlRaw = dot(normal, sun), nl = saturate(nlRaw);
+        const float nv = max(dot(normal, view), 1e-3), lv = dot(sun, view);
+        const float lit = abs(nlRaw), occlusion = saturate(0.85 * cavity);
+        const float microShadowDry = saturate(saturate(lit + 2.0 * occlusion * occlusion - 1.0)
+                                            / max(saturate(lit + 2.0 * 0.85 * 0.85 - 1.0), 1e-3));
+        const float microShadow = lerp(microShadowDry, 1.0, 0.70 * wetness);
+
+        CanopyTransport canopyLight;
+        canopyLight.direct = 1.0; canopyLight.sky = 1.0; canopyLight.sunScatter = 0.0;
+        if (under > 0.0)
+            canopyLight = CanopyLight(under, 0.0, muS);
+        const float2 fShadow = SampleFoliageShadow(input.pos, normal, sun, false);
+        const float directCanopy = ComposeCanopyDirect(canopyLight.direct, fShadow.x, fShadow.y, treesDrawn);
+        const float3 canopyBounce = sunBeam * sunShare * canopyLight.sunScatter * float3(0.45, 0.65, 0.32);
+
+        const float3 skyDir = DirectionalSkyIrradiance(skyIrr, sunTrans, normal, up, sun, muS, skyVis);
+        const float3 bounceAlbedo = lerp(float3(0.22, 0.19, 0.15), albedo, 0.55);
+        const TerrainBounce bounce = TerrainBounceIrradiance(bounceAlbedo, sunBeam, skyIrr, normal, up, sun, muS, skyVis, sunShare);
+
+        const float alphaBase = FilterTerrainAlpha(roughness, screenVar, slopeSpread);
+        const float effRough = sqrt(alphaBase);
+        const float3 halfVec = normalize(view + sun);
+        const float nh = saturate(dot(normal, halfVec)), vh = saturate(dot(view, halfVec));
+        const float f0Base = lerp(0.034, 0.022, snow);
+        const float roughDiff = RoughDiffuseFactor(nl, nv, lv, roughness * (1.0 - 0.65 * wetness));
+
+        const float fDirBase = f0Base + (1.0 - f0Base) * pow(1.0 - vh, 5.0);
+        const float fSkyBase = f0Base + (max(1.0 - effRough, f0Base) - f0Base) * pow(1.0 - nv, 5.0);
+        const float directSpecBase = TerrainGGX(nl, nv, nh, vh, alphaBase, f0Base);
+
+        float3 refl = reflect(-view, normal);
+        refl = normalize(refl + max(0.02 - dot(refl, up), 0.0) * up);
+        const float3 skyReflRad = DirectionalSkyRadiance(skyIrr, sunTrans, refl, up, sun, muS);
+
+        const float3 directVis = sunBeam * sunShare * microShadow * directCanopy;
+        float3 floorSunDiff = (albedo / PI) * (directVis * (nl * roughDiff * (1.0 - fDirBase))
+                                             + (canopyBounce + bounce.sun * canopyLight.sky) * cavity);
+        float3 floorSkyDiff = (albedo / PI) * ((skyDir * (1.0 - fSkyBase) + bounce.sky) * cavity * canopyLight.sky);
+        float3 floorSunSpec = directVis * min(directSpecBase, 16.0);
+        float3 floorSkySpec = skyReflRad * (fSkyBase * skyVis * cavity * canopyLight.sky);
+
+        // Wet coastal & riverbank water film (skipped on dry ~98% of terrain).
+        // Damp riverbanks/mud stay rougher than wave-washed coastal sand so shaded banks never glow bright sky-blue.
+        [branch]
+        if (wetness > 0.001)
+        {
+            const float bankOnly = saturate(inlandWetBank / max(wetness, 1e-4));
+            const float wetFilm = smoothstep(0.10, 0.90, wetness) * lerp(1.0, 0.52, bankOnly);
+            const float alphaFilm = FilterTerrainAlpha(lerp(0.14, 0.28, bankOnly), screenVar, slopeSpread);
+            const float fWetSky = WaterFilmFresnel(nv, alphaFilm) * lerp(1.0, 0.48, bankOnly);
+            const float wetSunGlint = TerrainGGX(nl, nv, nh, vh, alphaFilm, 0.0204);
+            const float filmTransmit = 1.0 - wetFilm * fWetSky;
+            floorSunDiff *= filmTransmit;
+            floorSkyDiff *= filmTransmit;
+            floorSunSpec = lerp(floorSunSpec, directVis * min(wetSunGlint, 16.0), wetFilm);
+            floorSkySpec = lerp(floorSkySpec, skyReflRad * (fWetSky * skyVis * canopyLight.sky), wetFilm);
+        }
+
+        // Snow cool subsurface terminator wrap + near-field world-fixed crystalline micro-glint.
+        [branch]
+        if (snow > 0.001 && sunShare > 0.001)
+        {
+            const float snowWrap = saturate((nlRaw + 0.30) / 1.30) - nl;
+            floorSunDiff += (snow * snowWrap) * float3(0.10, 0.16, 0.24)
+                          * (sunBeam * sunShare * directCanopy) / PI;
+
+            // Nyquist-filtered 3.125 cm crystal cells: active within ~30 m, zero far/orbit flicker.
+            const float glintFade = snow * (1.0 - smoothstep(0.008, 0.032, footprint)) * smoothstep(0.02, 0.12, nl);
+            [branch]
+            if (glintFade > 0.001)
+            {
+                const int unitLog = (int)log2(detailOrigin.w);
+                uint3 cell;
+                float3 w;
+                LatticePoint(q, unitLog + 5, cell, w);
+                const float3 center = 0.5 + 0.25 * LatticeRandom(cell + 0x7E31u);
+                const float3 d = w - center;
+                const float mask = saturate(1.0 - 10.0 * dot(d, d));
+                const float3 facetN = normalize(normal + 0.55 * LatticeRandom(cell + 0x3C9Du));
+                const float sparkle = mask * pow(saturate(dot(facetN, halfVec)), 96.0);
+                floorSunSpec += (glintFade * 1.8 * sparkle) * (sunBeam * sunShare * directCanopy);
+            }
+        }
+
+        const float sideLight = 1.0 - CANOPY_SIDE_LIGHT.x * pow(1.0 - gPlantView.z, CANOPY_SIDE_LIGHT.y);
+        const float3 canopySunRad = (canopyAlbedo / PI) * (sunBeam * nl * sunShare + bounce.sun) * sideLight;
+        const float3 canopySkyRad = (canopyAlbedo / PI) * (skyDir + bounce.sky) * sideLight;
+
+        const float3 floorSunRad = floorSunDiff + floorSunSpec;
+        const float3 floorSkyRad = floorSkyDiff + floorSkySpec;
+        groundSunRadiance = lerp(floorSunRad, canopySunRad, canopy);
+        groundRadiance    = lerp(floorSunRad + floorSkyRad, canopySunRad + canopySkyRad, canopy);
+    }
+
+    // Pack water SSR reflectivity, roughness and 2D wave facet slope into exact normal negative FP16 in sunOut.a.
+    // Mixed-radix code in [0..28799] -> FP16 bit pattern 0x0400..0x747F (exponent 1..29, zero denorms/NaN/Inf).
+    float waterMeta = 0.0;
+    const float ssrWeight = sea * water.ssrReflectivity;
+    if (ssrWeight > 1e-4)
+    {
+        const uint reflQ  = clamp((uint)round(sqrt(saturate(ssrWeight)) * 15.0), 1u, 15u);
+        const uint roughQ = clamp((uint)round(saturate(water.ssrRoughness / 0.30) * 7.0), 0u, 7u);
+        const float2 sNorm = sign(water.ssrSlope) * sqrt(saturate(abs(water.ssrSlope) / 0.28));
+        const uint svQ = clamp((uint)round((sNorm.x * 0.5 + 0.5) * 14.0), 0u, 14u);
+        const uint shQ = clamp((uint)round((sNorm.y * 0.5 + 0.5) * 14.0), 0u, 14u);
+        const uint code = (((roughQ * 16u + reflQ) * 15u + svQ) * 15u) + shQ;
+        waterMeta = -f16tof32(0x0400u + code);
+    }
+    sunOut = float4(lerp(groundSunRadiance, water.sunRadiance, sea), waterMeta);
 
     const float3 radiance = lerp(groundRadiance, water.radiance, sea);
     return float4(radiance, (sea > 0.5 && water.moving > 0.02 ? -1.0 : 1.0) * (length(input.pos) - nearer) / 1000.0);

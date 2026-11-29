@@ -25,6 +25,7 @@
 #include "Volcanoes.hlsli"
 #include "Erosion.hlsli"
 #include "CityGrade.hlsli"
+#include "TerrainCornice.hlsli"
 
 // The erosion shown, to compare in flight (key 1, D3DApp): 2 ravines and rivers, 1 ravines only, 0 none, the form before
 // erosion. From the frame's constants where a pass has them; the passes without them (flight contact, walking, the
@@ -691,7 +692,7 @@ struct ReliefGround
 {
     float height, coastHeight, shoreKm, coastSlope, rocky, near, offsetKm, erodibility, cellKm, relief, shoreMetric, roughness;
     float3 formsGradient, cliffSlope;
-    float smoothKm, volcanicShare;
+    float smoothKm, volcanicShare, wallSlope;
     float channelBed, channelSurface, channelDistance, lakeLevel;
     float channelEdge, channelCut, channelCoverage, channelBank; // step B: support, mean depth, wet fraction and dry-bank proximity
     float3 waterFlow;
@@ -931,6 +932,12 @@ ReliefGround ReliefSampleGround(double3 position, bool valleys, bool courses, bo
     h = max(h, valley.deposit);
 
     ReliefGround ground;
+    // The parent slope is available from the existing octaves. Measure its tangent
+    // component, including the ravines, before the sub-13.5 m beds are added.
+    const float3 radial = (float3)position;
+    ground.wallSlope = 0.0;
+    [branch] if (cellKm < 0.005 && h > 2.0)
+        ground.wallSlope = length(slope - dot(slope, radial) * radial);
     ground.smoothKm = smoothKm, ground.volcanic = volcanic, ground.volcanicShare = gVolcanic;
     ground.riverParent = large, ground.riverFine = detail * fine.x + fine.y;
     ground.height = h, ground.shoreKm = shoreKm, ground.coastSlope = coastSlope, ground.rocky = rocky, ground.near = near;
@@ -1083,10 +1090,43 @@ float ReliefFinishGroundNatural(double3 position, ReliefGround ground, bool vall
     return h;
 }
 
-// The finished ground, with the city's earthworks graded in (CityGrade.hlsli).
+// The terrain vertices retain the local weight and applied displacement so a
+// subdivided triangle can evaluate the missing part of exactly the same bed.
+#ifdef CORNICE_MESH_OUTPUT
+static float2 gCorniceSite;
+static float gCorniceOffset;
+#endif
+
 float ReliefFinishGround(double3 position, ReliefGround ground, bool valleys, bool courses)
 {
-    return CityGrade(position, ReliefFinishGroundNatural(position, ground, valleys, courses));
+    const float natural = ReliefFinishGroundNatural(position, ground, valleys, courses);
+    const float base = CityGrade(position, natural);
+    const float cell = ground.cellKm * 1000.0;
+    float weight = 0.0, offset = 0.0;
+    // Above this pitch even the subdivided mesh cannot resolve the eight-metre bed.
+    // Dry near-shore rocks keep a continuous margin around the physical waterline.
+    const float dryHeight = base - max(0.0, ground.lakeLevel);
+    [branch] if (cell < 5.0 && dryHeight > 2.0 && gWaterCoverage == 0.0 && gWaterDepth <= 0.0
+                 && ground.channelBank < 1.0 && ground.wallSlope > 0.55)
+    {
+        weight = smoothstep(0.55, 0.95, ground.wallSlope)
+               * smoothstep(2.0, 7.0, dryHeight)
+               * (1.0 - ground.channelBank)
+               * (1.0 - CityBank((float3)position, natural));
+        // A graded site always takes its authored earthwork. Its transition to
+        // natural rock lies outside the rounding of the grade.
+        weight *= 1.0 - smoothstep(0.0, 0.03, abs(base - natural));
+        [branch] if (weight > 0.0)
+            offset = weight * CorniceHeight(position, base, ground.wallSlope, cell);
+        // A dry legacy section may carry its parent's elevation as a nominal
+        // water stage. It must follow a recess or TerrainAt would cap it.
+        if (offset < 0.0) gWaterLevel = min(gWaterLevel, base + offset);
+    }
+#ifdef CORNICE_MESH_OUTPUT
+    gCorniceSite = float2(weight, ground.wallSlope);
+    gCorniceOffset = offset;
+#endif
+    return base + offset;
 }
 
 float ReliefElevation(double3 position, bool valleys, bool courses)

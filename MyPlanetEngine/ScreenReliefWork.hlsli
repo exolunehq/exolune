@@ -9,7 +9,7 @@ struct ScreenWork
     float footprint;
     uint active;
     ReliefGround ground;
-}; // 4 + 39 scalar words; D3DApp::ScreenWorkBytes
+}; // 4 + 40 scalar words; D3DApp::ScreenWorkBytes
 
 RWStructuredBuffer<ScreenSample> outScreen : register(u0);
 RWStructuredBuffer<ScreenWork> screenWork : register(u1);

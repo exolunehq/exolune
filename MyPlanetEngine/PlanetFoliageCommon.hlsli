@@ -1,10 +1,13 @@
 #include "Planet.hlsli"
+#define TERRAIN_BELOW_ATMOSPHERE
 #include "Atmosphere.hlsli"
+#include "SurfaceLighting.hlsli"
 #include "Objects.hlsli"
 #include "PlanetFoliageLod.hlsli"
 #include "CanopyLighting.hlsli"
 #include "FoliageLighting.hlsli"
 #include "FoliageSequence.hlsli"
+#include "FoliageShadow.hlsli"
 StructuredBuffer<ObjectInstance> plants : register(t0);
 cbuffer PlanetFoliageSettings : register(b1) { // PlanetFoliage::Settings
     uint width, height, viewsX, viewsY;
@@ -72,21 +75,28 @@ float3 Light(float3 colour, float3 normal, float3 position, ObjectInstance o, fl
     const float3 up=PlantUp(o), sunDir=lightDir.xyz;
     const float muS=dot(up,sunDir), h=max(o.elevation,0.0)/1000.0;
     const float haze=RegionalGround(PlanetDirection(up));
+    const float valleyVis=1.0-0.18*saturate((haze-h)/0.30);
     const CanopyTransport canopyLight=CanopyLight(o.axisY.z,localHeight,muS);
-    const float3 sun=SUN_ILLUMINANCE*SunTransmittance(h,muS,haze)*o.axisY.x*canopyLight.direct;
-    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sun*saturate(muS)+sky;
-    const float3 canopyBounce=SUN_ILLUMINANCE*SunTransmittance(h,muS,haze)*o.axisY.x*canopyLight.sunScatter*float3(0.45,0.65,0.32);
     normal=normalize(normal); if(dot(normal,position)>0.0) normal=-normal;
+    const float2 fShadow=SampleFoliageShadow(position,normal,sunDir,true);
+    const float directVis=ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0);
+    const float3 sunTrans=SunTransmittance(h,muS,haze);
+    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*o.axisY.x;
+    const float3 sun=sunBeam*directVis, sunStat=sunBeam*canopyLight.direct;
+    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sunStat*saturate(muS)+sky;
+    const float3 canopyBounce=sunBeam*canopyLight.sunScatter*float3(0.45,0.65,0.32);
+    const float k=1.0-saturate(dispersion);
 #if defined(PLANET_FOLIAGE_IMPOSTOR)
     // L'imposteur sans visibilités précalculées : la même espérance que dans OutputVolume, k = 1 - dispersion.
-    const float k=1.0-saturate(dispersion), nl=dot(normal,sunDir), lit=0.5*k*nl+0.5*lerp(0.5,abs(nl),k);
-    const float normalUp=dot(normal,up)*k;
+    const float nl=dot(normal,sunDir), lit=0.5*k*nl+0.5*lerp(0.5,abs(nl),k);
 #else
     const float lit=lerp(saturate(dot(normal,sunDir)),0.25,saturate(dispersion));
-    const float normalUp=dot(normal,up)*(1.0-saturate(dispersion));
 #endif
-    sunRadiance=colour/PI*(sun*(lit+GROUND_ALBEDO*saturate(muS)*(0.5-0.5*normalUp))+canopyBounce*(0.5+0.5*normalUp));
-    return colour/PI*(sun*lit+(sky+canopyBounce)*(0.5+0.5*normalUp)+GROUND_ALBEDO*ground*(0.5-0.5*normalUp));
+    const float normalUp=dot(normal,up)*k;
+    const float skyHemi=SkyHemisphere(normalUp), groundView=saturate(1.0-skyHemi*valleyVis);
+    const float3 skyDir=DirectionalSkyIrradianceCoherent(sky,sunTrans,normal,up,sunDir,muS,valleyVis,k);
+    sunRadiance=colour/PI*(sun*lit+sunStat*GROUND_ALBEDO*saturate(muS)*groundView+canopyBounce*skyHemi);
+    return colour/PI*(sun*lit+skyDir+canopyBounce*skyHemi+GROUND_ALBEDO*ground*groundView);
 }
 // Matériaux étendus du maillage : le modèle atmosphérique reste celui des proxies.
 float3 LightMaterial(float3 colour, float3 normal, float3 position, ObjectInstance o,
@@ -94,21 +104,29 @@ float3 LightMaterial(float3 colour, float3 normal, float3 position, ObjectInstan
     const float3 up=PlantUp(o), sunDir=lightDir.xyz;
     const float muS=dot(up,sunDir), h=max(o.elevation,0.0)/1000.0;
     const float haze=RegionalGround(PlanetDirection(up));
+    const float valleyVis=1.0-0.18*saturate((haze-h)/0.30);
     const CanopyTransport canopyLight=CanopyLight(o.axisY.z,localHeight,muS);
-    const float3 sun=SUN_ILLUMINANCE*SunTransmittance(h,muS,haze)*o.axisY.x*canopyLight.direct;
-    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sun*saturate(muS)+sky;
     normal=normalize(normal); if(dot(normal,position)>0.0) normal=-normal;
+    const float leaf=saturate(transmission);
+    const float2 fShadow=SampleFoliageShadow(position,normal,sunDir,leaf>0.25);
+    const float directVis=ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0);
+    const float3 sunTrans=SunTransmittance(h,muS,haze);
+    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*o.axisY.x;
+    const float3 sun=sunBeam*directVis, sunStat=sunBeam*canopyLight.direct;
+    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sunStat*saturate(muS)+sky;
     const float3 view=normalize(-position);
     const float normalUp=dot(normal,up), nl=dot(normal,sunDir);
     const float ambient=lerp(0.45,1.0,saturate(ao));
-    const float leaf=saturate(transmission),lit=lerp(saturate(nl),FoliageWrappedDiffuse(nl),leaf);
+    const float lit=lerp(saturate(nl),FoliageWrappedDiffuse(nl),leaf);
     const float back=FoliageWrappedDiffuse(-nl)*lerp(0.55,1.0,pow(saturate(dot(-sunDir,view)),4.0));
-    const float3 bounce=SUN_ILLUMINANCE*SunTransmittance(h,muS,haze)*o.axisY.x*canopyLight.sunScatter*float3(0.45,0.65,0.32);
+    const float3 bounce=sunBeam*canopyLight.sunScatter*float3(0.45,0.65,0.32);
+    const float skyHemi=SkyHemisphere(normalUp), groundView=saturate(1.0-skyHemi*valleyVis);
+    const float3 skyDir=DirectionalSkyIrradiance(sky,sunTrans,normal,up,sunDir,muS,valleyVis);
     const float3 diffuse=colour/PI*(sun*(lit+0.45*leaf*back)
-        +ambient*((sky+bounce)*(0.5+0.5*normalUp)+GROUND_ALBEDO*ground*(0.5-0.5*normalUp)));
+        +ambient*(skyDir+bounce*skyHemi+GROUND_ALBEDO*ground*groundView));
     const float specular=FoliageSpecular(normal,view,sunDir,lerp(saturate(roughness),0.62,0.55*leaf));
-    sunRadiance=colour/PI*(sun*(lit+0.45*leaf*back+ambient*GROUND_ALBEDO*saturate(muS)*(0.5-0.5*normalUp))
-        +ambient*bounce*(0.5+0.5*normalUp))+sun*specular;
+    sunRadiance=colour/PI*(sun*(lit+0.45*leaf*back)+ambient*(sunStat*GROUND_ALBEDO*saturate(muS)*groundView
+        +bounce*skyHemi))+sun*specular;
     return diffuse+sun*specular;
 }
 // The direct solar attachment must be overwritten at the same depth and alpha
@@ -191,10 +209,17 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
     const float3 up=PlantUp(o), sunDir=lightDir.xyz;
     const float muS=dot(up,sunDir), h=max(o.elevation,0.0)/1000.0;
     const float haze=RegionalGround(PlanetDirection(up));
+    const float valleyVis=1.0-0.18*saturate((haze-h)/0.30);
     const CanopyTransport canopyLight=CanopyLight(o.axisY.z,localHeight,muS);
-    const float3 sun=SUN_ILLUMINANCE*SunTransmittance(h,muS,haze)*o.axisY.x*canopyLight.direct;
-    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sun*saturate(muS)+sky;
     normal=normalize(normal); if(dot(normal,position)>0.0) normal=-normal;
+    const float2 fShadow=SampleFoliageShadow(position,normal,sunDir,leaf>0.25);
+    const float directVis=ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0);
+    // Soften baked coarse intra-plant sun occlusion where real branch/canopy shadow map is active.
+    sunVisibility=lerp(sunVisibility,sqrt(max(sunVisibility,0.0)),fShadow.y*0.5);
+    const float3 sunTrans=SunTransmittance(h,muS,haze);
+    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*o.axisY.x;
+    const float3 sun=sunBeam*directVis, sunStat=sunBeam*canopyLight.direct;
+    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sunStat*saturate(muS)+sky;
     float nl=dot(normal,sunDir), normalUp=dot(normal,up);
     float3 view=normalize(-position);
 #if defined(PLANET_FOLIAGE_IMPOSTOR)
@@ -207,30 +232,26 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
     normalUp*=k;
     float back=lerp(spread-0.5*k*nl,lerp(0.25,FoliageWrappedDiffuse(-nl),k),leaf)*lerp(0.55,1.0,pow(saturate(dot(-sunDir,view)),4.0));
 #else
+    const float k=1.0;
     const float lit=lerp(saturate(nl),FoliageWrappedDiffuse(nl),leaf);
     float back=FoliageWrappedDiffuse(-nl)*lerp(0.55,1.0,pow(saturate(dot(-sunDir,view)),4.0));
 #endif
     float transmitted=material ? saturate(transmission)*leaf : leaf;
     float ambient=material ? lerp(0.45,1.0,saturate(ao)) : 1.0;
-#if defined(PLANET_FOLIAGE_IMPOSTOR)
+    const float skyHemi=SkyHemisphere(normalUp), groundView=saturate(1.0-skyHemi*valleyVis);
+    const float3 skyDir=DirectionalSkyIrradianceCoherent(sky,sunTrans,normal,up,sunDir,muS,valleyVis,k);
     float3 radiance=colour/PI*(sun*sunVisibility*(lit+0.45*transmitted*back)
-        +ambient*skyVisibility*(sky*(0.5+0.5*normalUp)+GROUND_ALBEDO*ground*(0.5-0.5*normalUp)));
-    float3 solar=colour/PI*sun*(sunVisibility*(lit+0.45*transmitted*back)
-        +ambient*skyVisibility*GROUND_ALBEDO*saturate(muS)*(0.5-0.5*normalUp));
-#else
-    float3 radiance=colour/PI*(sun*sunVisibility*(lit+0.45*transmitted*back)
-        +ambient*skyVisibility*(sky*(0.5+0.5*normalUp)+GROUND_ALBEDO*ground*(0.5-0.5*normalUp)));
-    float3 solar=colour/PI*sun*(sunVisibility*(lit+0.45*transmitted*back)
-        +ambient*skyVisibility*GROUND_ALBEDO*saturate(muS)*(0.5-0.5*normalUp));
-#endif
+        +ambient*skyVisibility*(skyDir+GROUND_ALBEDO*ground*groundView));
+    float3 solar=colour/PI*(sun*sunVisibility*(lit+0.45*transmitted*back)
+        +ambient*skyVisibility*sunStat*GROUND_ALBEDO*saturate(muS)*groundView);
     if (material) {
         float rough=lerp(saturate(roughness),0.62,0.55*leaf);
         float specular=FoliageSpecular(normal,view,sunDir,rough);
         radiance+=sun*sunVisibility*specular;
         solar+=sun*sunVisibility*specular;
     }
-    const float3 canopyBounce=SUN_ILLUMINANCE*SunTransmittance(h,muS,haze)*o.axisY.x*canopyLight.sunScatter*float3(0.45,0.65,0.32);
-    const float3 scattered=colour/PI*ambient*skyVisibility*canopyBounce*(0.5+0.5*normalUp);
+    const float3 canopyBounce=sunBeam*canopyLight.sunScatter*float3(0.45,0.65,0.32);
+    const float3 scattered=colour/PI*ambient*skyVisibility*canopyBounce*skyHemi;
     radiance+=scattered;solar+=scattered;
     result.colour=float4(radiance,length(position)/1000.0);
     result.solar=float4(solar,0.0);

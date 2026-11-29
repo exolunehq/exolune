@@ -1,4 +1,5 @@
-#include "FoliageCatalog.hlsli"
+#include "Planet.hlsli"
+#include "PlanetFoliageReflection.hlsli"
 RWByteAddressBuffer arguments:register(u1);
 cbuffer ClassifySettings:register(b1) { uint queueBaseLow,queueBaseHigh,orderBaseLow,orderBaseHigh; };
 static const uint STRIDE=28,CAPACITY=524288,ORDER_CAPACITY=2*CAPACITY;
@@ -26,5 +27,21 @@ void CSMain(uint id:SV_DispatchThreadID) {
         arguments.Store(FOLIAGE_AGGREGATE_COUNTS+(species*2+1)*4,min(proxyTotal,CAPACITY));
         arguments.Store(FOLIAGE_OVERFLOW+(species*2)*4,meshTotal>ORDER_CAPACITY?meshTotal-ORDER_CAPACITY:0);
         arguments.Store(FOLIAGE_OVERFLOW+(species*2+1)*4,proxyTotal>CAPACITY?proxyTotal-CAPACITY:0);
+        if (camForward.w>0.0) {
+            // Keep the contiguous prefix visible to the main HiZ and its counters.
+            uint tail=min(proxyTotal,CAPACITY);
+            for (uint model=0;model<FOLIAGE_MAX_MODELS;++model) {
+                if (FoliageModelSpecies(model)!=species) continue;
+                uint primary=(model*FOLIAGE_REPRESENTATIONS+FOLIAGE_MESH_LODS)*STRIDE;
+                uint normalCount=arguments.Load(primary+12u);
+                uint cursor=FOLIAGE_REFLECTION_CURSORS+model*4u;
+                uint appended=min(arguments.Load(cursor),CAPACITY-tail);
+                uint cmd=FOLIAGE_REFLECTION_ARGS+model*FOLIAGE_REFLECTION_STRIDE;
+                arguments.Store3(cmd,uint3(arguments.Load(primary+24u),normalCount,tail));
+                arguments.Store2(cmd+12u,uint2(6u,normalCount+appended));
+                arguments.Store(cursor,0u);
+                tail+=appended;
+            }
+        }
     }
 }

@@ -1242,7 +1242,7 @@ namespace Climate
             masses.Merge(shields, (1.0f - clearing) * (1.0f - 0.8f * warmClearing));
             masses.Merge(connected);
             CloudField mass = masses.Resolve();
-            mass.coverage = Smooth(0.20f, 0.80f, mass.coverage) * (1.0f - desert);
+            mass.coverage = Smooth(0.12f, 0.88f, mass.coverage) * (1.0f - desert);
             massField[t] = mass;
             cirrusField[t] = B * Smooth(0.025f, 0.12f, B);
         });
@@ -1250,7 +1250,8 @@ namespace Climate
         std::vector<CloudField> resolvedField(texels);
         ForCells(texels, [&](uint32_t t) {
             const CloudField small = smallField[t], mass = massField[t], layer = layerField[t];
-            const float o = layer.coverage >= 0.97f ? 1.0f : Sat((layer.coverage - textureField[t]) / 0.07f + 0.5f);
+            const float ramp = 0.22f + 0.18f * Smooth(0.45f, 0.90f, layer.family);
+            const float o = layer.coverage >= 0.97f ? 1.0f : Sat((layer.coverage - textureField[t]) / ramp + 0.5f);
             Clouds result;
             result.Add(small.coverage, small.family, small.thickness);
             result.Add(mass.coverage, mass.family, mass.thickness);
@@ -1295,14 +1296,16 @@ namespace Climate
                     const float dy = std::max(0.0f, (std::fabs(float(dj)) - 0.5f) * grid.texelKm);
                     d2 = std::min(d2, edgeSquared[size_t(j) * w + i] + dy * dy);
                 }
-                const float width = kEdgeKm + kEdgeWarpKm * std::min(1.0f, std::max(-1.0f, 2.0f * nEdge[t]));
+                const float width = (kEdgeKm + kEdgeWarpKm * std::min(1.0f, std::max(-1.0f, 2.0f * nEdge[t])))
+                    * (1.0f + 0.45f * Smooth(0.55f, 0.95f, all.family));
                 e *= Smooth(0.0f, width, std::sqrt(d2));
             }
             const float control = CloudControl(all.coverage, e);
+            const float anvil = Smooth(0.55f, 0.92f, all.coverage) * Smooth(0.62f, 0.94f, all.family) * 0.18f;
             uint8_t* out = &base[size_t(t) * 4];
             out[0] = uint8_t(std::nearbyint(control * 255.0f));
             out[1] = control > 0.0f ? uint8_t(std::nearbyint(Sat(all.family) * 255.0f)) : 0;
-            out[2] = uint8_t(std::nearbyint(std::min(cirrusField[t], 73.0f / 255.0f) * 255.0f));
+            out[2] = uint8_t(std::nearbyint(std::min(std::max(cirrusField[t], anvil), 73.0f / 255.0f) * 255.0f));
         });
 
         // R <= 7/255 is below the low-cloud cutoff of 0.03. Cirrus require zero B.

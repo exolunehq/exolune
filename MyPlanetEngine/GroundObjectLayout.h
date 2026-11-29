@@ -1,0 +1,14 @@
+// Shared shape strides, placement ranges and indirect offsets for CPU uploads and GPU draws.
+#ifndef GROUND_OBJECT_LAYOUT_H
+#define GROUND_OBJECT_LAYOUT_H
+static const unsigned int ROCK_VARIANTS = 8, ROCK_VERTICES = 642;
+static const unsigned int TUFT_VARIANTS = 16, TUFT_BLADES = 40, TUFT_VERTICES = TUFT_BLADES * 7;
+static const unsigned int DEADWOOD_VARIANTS = 8, DEADWOOD_VERTICES = 384;
+static const unsigned int CLASS_CAPACITY = 262144, DEADWOOD_CAPACITY = 16384;
+static const unsigned int COUNT_DEADWOOD = 40, DEADWOOD_ARGUMENTS = 41;
+static const unsigned int GROUND_OBJECT_WINDOW = 256;
+static const int STONE_FIRST_OCTAVE = -5, STONE_LAST_OCTAVE = 1;
+static const int TUFT_FIRST_OCTAVE = -3, TUFT_LAST_OCTAVE = -1;
+static const int WOOD_FIRST_OCTAVE = -1, WOOD_LAST_OCTAVE = 1;
+static const float ROCK_MAX_CELLS = 1.5f, TUFT_MAX_CELLS = 4.5f, TUFT_MAX_WIDTH_SCALE = 1.24f;
+#endif

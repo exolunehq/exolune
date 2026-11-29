@@ -83,6 +83,7 @@
     <ClCompile Include="Audio.cpp" />
     <ClCompile Include="WorldAudio.cpp" />
     <ClCompile Include="D3DApp.cpp" />
+    <ClCompile Include="DeadwoodShapes.cpp" />
     <ClCompile Include="D3DAppCelestial.cpp" />
     <ClCompile Include="AirlessTerrain.cpp" />
     <ClCompile Include="D3DAppBench.cpp" />
@@ -181,6 +182,9 @@
     <ClInclude Include="Adaptation.h" />
     <ClInclude Include="Glare.h" />
     <ClInclude Include="Scans.h" />
+    <ClInclude Include="GroundMaterialPalette.h" />
+    <ClInclude Include="TerrainCorniceRange.h" />
+    <ClInclude Include="GroundObjectLayout.h" />
     <ClInclude Include="CineVideo.h" />
     <ClInclude Include="Settings.h" />
     <ClInclude Include="PlanetFoliage.h" />
@@ -265,6 +269,19 @@
     <None Include="OceanCompute.hlsl" />
     <None Include="OceanUniform.hlsli" />
     <None Include="OceanSurface.hlsli" />
+    <None Include="SurfaceLighting.hlsli" />
+    <None Include="TerrainCornice.hlsli" />
+    <None Include="TerrainCorniceTess.hlsli" />
+    <None Include="WaterSsr.hlsli" />
+    <ClInclude Include="WaterGuardProjection.h" />
+    <None Include="WaterGuardTerrain.hlsli" />
+    <None Include="PlanetFoliageReflection.hlsli" />
+    <None Include="CloudBindings.hlsli" />
+    <None Include="FoliageShadow.hlsli" />
+    <None Include="OceanGlint.hlsli" />
+    <None Include="PlanetFoliageShadow.hlsli" />
+    <None Include="AmbientBirds.hlsli" />
+    <None Include="AmbientParticles.hlsli" />
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="FoliageHiZCopy.hlsl">
@@ -278,6 +295,78 @@
     <FxCompile Include="LocalContactsResolve.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="WaterSsrTrace.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WaterSsr.hlsli;WaterGuardProjection.h;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WaterGuardDemand.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
+    </FxCompile>
+    <FxCompile Include="WaterGuardTerrainVS.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WaterGuardTerrain.hlsli;Planet.hlsli;PlanetSettings.hlsli;Mesh.hlsli;Materials.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WaterGuardTerrainPS.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WaterGuardTerrain.hlsli;Planet.hlsli;Materials.hlsli;SurfaceLighting.hlsli;Atmosphere.hlsli;Shadows.hlsli;Vegetation.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WaterSsrResolve.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WaterSsr.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="PlanetFoliageShadowVS.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>VSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="PlanetFoliageShadowPS.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>PSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="ObjectShadow.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>VSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>Planet.hlsli;Objects.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="DeadwoodVertex.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
+      <AdditionalInputs>ObjectVertex.hlsl;Objects.hlsli;Planet.hlsli;CanopyLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="DeadwoodPixel.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;BarkDetail.hlsli;Moss.hlsli;SurfaceLighting.hlsli;FoliageShadow.hlsli;Materials.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="DeadwoodShadow.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
+      <AdditionalInputs>ObjectShadow.hlsl;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="AmbientBirdsVS.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>VSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>AmbientBirds.hlsli;Planet.hlsli;Atmosphere.hlsli;Climate.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="AmbientBirdsPS.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>PSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>AmbientBirds.hlsli;Planet.hlsli;Atmosphere.hlsli;Climate.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="AmbientParticlesVS.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>VSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>AmbientParticles.hlsli;Planet.hlsli;Atmosphere.hlsli;Climate.hlsli;FoliageShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="AmbientParticlesPS.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel>
+      <EntryPointName>PSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>AmbientParticles.hlsli;Planet.hlsli;Atmosphere.hlsli;Climate.hlsli;FoliageShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="FoliageHiZReduce.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
@@ -782,28 +871,28 @@
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>Celestial.hlsli;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Celestial.hlsli;CloudBindings.hlsli;Climate.hlsli;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CloudTrace.hlsl">
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSCloudTrace</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>Celestial.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Celestial.hlsli;CloudBindings.hlsli;Climate.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CloudTraceHalf.hlsl">
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSCloudTraceHalf</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>Celestial.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Celestial.hlsli;CloudBindings.hlsli;Climate.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CloudResolve.hlsl">
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSCloudResolve</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>Celestial.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Celestial.hlsli;CloudBindings.hlsli;Climate.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="ToneMap.hlsl">
       <ShaderType>Pixel</ShaderType>
@@ -859,6 +948,14 @@
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="TerrainCorniceHull.hlsl">
+      <ShaderType>Hull</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>HSMain</EntryPointName>
+      <AdditionalInputs>Planet.hlsli;TerrainCorniceTess.hlsli;TerrainCorniceRange.h;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="TerrainCorniceDomain.hlsl">
+      <ShaderType>Domain</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>DSMain</EntryPointName>
+      <AdditionalInputs>Planet.hlsli;Noise.hlsli;PlanetSettings.hlsli;TerrainCornice.hlsli;TerrainCorniceTess.hlsli;TerrainCorniceRange.h;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="VertexShader.hlsl">
       <ShaderType>Vertex</ShaderType>
