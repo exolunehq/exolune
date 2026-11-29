@@ -1,0 +1,43 @@
+{
+    "url":  "https://pub-253a418131a540178bfcbdadfbf9d4e4.r2.dev/banques",
+    "bucket":  "exolune-assets",
+    "prefixe":  "banques",
+    "banques":  [
+                    {
+                        "nom":  "vegetation",
+                        "dest":  "assets/foliage/game_biomes_v1",
+                        "fichier":  "vegetation-9f4b6f329a9c.tar",
+                        "sha256":  "9f4b6f329a9c1b156eca097f6c587a6789cbad4b18f7df5f10848fc9933cb60c",
+                        "octets":  1842574848,
+                        "source":  "C:/Users/etien/Documents/repos/Exolune/assets/foliage/game_biomes_v1",
+                        "parts":  7
+                    },
+                    {
+                        "nom":  "ville",
+                        "dest":  "assets/banks/ville",
+                        "fichier":  "ville-616a361cc9ad.tar",
+                        "sha256":  "616a361cc9ad4db6e30b046b4cdc0f79271661928699a6a7b097032c0c713f4c",
+                        "octets":  1013296128,
+                        "source":  "G:/ExoluneAssets/city-tripo-2026-11-11/delivery-08/bank",
+                        "parts":  4
+                    },
+                    {
+                        "nom":  "spatioport",
+                        "dest":  "assets/banks/spatioport",
+                        "fichier":  "spatioport-8330340fda59.tar",
+                        "sha256":  "8330340fda59df5f05303312e451e8f4e46af17efd25960d0009ed95789537b9",
+                        "octets":  242639360,
+                        "source":  "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-04/bank",
+                        "parts":  1
+                    },
+                    {
+                        "nom":  "personnages",
+                        "dest":  "assets/banks/personnages",
+                        "fichier":  "personnages-a631e13550fa.tar",
+                        "sha256":  "a631e13550fa2bf2ffaebd6321e2a28e7cff91c472f45a318ac0c9a7fc7590ca",
+                        "octets":  201801216,
+                        "source":  "E:/ExoluneAssets/characters-m1-2026-11-21/bank-cast-20-painterly",
+                        "parts":  1
+                    }
+                ]
+}

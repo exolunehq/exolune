@@ -2,6 +2,15 @@
 
 **The executable alone runs the game:** `x64\Release\MyPlanetEngine.exe`, without any environment variables. For an in-flight review, `tools/lance.ps1` builds it if needed, then opens it with the “Tests” palette.
 
+## Game banks
+
+**Cooked banks are hosted on Cloudflare R2; Git holds only their manifest, `assets/banques.json`.** Each entry gives the file, its SHA-256 and its destination.
+
+- **Download:** `tools/lance.ps1` runs `tools/banques.ps1`, which fetches and verifies every missing bank. Run it directly in a new worktree.
+- **Banks:** vegetation (`assets/foliage/game_biomes_v1`), the city, the lunar spaceport and the characters (`assets/banks/<name>`). The executable finds them above itself. `-Ville`, `-VilleLune` and `-Personnages` still override them.
+- **Publish:** `tools/banques.ps1 -Publier -Nom <name> -Source <bank>` archives a bank in `G:\ExoluneAssets\banques` and updates the manifest. `-Envoyer` uploads staged archives in 256 MiB parts with wrangler, signed in to the Cloudflare account. Commit the manifest afterwards.
+- **A local staged archive wins over the network.** The public bucket is `exolune-assets`.
+
 **Assisted flight review** uses the [ten-stop pilot route](../tools/tests/2026-11-20-vol-assiste.txt). F1 and F2 start at 180 m/s in air and vacuum. F3 starts at rest above the sea for the wheel. F4 permits a high-speed reversal. F5 starts outside the atmosphere and crosses it. F6 begins in fast level flight. F8 tests the moon and F9 climbs out.
 
 ~~~powershell
