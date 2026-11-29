@@ -2,6 +2,11 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-11-29 · Planetary rendering study on main**
+
+- The default game bank now loads the 43 models used in the flight review across 91 habitat roles. Its source manifest identifies each cooked stream. Combined content SHA-256 is `a786a631ea826b5f010a72299e8cef3fe7fa5ec9d2277d92848bbcdb63f1e8f6`.
+- Milestone `jalon/rendu-planetaire-main-2026-11-29`. [Rivers and lakes](../tools/tests/2026-11-29-eau-riviere.txt) · [Ground to orbit](../tools/tests/2026-11-29-rendu-planete.txt)
+
 **2026-11-29 · Stationary riverbank reflection**
 
 - Accumulate planar reflected radiance across valid water samples before applying the live ripples. Retain up to 90% of the previous estimate at rest. Bilinear samples follow the wet footprint at the bank.

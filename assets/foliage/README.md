@@ -1,6 +1,11 @@
 # Sources and reproduction
 
-**Current technical prototype: `assets/foliage/game_biomes_v1`.**
+**Game vegetation**
+
+- The game downloads 43 distinct models across 91 habitat roles into `assets/banks/vegetation`. Its catalogue SHA-256 is `461062c85a54ee8ee7d94f4ae4f9f8e84b070551d12a52951bf746edd6dd8d77`.
+- The catalogue has 47 generated roles and 44 legacy roles. [Generated tree recipes](../../tools/foliage/local3d/README.md) · [Legacy credits](game_biomes_v1/README.md) · [Download manifest](../banques.json)
+
+**Local 31-model fallback in `assets/foliage/game_biomes_v1`**
 - Thirty-one models: eight tree forms, fifteen shrubs and eight ground plants.
 - Sources, credits, transformations and reproduction: [game_biomes_v1/README.md](game_biomes_v1/README.md).
 - The imported models are legacy review controls. Generate all new and replacement plants using `../../docs/spec-pipeline-creation3d.md`.

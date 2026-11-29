@@ -1,7 +1,7 @@
 # Detailed vegetation on the planet
 
 **Status: baseline validated by the user on 2026-10-27; diversity extension awaits review.**
-- The current `game_biomes_v1` technical prototype has 31 models, local communities, ground herbs, volumetric roots and wind; `spec-diversite-vegetale.md`.
+- The distributed game bank assigns 43 models to 91 habitat roles. The 31-model `game_biomes_v1` prototype supplies a local fallback. [Game bank and credits](../assets/foliage/README.md)
 - Its visual foundation is being reconsidered for original generation; `recherche-generation-vegetale.md`.
 - The fourteen-model baseline remains a compatible fallback; its replaced limits are in `log/vegetation-planetaire-historique.md`.
 - Sequel to `log/prototype-vegetation-volumique.md`.
@@ -140,7 +140,7 @@
 
 **Launch:**
 - The game starts as `lancement.md` says; foliage is active by default.
-- `assets/foliage/game_biomes_v1/biomes.txt` takes priority when fully built; its pipeline publishes readiness last.
+- The verified bank in `assets/banks/vegetation` takes priority after an explicit catalogue override. The engine then tries the locally built `assets/foliage/game_biomes_v1/biomes.txt`.
 - The former `biomes_v1` prototype and the fourteen-model baseline remain compatible fallbacks.
 - The catalog is found alone: `MYPLANETENGINE_FOLIAGE_ASSETS`; otherwise the first one built above the executable, the repository one, then `plantes/climate_shrubs_v2`, published next to the repositories by `tools\plantes.ps1` and found by all worktrees, like scans.
 - Without catalog, no vegetation, neither drawn nor in canopy: the naked planet, and the title says "absent vegetation" with reason. The canopy alone replaces the undrawn plants; everywhere, seen from under its crowns, it made a striated curtain (`journal-planete.md`, 2026-10-31). `MYPLANETENGINE_NO_PLANTS` keeps the canopy everywhere, for the benchmark vegetation.

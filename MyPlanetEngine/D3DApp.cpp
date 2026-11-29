@@ -1750,10 +1750,13 @@ bool D3DApp::InitDirect3D() {
                          HdrFormat,SunFormat,float(moonBody.radius));
     GradeMoonSurface();
     if (!mShip.Ready()) mView = View::Free;
-    // The plants' catalogue (docs/arbustes-climatiques.md): MYPLANETENGINE_FOLIAGE_ASSETS; else the first built one above
-    // the executable, the repository's, then the one shared beside the repositories, `plantes`, which tools\plantes.ps1
-    // publishes and every worktree finds, as the scans. Without it, no plant at all: the planet bare, the title says why.
+    // The installer writes the bank marker after verifying and extracting all plant streams.
+    // Locally cooked catalogues remain available when the distributed bank is absent.
     std::wstring catalogue = mSettings.foliageAssets;
+    if (catalogue.empty()) {
+        const auto marker = FindAbove(L"assets\\banks\\vegetation\\.banque.sha256");
+        if (!marker.empty()) catalogue = marker.substr(0, marker.size() - wcslen(L"\\.banque.sha256"));
+    }
     if (catalogue.empty()) {
         const std::wstring game=FindAbove(L"assets\\foliage\\game_biomes_v1\\biomes.txt");
         if (!game.empty()) {
