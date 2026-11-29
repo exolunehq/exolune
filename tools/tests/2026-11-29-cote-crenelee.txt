@@ -1,0 +1,11 @@
+# Seed 0. F1 and F2 are the reported saw-tooth views at 2 km; F3 to F5 the same coast lower and higher. F6 to F10 are the 2026-11-21 coasts, which must not change.
+Reported coast at 2 km | 2024.4 -51.373555 -40.560032 68.34 -127.94 | 10 -5
+Coast and lake at 2 km | 2160 -51.354814 -40.548746 64.90 16.61 | 10 -5
+Same coast at 400 m | 400 -51.373555 -40.560032 60 -127.94 | 10 -5
+Same coast at 6 km | 6000 -51.373555 -40.560032 70 -127.94 | 10 -5
+Same coast at 20 km | 20000 -51.373555 -40.560032 80 -127.94 | 10 -5
+Reported peninsula at 120.1 km | 120141.8 -15.390154 133.044302 69.90 -10.79 | -10 168
+Cold coast at 118 km | 118000 -47.22 -32.80 66 22 | -40 -10
+Lee Side inlet at 174 km | 174000 -24.198483 162.754941 24.63884 -76.72765 | 5 111
+Cliff from above the inlet | 172.5 -23.191912 157.871651 8.48 -75.44 | -20 150
+Cliff close to the water | 82.4 -23.190545 157.865928 8.47 -75.44 | -20 150

@@ -2,6 +2,11 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-11-29 · Coasts without saw teeth from above**
+
+- The raster height cap clipped the sea to coastal mesh cells seen from 400 m to 6 km: saw teeth along the coast and around a lake near -51.37, -40.56. The cap now also requires the lifted surface's parallax over the sea to exceed half to one mesh cell.
+- Both reported views at 2 km lost their teeth. The orbital coasts and the Lee Side opening are pixel-identical. The cliff approach at 172.5 and 82.4 m changes on under 0.1 % of pixels. [Reported views and earlier coasts](../tools/tests/2026-11-29-cote-crenelee.txt)
+
 **2026-11-25 · Wing-borne transport controls**
 
 - The transport steers on two 22° elevons and the split rudder in forward atmospheric flight. Control passes progressively between the wings and the manoeuvring jets over 90–150 km/h of forward indicated airspeed once the wings dock.
