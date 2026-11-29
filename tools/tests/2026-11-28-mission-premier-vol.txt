@@ -1,0 +1,21 @@
+# Mission de transport jouable : « Premier vol », du spatioport lunaire à l'aire 43 d'Exolune, puis le retour.
+# Launch: powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -DepartTest 1 -ModeleVaisseau navette -Camera cockpit -Ville <banque Exolune> -VilleLune <banque lunaire> -Personnages <banque personnages> -Parcours tools\tests\2026-11-28-mission-premier-vol.txt
+# Dernières banques de main : -Ville G:/ExoluneAssets/city-tripo-2026-11-11/delivery-08/bank -VilleLune G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-04/bank -Personnages E:/ExoluneAssets/characters-m1-2026-11-21/bank-cast-20-painterly
+# Une ligne mission=<id> gare la navette sur l'aire de départ, rampe ouverte, pilote à pied au bas de la rampe ; la position de la ligne ne sert pas.
+# Avec « cockpit » le pilote est assis ; avec v=<m/s> la mission commence en vol, là où la ligne place la navette.
+# depart= et vers= remplacent une aire : latitude,longitude[,cap[,altitude]]. Tout se lit sur l'écran de navigation du cockpit.
+# Check-list : J monter à bord · 7 appeler les passagers · 5 fermer la rampe · 8 cabine · 9 moteurs · Entrée autorisation · L décoller.
+# En vol : ramener le losange doré au centre de l'écran de navigation, freiner (X) quand FREIN s'allume, L quand AUTO L s'allume, puis 5.
+# F1 et F2 partent du régolithe à 68 m au nord de l'aire 1 : dans la banque de main, une navette fixe occupe l'aire 1.
+# F3 part de l'aire 1 elle-même : à lancer seulement avec une banque où l'aire est dégagée (celle du film).
+Premier vol · régolithe à 68 m de l'aire 1, à pied | 0.000 -50.2644310 -69.1534180 0.000 16.000 lune1 mission=premier_vol depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+Premier vol · régolithe, assis aux commandes | 0.000 -50.2644310 -69.1534180 0.000 16.000 lune1 mission=premier_vol cockpit depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+Premier vol · aire 1 lunaire, à pied (banque à l’aire dégagée) | 0.000 -50.2665960 -69.1534180 0.000 16.000 lune1 mission=premier_vol | -59.7664 51.5299
+Premier vol · en route, 20 000 km au-dessus d'Exolune | 20000000.000 -11.0033650 63.6790990 80.000 45.000 mission=premier_vol v=20000 | -59.7664 51.5299
+Premier vol · approche, 40 km de l'aire 43 | 6000.000 -11.2574440 63.4202460 0.000 45.000 mission=premier_vol v=250 | -59.7664 51.5299
+Premier vol · finale, 900 m de l'aire 43 (L sous 400 m) | 900.000 -11.0090820 63.6732750 0.000 45.000 mission=premier_vol v=40 | -59.7664 51.5299
+Retour Lune · aire 43, passagers au pied de la rampe | 563.000 -11.0033650 63.6790990 0.000 45.000 mission=retour_lune vers=-50.264431,-69.153418,16 | -59.7664 51.5299
+Retour Lune · approche lunaire, 30 km au-dessus du site | 30000.000 -50.1000000 -69.3000000 60.000 150.000 lune1 mission=retour_lune v=200 vers=-50.264431,-69.153418,16 | -59.7664 51.5299
+# Contrôle : sans mission, les écrans, la touche 7 et le décollage restent ceux d'avant.
+Contrôle sans mission · cockpit prêt au décollage (L) | 563.312 -11.0033393916 63.6791251489 0.895 45.000 navette-fixe cockpit | 5.003003 43.681051
+Contrôle sans mission · embarquement par la séquence | 563.312 -11.0034079943 63.6789801946 7.494 80.943 sequence=shuttle_boarding | 5.003003 43.681051

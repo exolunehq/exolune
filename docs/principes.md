@@ -339,6 +339,12 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Complete missing directions with a coherent sky and planet; state which off-screen objects the fallback cannot reflect.
 - Use the world's exposure, shadows and atmospheric attenuation for the reflective surface.
 
+**A mission leads the pilot through the cockpit's instruments, never through an overlay** (`spec-mission-transport.md`, since 2026-11-28).
+- The destination, the distance, the aim and every cue are drawn on the ship's own glass.
+- One route rule serves every body and every pad. A pad's coordinates are mission data, never conditions.
+- Mission state is pure and fed by the game. It acts on the ship only through the ship's own commands and automatisms.
+- Without a mission, every key, screen and automatism is unchanged. A route keeps a control row that proves it.
+
 **Out-of-real-time rendering follows the movie clock, never the time of the calculation** (`lancement.md`, the cinematic mode).
 - **A common step to everything that advances:** sea, plants, glass and histories; poses and the weather moment come from the course.
 - **Safety does not draw the route:** the generator keeps a free band around the flight; any engine clamp is logged.

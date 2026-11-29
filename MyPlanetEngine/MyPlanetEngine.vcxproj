@@ -88,6 +88,7 @@
     <ClCompile Include="D3DAppBench.cpp" />
     <ClCompile Include="D3DAppCine.cpp" />
     <ClCompile Include="D3DAppContact.cpp" />
+    <ClCompile Include="D3DAppMission.cpp" />
     <ClCompile Include="D3DAppShip.cpp" />
     <ClCompile Include="D3DAppTransportPanel.cpp" />
     <ClCompile Include="D3DAppWalk.cpp" />
@@ -195,6 +196,7 @@
     <ClInclude Include="Characters.h" />
     <ClInclude Include="CharactersInternal.h" />
     <ClInclude Include="Gameplay.h" />
+    <ClInclude Include="Mission.h" />
     <ClInclude Include="TransportEquipment.h" />
     <ClInclude Include="ShipProfiles.h" />
   </ItemGroup>
@@ -241,6 +243,7 @@
     <None Include="ShipPlume.hlsli" />
     <None Include="ShipScreens.hlsli" />
     <None Include="ShipShuttleScreens.hlsli" />
+    <None Include="ShipShuttleGuide.hlsli" />
     <None Include="ShipHeat.hlsli" />
     <None Include="BiomePalette.hlsli" />
     <None Include="Mesh.hlsli" />
@@ -651,7 +654,7 @@
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>OpticalSurface.hlsli;ShipEntry.hlsli;SceneExposure.hlsli;Celestial.hlsli;ShipNavigatorFixtures.hlsli;ShipNavigator.hlsli;ShipScreens.hlsli;ShipShuttleScreens.hlsli;ShipHeat.hlsli;Ship.hlsli;ShipProfiles.h;ShipClassique.hlsli;ShipChasseur.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>OpticalSurface.hlsli;ShipEntry.hlsli;SceneExposure.hlsli;Celestial.hlsli;ShipNavigatorFixtures.hlsli;ShipNavigator.hlsli;ShipScreens.hlsli;ShipShuttleScreens.hlsli;ShipShuttleGuide.hlsli;ShipHeat.hlsli;Ship.hlsli;ShipProfiles.h;ShipClassique.hlsli;ShipChasseur.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="ShipGlass.hlsl">
       <ShaderType>Pixel</ShaderType>
@@ -665,7 +668,7 @@
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>OpticalSurface.hlsli;ShipEntry.hlsli;SceneExposure.hlsli;Celestial.hlsli;ShipNavigatorFixtures.hlsli;ShipNavigator.hlsli;ShipPixel.hlsl;ShipReflections.hlsli;ShipScreens.hlsli;ShipShuttleScreens.hlsli;ShipHeat.hlsli;Ship.hlsli;ShipProfiles.h;ShipClassique.hlsli;ShipChasseur.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;BiomePalette.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>OpticalSurface.hlsli;ShipEntry.hlsli;SceneExposure.hlsli;Celestial.hlsli;ShipNavigatorFixtures.hlsli;ShipNavigator.hlsli;ShipPixel.hlsl;ShipReflections.hlsli;ShipScreens.hlsli;ShipShuttleScreens.hlsli;ShipShuttleGuide.hlsli;ShipHeat.hlsli;Ship.hlsli;ShipProfiles.h;ShipClassique.hlsli;ShipChasseur.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;BiomePalette.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="ShipWeather.hlsl">
       <ShaderType>Compute</ShaderType>

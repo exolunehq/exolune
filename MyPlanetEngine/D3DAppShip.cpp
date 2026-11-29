@@ -104,7 +104,10 @@ void D3DApp::TransportLandingCommand() {
         mTransport.SetPhase(Phase::Flight);
         mSearchTime=0;
         break;
-    case Phase::Parked: mTransport.SetPhase(Phase::Closing); break;
+    case Phase::Parked:
+        if (!MissionMayTakeOff()) return; // a mission's departure checklist comes first
+        mTransport.SetPhase(Phase::Closing);
+        break;
     case Phase::Closing: mTransport.SetPhase(Phase::Parked); break;
     case Phase::Takeoff: return;
     }
@@ -226,7 +229,7 @@ void D3DApp::UpdateShip(float dt) {
             mFlightCues.dynamicPressurePa,mFlightCues.heat,0,false);
         if (mTransport.phase==Phase::Closing && mTransport.position[TransportEquipment::Hatch]==0) {
             mTransport.SetPhase(Phase::Takeoff);
-            ShipSound(ShipCue::Ignition);
+            if (!MissionEnginesRunning()) ShipSound(ShipCue::Ignition); // a mission's checklist has already lit them
         }
         UpdateShipCamera(dt);
         return;
@@ -279,6 +282,7 @@ void D3DApp::UpdateShip(float dt) {
             controls.throttle=controls.lift=controls.strafe=0;
             controls.brake=controls.boost=controls.fullThrust=false;
             controls.landingSite=Landable(site);
+            if (mTransport.phase==Phase::Approach) controls.landingDrift=MissionPadDrift(controls.localUp);
             if (mTransport.phase==Phase::Approach && !controls.landingSite && controls.terrainClearance<12 &&
                 Length(mShipVelocity)<9 && site.sampled) {
                 const Vec3d relative=mShipPos-SurfaceCentre(mShipPos);
@@ -543,6 +547,7 @@ void D3DApp::UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, c
     XMStoreFloat4(&ship.velocity, toLocal(speed > 1e-3 ? mShipVelocity * (1.0 / speed) : mShipForward));
     ship.velocity.w = (float)speed;
     ship.equipment = ship.automation = {};
+    WriteMissionGlass(ship, shipLeft, shipBack);
     if (mShip.HasTransportRig()) {
         if (!mCine.empty() || mView == View::Walk || (mView == View::Free && mTransport.GroundLocked()))
             mTransport.Advance(dt, TransportClearance(), -Dot(mShipVelocity,vertical), speed, mFlightCues.density,

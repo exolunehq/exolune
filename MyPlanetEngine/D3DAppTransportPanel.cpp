@@ -155,6 +155,12 @@ void D3DApp::DrawTransportPanel() {
                 action=mFlightPilot.holding ? L"Espace / Ctrl  Hauteur    •    Molette ↑  Repartir" :
                     L"Freinage engagé    •    Molette ↑  Reprendre les gaz";
             }
+            // A mission's checklist names its own next command: the ship's hint would offer a refused take-off.
+            if (const wchar_t* step=MissionHint()) {
+                action=step;
+                if (MissionEnginesRunning()) phase=L"Posée · moteurs en marche";
+                else if (rig.phase==Phase::Parked && !mMission.called) phase=L"Posée · moteurs coupés";
+            }
             const wchar_t* wing=rig.position[Rig::Wings]==0 ? L"rentrées" : rig.position[Rig::Wings]==1 ? L"déployées" :
                 rig.target[Rig::Wings] ? L"en sortie" : L"en rentrée";
             const std::wstring wingMode=rig.GroundLocked() ? L"au sol" : rig.wingProtected ? L"protection" : rig.phase!=Phase::Flight ? L"manœuvre" :
@@ -217,7 +223,7 @@ void D3DApp::DrawTransportPanel() {
                     100*mTransportExhaust.MainPower(),regime);
                 c.line(24,480,w-48,power,1,Accent);
                 c.line(24,510,w-48,L"Auto sous 5 km et 1 200 km/h sol. En manuel, gaz à zéro, Ctrl descend et relâcher stabilise.",1);
-                c.line(24,537,w-48,L"H  Regard libre     ·     U  Viseur     ·     I  Coordonnées",0,Muted);
+                c.line(24,537,w-48,L"H  Regard libre     ·     U  Viseur     ·     I  Coordonnées     ·     7  8  9  Entrée  Check-list de mission",0,Muted);
                 wchar_t readings[180];
                 swprintf_s(readings,L"Vol en pause    ·    Hauteur des patins %.0f m    ·    Vitesse sol %.0f km/h    ·    Verticale %+.1f m/s",
                     feet,horizontalSpeed*3.6,verticalSpeed);

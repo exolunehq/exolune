@@ -17,6 +17,7 @@
 #include "City.h"
 #include "Characters.h"
 #include "Gameplay.h"
+#include "Mission.h"
 #include "Audio.h"
 #include "Glare.h"
 #include "Adaptation.h"
@@ -75,7 +76,10 @@ protected:
     // starts a comment; view is a diagnostic name or "marche" for grounded walking), a "Tests" palette beside the render
     // window has a button for each, and F1 to F12 do the same: the camera goes there, in the test's view or the game's,
     // the temporal smoothing starts afresh, the test's label shows in the title, and the focus comes back to fly.
-    struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false; };
+    struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false;
+        // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
+        // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
+        const Mission::Definition* mission=nullptr; bool airborne=false; int missionPadValues[2]={0,0}; double missionPad[2][4]={}; };
     std::vector<TestView> mTests;
     HWND mTestsWnd = nullptr;
     std::wstring mTestLabel;
@@ -83,6 +87,8 @@ protected:
     void CreateTestsWindow();
     void GoToTest(size_t index);
     void ParkTransportAtSpaceport(bool resetHatch);
+    void SpaceportPark(Vec3d& ground, Vec3d& forward, double& surface) const;
+    void ParkTransport(Vec3d ground, Vec3d up, Vec3d forward, bool resetHatch);
     void TriggerSequence(Gameplay::SequenceId id);
     static LRESULT CALLBACK TestsProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -764,6 +770,31 @@ protected:
     void HoldMouse(bool hold);
     void SetView(View view);
     Gameplay mGameplay;
+    // A transport mission (Mission.h, D3DAppMission.cpp): its two pads on their bodies, its checklist on the keys, its
+    // guidance on the shuttle's navigation glass. Without a mission, every key, screen and automatism is as before.
+    Mission::State mMission;
+    struct MissionPad {
+        Vec3d point = {}, up = {0, 1, 0};              // the ground under the parked shuttle, from its body's centre; the vertical
+        Vec3d normal = {0, 1, 0}, forward = {0, 0, 1}; // the parked attitude
+        double surface = 0;                            // on Exolune, that ground above the sea (m)
+        int body = -1;                                 // Exolune -1, else the moon
+        bool air = false;                              // the cast may walk to the ramp
+    } mMissionPads[2];                                 // departure, arrival
+    double mMissionFarUntil = 0;                       // on foot, the shuttle was out of reach: the action overlay says so
+    MissionPad ResolveMissionPad(const Mission::Site& site) const;
+    Mission::Place MissionPlace(const MissionPad& pad) const;
+    Mission::World MissionWorld() const;
+    void StartMission(const TestView& row);
+    void AdvanceMission(double dt);
+    bool MissionKey(WPARAM key);
+    bool MissionMayBoard();
+    bool MissionMayTakeOff();
+    bool MissionBoardingCalled() const { return !mMission.Active() || mMission.called; }
+    bool MissionEnginesRunning() const { return mMission.phase == Mission::Phase::Departure && mMission.engines >= 0; }
+    bool MissionLandable() const;
+    Vec3d MissionPadDrift(Vec3d vertical) const;
+    const wchar_t* MissionHint() const;
+    void WriteMissionGlass(Ship::Constants& ship, const Vec3d& left, const Vec3d& back) const;
     double mMouseDx = 0.0;
     double mMouseDy = 0.0;
     UINT mMoveKeys[6] = {};     // physical W S A D Q E, whatever the keyboard layout

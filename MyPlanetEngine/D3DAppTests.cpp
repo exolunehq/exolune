@@ -5,9 +5,27 @@
 #include <fstream>
 #include <sstream>
 
+namespace {
+// "a,b[,c[,d]]": how many numbers were read, 0 unless the text is a list of two to four.
+int ReadList(const std::wstring& text, double out[4]) {
+    std::wistringstream in(text);
+    int count = 0;
+    wchar_t comma = 0;
+    while (count < 4 && in >> out[count]) {
+        ++count;
+        if (!(in >> comma)) break;
+        if (comma != L',') return 0;
+    }
+    return count >= 2 && in.eof() ? count : 0;
+}
+}
+
 // The test views' file, MYPLANETENGINE_TESTS: one per line, UTF-8, "label | altitude latitude longitude pitchDown heading
 // [view] [v=initialShipSpeedMps] [depuis-espace] [| sunLatitude sunLongitude [| windSpeed windDirection swellHeight]]".
 // depuis-espace supplies the preceding steady atmospheric approach for this review pose.
+// mission=<id> starts a transport mission (Mission.h's catalogue; D3DApp::StartMission): on its departure pad, the
+// row's own place unused, or in flight where the row puts the ship when it has v=. depart= and vers= replace the
+// departure or arrival pad: latitude,longitude[,heading[,altitude]], on the pad's own body.
 void D3DApp::ReadTests() {
     if (mSettings.tests.empty()) return;
     std::ifstream file(mSettings.tests.c_str(), std::ios::binary);
@@ -36,12 +54,17 @@ void D3DApp::ReadTests() {
             else if(view==L"lune" || view==L"lune1")t.moon=0;
             else if(view==L"lune2")t.moon=1;
             else if(view==L"lune3")t.moon=2;
+            else if(view.compare(0,8,L"mission=")==0)t.mission=Mission::Find(view.substr(8));
+            else if(view.compare(0,7,L"depart=")==0)t.missionPadValues[0]=ReadList(view.substr(7),t.missionPad[0]);
+            else if(view.compare(0,5,L"vers=")==0)t.missionPadValues[1]=ReadList(view.substr(5),t.missionPad[1]);
             else if(view.compare(0,2,L"v=")==0) {
                 std::wistringstream value(view.substr(2));
                 double speed;
                 // Test inputs must fit the native squared-speed telemetry sent to the renderer.
-                if (value >> speed && value.eof() && std::isfinite(float(speed * speed)))
+                if (value >> speed && value.eof() && std::isfinite(float(speed * speed))) {
                     t.initialSpeed=speed;
+                    t.airborne=true;
+                }
             }
             else t.view=DiagnosticView(view.c_str());
         }
@@ -101,7 +124,7 @@ void D3DApp::GoToTest(size_t index) {
         mOcean->SetWind(mOceanSpeed, mOceanDirection, mOceanSwell);
     }
     // The test palette follows the shared cloud wind, without resetting the weather clock (fixed landmark tests stay pinned).
-    const double windLongitude = (t.hasSequence || t.keepShip) ? 0.0 : mWeatherTime * kWeatherWindSpeed / PlanetRadius * 180.0 / XM_PI;
+    const double windLongitude = (t.hasSequence || t.keepShip || t.mission) ? 0.0 : mWeatherTime * kWeatherWindSpeed / PlanetRadius * 180.0 / XM_PI;
     mSunDir = t.sun ? LatLonToDir(t.sunLatitude, t.sunLongitude) : mStartSunDir;
     if (t.hasSequence || t.keepShip) {
         if (t.hasSequence) {
@@ -131,6 +154,7 @@ void D3DApp::GoToTest(size_t index) {
         }
     }
     mStartWalking = t.walk; // each route row selects its own mode, including after an inter-body teleport
+    StartMission(t); // a mission row parks the shuttle on its pad, the pilot at its ramp; any other row ends the mission
     mSunDir = t.sun ? LatLonToDir(t.sunLatitude, t.sunLongitude) : mStartSunDir;
     mDiagnosticView = t.view;
     mHistoryValid = false;
