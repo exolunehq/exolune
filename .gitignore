@@ -367,3 +367,7 @@ FodyWeavers.xsd
 *.blend1
 .claude/
 *.npy
+
+# Cooked game banks, downloaded by tools/banques.ps1 (manifest: assets/banques.json)
+/assets/banks/
+.banque.sha256

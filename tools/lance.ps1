@@ -52,6 +52,8 @@ if ($NoLaunch) { return }
 if (!(Test-Path -LiteralPath $exe)) { throw "Exécutable absent, lancer avec -Build : $exe" }
 # Les scans, à côté du dépôt par défaut : téléchargés une fois s'ils manquent, 28 Mo.
 if (!(Test-Path -LiteralPath $Scans)) { & (Join-Path $PSScriptRoot 'telecharger_scans.ps1') -Scans $Scans | Out-Null }
+# Les banques cuites du jeu (assets/banques.json) : téléchargées et vérifiées si elles manquent ; sans réseau, le jeu part sans elles.
+try { & (Join-Path $PSScriptRoot 'banques.ps1') } catch { Write-Warning "Banques non téléchargées : $_" }
 $tests = (Resolve-Path -LiteralPath $Parcours).Path
 
 $previous = @{}

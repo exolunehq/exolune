@@ -1437,13 +1437,15 @@ bool D3DApp::InitDirect3D() {
         if (found.empty()) found = FindAbove(sharedMarker);
         return found.size() > suffixLen ? found.substr(0, found.size() - suffixLen) : std::wstring{};
     };
-    const std::wstring cityFolder = resolveOptionalBank(mSettings.cityAssets, L"assets\\city\\scene.bin", L"ville\\scene.bin", wcslen(L"\\scene.bin"));
-    const std::wstring charFolder = resolveOptionalBank(mSettings.characterAssets, L"assets\\characters\\characters.bin", L"personnages\\characters.bin", wcslen(L"\\characters.bin"));
+    // Downloaded banks (tools/banques.ps1) live in assets\banks; an explicit path or a shared folder above still wins.
+    const std::wstring cityFolder = resolveOptionalBank(mSettings.cityAssets, L"assets\\banks\\ville\\scene.bin", L"ville\\scene.bin", wcslen(L"\\scene.bin"));
+    const std::wstring charFolder = resolveOptionalBank(mSettings.characterAssets, L"assets\\banks\\personnages\\characters.bin", L"personnages\\characters.bin", wcslen(L"\\characters.bin"));
     mCity.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CitySrv, cityFolder, mSettings.seed, HdrFormat, SunFormat);
     mCharacters.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CharactersSrv, charFolder, HdrFormat, SunFormat, VelocityFormat);
     // The bank on moon 1: its scene carries that moon's seed and its anchor in the moon's frame.
     const auto& moonBody=Celestial::Moons[MoonCityBody];
-    mMoonCity.Initialize(md3dDevice.Get(),mCommandList.Get(),mSrvHeap.Get(),MoonCitySrv,mSettings.cityMoonAssets,moonBody.seed,
+    mMoonCity.Initialize(md3dDevice.Get(),mCommandList.Get(),mSrvHeap.Get(),MoonCitySrv,
+                         resolveOptionalBank(mSettings.cityMoonAssets,L"assets\\banks\\spatioport\\scene.bin",L"ville-lune\\scene.bin",wcslen(L"\\scene.bin")),moonBody.seed,
                          HdrFormat,SunFormat,float(moonBody.radius));
     GradeMoonSurface();
     if (!mShip.Ready()) mView = View::Free;
