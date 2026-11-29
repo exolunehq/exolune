@@ -11,8 +11,10 @@
 #include "Scans.h"
 #include "Tectonics.h"
 #include "TerrainFocus.h"
+#include "TerrainCorniceRange.h"
 #include "Climate.h"
 #include "Erosion.h"
+#include "WaterGuardProjection.h"
 #include <windowsx.h>
 #include <future>
 #include <algorithm>
@@ -59,14 +61,17 @@ namespace
                              AdaptationSrv = GlareSrv + 2, // the local adaptation's pyramid (Adaptation.h)
                              VelocitySrv = AdaptationSrv + 1,
                              CharactersSrv = VelocitySrv + 1,
-                             DescriptorCount = CharactersSrv + Characters::DescriptorCount };
+                             WaterSsrSrv = CharactersSrv + Characters::DescriptorCount,
+                             WaterSsrUav = WaterSsrSrv + 2,
+                             FoliageShadowSrv = WaterSsrUav + 2,
+                             WaterGuardSrv = FoliageShadowSrv + 1, DescriptorCount = WaterGuardSrv + 1 };
     // Render target views: the back buffers, then the HDR image, the composite image, the two histories and the terrain's
     // sunlit part, for the clouds' shade.
     // Then the cloud temporal pass's fresh light and data, its two histories, light, data and offset each, and the light
     // and data of its drifted pixels.
     enum RenderTarget : UINT { HdrRtv = 2, CompositeRtv = 3, HistoryRtv = 4, SunRtv = 6, CloudFreshRtv = 7,
                                CloudHistoryRtv = 9, CloudHalfRtv = 15, SkyTransportRtv = 17, CelestialRtv = 18,
-                               VelocityRtv = 19, RtvCount = 20 };
+                               VelocityRtv = 19, WaterGuardRtv = 20, WaterGuardSunRtv = 21, RtvCount = 22 };
     // Must match Atmosphere.hlsli: each table's size, and its slices for the haze's ground, GROUND_SLICES.
     const UINT kLutSizes[3][2] = { { 256, 64 }, { 32, 32 }, { 64, 16 } }, kLutGroundSlices = 25;
 
@@ -257,15 +262,18 @@ void D3DApp::BuildRocks(std::vector<ShapeVertex>& vertices, std::vector<UINT>& i
         return std::min(a, b) - h * h * k * 0.25;
     };
     for (UINT variant = 0; variant < RockVariants; ++variant) {
+        // Variants 0..3: weathered/rounded coastal, river & woodland boulders; 4..7: angular/fractured cliff talus & alpine outcrops.
+        const bool angular = variant >= 4;
         struct Plane { Vec3d normal; double offset; };
-        std::vector<Plane> planes(8 + variant % 5);
-        for (Plane& p : planes) p = { randomDirection(), 0.55 + 0.3 * random() };
+        std::vector<Plane> planes(angular ? (7 + variant % 4) : (9 + variant % 4));
+        for (Plane& p : planes) p = { randomDirection(), (angular ? 0.52 : 0.60) + 0.28 * random() };
         struct Wave { Vec3d k; double phase, amplitude; };
         Wave waves[6];
         for (int w = 0; w < 6; ++w)
             waves[w] = { randomDirection() * (w < 3 ? 2.5 + 2.0 * random() : 6.0 + 4.0 * random()), 6.2831853 * random(),
-                         w < 3 ? 0.025 : 0.01 };
-        const Vec3d squash = { 1.0, 0.5 + 0.25 * random(), 0.75 + 0.25 * random() };
+                         w < 3 ? (angular ? 0.032 : 0.020) : (angular ? 0.014 : 0.008) };
+        const Vec3d squash = { 1.0, (angular ? 0.56 : 0.52) + (angular ? 0.30 : 0.24) * random(), 0.72 + 0.28 * random() };
+        const double smoothK = angular ? 0.025 : 0.14;
         std::vector<Vec3d> pos(dirs.size());
         Vec3d low = { 1e9, 1e9, 1e9 }, high = { -1e9, -1e9, -1e9 };
         for (size_t i = 0; i < dirs.size(); ++i) {
@@ -273,7 +281,7 @@ void D3DApp::BuildRocks(std::vector<ShapeVertex>& vertices, std::vector<UINT>& i
             double r = 1.2;
             for (const Plane& p : planes) {
                 const double c = Dot(n, p.normal);
-                if (c > 1e-3) r = smoothMin(r, p.offset / c, 0.05);
+                if (c > 1e-3) r = smoothMin(r, p.offset / c, smoothK);
             }
             for (const Wave& w : waves) r *= 1.0 + w.amplitude * std::sin(Dot(w.k, n) + w.phase);
             pos[i] = { n.x * r * squash.x, n.y * r * squash.y, n.z * r * squash.z };
@@ -299,37 +307,85 @@ void D3DApp::BuildRocks(std::vector<ShapeVertex>& vertices, std::vector<UINT>& i
     }
 }
 
-// The grass tufts (docs/spec-objets-proximite.md), TuftVariants of them: TuftBlades blades from a disc of 0.2 at the
-// foot, 0.4 to 0.9 long, leaning out 0 to 30 degrees and bending as they rise, tapered to a point, a little darker or
-// lighter each (shade); three segments, seven vertices each. Its foot at y = 0, its dense part about 1 wide. One index
-// list for all.
+// All tuft habitats share a strip index list. The placement shader selects the shape by habitat.
 void D3DApp::BuildTufts(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices) {
     for (UINT b = 0; b < TuftBlades; ++b) {
         const UINT v = 7 * b;
-        indices.insert(indices.end(), { v, v + 2, v + 1, v + 1, v + 2, v + 3, v + 2, v + 4, v + 3, v + 3, v + 4, v + 5,
-                                        v + 4, v + 6, v + 5 });
+        indices.insert(indices.end(), {
+            v, v + 2, v + 1,     v + 1, v + 2, v + 3,
+            v + 2, v + 4, v + 3, v + 3, v + 4, v + 5,
+            v + 4, v + 6, v + 5 });
     }
     UINT state = 0x68E31DA4u;
     auto random = [&state]() { state = state * 1664525u + 1013904223u; return double(state >> 8) / 16777216.0; };
     for (UINT variant = 0; variant < TuftVariants; ++variant) {
+        const bool meadow = variant < 4 || (variant >= 12 && variant < 14);
+        const bool reeds = variant == 4 || variant == 5;
+        const bool tussock = variant == 6 || variant == 7;
+        const bool boreal = variant >= 14;
         const size_t first = vertices.size();
         double top = 0.0;
         for (UINT b = 0; b < TuftBlades; ++b) {
-            const double around = 6.2831853 * random(), r = 0.2 * std::sqrt(random());
-            const double azimuth = around + 0.8 * (random() - 0.5), lean = 0.52 * random();
-            const double length = 0.4 + 0.5 * random(), width = 0.04 + 0.03 * random(), shade = 0.8 + 0.4 * random();
+            const bool frond = !meadow && !reeds && !tussock && b < 14;
+            const double around = frond ? (6.2831853 * (double(b) + 0.5 * random()) / 14.0) : (6.2831853 * random());
+            const double rMax = meadow ? 0.43 : reeds ? 0.24 : tussock ? 0.22 : (frond ? 0.14 : 0.26);
+            const double r = rMax * std::sqrt(random());
+            const double azimuth = around + (frond ? 0.25 : 0.70) * (random() - 0.5);
+            double lean, length, width, arch, drop, shade;
+            if (meadow) {
+                lean = 0.15 + 0.48 * random();
+                length = 0.48 + 0.48 * random();
+                width = 0.055 + 0.036 * random();
+                arch = 0.38; drop = 0.28;
+                shade = 0.74 + 0.42 * random();
+            } else if (reeds) {
+                lean = 0.05 + 0.24 * random();
+                length = 0.76 + 0.56 * random();
+                width = 0.042 + 0.026 * random();
+                arch = 0.18; drop = 0.12;
+                shade = 0.78 + 0.36 * random();
+            } else if (tussock) {
+                lean = 0.24 + 0.58 * random();
+                length = 0.36 + 0.38 * random();
+                width = 0.042 + 0.026 * random();
+                arch = 0.42; drop = 0.32;
+                shade = 0.70 + 0.44 * random();
+            } else if (frond) { // woodland fern frond (graceful slender pinnae)
+                lean = 0.46 + 0.46 * random();
+                length = 0.48 + 0.36 * random();
+                width = 0.088 + 0.044 * random();
+                arch = 0.48; drop = 0.40;
+                shade = 0.82 + 0.32 * random();
+            } else { // basal woodland sedge
+                lean = 0.18 + 0.42 * random();
+                length = 0.34 + 0.30 * random();
+                width = 0.050 + 0.028 * random();
+                arch = 0.34; drop = 0.24;
+                shade = 0.68 + 0.34 * random();
+            }
+            if (boreal) { length *= 0.60; width *= 1.45; }
+            const bool blossom = (variant == 12 || variant == 13) && b % 11 == 0;
+            const bool seedhead = !blossom && (reeds || (meadow && (variant & 1u))) && b % 7 == 0;
             const Vec3d base = { r * std::cos(around), 0.0, r * std::sin(around) };
             const Vec3d out = { std::cos(azimuth), 0.0, std::sin(azimuth) }, side = { -out.z, 0.0, out.x }, up = { 0.0, 1.0, 0.0 };
             for (int s = 0; s <= 3; ++s) {
                 const double u = s / 3.0;
-                const Vec3d p = base + out * (length * (u * std::sin(lean) + 0.3 * u * u)) + up * (length * (u * std::cos(lean) - 0.25 * u * u));
-                const Vec3d along = out * (std::sin(lean) + 0.6 * u) + up * (std::cos(lean) - 0.5 * u);
-                const Vec3d n = Normalize(Cross(along, side)); // facing out and up
-                const double w = 0.5 * width * (1.0 - u);
+                const Vec3d p = base + out * (length * (u * std::sin(lean) + arch * u * u))
+                              + up * (length * (u * std::cos(lean) - drop * u * u));
+                const Vec3d along = out * (std::sin(lean) + 2.0 * arch * u) + up * (std::cos(lean) - 2.0 * drop * u);
+                const Vec3d nBase = Normalize(Cross(along, side)); // facing out and up
+                double w = 0.5 * width * (1.0 - u);
+                if (frond && s < 3)
+                    w = 0.5 * width * std::sin(3.14159265 * std::pow(std::max(u, 0.05), 0.70))
+                        * (0.85 + 0.18 * std::sin(u * 18.0));
+                if (blossom && s == 2) w = width * 0.63;
+                const double tipShade = s >= 2 && blossom ? 3.0 : s >= 2 && seedhead ? 2.15 : shade;
                 for (int e = s < 3 ? -1 : 0; e <= (s < 3 ? 1 : 0); e += 2) {
                     const Vec3d q = p + side * (w * e);
-                    vertices.push_back({ XMFLOAT3(float(q.x), float(q.y), float(q.z)), 0.0f, XMFLOAT3(float(n.x), float(n.y), float(n.z)),
-                                         float(shade) });
+                    // V-normal cross-section gives each blade 3D volume and soft specular catchlights.
+                    const Vec3d n = Normalize(nBase + side * (0.35 * double(e)));
+                    vertices.push_back({ XMFLOAT3(float(q.x), float(q.y), float(q.z)), 0.0f,
+                                         XMFLOAT3(float(n.x), float(n.y), float(n.z)), float(tipShade) });
                 }
                 top = std::max(top, p.y);
             }
@@ -765,6 +821,52 @@ bool D3DApp::InitDirect3D() {
             D3D12_FEATURE_DATA_FORMAT_SUPPORT support={format};
             if (FAILED(md3dDevice->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,&support,sizeof(support))) || !(support.Support2&D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD)) mLocalContactsEnabled=false;
         }
+        // RGB holds the reflection correction. Alpha packs water depth and parallax, or -1 for dry quads.
+        const auto ssrDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R16G16B16A16_FLOAT,
+            (mClientWidth + 1) / 2, (mClientHeight + 1) / 2, 1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        wchar_t ssrEnv[8] = {};
+        const DWORD ssrLen = GetEnvironmentVariableW(L"MYPLANETENGINE_WATER_SSR", ssrEnv, 8);
+        mWaterSsrEnabled = mLocalContactsEnabled && !(ssrLen == 1 && ssrEnv[0] == L'0');
+        if (mWaterSsrEnabled) for (UINT i = 0; i < 2; ++i) {
+            const auto state = i == mWaterSsrWrite ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            Check(md3dDevice->CreateCommittedResource(&hdrHeapProps, D3D12_HEAP_FLAG_NONE, &ssrDesc,
+                state, nullptr, IID_PPV_ARGS(&mWaterSsr[i])), "Water SSR buffer creation failed.");
+            md3dDevice->CreateShaderResourceView(mWaterSsr[i].Get(), nullptr, cpuDescriptor(WaterSsrSrv + i));
+            md3dDevice->CreateUnorderedAccessView(mWaterSsr[i].Get(), nullptr, nullptr, cpuDescriptor(WaterSsrUav + i));
+        }
+    }
+    // 2-cascade planet-locked foliage & boulder shadow map (1024x1024x2 D32_FLOAT -> Texture2DArray SRV at FoliageShadowSrv).
+    {
+        D3D12_DESCRIPTOR_HEAP_DESC shadowDsvHeapDesc = {};
+        shadowDsvHeapDesc.NumDescriptors = 2;
+        shadowDsvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+        Check(md3dDevice->CreateDescriptorHeap(&shadowDsvHeapDesc, IID_PPV_ARGS(&mFoliageShadowDsvHeap)),
+            "Foliage shadow DSV heap creation failed.");
+        const CD3DX12_RESOURCE_DESC shadowDesc = CD3DX12_RESOURCE_DESC::Tex2D(
+            DXGI_FORMAT_R32_TYPELESS, FoliageShadowSize, FoliageShadowSize, 2, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+        D3D12_CLEAR_VALUE shadowClear = {};
+        shadowClear.Format = DXGI_FORMAT_D32_FLOAT;
+        shadowClear.DepthStencil.Depth = 1.0f;
+        Check(md3dDevice->CreateCommittedResource(&hdrHeapProps, D3D12_HEAP_FLAG_NONE, &shadowDesc,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            &shadowClear, IID_PPV_ARGS(&mFoliageShadowMap)), "Foliage shadow map creation failed.");
+        const UINT dsvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        for (UINT cascade = 0; cascade < 2; ++cascade) {
+            D3D12_DEPTH_STENCIL_VIEW_DESC dsv = {};
+            dsv.Format = DXGI_FORMAT_D32_FLOAT;
+            dsv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+            dsv.Texture2DArray.FirstArraySlice = cascade;
+            dsv.Texture2DArray.ArraySize = 1;
+            md3dDevice->CreateDepthStencilView(mFoliageShadowMap.Get(), &dsv,
+                CD3DX12_CPU_DESCRIPTOR_HANDLE(mFoliageShadowDsvHeap->GetCPUDescriptorHandleForHeapStart(), cascade, dsvStep));
+        }
+        D3D12_SHADER_RESOURCE_VIEW_DESC shadowSrv = {};
+        shadowSrv.Format = DXGI_FORMAT_R32_FLOAT;
+        shadowSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        shadowSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        shadowSrv.Texture2DArray.MipLevels = 1;
+        shadowSrv.Texture2DArray.ArraySize = 2;
+        md3dDevice->CreateShaderResourceView(mFoliageShadowMap.Get(), &shadowSrv, cpuDescriptor(FoliageShadowSrv));
     }
     // The clouds' textures (assets/clouds), t24..t27: three noise volumes, then the planet's weather map.
     auto createCloudVolume = [&](ComPtr<ID3D12Resource>& texture, UINT side, UINT mips, UINT descriptor) {
@@ -792,7 +894,7 @@ bool D3DApp::InitDirect3D() {
 
     // Depth buffer, reversed Z: 1 at the near plane, 0 at the far plane, cleared to 0.
     D3D12_DESCRIPTOR_HEAP_DESC dsvHeapDesc = {};
-    dsvHeapDesc.NumDescriptors = 1;
+    dsvHeapDesc.NumDescriptors = 2;
     dsvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
     Check(md3dDevice->CreateDescriptorHeap(&dsvHeapDesc, IID_PPV_ARGS(&mDsvHeap)), "DSV heap creation failed.");
 
@@ -807,6 +909,30 @@ bool D3DApp::InitDirect3D() {
     D3D12_DEPTH_STENCIL_VIEW_DESC depthView = {};
     depthView.Format = DXGI_FORMAT_D32_FLOAT; depthView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
     md3dDevice->CreateDepthStencilView(mDepthStencilBuffer.Get(), &depthView, mDsvHeap->GetCPUDescriptorHandleForHeapStart());
+    if (mWaterSsrEnabled) {
+        mWaterGuardWidth = UINT(std::ceil(mClientWidth * WaterGuardScaleX / WaterGuardStride));
+        mWaterGuardHeight = UINT(std::ceil(mClientHeight * WaterGuardScaleY / WaterGuardStride));
+        auto target = [&](ComPtr<ID3D12Resource>& texture, DXGI_FORMAT format, UINT slot, D3D12_RESOURCE_STATES state) {
+            const auto desc = CD3DX12_RESOURCE_DESC::Tex2D(format, mWaterGuardWidth, mWaterGuardHeight,
+                1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+            D3D12_CLEAR_VALUE clear = {};
+            clear.Format = format;
+            Check(md3dDevice->CreateCommittedResource(&hdrHeapProps, D3D12_HEAP_FLAG_NONE, &desc, state, &clear,
+                IID_PPV_ARGS(&texture)), "Water reflection target creation failed.");
+            md3dDevice->CreateRenderTargetView(texture.Get(), nullptr,
+                CD3DX12_CPU_DESCRIPTOR_HANDLE(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), slot, mRtvDescriptorSize));
+        };
+        target(mWaterGuardColor, HdrFormat, WaterGuardRtv, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        target(mWaterGuardSun, SunFormat, WaterGuardSunRtv, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        md3dDevice->CreateShaderResourceView(mWaterGuardColor.Get(), nullptr, cpuDescriptor(WaterGuardSrv));
+        depthDesc.Width = mWaterGuardWidth;
+        depthDesc.Height = mWaterGuardHeight;
+        Check(md3dDevice->CreateCommittedResource(&depthHeapProps, D3D12_HEAP_FLAG_NONE, &depthDesc,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear, IID_PPV_ARGS(&mWaterGuardDepth)), "Water reflection depth creation failed.");
+        md3dDevice->CreateDepthStencilView(mWaterGuardDepth.Get(), &depthView,
+            CD3DX12_CPU_DESCRIPTOR_HANDLE(mDsvHeap->GetCPUDescriptorHandleForHeapStart(), 1,
+                md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV)));
+    }
 
     Check(md3dDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&mCommandAllocator)),
         "Command allocator creation failed.");
@@ -823,11 +949,17 @@ bool D3DApp::InitDirect3D() {
         D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
     CD3DX12_DESCRIPTOR_RANGE lutRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1); // t1..t3
     CD3DX12_DESCRIPTOR_RANGE materialRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 5); // t5, t6
-    const CD3DX12_STATIC_SAMPLER_DESC samplers[4] = { linearClamp,
+    const CD3DX12_STATIC_SAMPLER_DESC foliageShadowSampler(5,
+        D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
+        D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
+        0.0f, 1, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,
+        0.0f, D3D12_FLOAT32_MAX, D3D12_SHADER_VISIBILITY_PIXEL);
+    const CD3DX12_STATIC_SAMPLER_DESC samplers[5] = { linearClamp,
         CD3DX12_STATIC_SAMPLER_DESC(1, D3D12_FILTER_ANISOTROPIC),
         CD3DX12_STATIC_SAMPLER_DESC(2, D3D12_FILTER_MIN_MAG_MIP_LINEAR),
         CD3DX12_STATIC_SAMPLER_DESC(4, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-            D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP) }; // s4: erosion's climate
+            D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP), // s4: erosion's climate
+        foliageShadowSampler }; // s5: 2-cascade foliage & boulder shadow PCF
     CD3DX12_DESCRIPTOR_RANGE oceanRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,11);
     CD3DX12_DESCRIPTOR_RANGE planetMapRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 29);
     CD3DX12_DESCRIPTOR_RANGE shipSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 44); // the ship's map towards the sun, then its parked twin's
@@ -838,7 +970,8 @@ bool D3DApp::InitDirect3D() {
                                                          CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 60) };
     CD3DX12_DESCRIPTOR_RANGE citySunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,53);
     CD3DX12_DESCRIPTOR_RANGE charSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,54);
-    CD3DX12_ROOT_PARAMETER params[15];
+    CD3DX12_DESCRIPTOR_RANGE foliageSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,55);
+    CD3DX12_ROOT_PARAMETER params[17];
     params[0].InitAsConstantBufferView(0);
     params[1].InitAsShaderResourceView(0, 0, D3D12_SHADER_VISIBILITY_VERTEX);
     params[2].InitAsDescriptorTable(1, &lutRange, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -854,7 +987,9 @@ bool D3DApp::InitDirect3D() {
     params[12].InitAsShaderResourceView(52, 0, D3D12_SHADER_VISIBILITY_PIXEL); // the screen relief
     params[13].InitAsDescriptorTable(1,&citySunRange,D3D12_SHADER_VISIBILITY_PIXEL);
     params[14].InitAsDescriptorTable(1,&charSunRange,D3D12_SHADER_VISIBILITY_PIXEL);
-    mRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(15, params, 4, samplers));
+    params[15].InitAsDescriptorTable(1,&foliageSunRange,D3D12_SHADER_VISIBILITY_PIXEL);
+    params[16].InitAsConstants(4,2,0,D3D12_SHADER_VISIBILITY_VERTEX); // shadow cascade index for ObjectShadow.hlsl
+    mRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(17, params, 5, samplers));
     // Terrain compute: frame constants, its output (UAV), the tectonic map the relief reads (Relief.hlsli).
     CD3DX12_ROOT_PARAMETER computeParams[3];
     computeParams[0].InitAsConstantBufferView(0);
@@ -902,7 +1037,8 @@ bool D3DApp::InitDirect3D() {
     CD3DX12_DESCRIPTOR_RANGE sunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 17); // t17
     CD3DX12_DESCRIPTOR_RANGE cloudRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 24); // t24..t27
     CD3DX12_DESCRIPTOR_RANGE temporalRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 7, 44); // t44..t50
-    CD3DX12_ROOT_PARAMETER postParams[8];
+    CD3DX12_DESCRIPTOR_RANGE postClimateRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 20); // t20: local valley mist climate
+    CD3DX12_ROOT_PARAMETER postParams[9];
     postParams[0].InitAsConstantBufferView(0);
     postParams[1].InitAsDescriptorTable(1, &postRange, D3D12_SHADER_VISIBILITY_PIXEL);
     postParams[2].InitAsShaderResourceView(9, 0, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -911,11 +1047,12 @@ bool D3DApp::InitDirect3D() {
     postParams[5].InitAsDescriptorTable(1, &cloudRange, D3D12_SHADER_VISIBILITY_PIXEL);
     postParams[6].InitAsDescriptorTable(1, &planetMapRange, D3D12_SHADER_VISIBILITY_PIXEL);
     postParams[7].InitAsDescriptorTable(1, &temporalRange, D3D12_SHADER_VISIBILITY_PIXEL);
+    postParams[8].InitAsDescriptorTable(1, &postClimateRange, D3D12_SHADER_VISIBILITY_PIXEL);
     const CD3DX12_STATIC_SAMPLER_DESC postSamplers[3] = {
         linearClamp, CD3DX12_STATIC_SAMPLER_DESC(2, D3D12_FILTER_MIN_MAG_MIP_LINEAR),
         CD3DX12_STATIC_SAMPLER_DESC(3, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP) };
-    mPostRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(8, postParams, 3, postSamplers));
+    mPostRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(9, postParams, 3, postSamplers));
     // Temporal smoothing and tone map: frame constants, the composite image, the previous result, the atmosphere
     // tables (the exposure's daylight).
     CD3DX12_DESCRIPTOR_RANGE compositeRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0), historyRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4),
@@ -988,6 +1125,14 @@ bool D3DApp::InitDirect3D() {
     psoDesc.RTVFormats[1] = SunFormat; // the sunlit part, for the clouds' shade
     psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     psoDesc.SampleDesc.Count = 1;
+    if (mWaterSsrEnabled) {
+        auto guard = psoDesc;
+        const auto guardVs = LoadShader(L"WaterGuardTerrainVS.cso"), guardPs = LoadShader(L"WaterGuardTerrainPS.cso");
+        guard.VS = CD3DX12_SHADER_BYTECODE(guardVs.Get());
+        guard.PS = CD3DX12_SHADER_BYTECODE(guardPs.Get());
+        Check(md3dDevice->CreateGraphicsPipelineState(&guard, IID_PPV_ARGS(&mWaterGuardTerrainPso)),
+            "Water reflection terrain pipeline failed.");
+    }
     // The terrain's costly pixels run once per pixel it shows (docs/optimisation.md, round 2): its depth first, with the
     // same vertex shader, then its colour after the plants, on the depth it wrote, not over itself nor under the plants.
     {
@@ -1011,6 +1156,24 @@ bool D3DApp::InitDirect3D() {
         shadeDesc.PS = CD3DX12_SHADER_BYTECODE(screenNearPs.Get());
         Check(md3dDevice->CreateGraphicsPipelineState(&shadeDesc, IID_PPV_ARGS(&mTerrainShadeScreenNearPSO)),
             "Terrain screen near shade PSO creation failed.");
+        const auto hull = LoadShader(L"TerrainCorniceHull.cso"), domain = LoadShader(L"TerrainCorniceDomain.cso");
+        const auto cornicePipeline = [&](D3D12_GRAPHICS_PIPELINE_STATE_DESC desc, ComPtr<ID3D12PipelineState>& state) {
+            desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH;
+            desc.HS = CD3DX12_SHADER_BYTECODE(hull.Get());
+            desc.DS = CD3DX12_SHADER_BYTECODE(domain.Get());
+            Check(md3dDevice->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&state)), "Terrain cornice PSO creation failed.");
+        };
+        cornicePipeline(depthDesc, mCorniceDepthPSO);
+        cornicePipeline(shadeDesc, mCorniceScreenNearPSO);
+        shadeDesc.PS = CD3DX12_SHADER_BYTECODE(nearPs.Get());
+        cornicePipeline(shadeDesc, mCorniceNearPSO);
+        shadeDesc.PS = CD3DX12_SHADER_BYTECODE(screenPs.Get());
+        cornicePipeline(shadeDesc, mCorniceScreenPSO);
+        shadeDesc.PS = CD3DX12_SHADER_BYTECODE(ps.Get());
+        cornicePipeline(shadeDesc, mCorniceShadePSO);
+        auto wire = psoDesc;
+        wire.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
+        cornicePipeline(wire, mCorniceWirePSO);
     }
     { // Same topology, resources and depth/shading schedule; only the physical surface program differs.
         auto lunar=psoDesc;
@@ -1041,6 +1204,75 @@ bool D3DApp::InitDirect3D() {
     psoDesc.VS = CD3DX12_SHADER_BYTECODE(tuftVs.Get());
     psoDesc.PS = CD3DX12_SHADER_BYTECODE(tuftPs.Get());
     Check(md3dDevice->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&mTuftPSO)), "Tuft PSO creation failed.");
+    {
+        const auto vs = LoadShader(L"DeadwoodVertex.cso"), ps = LoadShader(L"DeadwoodPixel.cso");
+        auto wood = psoDesc;
+        wood.VS = CD3DX12_SHADER_BYTECODE(vs.Get());
+        wood.PS = CD3DX12_SHADER_BYTECODE(ps.Get());
+        Check(md3dDevice->CreateGraphicsPipelineState(&wood, IID_PPV_ARGS(&mDeadwoodPSO)), "Deadwood PSO creation failed.");
+    }
+    {
+        ComPtr<ID3DBlob> objShadowVs = LoadShader(L"ObjectShadow.cso");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC s = psoDesc;
+        s.VS = CD3DX12_SHADER_BYTECODE(objShadowVs.Get());
+        s.PS = {};
+        s.NumRenderTargets = 0;
+        s.RTVFormats[0] = s.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+        s.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        s.RasterizerState.DepthBias = 90;
+        s.RasterizerState.SlopeScaledDepthBias = 1.4f;
+        s.RasterizerState.DepthClipEnable = FALSE;
+        Check(md3dDevice->CreateGraphicsPipelineState(&s, IID_PPV_ARGS(&mObjectShadowPSO)), "Object shadow PSO creation failed.");
+        const auto woodShadow = LoadShader(L"DeadwoodShadow.cso");
+        s.VS = CD3DX12_SHADER_BYTECODE(woodShadow.Get());
+        Check(md3dDevice->CreateGraphicsPipelineState(&s, IID_PPV_ARGS(&mDeadwoodShadowPSO)), "Deadwood shadow PSO creation failed.");
+    }
+    // Stateless GPU ambient micro-life (soaring bird flocks & Komorebi pollen/leaves/sea spray).
+    {
+        CD3DX12_DESCRIPTOR_RANGE ambLut(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1);
+        CD3DX12_DESCRIPTOR_RANGE ambMap(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 29);
+        CD3DX12_DESCRIPTOR_RANGE ambClim(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 20);
+        CD3DX12_DESCRIPTOR_RANGE ambShad(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 55);
+        CD3DX12_ROOT_PARAMETER ambParams[6];
+        ambParams[0].InitAsConstantBufferView(0);
+        ambParams[1].InitAsShaderResourceView(0); // face vertex mesh
+        ambParams[2].InitAsDescriptorTable(1, &ambLut);
+        ambParams[3].InitAsDescriptorTable(1, &ambMap);
+        ambParams[4].InitAsDescriptorTable(1, &ambClim);
+        ambParams[5].InitAsDescriptorTable(1, &ambShad);
+        const CD3DX12_STATIC_SAMPLER_DESC ambSamplers[2] = {
+            linearClamp,
+            CD3DX12_STATIC_SAMPLER_DESC(5, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
+                D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
+                0.0f, 1, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE)
+        };
+        mAmbientRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(6, ambParams, 2, ambSamplers));
+        ComPtr<ID3DBlob> birdVs = LoadShader(L"AmbientBirdsVS.cso"), birdPs = LoadShader(L"AmbientBirdsPS.cso");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC birdDesc = psoDesc;
+        birdDesc.pRootSignature = mAmbientRoot.Get();
+        birdDesc.VS = CD3DX12_SHADER_BYTECODE(birdVs.Get());
+        birdDesc.PS = CD3DX12_SHADER_BYTECODE(birdPs.Get());
+        birdDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        Check(md3dDevice->CreateGraphicsPipelineState(&birdDesc, IID_PPV_ARGS(&mAmbientBirdsPSO)), "Ambient birds PSO creation failed.");
+        ComPtr<ID3DBlob> partVs = LoadShader(L"AmbientParticlesVS.cso"), partPs = LoadShader(L"AmbientParticlesPS.cso");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC partDesc = birdDesc;
+        partDesc.VS = CD3DX12_SHADER_BYTECODE(partVs.Get());
+        partDesc.PS = CD3DX12_SHADER_BYTECODE(partPs.Get());
+        partDesc.NumRenderTargets = 1;
+        partDesc.RTVFormats[0] = HdrFormat;
+        partDesc.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+        partDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        auto& rt = partDesc.BlendState.RenderTarget[0];
+        rt.BlendEnable = TRUE;
+        rt.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        rt.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        rt.BlendOp = D3D12_BLEND_OP_ADD;
+        rt.SrcBlendAlpha = D3D12_BLEND_ZERO;
+        rt.DestBlendAlpha = D3D12_BLEND_ONE;
+        rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+        Check(md3dDevice->CreateGraphicsPipelineState(&partDesc, IID_PPV_ARGS(&mAmbientParticlesPSO)), "Ambient particles PSO creation failed.");
+    }
 
     ComPtr<ID3DBlob> fullscreen = LoadShader(L"Fullscreen.cso");
     ComPtr<ID3DBlob> toneMap = LoadShader(L"ToneMap.cso");
@@ -1071,6 +1303,34 @@ bool D3DApp::InitDirect3D() {
         Check(md3dDevice->CreateComputePipelineState(&compute,IID_PPV_ARGS(&mLocalContactPso)),"Contact lighting pipeline failed.");
         compute.CS=CD3DX12_SHADER_BYTECODE(resolve.Get());
         Check(md3dDevice->CreateComputePipelineState(&compute,IID_PPV_ARGS(&mLocalContactResolvePso)),"Contact lighting resolve pipeline failed.");
+    }
+    if (mWaterSsrEnabled) {
+        CD3DX12_DESCRIPTOR_RANGE ssrSceneRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 0); // t0..t3: HdrSrv + LutSrv
+        CD3DX12_DESCRIPTOR_RANGE ssrInRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4);    // t4: mWaterSsr
+        CD3DX12_DESCRIPTOR_RANGE ssrSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 17);  // t17: mSunPart
+        CD3DX12_DESCRIPTOR_RANGE ssrUavRange(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0);   // u0: mWaterSsr / mHdrTarget
+        CD3DX12_DESCRIPTOR_RANGE guardRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 56);
+        CD3DX12_ROOT_PARAMETER ssrParams[9];
+        ssrParams[0].InitAsConstantBufferView(0);
+        ssrParams[1].InitAsDescriptorTable(1, &ssrSceneRange);
+        ssrParams[2].InitAsDescriptorTable(1, &ssrInRange);
+        ssrParams[3].InitAsDescriptorTable(1, &ssrSunRange);
+        ssrParams[4].InitAsDescriptorTable(1, &ssrUavRange);
+        ssrParams[5].InitAsDescriptorTable(1, &guardRange);
+        ssrParams[6].InitAsUnorderedAccessView(1);
+        ssrParams[7].InitAsShaderResourceView(57); // previous frame's water-visibility predicate
+        ssrParams[8].InitAsConstants(2, 1); // tangents of the previous view's half FOV
+        mWaterSsrRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(_countof(ssrParams), ssrParams, 1, &linearClamp));
+        const auto ssrTrace = LoadShader(L"WaterSsrTrace.cso"), ssrResolve = LoadShader(L"WaterSsrResolve.cso");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC compute = {};
+        compute.pRootSignature = mWaterSsrRoot.Get();
+        compute.CS = CD3DX12_SHADER_BYTECODE(ssrTrace.Get());
+        Check(md3dDevice->CreateComputePipelineState(&compute, IID_PPV_ARGS(&mWaterSsrTracePso)), "Water SSR trace pipeline failed.");
+        compute.CS = CD3DX12_SHADER_BYTECODE(ssrResolve.Get());
+        Check(md3dDevice->CreateComputePipelineState(&compute, IID_PPV_ARGS(&mWaterSsrResolvePso)), "Water SSR resolve pipeline failed.");
+        const auto demand = LoadShader(L"WaterGuardDemand.cso");
+        compute.CS = CD3DX12_SHADER_BYTECODE(demand.Get());
+        Check(md3dDevice->CreateComputePipelineState(&compute, IID_PPV_ARGS(&mWaterGuardDemandPso)), "Water visibility pipeline failed.");
     }
     if (mSettings.cloudTemporal) {
         ComPtr<ID3DBlob> tracePs = LoadShader(L"CloudTrace.cso");
@@ -1263,6 +1523,19 @@ bool D3DApp::InitDirect3D() {
         D3D12_RESOURCE_STATE_GENERIC_READ);
     CD3DX12_RANGE noRead(0, 0);
     mConstantBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mConstants));
+    if (mWaterSsrEnabled) {
+        mWaterGuardFrame = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ);
+        Check(mWaterGuardFrame->Map(0, &noRead, reinterpret_cast<void**>(&mWaterGuardConstants)),
+            "Mapping the water reflection camera failed.");
+        mWaterGuardDemand = CreateBuffer(md3dDevice.Get(), 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT, D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        mWaterGuardZero = CreateBuffer(md3dDevice.Get(), sizeof(UINT64), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        UINT64* zero = nullptr;
+        Check(mWaterGuardZero->Map(0, &noRead, reinterpret_cast<void**>(&zero)), "Mapping water visibility reset failed.");
+        *zero = 0;
+        mWaterGuardZero->Unmap(0, nullptr);
+    }
     static const XMFLOAT4 reliefGradients[256] = {
 #define RELIEF_GRADIENT(x, y, z) { float(x), float(y), float(z), 0.0f },
 #include "ReliefGradients.inl"
@@ -1328,14 +1601,19 @@ bool D3DApp::InitDirect3D() {
     if (mSettings.batch && (mSettings.objectCensus || mSettings.objectList))
         mObjectInstancesReadback = CreateBuffer(md3dDevice.Get(), sizeof(ObjectInstance) * ObjectCapacity, D3D12_HEAP_TYPE_READBACK,
             D3D12_RESOURCE_STATE_COPY_DEST);
-    std::vector<ShapeVertex> shapeVertices, tuftVertices;
-    std::vector<UINT> shapeIndices, tuftIndices;
+    std::vector<ShapeVertex> shapeVertices, tuftVertices, woodVertices;
+    std::vector<UINT> shapeIndices, tuftIndices, woodIndices;
     BuildRocks(shapeVertices, shapeIndices);
     BuildTufts(tuftVertices, tuftIndices);
+    BuildDeadwood(woodVertices, woodIndices);
     const UINT rockIndexCount = UINT(shapeIndices.size());
     mTuftShapeOffset = sizeof(ShapeVertex) * shapeVertices.size();
     shapeVertices.insert(shapeVertices.end(), tuftVertices.begin(), tuftVertices.end());
     shapeIndices.insert(shapeIndices.end(), tuftIndices.begin(), tuftIndices.end());
+    mDeadwoodShapeOffset = sizeof(ShapeVertex) * shapeVertices.size();
+    const UINT woodFirstIndex = UINT(shapeIndices.size());
+    shapeVertices.insert(shapeVertices.end(), woodVertices.begin(), woodVertices.end());
+    shapeIndices.insert(shapeIndices.end(), woodIndices.begin(), woodIndices.end());
     {
         UINT* reset = nullptr;
         CD3DX12_RANGE none(0, 0);
@@ -1344,6 +1622,8 @@ bool D3DApp::InitDirect3D() {
         reset[0] = rockIndexCount; // the indices per instance; the instance count at 0
         reset[TuftArguments] = UINT(tuftIndices.size());
         reset[TuftArguments + 2] = rockIndexCount; // the tufts' first index
+        reset[DeadwoodArguments] = UINT(woodIndices.size());
+        reset[DeadwoodArguments + 2] = woodFirstIndex;
         reset[ObjectCounters + 1] = reset[ObjectCounters + 2] = 1; // the dispatch: no group, 1, 1; no candidate
         mObjectCountersReset->Unmap(0, nullptr);
     }
@@ -1409,9 +1689,30 @@ bool D3DApp::InitDirect3D() {
     const ComPtr<ID3D12Resource> shapeIndexUpload = upload(mShapeIndices, shapeIndices.data(), sizeof(UINT) * shapeIndices.size());
     mShapeIndexView = { mShapeIndices->GetGPUVirtualAddress(), UINT(sizeof(UINT) * shapeIndices.size()), DXGI_FORMAT_R32_UINT };
 
+    ComPtr<ID3D12Resource> guardUpload;
+    if (mWaterSsrEnabled) {
+        constexpr UINT stride = WaterGuardStride;
+        static_assert(FaceCells % stride == 0 && MaxRings % stride == 0, "The reflection mesh must close at each face corner.");
+        std::vector<UINT> guard;
+        guard.reserve(indices.size() / (stride * stride));
+        for (UINT y = 0; y < n; y += stride) for (UINT x = 0; x < n; x += stride) {
+            const UINT a = y * (n + 1) + x, b = a + stride * (n + 1);
+            guard.insert(guard.end(), { a, b, a + stride, b, b + stride, a + stride });
+        }
+        for (UINT ring = stride; ring <= MaxRings; ring += stride) for (UINT b = 0; b < RingVertexCount; b += stride) {
+            const UINT i = ringVertex(ring - stride, b), j = ringVertex(ring - stride, b + stride);
+            const UINT k = ringVertex(ring, b), l = ringVertex(ring, b + stride);
+            guard.insert(guard.end(), { i, k, l, i, l, j });
+        }
+        const UINT bytes = UINT(guard.size() * sizeof(UINT));
+        guardUpload = upload(mWaterGuardIndices, guard.data(), bytes);
+        mWaterGuardIndexView = { mWaterGuardIndices->GetGPUVirtualAddress(), bytes, DXGI_FORMAT_R32_UINT };
+    }
+
     mCommandAllocator->Reset();
     mCommandList->Reset(mCommandAllocator.Get(), nullptr);
     mCommandList->CopyResource(mIndexBuffer.Get(), indexUpload.Get());
+    if (guardUpload) mCommandList->CopyResource(mWaterGuardIndices.Get(), guardUpload.Get());
     mCommandList->CopyResource(mShapeVertices.Get(), shapeVertexUpload.Get());
     mCommandList->CopyResource(mShapeIndices.Get(), shapeIndexUpload.Get());
     // The selected ship's cooked package, found above the executable (ShipProfiles.h).
@@ -1449,10 +1750,13 @@ bool D3DApp::InitDirect3D() {
                          HdrFormat,SunFormat,float(moonBody.radius));
     GradeMoonSurface();
     if (!mShip.Ready()) mView = View::Free;
-    // The plants' catalogue (docs/arbustes-climatiques.md): MYPLANETENGINE_FOLIAGE_ASSETS; else the first built one above
-    // the executable, the repository's, then the one shared beside the repositories, `plantes`, which tools\plantes.ps1
-    // publishes and every worktree finds, as the scans. Without it, no plant at all: the planet bare, the title says why.
+    // The installer writes the bank marker after verifying and extracting all plant streams.
+    // Locally cooked catalogues remain available when the distributed bank is absent.
     std::wstring catalogue = mSettings.foliageAssets;
+    if (catalogue.empty()) {
+        const auto marker = FindAbove(L"assets\\banks\\vegetation\\.banque.sha256");
+        if (!marker.empty()) catalogue = marker.substr(0, marker.size() - wcslen(L"\\.banque.sha256"));
+    }
     if (catalogue.empty()) {
         const std::wstring game=FindAbove(L"assets\\foliage\\game_biomes_v1\\biomes.txt");
         if (!game.empty()) {
@@ -2178,6 +2482,118 @@ void D3DApp::ApplyLocalContacts()
     mCommandList->ResourceBarrier(3,ready);
 }
 
+void D3DApp::DrawWaterGuard(UINT ringCount)
+{
+    *mWaterGuardConstants = *mConstants;
+    mWaterGuardConstants->camRight.w *= WaterGuardScaleX;
+    mWaterGuardConstants->camUp.w *= WaterGuardScaleY;
+    mWaterGuardConstants->camForward.w = -1.0f;
+    mWaterGuardConstants->taa.w *= WaterGuardStride;
+    for (UINT column = 0; column < 4; ++column) {
+        mWaterGuardConstants->viewProj.m[0][column] /= WaterGuardScaleX;
+        mWaterGuardConstants->viewProj.m[1][column] /= WaterGuardScaleY;
+    }
+    const auto frame = mWaterGuardFrame->GetGPUVirtualAddress();
+    const auto writable = CD3DX12_RESOURCE_BARRIER::Transition(mWaterGuardColor.Get(),
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    mCommandList->ResourceBarrier(1, &writable);
+    const CD3DX12_CPU_DESCRIPTOR_HANDLE color(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), WaterGuardRtv, mRtvDescriptorSize);
+    const CD3DX12_CPU_DESCRIPTOR_HANDLE depth(mDsvHeap->GetCPUDescriptorHandleForHeapStart(), 1,
+        md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV));
+    mCommandList->OMSetRenderTargets(2, &color, TRUE, &depth);
+    mCommandList->ClearRenderTargetView(color, kClearColor, 0, nullptr);
+    mCommandList->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
+    // The primary scene supplies the centre. Keep two guard texels of overlap at its edge.
+    const LONG x = LONG(std::ceil(0.5f * mWaterGuardWidth * (1.0f - 1.0f / WaterGuardScaleX))) + 2;
+    const LONG y = LONG(std::ceil(0.5f * mWaterGuardHeight * (1.0f - 1.0f / WaterGuardScaleY))) + 2;
+    const D3D12_RECT centre = { x, y, LONG(mWaterGuardWidth) - x, LONG(mWaterGuardHeight) - y };
+    if (centre.right > x && centre.bottom > y)
+        mCommandList->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 1, &centre);
+    const CD3DX12_VIEWPORT viewport(0.0f, 0.0f, float(mWaterGuardWidth), float(mWaterGuardHeight));
+    const CD3DX12_RECT scissor(0, 0, LONG(mWaterGuardWidth), LONG(mWaterGuardHeight));
+    mCommandList->RSSetViewports(1, &viewport);
+    mCommandList->RSSetScissorRects(1, &scissor);
+    mCommandList->SetGraphicsRootSignature(mRootSignature.Get());
+    mCommandList->SetPipelineState(mWaterGuardTerrainPso.Get());
+    mCommandList->SetGraphicsRootConstantBufferView(0, frame);
+    mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
+    mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(LutSrv));
+    mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(PlanetMapSrv));
+    mCommandList->SetGraphicsRootDescriptorTable(11, GpuDescriptor(TectonicSrv));
+    mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    mCommandList->IASetIndexBuffer(&mWaterGuardIndexView);
+    const double span = WaterGuardReach + Length(mMeshOffset) + std::hypot(mConstants->camPlane.x, mConstants->camPlane.y);
+    const UINT lastRing = UINT(std::ceil(std::log(std::max(span / mMeshHalfWidth, 1.0)) / std::log(RingGrowth)));
+    const UINT steps = std::min(ringCount / WaterGuardStride, (lastRing + WaterGuardStride - 1) / WaterGuardStride);
+    const UINT cells = FaceCells / WaterGuardStride;
+    mCommandList->DrawIndexedInstanced(6 * (cells * cells + steps * (RingVertexCount / WaterGuardStride)), 1, 0, 0, 0);
+    mPlanetFoliage.DrawWaterReflection(mCommandList.Get(), frame, GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
+    mCommandList->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    const auto readable = CD3DX12_RESOURCE_BARRIER::Transition(mWaterGuardColor.Get(),
+        D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    mCommandList->ResourceBarrier(1, &readable);
+    const CD3DX12_VIEWPORT fullView(0.0f, 0.0f, float(mClientWidth), float(mClientHeight));
+    const CD3DX12_RECT fullRect(0, 0, LONG(mClientWidth), LONG(mClientHeight));
+    mCommandList->RSSetViewports(1, &fullView);
+    mCommandList->RSSetScissorRects(1, &fullRect);
+}
+
+void D3DApp::ApplyWaterSsr(UINT ringCount)
+{
+    // Above the 10 km terrain envelope plus the 2.2 km ray range, every water pixel rejects the trace.
+    if (!mWaterSsrEnabled || mDiagnosticView > 0.5f || mWireframe || mActiveMoon >= 0 ||
+        mConstants->camVertical.w >= 10.0f + 0.001f * WaterReflectionDistance) {
+        mWaterSsrPreviousFov = {};
+        return;
+    }
+    const UINT write = mWaterSsrWrite, read = 1 - write;
+    const UINT64 writeOffset = write * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+    const UINT64 readOffset = read * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+    constexpr auto predicateRead = D3D12_RESOURCE_STATE_PREDICATION | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    constexpr auto sceneRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    mCommandList->SetComputeRootSignature(mWaterSsrRoot.Get());
+    mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+    mCommandList->SetComputeRootDescriptorTable(1, GpuDescriptor(HdrSrv));
+    mCommandList->SetComputeRootDescriptorTable(2, GpuDescriptor(WaterSsrSrv + read));
+    mCommandList->SetComputeRootDescriptorTable(3, GpuDescriptor(SunSrv));
+    mCommandList->SetComputeRootDescriptorTable(4, GpuDescriptor(WaterSsrUav + write));
+    mCommandList->SetComputeRootDescriptorTable(5, GpuDescriptor(WaterGuardSrv));
+    mCommandList->SetComputeRoot32BitConstants(8, 2, &mWaterSsrPreviousFov, 0);
+    mCommandList->CopyBufferRegion(mWaterGuardDemand.Get(), writeOffset, mWaterGuardZero.Get(), 0, sizeof(UINT64));
+    const auto needWrite = CD3DX12_RESOURCE_BARRIER::Transition(mWaterGuardDemand.Get(),
+        D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    mCommandList->ResourceBarrier(1, &needWrite);
+    mCommandList->SetComputeRootUnorderedAccessView(6, mWaterGuardDemand->GetGPUVirtualAddress() + writeOffset);
+    mCommandList->SetPipelineState(mWaterGuardDemandPso.Get());
+    mCommandList->Dispatch((mClientWidth + 15) / 16, (mClientHeight + 15) / 16, 1);
+    const auto predicate = CD3DX12_RESOURCE_BARRIER::Transition(mWaterGuardDemand.Get(),
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, predicateRead);
+    mCommandList->ResourceBarrier(1, &predicate);
+    mCommandList->SetPredication(mWaterGuardDemand.Get(), writeOffset, D3D12_PREDICATION_OP_EQUAL_ZERO);
+    mCommandList->SetComputeRootShaderResourceView(7, mWaterGuardDemand->GetGPUVirtualAddress() + readOffset);
+    if (mConstants->camForward.w > 0.5f) DrawWaterGuard(ringCount);
+    mCommandList->SetPipelineState(mWaterSsrTracePso.Get());
+    mCommandList->Dispatch(((mClientWidth + 1) / 2 + 7) / 8, ((mClientHeight + 1) / 2 + 7) / 8, 1);
+    const D3D12_RESOURCE_BARRIER toResolve[2] = {
+        CD3DX12_RESOURCE_BARRIER::Transition(mWaterSsr[write].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::Transition(mHdrTarget.Get(), sceneRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+    mCommandList->ResourceBarrier(2, toResolve);
+    mCommandList->SetComputeRootDescriptorTable(2, GpuDescriptor(WaterSsrSrv + write));
+    mCommandList->SetComputeRootDescriptorTable(4, GpuDescriptor(ContactHdrUav));
+    mCommandList->SetPipelineState(mWaterSsrResolvePso.Get());
+    mCommandList->Dispatch((mClientWidth + 7) / 8, (mClientHeight + 7) / 8, 1);
+    const D3D12_RESOURCE_BARRIER ready[2] = {
+        CD3DX12_RESOURCE_BARRIER::Transition(mWaterSsr[read].Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mHdrTarget.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, sceneRead) };
+    mCommandList->ResourceBarrier(2, ready);
+    mCommandList->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+    const auto reset = CD3DX12_RESOURCE_BARRIER::Transition(mWaterGuardDemand.Get(),
+        predicateRead, D3D12_RESOURCE_STATE_COPY_DEST);
+    mCommandList->ResourceBarrier(1, &reset);
+    mWaterSsrWrite = read;
+    mWaterSsrPreviousFov = { mConstants->camRight.w, mConstants->camUp.w };
+}
+
 void D3DApp::Draw() {
     LARGE_INTEGER cpuMarks[5]; // the CPU's frame: start, recording, submission, present, the GPU waited for
     QueryPerformanceCounter(&cpuMarks[0]);
@@ -2393,6 +2809,9 @@ void D3DApp::Draw() {
     const XMVECTOR camRight = XMVector3Normalize(XMVector3Cross(toLocal(viewUp), camForward));
     const XMVECTOR camUp = XMVector3Cross(camForward, camRight);
     XMStoreFloat4(&mConstants->camForward, camForward);
+    // Any visible near water may lie down the slope from the camera. Use the planet's full relief envelope here.
+    mConstants->camForward.w = earthDetailed && mWaterSsrEnabled && !mWireframe && mDiagnosticView == 0.0f
+        && camAltitude < 10000.0 + WaterReflectionDistance ? 1.0f : 0.0f;
     XMStoreFloat4(&mConstants->camRight, camRight);
     XMStoreFloat4(&mConstants->camUp, camUp);
     mConstants->camUp.w = std::tan(fovY * 0.5f);
@@ -2501,6 +2920,43 @@ void D3DApp::Draw() {
             XMStoreFloat4x4(&mConstants->charSunShadow, XMMatrixIdentity());
             mConstants->charShadowInfo = { 0.0f, 1.0f / float(Characters::ShadowSize), 0.0f, 0.0f };
         }
+    }
+    // 2-cascade planet-locked texel-snapped shadow map for local foliage & boulders (Komorebi dappled sunlight).
+    const double sunElevCam = Dot(up, Normalize(mSunDir));
+    const bool foliageShadowActive = earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 140.0 && sunElevCam > 0.015;
+    {
+        constexpr double spans[2] = { 42.0, 220.0 };
+        constexpr double fwdBias[2] = { 12.0, 32.0 };
+        constexpr double depthHalf[2] = { 160.0, 280.0 };
+        if (foliageShadowActive) {
+            const Vec3d sunP = Normalize(mSunDir);
+            const Vec3d refUp = std::fabs(sunP.y) < 0.9 ? Vec3d{ 0.0, 1.0, 0.0 } : Vec3d{ 1.0, 0.0, 0.0 };
+            const Vec3d lightRightP = Normalize(Cross(refUp, sunP));
+            const Vec3d lightUpP = Cross(sunP, lightRightP);
+            Vec3d horizFwdP = mCamForward - up * Dot(mCamForward, up);
+            if (Length(horizFwdP) > 1e-4) horizFwdP = Normalize(horizFwdP); else horizFwdP = {};
+            const XMVECTOR sFace = XMVector3Normalize(toLocal(sunP));
+            const XMVECTOR upFace = XMVector3Normalize(toLocal(lightUpP));
+            for (UINT c = 0; c < 2; ++c) {
+                const double texel = spans[c] / double(FoliageShadowSize);
+                const Vec3d rawCenterP = mCamPos + horizFwdP * fwdBias[c];
+                const double uSnap = std::floor(Dot(rawCenterP, lightRightP) / texel + 0.5) * texel;
+                const double vSnap = std::floor(Dot(rawCenterP, lightUpP) / texel + 0.5) * texel;
+                const double wOrig = Dot(rawCenterP, sunP);
+                const Vec3d snappedP = lightRightP * uSnap + lightUpP * vSnap + sunP * wOrig;
+                const XMVECTOR centerFace = toLocal(snappedP - mCamPos);
+                const XMVECTOR eye = XMVectorAdd(centerFace, XMVectorScale(sFace, float(depthHalf[c])));
+                const XMMATRIX m = XMMatrixLookToLH(eye, XMVectorNegate(sFace), upFace)
+                    * XMMatrixOrthographicLH(float(spans[c]), float(spans[c]), 0.5f, float(2.0 * depthHalf[c]));
+                XMStoreFloat4x4(&mConstants->foliageSunShadow[c], XMMatrixTranspose(m));
+            }
+            mConstants->foliageShadowInfo = { 1.0f, 1.0f / float(FoliageShadowSize), 85.0f, 118.0f };
+        } else {
+            for (UINT c = 0; c < 2; ++c) XMStoreFloat4x4(&mConstants->foliageSunShadow[c], XMMatrixIdentity());
+            mConstants->foliageShadowInfo = { 0.0f, 1.0f / float(FoliageShadowSize), 85.0f, 118.0f };
+        }
+        mConstants->foliageShadowBias = { float(spans[0] / FoliageShadowSize), float(spans[1] / FoliageShadowSize),
+                                          float(2.0 * depthHalf[0]), float(2.0 * depthHalf[1]) };
     }
     const double windAngle = std::fmod(mWeatherTime * kWeatherWindSpeed / PlanetRadius, 2.0 * XM_PI);
     {
@@ -2946,7 +3402,26 @@ void D3DApp::Draw() {
     mCommandList->SetComputeRootShaderResourceView(9, mObjectDispatch->GetGPUVirtualAddress());
     mCommandList->SetComputeRootDescriptorTable(10, GpuDescriptor(PlanetMapSrv));
     mCommandList->SetComputeRootDescriptorTable(18, GpuDescriptor(TectonicSrv));
-    mCommandList->Dispatch(ObjectWindow / 8, ObjectWindow / 8, ObjectSlices * placement.planeCount);
+    const double faceCell = 2.0 * halfWidth / double(FaceCells);
+    const auto placeClass = [&](UINT firstSlice, UINT count, int firstOctave, UINT window, double maxCells) {
+        UINT skip = 0;
+        // MeshCell() bottoms out at faceCell. Even the largest candidate in a skipped octave fails the GPU test.
+        if (!(placement.flags & 2u)) {
+            while (skip < count && faceCell > 1.001 * maxCells * std::ldexp(2.0, firstOctave + int(skip))) ++skip;
+        }
+        if (skip == count) return;
+        placement.sliceBase = firstSlice + skip;
+        mCommandList->SetComputeRoot32BitConstants(5, sizeof(PlacementConstants) / 4, &placement, 0);
+        mCommandList->Dispatch(window / 8, window / 8, (count - skip) * placement.planeCount);
+    };
+    if (surfaceDetailed) {
+        placeClass(0, RockSlices, STONE_FIRST_OCTAVE, ObjectWindow / 2, ROCK_MAX_CELLS);
+        if (!airless) {
+            placeClass(RockSlices, TuftSlices, TUFT_FIRST_OCTAVE, ObjectWindow, TUFT_MAX_CELLS * TUFT_MAX_WIDTH_SCALE);
+            if (!(placement.flags & 2u))
+                placeClass(RockSlices + TuftSlices, DeadwoodSlices, WOOD_FIRST_OCTAVE, ObjectWindow / 2, ROCK_MAX_CELLS);
+        }
+    }
     const CD3DX12_RESOURCE_BARRIER candidatesToRead[2] = {
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectDispatch.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -2959,11 +3434,18 @@ void D3DApp::Draw() {
     // The plants, in windows of their own (docs/recherche-vegetation.md): their slices after the stones' and the tufts'.
     // None can be in reach from higher than their windows' half width.
     if (earthDetailed && mPlanetFoliage.Enabled() && clearance < plantReach && !mSettings.noPlants) {
-        placement.sliceBase = ObjectSlices;
-        mPlanetPlantPlacement.Run(mCommandList.Get(), mObjectRootSignature.Get(), mObjectDispatchSignature.Get(),
-            mConstantBuffer->GetGPUVirtualAddress(), mFaceVertexBuffer.Get(), mObjectInstances.Get(), mObjectCounters.Get(),
-            GpuDescriptor(MaterialSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(TectonicSrv), &placement,
-            sizeof(PlacementConstants) / 4, placement.planeCount);
+        // Skip plant octaves whose finest possible cell exceeds OBJECT_CELLS.y * 2 * d everywhere on the mesh.
+        UINT skip = 0;
+        while (skip < 7 && faceCell > 2.0 * ROCK_MAX_CELLS * std::ldexp(1.0, int(skip) - 1) * 1.001)
+            ++skip;
+        const UINT activeSlices = 7u - skip;
+        if (activeSlices > 0) {
+            placement.sliceBase = ObjectSlices + skip;
+            mPlanetPlantPlacement.Run(mCommandList.Get(), mObjectRootSignature.Get(), mObjectDispatchSignature.Get(),
+                mConstantBuffer->GetGPUVirtualAddress(), mFaceVertexBuffer.Get(), mObjectInstances.Get(), mObjectCounters.Get(),
+                GpuDescriptor(MaterialSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(TectonicSrv), &placement,
+                sizeof(PlacementConstants) / 4, placement.planeCount, activeSlices);
+        }
     }
     if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 13);
     const CD3DX12_RESOURCE_BARRIER objectsToRead[2] = {
@@ -3004,6 +3486,41 @@ void D3DApp::Draw() {
     if (mTwinDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables, true);
     mCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
     mMoonCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
+    if (foliageShadowActive) {
+        constexpr auto shadowRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        const auto toWrite = CD3DX12_RESOURCE_BARRIER::Transition(mFoliageShadowMap.Get(), shadowRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        mCommandList->ResourceBarrier(1, &toWrite);
+        const CD3DX12_VIEWPORT shadowVp(0.0f, 0.0f, float(FoliageShadowSize), float(FoliageShadowSize));
+        const CD3DX12_RECT shadowSc(0, 0, LONG(FoliageShadowSize), LONG(FoliageShadowSize));
+        const UINT dsvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        for (UINT cascade = 0; cascade < 2; ++cascade) {
+            const CD3DX12_CPU_DESCRIPTOR_HANDLE cascadeDsv(mFoliageShadowDsvHeap->GetCPUDescriptorHandleForHeapStart(), cascade, dsvStep);
+            mCommandList->ClearDepthStencilView(cascadeDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            mCommandList->OMSetRenderTargets(0, nullptr, FALSE, &cascadeDsv);
+            mCommandList->RSSetViewports(1, &shadowVp);
+            mCommandList->RSSetScissorRects(1, &shadowSc);
+            if (mPlanetFoliage.Enabled())
+                mPlanetFoliage.DrawShadows(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), cascade);
+            // The coarse cascade has no rock or deadwood casters.
+            if (cascade != 0) continue;
+            mCommandList->SetGraphicsRootSignature(mRootSignature.Get());
+            mCommandList->SetPipelineState(mObjectShadowPSO.Get());
+            mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress());
+            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress());
+            const UINT cascadeConsts[4] = { cascade, 0, 0, 0 };
+            mCommandList->SetGraphicsRoot32BitConstants(16, 4, cascadeConsts, 0);
+            mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            mCommandList->IASetIndexBuffer(&mShapeIndexView);
+            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), 0, nullptr, 0);
+            mCommandList->SetPipelineState(mDeadwoodShadowPSO.Get());
+            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * DeadwoodBase);
+            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mDeadwoodShapeOffset);
+            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), DeadwoodArguments * sizeof(UINT), nullptr, 0);
+        }
+        const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(mFoliageShadowMap.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shadowRead);
+        mCommandList->ResourceBarrier(1, &toRead);
+    }
     mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
     mCommandList->ClearRenderTargetView(hdrRtv, kClearColor, 0, nullptr);
     mCommandList->ClearRenderTargetView(sunRtv, kClearColor, 0, nullptr);
@@ -3042,21 +3559,50 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootDescriptorTable(11, GpuDescriptor(TectonicSrv));
         mCommandList->SetGraphicsRootDescriptorTable(13,shadowCity.Ready()?shadowCity.ShadowSrv():mShip.SunMapSrv());
         mCommandList->SetGraphicsRootDescriptorTable(14,mCharacters.ShadowSrv());
+        mCommandList->SetGraphicsRootDescriptorTable(15,GpuDescriptor(FoliageShadowSrv));
         mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         mCommandList->IASetIndexBuffer(&mIndexBufferView);
     };
-    const auto drawTerrain = [&](ID3D12PipelineState* pso) {
+    const UINT faceIndices = 6 * FaceCells * FaceCells;
+    UINT corniceStart = 0, corniceEnd = 0;
+    if (earthDetailed && faceCell > 0.0 && faceCell < CORNICE_LAST_CELL) {
+        const auto ringAtCell = [&](float metres) { return std::log(metres / faceCell) / std::log(RingGrowth); };
+        // One extra ring on either side absorbs float rounding. Both boundaries
+        // have factor one even when the selected integer range changes in flight.
+        const int first = std::max(0, std::min(int(ringCount), int(std::floor(ringAtCell(CORNICE_FIRST_CELL))) - 1));
+        const int last = std::max(0, std::min(int(ringCount), int(std::ceil(ringAtCell(CORNICE_LAST_CELL))) + 1));
+        corniceStart = first > 0 ? faceIndices + 6 * RingVertexCount * first : 0;
+        corniceEnd = faceIndices + 6 * RingVertexCount * last;
+    }
+    const auto terrainPass = [&](ID3D12PipelineState* pso, bool patches) {
+        mCommandList->SetPipelineState(pso);
+        mCommandList->IASetPrimitiveTopology(patches ? D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST
+                                                    : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    };
+    const auto drawRange = [&](UINT begin, UINT end, ID3D12PipelineState* pso, ID3D12PipelineState* cornice) {
+        const UINT a = std::max(begin, corniceStart), b = std::min(end, corniceEnd);
+        if (!cornice || a >= b) {
+            if (begin < end) mCommandList->DrawIndexedInstanced(end - begin, 1, begin, 0, 0);
+            return;
+        }
+        if (begin < a) mCommandList->DrawIndexedInstanced(a - begin, 1, begin, 0, 0);
+        terrainPass(cornice, true);
+        mCommandList->DrawIndexedInstanced(b - a, 1, a, 0, 0);
+        terrainPass(pso, false);
+        if (b < end) mCommandList->DrawIndexedInstanced(end - b, 1, b, 0, 0);
+    };
+    const auto drawTerrain = [&](ID3D12PipelineState* pso, ID3D12PipelineState* cornice = nullptr) {
         bindTerrain(pso);
-        mCommandList->DrawIndexedInstanced(indexCount, 1, 0, 0, 0);
+        drawRange(0, indexCount, pso, cornice);
     };
     // The terrain's depth alone (docs/optimisation.md, round 2): its colour waits for the plants, below. The wireframe, at once.
     const bool terrainDepthFirst = surfaceDetailed && !mWireframe;
     if (terrainDepthFirst) {
         mCommandList->OMSetRenderTargets(0, nullptr, FALSE, &dsvHandle);
-        drawTerrain(airless?mAirlessDepthPSO.Get():mTerrainDepthPSO.Get());
+        drawTerrain(airless?mAirlessDepthPSO.Get():mTerrainDepthPSO.Get(), airless ? nullptr : mCorniceDepthPSO.Get());
         mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
     } else if(surfaceDetailed)
-        drawTerrain(airless?mAirlessWirePSO.Get():mWirePSO.Get());
+        drawTerrain(airless?mAirlessWirePSO.Get():mWirePSO.Get(), airless ? nullptr : mCorniceWirePSO.Get());
     // The objects, over the ground, but in the materials' diagnostic views.
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4);
     mCommandList->IASetIndexBuffer(&mShapeIndexView);
@@ -3065,11 +3611,15 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress());
         mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress());
         mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), 0, nullptr, 0);
-        if(!airless) {
-        mCommandList->SetPipelineState(mTuftPSO.Get());
-        mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * ObjectClassCapacity);
-        mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mTuftShapeOffset);
-        mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), TuftArguments * sizeof(UINT), nullptr, 0);
+        if (!airless) {
+            mCommandList->SetPipelineState(mTuftPSO.Get());
+            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * ObjectClassCapacity);
+            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mTuftShapeOffset);
+            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), TuftArguments * sizeof(UINT), nullptr, 0);
+            mCommandList->SetPipelineState(mDeadwoodPSO.Get());
+            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * DeadwoodBase);
+            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mDeadwoodShapeOffset);
+            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), DeadwoodArguments * sizeof(UINT), nullptr, 0);
         }
     }
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 5);
@@ -3078,7 +3628,7 @@ void D3DApp::Draw() {
     // (docs/vegetation-hiz.md); in the diagnostic views, all of them.
     const bool usePlantHiZ = earthDetailed && mPlanetFoliage.Enabled() && mDiagnosticView == 0.0f;
     if (usePlantHiZ) {
-        mPlanetFoliage.DrawOccluders(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv));
+        mPlanetFoliage.DrawOccluders(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
         mCommandList->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
         if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 14);
         mFoliageHiZ.Build(mCommandList.Get(), mDepthStencilBuffer.Get());
@@ -3089,11 +3639,11 @@ void D3DApp::Draw() {
         if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 17);
         // Both colour attachments belong to the same visible surface, also after HiZ.
         mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
-        mPlanetFoliage.DrawRemaining(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv));
+        mPlanetFoliage.DrawRemaining(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
     } else {
         if (mSettings.batch) for (UINT query = 14; query < 18; ++query)
             mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
-        if(earthDetailed)mPlanetFoliage.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv));
+        if(earthDetailed)mPlanetFoliage.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
     }
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 11);
     // The terrain's colour, on the pixels its depth still holds: those neither the plants, the objects nor the terrain
@@ -3111,10 +3661,11 @@ void D3DApp::Draw() {
             const bool nearDetail = clearance < NearDetailClearance;
             ID3D12PipelineState* const shadePso = nearDetail ? mTerrainShadeNearPSO.Get() : mTerrainShadePSO.Get();
             ID3D12PipelineState* const screenPso = nearDetail ? mTerrainShadeScreenNearPSO.Get() : mTerrainShadeScreenPSO.Get();
+            ID3D12PipelineState* const corniceShade = nearDetail ? mCorniceNearPSO.Get() : mCorniceShadePSO.Get();
+            ID3D12PipelineState* const corniceScreen = nearDetail ? mCorniceScreenNearPSO.Get() : mCorniceScreenPSO.Get();
             if (mConstants->screenRelief.z >= 1.0f)
-                drawTerrain(screenPso);
+                drawTerrain(screenPso, corniceScreen);
             else {
-                const UINT faceIndices = 6 * FaceCells * FaceCells;
                 const CD3DX12_RESOURCE_BARRIER toSort[2] = {
                     CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
                     CD3DX12_RESOURCE_BARRIER::Transition(mContourCellLists.Get(), D3D12_RESOURCE_STATE_COMMON,
@@ -3140,13 +3691,15 @@ void D3DApp::Draw() {
                         D3D12_RESOURCE_STATE_INDEX_BUFFER) };
                 mCommandList->ResourceBarrier(2, toDraw);
                 bindTerrain(shadePso);
-                if (indexCount > faceIndices) // the rings, from the mesh's own indices
-                    mCommandList->DrawIndexedInstanced(indexCount - faceIndices, 1, faceIndices, 0, 0);
+                drawRange(faceIndices, indexCount, shadePso, corniceShade);
                 mCommandList->IASetIndexBuffer(&mContourCellView);
+                const bool facePatches = corniceStart == 0 && corniceEnd != 0;
+                terrainPass(facePatches ? corniceShade : shadePso, facePatches);
                 mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mContourCellArgs.Get(), 0, nullptr, 0);
-                mCommandList->SetPipelineState(screenPso);
+                terrainPass(facePatches ? corniceScreen : screenPso, facePatches);
                 mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mContourCellArgs.Get(),
                     sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), nullptr, 0);
+                mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 mCommandList->IASetIndexBuffer(&mIndexBufferView);
             }
         }
@@ -3163,6 +3716,23 @@ void D3DApp::Draw() {
         mCharacters.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
                          GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv),
                          mCity.Ready() ? mCity.ShadowSrv() : mShip.SunMapSrv(), mShip.SunMapSrv());
+    }
+    // Stateless GPU soaring birds: drawn into HDR + SunPart with depth so clouds & atmosphere integrate over them.
+    if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 500.0 && sunElevCam > 0.02) {
+        mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
+        mCommandList->RSSetViewports(1, &viewport);
+        mCommandList->RSSetScissorRects(1, &scissor);
+        mCommandList->SetDescriptorHeaps(1, shipHeaps);
+        mCommandList->SetGraphicsRootSignature(mAmbientRoot.Get());
+        mCommandList->SetPipelineState(mAmbientBirdsPSO.Get());
+        mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+        mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
+        mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(LutSrv));
+        mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(PlanetMapSrv));
+        mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(TectonicSrv + 2));
+        mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(FoliageShadowSrv));
+        mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        mCommandList->DrawInstanced(6, 968, 0, 0);
     }
 
     // Finite bodies share depth with the world: a foreground moon can occult the planet, and its finite distance
@@ -3203,6 +3773,7 @@ void D3DApp::Draw() {
         CD3DX12_RESOURCE_BARRIER::Transition(mSunPart.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, sceneRead) };
     mCommandList->ResourceBarrier(2, sceneToRead);
     ApplyLocalContacts();
+    ApplyWaterSsr(ringCount);
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 18);
     CD3DX12_CPU_DESCRIPTOR_HANDLE compositeRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), CompositeRtv, mRtvDescriptorSize);
     const CD3DX12_CPU_DESCRIPTOR_HANDLE skyTransportRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), SkyTransportRtv, mRtvDescriptorSize);
@@ -3217,6 +3788,7 @@ void D3DApp::Draw() {
     mCommandList->SetGraphicsRootConstantBufferView(4, mCloudConstantBuffer->GetGPUVirtualAddress());
     mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(CloudSrv));
     mCommandList->SetGraphicsRootDescriptorTable(6, GpuDescriptor(PlanetMapSrv));
+    mCommandList->SetGraphicsRootDescriptorTable(8, GpuDescriptor(TectonicSrv + 2));
     if (cloudTemporal) {
         // Trace the drifted 2x2 quads first so the 4x4 tiles can share their rays in fast flight.
         const UINT read = mCloudHistoryIndex, write = 1 - read;
@@ -3281,6 +3853,23 @@ void D3DApp::Draw() {
         mCommandList->DrawInstanced(3, 1, 0, 0);
     }
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 19);
+    // Stateless GPU ambient particles (Komorebi pollen motes, drifting forest leaves, coastal sea spray, spindrift).
+    if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 120.0 && sunElevCam > -0.02) {
+        mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, &dsvHandle);
+        mCommandList->RSSetViewports(1, &viewport);
+        mCommandList->RSSetScissorRects(1, &scissor);
+        mCommandList->SetDescriptorHeaps(1, shipHeaps);
+        mCommandList->SetGraphicsRootSignature(mAmbientRoot.Get());
+        mCommandList->SetPipelineState(mAmbientParticlesPSO.Get());
+        mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+        mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
+        mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(LutSrv));
+        mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(PlanetMapSrv));
+        mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(TectonicSrv + 2));
+        mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(FoliageShadowSrv));
+        mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        mCommandList->DrawInstanced(6, 1536, 0, 0);
+    }
     // Physical optics, read from the composite and added by the tone map: stellar visibility reads the sky without it.
     const bool glareDrawn = mSettings.glare && mDiagnosticView == 0.0f;
     if (glareDrawn) mGlare.Draw(mCommandList.Get(), mSrvHeap.Get());
@@ -3647,9 +4236,9 @@ std::wstring D3DApp::ObjectStatsText() const {
     wchar_t text[512];
     swprintf_s(text, L" | objets %u pierres, %u touffes sur %u candidats | \u00E9cart au sol : moyen %.2f mm, sous un pied %.1f mm"
         L" (%.0f %% de l'enfouissement, %u flottent), dessus %.1f mm (%.0f %% du visible), %.2f px au plus"
-        L" | plantes %u + %u lointaines, %u flottent, de %.2f px au plus",
+        L" | plantes %u + %u lointaines, %u flottent, de %.2f px au plus | bois mort %u",
         s[DrawInstances], s[TuftInstances], s[Evaluated], s[Measured] ? 0.01 * s[GapSum] / s[Measured] : 0.0, 0.01 * s[GapBelow], 0.1 * s[FloatRatio],
-        s[Floating], 0.01 * s[GapAbove], 0.1 * s[SinkRatio], 0.01 * s[GapPixels], s[PlantsPlaced], s[PlantsCoarse], s[PlantFloating], 0.01 * s[PlantGap]);
+        s[Floating], 0.01 * s[GapAbove], 0.1 * s[SinkRatio], 0.01 * s[GapPixels], s[PlantsPlaced], s[PlantsCoarse], s[PlantFloating], 0.01 * s[PlantGap], s[DeadwoodArguments + 1]);
     return text;
 }
 

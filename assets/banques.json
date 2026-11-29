@@ -5,12 +5,12 @@
     "banques":  [
                     {
                         "nom":  "vegetation",
-                        "dest":  "assets/foliage/game_biomes_v1",
-                        "fichier":  "vegetation-9f4b6f329a9c.tar",
-                        "sha256":  "9f4b6f329a9c1b156eca097f6c587a6789cbad4b18f7df5f10848fc9933cb60c",
-                        "octets":  1842574848,
-                        "source":  "C:/Users/etien/Documents/repos/Exolune/assets/foliage/game_biomes_v1",
-                        "parts":  7
+                        "dest":  "assets/banks/vegetation",
+                        "fichier":  "vegetation-c522f6beb0f9.tar",
+                        "sha256":  "c522f6beb0f9f2d457c824c71d5cb9d637eb5bb2e340b14e5d67e4d5bb5f3b79",
+                        "octets":  3392589824,
+                        "source":  "E:/ExoluneAssets/biome-diversity-v1/review-bank-v2",
+                        "parts":  13
                     },
                     {
                         "nom":  "ville",

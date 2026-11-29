@@ -2,6 +2,35 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-11-29 · Planetary rendering study on main**
+
+- The default game bank now loads the 43 models used in the flight review across 91 habitat roles. Its source manifest identifies each cooked stream. Combined content SHA-256 is `a786a631ea826b5f010a72299e8cef3fe7fa5ec9d2277d92848bbcdb63f1e8f6`.
+- Milestone `jalon/rendu-planetaire-main-2026-11-29`. [Rivers and lakes](../tools/tests/2026-11-29-eau-riviere.txt) · [Ground to orbit](../tools/tests/2026-11-29-rendu-planete.txt)
+
+**2026-11-29 · Stationary riverbank reflection**
+
+- Accumulate planar reflected radiance across valid water samples before applying the live ripples. Retain up to 90% of the previous estimate at rest. Bilinear samples follow the wet footprint at the bank.
+- The 6 s and 32 s advection cycles now reset each fading channel at zero amplitude. The same filter applies to rivers and lakes.
+- Local source snapshot `piste/riviere-stabilite-berge-2026-11-29`. [Stationary tree line at F6](../tools/tests/2026-11-29-eau-riviere.txt)
+
+**2026-11-29 · River reflections beyond the screen and submerged sediment**
+
+- Nearby water can reflect terrain and trees up to 1.9 km along a reflected ray. A low-resolution view extends the colour and depth beyond the display. The frame's visible water mask gates that drawing.
+- The shallow bed uses a refracted intersection with the local bed slope. Cobble and fine sediment share the bed in proportions set by the flow and planet-fixed mineral patches. Water depth and viewing angle set their contrast.
+- The foam diagnostic identified opaque patches over the shoal. Surface-stage fall and flow speed now set aeration. Filtered pore detail modulates the local area covered by foam.
+- A native terrain probe measured 2.79 m of water at the channel control and 0.34 m at the shoal. Local source snapshot `piste/riviere-reflets-sediments-2026-11-29`. [Two headings, channel, lake and shoal](../tools/tests/2026-11-29-eau-riviere.txt)
+
+**2026-11-29 · Planetary rendering study, flight review**
+
+- Water reflections follow river ripples and ocean waves. Water depth guides the full-resolution filter. [Earlier river and lake edge tests](log/spec-eaux-interieures-historique.md)
+- Meadows, reeds, tussocks and understory share 16 generated tuft shapes. Blades emerge continuously between 3 and 6.5 pixels of projected tuft width. Fallen trunks, stumps and driftwood occupy a separate GPU queue. Climate, canopy, banks and slope select their habitat.
+- Stones up to 4 m use the local geology and habitat. Ten photo sets supply ground detail, including roughness and height for the basalt, granite and sandstone colours, litter, cobbles, soil and snow. The procedural tiles also cover missing scans.
+- Nearby clouds use a 31 m erosion band. Orbital cloud edges soften with coverage. Wind exposure controls the sea glint across the transition to the orbital map. Local foliage shadows use two 1024-pixel cascades.
+- Dry cliff beds at 4 and 8 m wavelengths displace the surface by up to 0.48 m. The mesh follows the same height field as contact queries. Flight updates follow the current camera every frame. Identical terrain inputs can reuse their exact samples.
+- The botanical review bank contains 43 distinct models across 91 roles. Seven generated species and two spruce variants use the existing climate communities. [Recipes and bank composition](../tools/foliage/local3d/README.md)
+- Woodland regions span 131,072 m and individual patches span 1,024 m. Regional density spread is 0.45. Local climate noise has amplitude 0.035, and sheltered drainage raises the woodland moisture drive by up to 0.38.
+- Review the river from the reported viewpoint, the other water bodies, the forest floor and the planet in orbit. [Flight route](../tools/tests/2026-11-29-rendu-planete.txt)
+
 **2026-11-29 · Coasts without saw teeth from above**
 
 - The raster height cap clipped the sea to coastal mesh cells seen from 400 m to 6 km: saw teeth along the coast and around a lake near -51.37, -40.56. The cap now also requires the lifted surface's parallax over the sea to exceed half to one mesh cell.

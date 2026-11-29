@@ -4,6 +4,7 @@
 #ifndef OBJECTS_HLSLI
 #define OBJECTS_HLSLI
 #include "FoliageCatalog.hlsli"
+#include "GroundObjectLayout.h"
 
 // Frame taa.z : bit 0 masque les plantes (MYPLANETENGINE_NO_PLANTS, ou pas de catalogue) ; bit 1 le fondu
 // imposteur-maillage (touche H) ; bit 2, pas de catalogue : aucune végétation, ni dessinée ni en canopée ; bits 3 et plus :
@@ -32,18 +33,15 @@ struct ObjectInstance
 };
 
 // A shape's vertex, its foot at y = 0, its width about 1: a rock, an icosphere of 642 vertices cut by random planes; a
-// grass tuft, 40 blades of 7 vertices.
+// grass tuft, 40 curved 3-segment blades of 7 vertices across 16 botanical variants (meadow swards, reeds, tussock,
+// woodland ferns, wildflowers, boreal floor cover); deadwood, 384-vertex fallen nurse logs, hollow stumps & branches.
 struct ShapeVertex
 {
     float3 pos;
     float  height; // the shape's whole height, the same for all its vertices
     float3 normal;
-    float  shade;  // its colour's factor: a blade's own
+    float  shade;  // its colour's factor (<= 1.5), or material tag (2.x seedhead/heartwood, 3.x meadow blossom)
 };
-static const uint ROCK_VARIANTS = 8, ROCK_VERTICES = 642, TUFT_VARIANTS = 4, TUFT_VERTICES = 40 * 7;
-// The instances: the stones', then the tufts' from CLASS_CAPACITY (D3DApp::ObjectClassCapacity), the plants' from twice it,
-// the plants' coarse ones from three times it.
-static const uint CLASS_CAPACITY = 262144;
 
 // The plants (docs/recherche-vegetation.md, PlantPlacement.hlsli): conifer, broadleaf, shrub. Seen from above, the crown
 // covers the disc of PLANT_CROWN times the height, the ratios of the Tallo database's trees (Jucker et al. 2022): temperate
@@ -109,6 +107,8 @@ struct ObjectPixel
     float3 axisY     : TEXCOORD7;
     nointerpolation float canopy : TEXCOORD8; // ordinary objects only; decoded canopy cover
     nointerpolation float moss : TEXCOORD9;
+    float shade : TEXCOORD10;                 // raw vertex shade / material tag (seedheads, blossoms, split heartwood)
+    nointerpolation uint variant : TEXCOORD11;
 };
 
 #endif

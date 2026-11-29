@@ -37,16 +37,21 @@ void CSMain(uint2 id:SV_DispatchThreadID) {
     // a surface normal; keep them neutral instead of making a black fringe.
     if (length2<1e-12 || max(length(dx),length(dy))>max(0.10,0.08*depth)) return;
     normal*=rsqrt(length2);if (dot(normal,p)>0.0) normal=-normal;
-    const float radius=1.2;
+    const float radius=clamp(0.65+0.04*depth,0.75,2.2);
     const float pixelRadius=min(radius/max(depth*taa.w,1e-4),128.0);
     const float2 directions[8]={float2(1,0),float2(.7071,.7071),float2(0,1),float2(-.7071,.7071),
         float2(-1,0),float2(-.7071,-.7071),float2(0,-1),float2(.7071,-.7071)};
+    const float rot=frac(dot(float2(id),float2(0.06711056,0.00583715))*52.9829189)*0.39269908;
+    float sr,cr; sincos(rot,sr,cr);
+    const float stepFractions[3]={0.14,0.42,1.0};
     float obscurance=0.0;
     [unroll] for (uint direction=0;direction<8;++direction) {
+        const float2 baseDir=directions[direction];
+        const float2 dir=float2(baseDir.x*cr-baseDir.y*sr,baseDir.x*sr+baseDir.y*cr);
         float horizon=0.0;
         [unroll] for (uint step=0;step<3;++step) {
-            const float fraction=(float(step)+1.0)/3.0;
-            const int2 samplePixel=pixel+int2(round(directions[direction]*max(2.0,pixelRadius*fraction*fraction)));
+            const float fraction=stepFractions[step];
+            const int2 samplePixel=pixel+int2(round(dir*max(2.0,pixelRadius*fraction)));
             if (any(samplePixel<0) || any(samplePixel>=int2(dimensions))) continue;
             const float sampleDepth=contactScene.Load(int3(samplePixel,0)).a*1000.0;
             if (sampleDepth<=0.1) continue;
@@ -61,7 +66,7 @@ void CSMain(uint2 id:SV_DispatchThreadID) {
     float ao=saturate(1.0-0.85*obscurance/8.0),sunVisibility=1.0;
     const float bias=max(0.015,depth*taa.w*0.5);
     [unroll] for (uint step=0;step<6;++step) {
-        const float distance=0.04*exp2(float(step));
+        const float distance=0.04*pow(2.18,float(step));
         const float3 probe=p+normal*bias+lightDir.xyz*distance;
         const float4 clip=mul(float4(probe,1),viewProj);
         const float2 uv=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;

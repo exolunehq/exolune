@@ -593,6 +593,12 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - **The whitecapss that the pixel does not show are their share of the pixel,** that of Monahan; close up, their pattern keeps this average.
 - **The wind is a map of the climate,** and everything that comes from it: slopes, waves, whitecaps.
 - **One single function for reflecting water,** sea like wet sand: `ReflectOnWater` (`Sea.hlsli`).
+- Surface reflections replace the sky contribution along the reflected ray. Preserve direct sunlight and use the water depth, wave slope and roughness of the receiving pixel.
+- Trace nearby off-screen reflections against current terrain and foliage at their actual positions. Use sky radiance where the reflected ray leaves the represented scene.
+- Anchor riverbed minerals to the planet. Sample them where the refracted ray intersects the bed. Filter the footprint of that ray and attenuate light on both underwater paths.
+- Estimate river aeration from current speed and the fall of the water surface along the flow. Modulate the resulting foam coverage continuously over the surface.
+- Integrate stochastic reflector coverage on the undistorted receiving surface. Validate its previous depth before applying the current wave slope.
+- An advected detail field may restart its sampling coordinates only at zero contribution. Its blend must remain continuous through the restart.
 - **Visual validation is not equal to physical calibration:** deviations of the FFT kernel to these laws remain declared in `spec-mer-fft-spike.md`, even after its integration.
 
 **What moves by itself** (`recherche-mer.md`).

@@ -2,6 +2,7 @@
 // (TerrainCompute.hlsl) and the fine grid (FineTerrain.hlsl). Needs Planet.hlsli and Relief.hlsli.
 #ifndef TERRAIN_HLSLI
 #define TERRAIN_HLSLI
+#include "WaterGuardProjection.h"
 
 #ifdef AIRLESS_SURFACE
 static const float TERRAIN_MIN_HEIGHT=-16000, TERRAIN_MAX_HEIGHT=16000;
@@ -48,7 +49,9 @@ bool MaybeVisible(float3 low, float3 high, float3 sweep, float margin)
     const float3 a = mul(view, low), b = mul(view, high), c = mul(view, sweep);
     const float4 x = float4(a.x, b.x, a.x + c.x, b.x + c.x), y = float4(a.y, b.y, a.y + c.y, b.y + c.y),
                  z = float4(a.z, b.z, a.z + c.z, b.z + c.z);
-    const float tanX = camRight.w, tanY = camUp.w;
+    const bool guard = camForward.w > 0.5 && length(low.xy) < WaterGuardReach + margin;
+    const float tanX = camRight.w * (guard ? WaterGuardScaleX : 1.0);
+    const float tanY = camUp.w * (guard ? WaterGuardScaleY : 1.0);
     const float limitX = -margin * sqrt(1.0 + tanX * tanX); // plane distances are not normalised
     const float limitY = -margin * sqrt(1.0 + tanY * tanY);
     return !(all(z * tanX - x < limitX) || all(z * tanX + x < limitX) || all(z * tanY - y < limitY)

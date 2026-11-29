@@ -11,19 +11,22 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-// The scans: the sand, and the bedded rock's tile, a cliff face photographed head-on. Each scan, of real width `width`
-// (m), is laid on its material's tile of `tile` m, its heights scaled with it. Poly Haven gives no height scale:
-// `metresPerUnit` is ours, 3 cm of relief over 2.5 m for the sand and gravel; for the cliff, the slopes' deviation the
-// universal rule takes for rock, STONE_SLOPE_SIGMA. tile and heightRange as in Materials.hlsli. A scan carries the
-// wavelengths under `keep` (m) only: the sand's longer ones, repeated from one copy of the tile to the next, showed as
-// an even camouflage from 10 m; the cliff keeps them all, its fractures and flutes of 1 to 12 m being the point.
-// `saturation`: how much of the scan's own hue variations its colour factor keeps, the rest following its brightness:
-// the strata give the cliff its hues.
-struct Scan { UINT slice; const wchar_t* name; double width, tile, metresPerUnit, heightRange, keep, saturation; };
+#include "GroundMaterialPalette.h"
+
+// A scan's relief is calibrated in metres at its source width. The tile and encoding
+// range are shared with the GPU. "keep" is its longest retained wavelength in metres.
+struct Scan { UINT slice; const wchar_t* name; double width, metresPerUnit, keep, saturation; };
 const Scan kScans[] = {
-    { 0, L"sandy_gravel_02", 2.53, 64.0 / 24.0, 0.05, 0.06, 0.5, 1.0 }, // MATERIAL_SAND, SAND_TILE
-    { 1, L"marble_cliff_04", 12.7, 64.0 / 5.0, 1.2, 0.6, 64.0 / 5.0, 0.3 }, // MATERIAL_ROCK, ROCK_TILE
-    { 6, L"marble_cliff_05", 20.0, 64.0 / 3.0, 2.4, 0.6, 64.0 / 3.0, 0.3 }, // MATERIAL_ROCK_TOP, ROCK_TOP_TILE: the same marble, top-down
+    { MATERIAL_SAND,      L"sandy_gravel_02", 2.53, 0.05, 0.5,          1.0 },
+    { MATERIAL_ROCK,      L"marble_cliff_04", 12.7, 1.20, ROCK_TILE,    0.30 },
+    { MATERIAL_ROCK_TOP,  L"marble_cliff_05", 20.0, 2.40, ROCK_TOP_TILE,0.30 },
+    { MATERIAL_BASALT,    L"rock_face_03",     2.70, 0.30, 4.0,          0.25 },
+    { MATERIAL_GRANITE,   L"marble_cliff_02",  6.80, 0.77, 8.0,          0.25 },
+    { MATERIAL_SANDSTONE, L"cliff_side",       1.83, 0.23, 4.0,          0.45 },
+    { MATERIAL_LITTER,    L"forrest_ground_03",2.0, 0.04, 0.45,         0.75 },
+    { MATERIAL_COBBLE,    L"dry_river_pebbles",2.00, 0.09, 0.65,         0.65 },
+    { MATERIAL_SOIL,      L"dirt_floor",       2.07, 0.047, 0.55,         0.55 },
+    { MATERIAL_SNOW,      L"snow_02",          2.00, 0.04, 1.0,          0.15 }
 };
 
 // Low-pass of a size x size image of `channels` interleaved channels, around the tile: three box blurs of width
@@ -83,7 +86,7 @@ bool ReadScan(IWICImagingFactory* wic, const std::wstring& path, bool color, UIN
 
 }
 
-// Written as MaterialGenerator.hlsl would: colour factor / 4, of mean 1, and no cavity; slope * 0.25 + 0.5 by centred
+// Colour factor, ambient occlusion, and roughness relative to the material mean. Slope * 0.25 + 0.5 by centred
 // differences around the tile, and height in m over the slice's height range.
 std::wstring LoadScans(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12Resource* const materials[2],
                        UINT size, UINT mips, const std::wstring& folder, std::vector<ComPtr<ID3D12Resource>>& uploads)
@@ -96,19 +99,25 @@ std::wstring LoadScans(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID
         return L"WIC";
     for (const Scan& s : kScans) {
         const std::wstring base = root + L"\\" + s.name + L"\\" + s.name;
-        std::vector<double> rgb, height;
+        std::vector<double> rgb, height, cavity, roughness;
         if (!ReadScan(wic.Get(), base + L"_diff_2k.jpg", true, size, rgb) || !ReadScan(wic.Get(), base + L"_disp_2k.png", false, size, height)) {
             missing += missing.empty() ? s.name : std::wstring(L", ") + s.name;
             continue;
         }
         const size_t n = size_t(size) * size;
-        const double texel = s.tile / size, metres = s.metresPerUnit * s.tile / s.width;
+        const double tile = TILES[s.slice], range = HEIGHT_RANGE[s.slice];
+        const double texel = tile / size, metres = s.metresPerUnit * tile / s.width;
+        ReadScan(wic.Get(), base + L"_ao_2k.jpg", false, size, cavity);
+        ReadScan(wic.Get(), base + L"_rough_2k.jpg", false, size, roughness);
+        double meanRoughness = 0.0;
+        for (double value : roughness) meanRoughness += value;
+        meanRoughness /= double(n);
         // The high-pass: a Gaussian of deviation keep / 5.3 halves the power at wavelength keep; none when keep is the
         // tile. Then the means, after it: each channel's factor has a mean of exactly 1 over the tile, and the biome
         // gives the hue.
         const UINT width = 2 * UINT(s.keep / 5.3 / texel) + 1;
-        const std::vector<double> lowColor = s.keep < s.tile ? Blur(rgb, size, 3, width) : std::vector<double>(rgb.size(), 1.0);
-        const std::vector<double> lowHeight = s.keep < s.tile ? Blur(height, size, 1, width) : std::vector<double>(height.size(), 0.0);
+        const std::vector<double> lowColor = s.keep < tile ? Blur(rgb, size, 3, width) : std::vector<double>(rgb.size(), 1.0);
+        const std::vector<double> lowHeight = s.keep < tile ? Blur(height, size, 1, width) : std::vector<double>(height.size(), 0.0);
         double mean[3] = {}, meanHeight = 0.0;
         for (size_t i = 0; i < n; ++i) {
             for (int c = 0; c < 3; ++c) mean[c] += (rgb[3 * i + c] /= std::max(lowColor[3 * i + c], 1e-6)) / n;
@@ -123,11 +132,11 @@ std::wstring LoadScans(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID
                 const double lum = (0.2126 * rgb[3 * i] + 0.7152 * rgb[3 * i + 1] + 0.0722 * rgb[3 * i + 2]) / meanLum;
                 for (int c = 0; c < 3; ++c)
                     mip[0][4 * i + c] = 0.25 * (lum + s.saturation * (rgb[3 * i + c] / mean[c] - lum));
-                mip[0][4 * i + 3] = 1.0;
+                mip[0][4 * i + 3] = cavity.empty() ? 1.0 + 0.45 * std::min(0.0, std::max(-0.5, h(x, y) / range)) : cavity[i];
                 mip[1][4 * i] = 0.25 * (h(x + 1, y) - h(x + size - 1, y)) / (2.0 * texel) + 0.5;
                 mip[1][4 * i + 1] = 0.25 * (h(x, y + 1) - h(x, y + size - 1)) / (2.0 * texel) + 0.5;
-                mip[1][4 * i + 2] = h(x, y) / s.heightRange + 0.5;
-                mip[1][4 * i + 3] = 0.0;
+                mip[1][4 * i + 2] = h(x, y) / range + 0.5;
+                mip[1][4 * i + 3] = roughness.empty() ? 0.5 : 0.5 + roughness[i] - meanRoughness;
             }
         for (UINT t = 0; t < 2; ++t) {
             const D3D12_RESOURCE_DESC desc = materials[t]->GetDesc();

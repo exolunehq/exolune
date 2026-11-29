@@ -44,7 +44,9 @@ void SampleAux(ViewSample sample, out float3 normal, out float distance, out flo
     }
 }
 Result PSMain(VOut input) {
-    ObjectInstance i = plants[input.instance]; clip(i.size - 1e-4); Transition(input.position.xy, i, false);
+    ObjectInstance i = plants[input.instance]; clip(i.size - 1e-4);
+    const bool reflection=camForward.w<0.0;
+    if (!reflection) Transition(input.position.xy, i, false);
     float3 origin = ToLocalVector(-i.pos, i), ray = normalize(ToLocalVector(input.ray, i));
     uint a0=input.viewIndex.x, a1=input.viewIndex.y, e0=input.viewIndex.z, e1=input.viewIndex.w;
     float2 f = input.viewBlend;
@@ -63,19 +65,23 @@ Result PSMain(VOut input) {
     float coverage=max(alpha,max(max(support.x,support.y),max(support.z,support.w)));
     // Filtered mip alpha is area coverage. Accumulate it instead of cutting
     // every distant crown into a hard half-alpha silhouette.
-    ClipFoliageCoverage(input.position.xy,coverage,i);
+    if (reflection) clip(coverage-0.5);
+    else ClipFoliageCoverage(input.position.xy,coverage,i);
     float4 vis0[4], vis1[4]; float3 n[4]; float d[4];
     SampleAux(samples[0],n[0],d[0],vis0[0],vis1[0]); SampleAux(samples[1],n[1],d[1],vis0[1],vis1[1]);
     SampleAux(samples[2],n[2],d[2],vis0[2],vis1[2]); SampleAux(samples[3],n[3],d[3],vis0[3],vis1[3]);
     float3 colour = (c[0].rgb*covered.x+c[1].rgb*covered.y+c[2].rgb*covered.z+c[3].rgb*covered.w) / alpha;
     float3 norm = n[0]*covered.x+n[1]*covered.y+n[2]*covered.z+n[3]*covered.w;
     float distance = dot(covered, float4(d[0],d[1],d[2],d[3])) / alpha;
+    if (reflection) clip(distance-1e-5);
     float3 surfacePos = ToWorld(origin + ray * distance, i);
     float4 visibility0=(vis0[0]*covered.x+vis0[1]*covered.y+vis0[2]*covered.z+vis0[3]*covered.w)/alpha;
     float4 visibility1=(vis1[0]*covered.x+vis1[1]*covered.y+vis1[2]*covered.z+vis1[3]*covered.w)/alpha;
     // La cohérence des normales des feuilles couvertes : 1 pour une seule feuille, vers 0 quand elles se dispersent.
     const float coherence=saturate(length(norm)/alpha);
-    return OutputVolume(colour, DirectionWorld(norm, i), surfacePos, i, (origin + ray * distance).y, false,1,1,0,visibility0,visibility1,coherence);
+    Result result=OutputVolume(colour, DirectionWorld(norm, i), surfacePos, i, (origin + ray * distance).y, false,1,1,0,visibility0,visibility1,coherence);
+    if (reflection) clip(1.0-result.depth);
+    return result;
 }
 // La profondeur reconstruite, jamais plus proche que celle du quad (PlanetFoliageProxyVertex.hlsl) : le rejet précoce.
 struct ConservativeResult { float4 colour : SV_TARGET0; float4 solar : SV_TARGET1; float depth : SV_DepthLessEqual; };

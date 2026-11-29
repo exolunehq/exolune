@@ -75,8 +75,10 @@ void CullPlantTile(uint3 id, uint slice, uint plane)
     Candidate k;
     MakeCandidate(slice, plane, TileCell(tile, 5), k);
     const float3 middle = FaceLocal((float3)(k.p - Double3(camX, camY, camZ))), vertical = FaceLocal(k.up);
+    const float3 treeShadowSweep = (foliageShadowInfo.x > 0.5 && d >= 1.0 && length(middle) < 180.0)
+        ? -lightDir.xyz * min(2.0 * d / max(dot(vertical, lightDir.xyz), 0.18), 115.0) : 0.0;
     if (length(middle - dot(middle, vertical) * vertical) > 2.0 * d / (pixels.x * pixelAngle) + 3.0 * d
-        || !MaybeVisible(middle, middle + vertical * (MAX_TERRAIN_HEIGHT + 2.0 * d), 0.0, 4.5 * d))
+        || !MaybeVisible(middle, middle + vertical * (MAX_TERRAIN_HEIGHT + 2.0 * d), treeShadowSweep, 4.5 * d))
         return;
     // Its sixteen cells in the plane's ground, each with its point on the sphere in doubles, the light pass's dearest
     // step (docs/optimisation.md, round 3). Unless the plane's axis leads the vertical at the middle by more than the tile
@@ -108,17 +110,22 @@ void CullPlantTile(uint3 id, uint slice, uint plane)
     const float2 xy = R * centred.xy / centred.z;
     if (MeshCell(xy) > OBJECT_CELLS.y * 2.0 * d) // the mesh cannot carry the tallest's foot
         return;
-    float meshElevation, horizon;
+    float meshElevation, horizon, waterLevel;
     float3 meshNormal;
-    if (!MeshElevationAt(xy, meshElevation, horizon, meshNormal) || meshElevation <= 0.0)
+    if (!MeshElevationAt(xy, meshElevation, horizon, meshNormal, waterLevel)
+        || meshElevation <= 0.0
+        || (waterLevel > 0.0 && meshElevation + max(2.0 * d, 4.0) < waterLevel - 0.02))
         return;
     const float margin = 1.0 + 0.05 * length(sea + upFace * meshElevation);
     const float low = max(meshElevation - margin, 0.0), high = meshElevation + margin;
     const float reach = 2.0 * d / (pixels.x * pixelAngle) + 1.5 * d;
     const float along = clamp(-dot(sea, upFace), low, high);
-    if (length(sea + along * upFace) > reach || !MaybeVisible(sea + low * upFace, sea + (high + 2.0 * d) * upFace, 0.0, 3.5 * d))
+    const float3 exactSweep = (foliageShadowInfo.x > 0.5 && d >= 1.0 && length(sea + along * upFace) < 180.0)
+        ? -lightDir.xyz * min(2.0 * d / max(dot(upFace, lightDir.xyz), 0.18), 115.0) : 0.0;
+    if (length(sea + along * upFace) > reach || !MaybeVisible(sea + low * upFace, sea + (high + 2.0 * d) * upFace, exactSweep, 3.5 * d))
         return;
-    const uint tileIndex = (((6u - id.z / planeCount) * planeCount + plane) * 512u + id.y) * 512u + id.x;
+    const uint activePlantSlices = 7u - (sliceBase - PLANT_SLICE);
+    const uint tileIndex = ((((activePlantSlices - 1u) - id.z / planeCount) * planeCount + plane) * 512u + id.y) * 512u + id.x;
     const uint4 record = uint4(slice * 4 + plane | first << 8 | f32tof16(horizon) << 16, (uint)tile.x, (uint)tile.y, 0u);
     stableTileRecords[tileIndex] = record;
     stableValues[tileIndex] = uint2(1, 0);
@@ -210,14 +217,19 @@ bool GroundKept(uint3 key, out float3 e)
 // A tile's key and its three exact grounds: at its first cell and half a tile away along its two axes.
 uint3 TileGroundKey(uint slice, uint plane, int2 tile, uint first)
 {
-    return uint3((uint)tile.x, (uint)tile.y, 0x80000000u | slice | first << 4 | (uint)planes[plane].x << 8 | (planes[plane].y > 0 ? 1u << 10 : 0u));
+    return uint3((uint)tile.x, (uint)tile.y, 0x80000000u | ((slice - PLANT_SLICE) & 0xFu) | first << 4 | (uint)planes[plane].x << 8 | (planes[plane].y > 0 ? 1u << 10 : 0u));
 }
 float3 TileGround(Candidate k)
 {
     const float3 up = k.up, t1 = normalize(Axis(k.b) - up * dot(up, Axis(k.b))), t2 = cross(up, t1);
     const double3 u = k.p * INV_R;
-    const float half = 0.5 * k.d;
-    return float3(ExactElevation(u), ExactElevation(u + (double3)t1 * (half * INV_R)), ExactElevation(u + (double3)t2 * (half * INV_R)));
+    const double step = (double)(0.5 * k.d) * INV_R;
+    const double3 offsets[3] = { double3(0.0L, 0.0L, 0.0L), (double3)t1 * step, (double3)t2 * step };
+    float e[3];
+    [loop]
+    for (uint s = 0u; s < 3u; ++s)
+        e[s] = ExactElevation(u + offsets[s]);
+    return float3(e[0], e[1], e[2]);
 }
 
 // The light pass's survivors whose ground the last frame did not keep, for PlanetPlantGround: their rivers computed by
@@ -362,11 +374,15 @@ void PlacePlantTile(uint4 record, uint tileIndex)
                 if (exact.z==0.0) {
                     const double3 at=k.p*INV_R;
                     const double step=(double)rootRadius*INV_R;
-                    float a=ExactElevation(at+(double3)rootEast*step)-exact.x;
-                    float b=ExactElevation(at-(double3)rootEast*step)-exact.x;
-                    float c=ExactElevation(at+(double3)rootNorth*step)-exact.x;
-                    float d=ExactElevation(at-(double3)rootNorth*step)-exact.x;
-                    exact.z=asfloat(PackRootContacts(a,b,c,d,rootRadius));
+                    const double3 rootOffsets[4]={
+                        (double3)rootEast*step, -(double3)rootEast*step,
+                        (double3)rootNorth*step, -(double3)rootNorth*step
+                    };
+                    float rc[4];
+                    [loop]
+                    for (uint ri=0u;ri<4u;++ri)
+                        rc[ri]=ExactElevation(at+rootOffsets[ri])-exact.x;
+                    exact.z=asfloat(PackRootContacts(rc[0],rc[1],rc[2],rc[3],rootRadius));
                 }
                 const uint detailed=asuint(exact.z);
                 const float share=smoothstep(192.0,384.0,span);
@@ -387,8 +403,10 @@ void PlacePlantTile(uint4 record, uint tileIndex)
                                       : PlantFade(k.size, length(pos), pixelAngle, meshCell);
         // Drawn whole or not at all, never growing: from its own threshold of the fade, so that the plants drawn are the
         // fade's share of them, as the ground's canopy counts them (PlantsDrawn), the rest standing in it at their height.
+        const float3 plantShadowSweep = (foliageShadowInfo.x > 0.5 && k.size >= 1.0 && length(pos) < 180.0)
+            ? -lightDir.xyz * min(k.size / max(dot(upLocal, lightDir.xyz), 0.18), 115.0) : 0.0;
         if (fade <= (float(k.looks.y & 0xFFu) + 0.5) / 256.0 || e <= 0.0 || e < waterLevel - 0.02
-            || !MaybeVisible(pos, pos, 0.0, k.size))
+            || !MaybeVisible(pos, pos + upLocal * k.size, plantShadowSweep, k.size))
             continue;
         // Its foot in the ground, 3 % of its height; its trunk goes on below, to 0.15 of its whole height, whatever its
         // fade (PlanetFoliageMeshVertex.hlsl), and to a quarter of the mesh's cell there: deeper than the gap to the ground the mesh

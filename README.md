@@ -87,7 +87,7 @@ From the repository's root, in PowerShell:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Build
 ```
 
-That builds the game in Release, about 4 minutes the first time, then opens it full screen. The first launch also downloads the ground photo scans, 28 MB from Poly Haven, next to the repository.
+That builds the game in Release, about 4 minutes the first time, then opens it full screen. The first launch also downloads the ten ground scan families, 145 MB from Poly Haven, next to the repository.
 
 **The plants** are built once from third-party models; without them the planet flies bare. It needs Python 3, and takes about 3 minutes and 750 MB:
 

@@ -7,7 +7,7 @@
 **Cooked banks are hosted on Cloudflare R2; Git holds only their manifest, `assets/banques.json`.** Each entry gives the file, its SHA-256 and its destination.
 
 - **Download:** `tools/lance.ps1` runs `tools/banques.ps1`, which fetches and verifies every missing bank. Run it directly in a new worktree.
-- **Banks:** vegetation (`assets/foliage/game_biomes_v1`), the city, the lunar spaceport and the characters (`assets/banks/<name>`). The executable finds them above itself. `-Ville`, `-VilleLune` and `-Personnages` still override them.
+- The executable finds vegetation, the city, the lunar spaceport and characters under `assets/banks/<name>`. The vegetation catalogue includes 91 habitat roles and 43 distinct models. The launcher accepts explicit banks with `-Plantes`, `-Ville`, `-VilleLune` and `-Personnages`.
 - **Publish:** `tools/banques.ps1 -Publier -Nom <name> -Source <bank>` archives a bank in `G:\ExoluneAssets\banques` and updates the manifest. `-Envoyer` uploads staged archives in 256 MiB parts with wrangler, signed in to the Cloudflare account. Commit the manifest afterwards.
 - **A local staged archive wins over the network.** The public bucket is `exolune-assets`.
 
@@ -103,7 +103,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours to
 
 **Plant binaries are not versioned:** `assets/foliage/.gitignore` excludes them. Without them, the app flies without plants and its title says “végétation absente” (vegetation missing).
 
-- **Current technical prototype:** `assets/foliage/game_biomes_v1`, 31 models, local communities, ground vegetation, volumetric roots and wind; art direction remains under review (`spec-diversite-vegetale.md`).
+- The launcher installs the game vegetation in `assets/banks/vegetation`. The following commands rebuild the 31-model fallback in `assets/foliage/game_biomes_v1`. [Vegetation sources](../assets/foliage/README.md)
 - **Build once** from the root: `tools\plantes.ps1` downloads pinned sources, imports and cooks the baseline and prototype. Python with numpy/Pillow/numba/UnityPy is required during development.
 - **Existing baseline:** `python tools/foliage/prepare_vegetation_jeu.py` builds only the rooted extension; `--base` selects a local baseline. No Blender dependency for this prototype.
 - **Fallback:** the old fourteen-model catalogue remains in `assets/foliage/climate_shrubs_v2` or shared `plantes/climate_shrubs_v2` beside the repositories.
@@ -120,7 +120,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\plantes.ps1
 python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs_v2 game_broadleaf game_fir shrub_boreal_0 shrub_boreal_1 shrub_desert_0 shrub_desert_1 shrub_montane_0 shrub_montane_1 shrub_steppe_0 shrub_steppe_1 shrub_temperate_0 shrub_temperate_1 shrub_tropical_0 shrub_tropical_1
 ```
 
-- **Scans:** `..\scans` alongside the repository by default, or `-Scans <dossier>`, or `MYPLANETENGINE_SCANS`. Sand and layered rock come from them; `tools\telecharger_scans.ps1` downloads them again.
+- **Ground photos** live in `..\scans` alongside the repository by default. Use `-Scans <dossier>` or `MYPLANETENGINE_SCANS` for another location. The launcher fills in missing Poly Haven maps for rock, sediment, litter, soil and snow.
 - **Cloud data:** `assets/clouds`, found above the executable like the ship; provenance in its `manifest.json`.
 - **Build:** `-Build` compiles the solution in Release x64, placing the executable and shaders in `x64\Release`. A worktree without `x64/` rebuilds everything, about 8 minutes. For Debug, MSBuild with `/p:Configuration=Debug` produces `x64\Debug\MyPlanetEngine.exe`.
 

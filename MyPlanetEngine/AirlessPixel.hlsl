@@ -48,7 +48,7 @@ float4 PSMain(PSInput input,out float4 solar:SV_TARGET1):SV_TARGET0 {
         albedo=lerp(albedo,.32*detail.r,weight);
     }
     const AirlessMaterial material=SampleAirlessMaterial(q,qx,qy,normal,up,albedo,resolved);
-    const float spread=sqrt((ddx(input.horizon)*ddx(input.horizon)+ddy(input.horizon)*ddy(input.horizon))/12);
-    const float visible=SunAboveHorizon(dot(up,lightDir.xyz),input.horizon,spread)*ShipShadowOn(input.pos);
+    const float spread=sqrt((ddx(input.horizon.x)*ddx(input.horizon.x)+ddy(input.horizon.x)*ddy(input.horizon.x))/12);
+    const float visible=SunAboveHorizon(dot(up,lightDir.xyz),input.horizon.x,spread)*ShipShadowOn(input.pos);
     return float4(material.albedo*AirlessIrradiance(material.normal,up,-ray,visible,material.cavity),length(input.pos)*.001);
 }

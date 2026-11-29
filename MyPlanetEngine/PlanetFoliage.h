@@ -9,7 +9,7 @@
 #include <wrl.h>
 #include <string>
 #include <vector>
-#include "FoliageCatalog.hlsli"
+#include "PlanetFoliageReflection.hlsli"
 
 // The plants placed on the planet (PlanetPlantPlacement), sorted by model and representation on the GPU, and drawn: the
 // near ones as meshes, the far ones as impostors (docs/vegetation-planetaire.md). Up to twenty-nine models share the
@@ -29,15 +29,22 @@ public:
     void ReleaseUploads() { mUploads.clear(); }
     void Classify(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
                   ID3D12Resource* sourceInstances, ID3D12Resource* sourceCounters);
+    void DrawShadows(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame, UINT cascade);
+    void DrawWaterReflection(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS guardFrame,
+                             D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
+                             D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow);
     void Draw(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
-              D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap);
+              D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
+              D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow);
     void DrawOccluders(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
-                       D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap);
+                       D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
+                       D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow);
     void CullOccluded(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
                       D3D12_GPU_DESCRIPTOR_HANDLE hiZ, UINT width, UINT height, UINT mips,
                       UINT viewportWidth, UINT viewportHeight);
     void DrawRemaining(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
-                       D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap);
+                       D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
+                       D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow);
     void ReadStats(); // only after the frame's fence
     std::wstring StatsText() const;
     void SaveStats(const std::wstring& capture, double placement, double draw, double total,
@@ -75,7 +82,7 @@ private:
         UINT levelCount=1;
     };
     static const UINT SourceCapacity = 262144, QueueCapacity = 2 * SourceCapacity, Queues = 6,
-        MaxModels = FOLIAGE_MAX_MODELS, ArgStride = 28, CounterBytes = FOLIAGE_COUNTER_BYTES;
+        MaxModels = FOLIAGE_MAX_MODELS, ArgStride = 28, CounterBytes = FOLIAGE_REFLECTION_BYTES;
     bool mReady = false;
     bool mDiverse = false;
     bool mArtDirected = false;
@@ -92,14 +99,14 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mClassifyRoot, mDrawRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mClassifyPso, mFinalizePso, mScatterPso, mProxyPso;
     // Les maillages en profondeur matérielle : leur profondeur seule, puis leur couleur en profondeur égale.
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> mMeshDepthPso, mMeshShadePso;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> mMeshDepthPso, mMeshShadePso, mMeshShadowPso;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> mIndirect;
-    Microsoft::WRL::ComPtr<ID3D12CommandSignature> mMeshIndirect;
+    Microsoft::WRL::ComPtr<ID3D12CommandSignature> mMeshIndirect, mReflectionIndirect;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mCullRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mCullClearPso, mCullPso, mCullCountPso;
     void DrawRepresentation(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS,
                             D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE,
-                            UINT rep, bool masked);
+                            D3D12_GPU_DESCRIPTOR_HANDLE, UINT rep, bool masked);
     std::vector<Resource> mUploads;
     UINT mStats[36] = {}, mModelStats[2 * MaxModels] = {};
     UINT mLevelStats[MaxModels*FOLIAGE_MESH_LODS]={};

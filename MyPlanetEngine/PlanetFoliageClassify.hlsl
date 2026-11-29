@@ -1,6 +1,7 @@
 #include "Planet.hlsli"
 #include "Objects.hlsli"
 #include "PlanetFoliageLod.hlsli"
+#include "PlanetFoliageReflection.hlsli"
 StructuredBuffer<ObjectInstance> finePlants:register(t0);
 StructuredBuffer<ObjectInstance> coarsePlants:register(t1);
 ByteAddressBuffer sourceCounts:register(t2);
@@ -52,4 +53,18 @@ void CSMain(uint id:SV_DispatchThreadID) {
         if (a!=b && blend>0) Place(plant,species,model,b,id|(coverage<<19u)|(1u<<28u));
     }
     if (share<1) Place(plant,species,model,FOLIAGE_MESH_LODS,id);
+    else if (camForward.w>0.0) {
+        // Hybrid relays already have their normal proxy. Only a fully meshed
+        // plant needs a copy, and exactly one source record is read per plant.
+        uint slot;
+        arguments.InterlockedAdd(FOLIAGE_REFLECTION_CURSORS+model*4u,1u,slot);
+#ifdef FOLIAGE_SCATTER
+        uint cmd=FOLIAGE_REFLECTION_ARGS+model*FOLIAGE_REFLECTION_STRIDE;
+        uint normalCount=arguments.Load(cmd+4u), total=arguments.Load(cmd+16u);
+        if (slot<total-normalCount) {
+            uint first=arguments.Load(cmd+8u);
+            outputPlants[(species*2u+1u)*QUEUE_CAPACITY+first+slot]=plant;
+        }
+#endif
+    }
 }

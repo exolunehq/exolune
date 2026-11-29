@@ -16,7 +16,7 @@ cbuffer Frame : register(b0)
                          // grid's normals (docs/spec-rendu-lointain.md), w: its cells per mesh cell
     float4   camRight;   // camera axes, face-local; camRight.w and camUp.w: tangents of the half fields of view
     float4   camUp;
-    float4   camForward;
+    float4   camForward; // w: 1 to retain nearby off-screen water reflectors, -1 when drawing them
     float4   camPlane;   // xy: camera projected on the face axes (m); z: 1 when the
                          // mesh is the previous frame's, its computed vertices kept (TerrainCompute.hlsl)
     float4   detailOrigin; // xyz: camera minus the detail anchor, planet frame (m); w: anchor unit (m)
@@ -63,6 +63,9 @@ cbuffer Frame : register(b0)
     float4 charShadowInfo;         // x: enabled (0 or 1), y: 1 / shadowSize
     float4x4 twinSunShadow;        // face-local point -> the parked twin shuttle's map towards the sun (Ship.h)
     float4 twinShadowInfo;         // x: 1 while the twin is drawn
+    float4x4 foliageSunShadow[2];  // face-local point -> cascade 0 / 1 local foliage & rock shadow map
+    float4 foliageShadowInfo;      // x: enabled (0 or 1), y: 1 / shadowSize, z: fadeStart (m), w: fadeEnd (m)
+    float4 foliageShadowBias;      // x: c0 texel (m), y: c1 texel (m), z: c0 span (m), w: c1 span (m)
 };
 
 struct FaceVertex
@@ -74,9 +77,12 @@ struct FaceVertex
     float  volcanic;  // the fresh volcanic ground, 0 to 1: bare lava, scoria and ash (Volcanoes.hlsli, gVolcanic)
     float  horizon;   // the terrain's horizon toward the sun (rad), for its cast shadow (Horizon.hlsl)
     float  shadow;    // its column's shadow height (m above the sea), for the sun's shafts in the air (Horizon.hlsl)
+    float  skyVis;    // relief sky visibility above local tangent plane [0..1] (Horizon.hlsl)
     float4 water;     // xyz: downstream velocity, planet frame; w: water stage above sea level
     float waterDistance; // conservative candidate distance for contour refinement
     float waterDepth, waterCoverage; // mean depth and physical wet fraction of the footprint
+    uint corniceSite;     // half2: dry rock weight and parent slope
+    float corniceOffset;  // physical displacement already present in elevation (m)
 };
 
 // One shared sample layout for the fine terrain and its normals. Water quantities are premultiplied by wet presence:
@@ -126,7 +132,8 @@ struct PSInput
     float seaHeight : TEXCOORD13;
     float4 water : TEXCOORD14; // drainage stage and downstream velocity, shared with terrain
     float4 inland : TEXCOORD15; // premultiplied stage/depth and candidate distance, at shading resolution
-    float  horizon   : TEXCOORD11; // the terrain's horizon toward the sun (rad): the shadow it casts (Shadows.hlsli)
+    float2 horizon   : TEXCOORD11; // x: sun horizon (rad), y: relief sky visibility [0..1] (Shadows.hlsli)
+    float4 cornice   : TEXCOORD9;  // weight, parent slope, offset in the mesh, extra offset after subdivision (m)
 };
 
 #endif

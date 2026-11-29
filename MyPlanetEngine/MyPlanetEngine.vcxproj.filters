@@ -18,6 +18,9 @@
     <ClCompile Include="main.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
+    <ClCompile Include="DeadwoodShapes.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
     <ClCompile Include="D3DApp.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
@@ -54,6 +57,16 @@
     <FxCompile Include="ShipEntryVolumePixel.hlsl">
       <Filter>Fichiers sources</Filter>
     </FxCompile>
+    <None Include="SurfaceLighting.hlsli" />
+    <None Include="TerrainCornice.hlsli" />
+    <None Include="TerrainCorniceTess.hlsli" />
+    <None Include="WaterSsr.hlsli" />
+    <None Include="CloudBindings.hlsli" />
+    <None Include="FoliageShadow.hlsli" />
+    <None Include="OceanGlint.hlsli" />
+    <None Include="PlanetFoliageShadow.hlsli" />
+    <None Include="AmbientBirds.hlsli" />
+    <None Include="AmbientParticles.hlsli" />
     <None Include="ShipEntryVolume.hlsli">
       <Filter>Fichiers sources</Filter>
     </None>
@@ -107,6 +120,15 @@
     <ClInclude Include="Glare.h">
       <Filter>Fichiers d%27en-tête</Filter>
     </ClInclude>
+    <ClInclude Include="GroundMaterialPalette.h">
+      <Filter>Fichiers d%27en-tête</Filter>
+    </ClInclude>
+    <ClInclude Include="TerrainCorniceRange.h">
+      <Filter>Fichiers d%27en-tête</Filter>
+    </ClInclude>
+    <ClInclude Include="GroundObjectLayout.h">
+      <Filter>Fichiers d%27en-tête</Filter>
+    </ClInclude>
     <ClInclude Include="Scans.h">
       <Filter>Fichiers d%27en-tête</Filter>
     </ClInclude>
@@ -142,6 +164,20 @@
     <FxCompile Include="ErosionStages.hlsl" />
     <FxCompile Include="ErosionContacts.hlsl" />
     <FxCompile Include="MaterialGenerator.hlsl" />
+    <FxCompile Include="WaterSsrTrace.hlsl" />
+    <FxCompile Include="WaterSsrResolve.hlsl" />
+    <FxCompile Include="PlanetFoliageShadowVS.hlsl" />
+    <FxCompile Include="PlanetFoliageShadowPS.hlsl" />
+    <FxCompile Include="ObjectShadow.hlsl" />
+    <FxCompile Include="DeadwoodVertex.hlsl" />
+    <FxCompile Include="DeadwoodPixel.hlsl" />
+    <FxCompile Include="DeadwoodShadow.hlsl" />
+    <FxCompile Include="AmbientBirdsVS.hlsl" />
+    <FxCompile Include="AmbientBirdsPS.hlsl" />
+    <FxCompile Include="AmbientParticlesVS.hlsl" />
+    <FxCompile Include="AmbientParticlesPS.hlsl" />
+    <FxCompile Include="TerrainCorniceHull.hlsl" />
+    <FxCompile Include="TerrainCorniceDomain.hlsl" />
     <FxCompile Include="ObjectPlacement.hlsl" />
     <FxCompile Include="ObjectCandidates.hlsl" />
     <FxCompile Include="ObjectVertex.hlsl" />

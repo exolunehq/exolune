@@ -30,7 +30,7 @@
 - **`spec-photos-par-echelle.md`:** real photos recomposed by our noise functions; biome palette and photo ground materials done, patterns seen from an aircraft taken over by universal texturing.
 - **`spec-roche-organique.md`:** the colored stratigraphic column, its lenses and ledges; its rock families, removed on 2026-10-24.
 - **`spec-parois-minerales.md`:** cliffs from 100 m to 1 km: the cliff photo and per-pixel strata.
-- **`spec-objets-proximite.md`:** ground detail near the camera, pebbles, rocks and grass tufts at fixed positions on the planet, without popping; `jalon/19-detail-sol`.
+- [Proximity objects](spec-objets-proximite.md) covers the placement, habitats and visibility of loose stones, grass clumps and deadwood.
 
 **Light and air**
 - **`recherche-tons-exposition.md`:** direct incident exposure with observer-altitude sunlight; shared cockpit response and tone curve. The rejected temporal filter is archived.
@@ -42,7 +42,7 @@
 - **The game's air is rendered through cloud compositing** (`spec-nuages.md`): rays and regional-ground mist rendered there since 2026-10-30, awaiting in-flight review; optical glare is enabled in normal rendering.
 
 **Sea, clouds and vegetation**
-- **`spec-eaux-interieures.md`:** rivers and terminal lakes; reported side trenches, coastal contours and river contours accepted; earlier river visibility sufficient for this stage. Coarse routing, volcanic integration, ribbon widths and full approach stability remain open.
+- **`spec-eaux-interieures.md`** covers rivers and terminal lakes, off-screen bank reflections, their temporal filtering and the refracted shallow bed. The reported side trenches and coastal and river contours passed flight review. Coarse routing, volcanic integration, ribbon widths and full approach stability remain open.
 - **`spec-mer-fft-spike.md`:** FFT sea, normals and persistent foam, integrated into main; local depth-limited coastal foam under review; physical limitations and connection to planetary wind documented.
 - **`spec-nuages.md`:** the game's clouds, from orbit to ground: model, passes, resources, data and provenance, known defects; their shadow on land and sea; their weather map derived from climate since 2026-10-31.
 - **`recherche-vegetation.md`:** trees, shrubs and forests from orbit to undergrowth; state of the art; climate, placement and ground canopy implemented; generated plants v1 to v3, removed on 2026-10-30, archived in the log.

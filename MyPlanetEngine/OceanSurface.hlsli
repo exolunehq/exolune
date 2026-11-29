@@ -27,13 +27,23 @@ struct OceanSurfaceData {
 };
 OceanSurfaceData OceanRead(float2 rest,float2 dx,float2 dy,float elevation) {
     OceanSurfaceData r=(OceanSurfaceData)0;
+    const float fp = max(length(dx), length(dy));
     [unroll]for(uint c=0;c<OCEAN_CASCADES;++c) {
         float inv=1.0/oceanLengths[c], fade=OceanDepthFade(c,elevation);
+        float4 total=oceanMoments.SampleLevel(oceanSampler,float3(0.5,0.5,c),8.0);
+        // Past 2x cascade tile size, mips collapse identically to mip-8 total moment: skip 3 SampleGrad fetches.
+        [branch] if (fp > 2.0 * oceanLengths[c]) {
+            float3 m = total.xyz * fade * fade;
+            r.lost += m;
+            r.whole += m;
+            r.heightLost += total.w;
+            r.heightWhole += total.w;
+            continue;
+        }
         float3 uv=float3(rest*inv+oceanOrigin[c].xy,c);
         float4 d=oceanDerivatives.SampleGrad(oceanSampler,uv,dx*inv,dy*inv)*fade;
         float4 incident=oceanDisplacement.SampleGrad(oceanSampler,uv,dx*inv,dy*inv), a=incident*fade;
         float4 moments=oceanMoments.SampleGrad(oceanSampler,uv,dx*inv,dy*inv);
-        float4 total=oceanMoments.SampleLevel(oceanSampler,float3(0.5,0.5,c),8.0);
         float3 m=moments.xyz*fade*fade;
         r.slope+=d.xy;r.jacobian+=float3(d.z,a.w,d.w);
         r.lost+=float3(max(m.x-d.x*d.x,0.0),max(m.y-d.y*d.y,0.0),m.z-d.x*d.y);

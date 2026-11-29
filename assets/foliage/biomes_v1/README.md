@@ -1,7 +1,7 @@
 # Diverse vegetation catalogue
 
 **Sources and licenses**
-- Legacy 29-model prototype; the default technical catalogue is [game_biomes_v1](../game_biomes_v1/README.md).
+- This 29-model prototype supplies source material for the 31-model fallback. [Game catalogue and source credits](../README.md)
 - Models 0–13 retain the credited baseline in [game_origins.md](../game_origins.md) and [game_shrub_origins.md](../game_shrub_origins.md).
 - `fir_open`, `fir_dense`: [Fir Sapling](https://polyhaven.com/a/fir_sapling), Rob Tuytel and Rico Cilliers, CC0 1.0; source meshes a and c.
 - `broadleaf_2`–`broadleaf_5`: [Free Realistic Tree 10](https://opengameart.org/content/free-realistic-tree-10), Rakshi Games, CC BY 3.0; the four additional prefabs from the original pack.

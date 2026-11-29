@@ -30,7 +30,7 @@ void CSMain(uint3 threadId : SV_DispatchThreadID)
     const float R = faceParams.y, camAltitude = faceParams.z;
     const float2 xy = v.dir.xy * (R / v.dir.z);
     float cellSize;
-    MeshNeighbours(id, cellSize);
+    const uint4 nb = MeshNeighbours(id, cellSize);
     float3 d;
     float r2, L;
     PlanePoint(xy, R, d, r2, L);
@@ -39,9 +39,16 @@ void CSMain(uint3 threadId : SV_DispatchThreadID)
     {
         verts[id].horizon = -1.5707964; // as TerrainCompute.hlsl leaves it
         verts[id].shadow = 0.0;
+        verts[id].skyVis = 1.0;
         return;
     }
     float shadow;
     verts[id].horizon = SunHorizon(verts, xy, v.pos, v.dir, max(v.elevation, TERRAIN_MIN_HEIGHT), shadow);
     verts[id].shadow = shadow;
+#ifdef AIRLESS_SURFACE
+    verts[id].skyVis = 1.0;
+#else
+    verts[id].skyVis = v.elevation > -2.0
+        ? SkyVisibility(verts, xy, v.pos, v.dir, max(v.elevation, TERRAIN_MIN_HEIGHT), nb, cellSize) : 1.0;
+#endif
 }

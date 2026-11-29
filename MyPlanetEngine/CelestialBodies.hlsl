@@ -4,6 +4,7 @@
 Texture2D<float4> airlessMaterial:register(t8); // selected body's cooked physical field
 SamplerState lunarSampler:register(s0);
 #include "DistantPlanet.hlsli"
+#include "OceanGlint.hlsli"
 cbuffer SelectedBody:register(b4) { uint selectedBody; uint proxyShell; };
 // Radiance of the nearest resolved sphere, with antialiased coverage. No camera-facing cards.
 float3 CelestialDiscs(float3 view,float pixelAngle,out float coverage,out float bodyDepth) {
@@ -94,10 +95,19 @@ BodyOutput PSMain(float4 position:SV_POSITION) {
         [unroll] for(uint moon=0;moon<3;++moon)
             night+=dot(Moonlight(moon),CELESTIAL_LUMA)
                 *saturate(dot(normal,MoonDirectionFrom(moon,normal*PLANET_RADIUS_KM)));
-        const float3 radiance=albedo*(daylight+night/CELESTIAL_PI);
+        const float water = 1.0 - smoothstep(0.0,20.0,elevation);
+        float3 glint = 0.0;
+        [branch] if (water > 0.0 && daylight > 0.0)
+        {
+            const float2 wind = ClimateAt(lunarSampler, world, footprint, 1).xy;
+            const float3 alongWind = CelestialLocal(OceanWindAxis(world,wind));
+            const float2 variance = OrbitalWaveVariance(length(wind),footprint);
+            glint = SUN_ILLUMINANCE * water * WaterSourceGlint(normal,normal,-view,lightDir.xyz,alongWind,variance,variance);
+        }
+        const float3 radiance=albedo*(daylight+night/CELESTIAL_PI) + glint;
         const float drawDistance=proxyShell>0?coverageDistance:distance;
         const float4 projected=mul(float4(view*drawDistance*1000,1),viewProj);
-        BodyOutput o;o.scene=float4(radiance,distance);o.solar=0;o.depth=projected.z/projected.w;return o;
+        BodyOutput o;o.scene=float4(radiance,distance);o.solar=float4(glint,0);o.depth=projected.z/projected.w;return o;
     }
     float coverage,distance;
     const float3 light=CelestialDiscs(view,taa.w,coverage,distance);

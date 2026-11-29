@@ -9,8 +9,14 @@
 static const uint PLANET_MAP_SIZE = 1024; // texels per face side: 9.8 km at a face's centre, 4.6 km in its corners
 
 // x: the ground, max(e, 0), the sea's surface over the sea (m); y: the water over it once every pit is filled to its
-// spill, the lakes (m); z: log2 of the area drained through the texel (km2), the rivers. Mipmapped, by 2 x 2 means.
+// spill, the lakes (m); z: log2 of drained area (km2); w: second ground-height moment (km2).
+// Mips average all four channels. The moment fits in half precision at every native elevation.
 TextureCube<float4> planetMap : register(t29);
+
+float MapElevationVariance(float4 terrain)
+{
+    return max(0.0, 1e6 * terrain.w - terrain.x * terrain.x); // m2
+}
 
 // The direction of the point (s, t) of face `face`, s and t from -1 to 1 along the texels' x and y, not normalised.
 float3 CubeDirection(uint face, float2 st)

@@ -6,6 +6,7 @@
 // - the face: (n + 1) x (n + 1) vertices, row by row;
 // - then each ring: 4n vertices around a square, in the same order as the face's border.
 #define EROSION_WAVE_LIST // neighbouring samples list their rivers' nodes together (Erosion.hlsli)
+#define CORNICE_MESH_OUTPUT
 #include "Planet.hlsli"
 #include "SurfaceStack.hlsli"
 #include "Terrain.hlsli"
@@ -123,6 +124,13 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
 
     FaceVertex v;
     v.elevation = TerrainAt(xy, R, camAltitude, v.dir, v.pos);
+#ifdef AIRLESS_SURFACE
+    v.corniceSite = 0;
+    v.corniceOffset = 0.0;
+#else
+    v.corniceSite = f32tof16(gCorniceSite.x) | (f32tof16(gCorniceSite.y) << 16);
+    v.corniceOffset = gCorniceOffset;
+#endif
     v.water = float4(gWaterFlow, gWaterLevel);
     v.waterDistance = gWaterDistance;
     v.waterDepth = gWaterDepth, v.waterCoverage = gWaterCoverage;
@@ -133,5 +141,6 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
 #endif
     v.horizon = -1.5707964; // the horizon pass's (Horizon.hlsl)
     v.shadow = 0.0;
+    v.skyVis = 1.0;
     outVerts[id] = v;
 }
