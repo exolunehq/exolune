@@ -521,6 +521,7 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
         Check(device->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(&mRtvHeap)), "Ship RTV heap creation failed.");
         device->CreateRenderTargetView(mOverlay.Get(), nullptr, mRtvHeap->GetCPUDescriptorHandleForHeapStart());
         device->CreateShaderResourceView(mOverlay.Get(), nullptr, Cpu(MaxImages + 2));
+        for (UINT k = 0; k < 2; ++k) device->CreateShaderResourceView(mOverlay.Get(), nullptr, Cpu(SunPair + k));
     }
     if (!mLoaded) return;
 
@@ -602,6 +603,7 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
         }
         mUploads.back()->Unmap(0, nullptr);
         device->CreateShaderResourceView(mTextures[i].Get(), nullptr, Cpu(UINT(i)));
+        device->CreateShaderResourceView(mTextures[i].Get(), nullptr, Cpu(TwinTable + UINT(i)));
         toRead.push_back(CD3DX12_RESOURCE_BARRIER::Transition(mTextures[i].Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                                                               D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
     }
@@ -612,7 +614,8 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
     nullImage.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     nullImage.Texture2D.MipLevels = 1;
     for (size_t i = mImages.size(); i < MaxImages; ++i)
-        device->CreateShaderResourceView(mTextures[0].Get(), mImages.empty() ? &nullImage : nullptr, Cpu(UINT(i)));
+        for (UINT base : { 0u, TwinTable })
+            device->CreateShaderResourceView(mTextures[0].Get(), mImages.empty() ? &nullImage : nullptr, Cpu(base + UINT(i)));
     const D3D12_RESOURCE_STATES readable = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     toRead.push_back(CD3DX12_RESOURCE_BARRIER::Transition(mVertices.Get(), D3D12_RESOURCE_STATE_COPY_DEST, readable));
     toRead.push_back(CD3DX12_RESOURCE_BARRIER::Transition(mIndexBuffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_INDEX_BUFFER));
@@ -655,33 +658,37 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
     }
 
     // The two shadow maps: depth, read as floats.
-    D3D12_DESCRIPTOR_HEAP_DESC dsv = { D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
+    D3D12_DESCRIPTOR_HEAP_DESC dsv = { D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 4, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 }; // the ship's, then its twin's
     Check(device->CreateDescriptorHeap(&dsv, IID_PPV_ARGS(&mDsvHeap)), "Ship DSV heap creation failed.");
     mDsvStride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-    for (UINT k = 0; k < 2; ++k) {
+    for (UINT k = 0; k < 4; ++k) {
+        Resource& map = k < 2 ? mShadowMaps[k] : mTwinShadowMaps[k - 2];
         const CD3DX12_CLEAR_VALUE clear(DXGI_FORMAT_D32_FLOAT, 1.0f, 0);
         const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);
         const auto desc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_TYPELESS, ShadowSize, ShadowSize, 1, 1, 1, 0,
                                                        D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
         Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear,
-                                              IID_PPV_ARGS(&mShadowMaps[k])), "Ship shadow map creation failed.");
+                                              IID_PPV_ARGS(&map)), "Ship shadow map creation failed.");
         D3D12_DEPTH_STENCIL_VIEW_DESC view = {};
         view.Format = DXGI_FORMAT_D32_FLOAT;
         view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
         D3D12_CPU_DESCRIPTOR_HANDLE h = mDsvHeap->GetCPUDescriptorHandleForHeapStart();
         h.ptr += SIZE_T(k) * mDsvStride;
-        device->CreateDepthStencilView(mShadowMaps[k].Get(), &view, h);
+        device->CreateDepthStencilView(map.Get(), &view, h);
         D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
         srv.Format = DXGI_FORMAT_R32_FLOAT;
         srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         srv.Texture2D.MipLevels = 1;
-        device->CreateShaderResourceView(mShadowMaps[k].Get(), &srv, Cpu(MaxImages + k));
+        device->CreateShaderResourceView(map.Get(), &srv, Cpu(k < 2 ? MaxImages + k : TwinTable + MaxImages + k - 2));
+        if (k % 2 == 0) device->CreateShaderResourceView(map.Get(), &srv, Cpu(SunPair + k / 2));
     }
 
     mConstantsBuffer = CreateBuffer(device, (sizeof(Constants) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     const CD3DX12_RANGE noRead(0, 0);
     Check(mConstantsBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mConstants)), "Ship constants map failed.");
+    mTwinConstantsBuffer = CreateBuffer(device, (sizeof(Constants) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+    Check(mTwinConstantsBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mTwinConstants)), "Ship twin constants map failed.");
     *mConstants = {};
     mConstants->shockBounds = shockBounds;
     mConstants->options.z = float(mProfile.model);
@@ -846,7 +853,21 @@ void Ship::SetLights(const XMFLOAT3& sun, const XMFLOAT3& up)
     XMStoreFloat4x4(&mConstants->shadow[1], XMMatrixTranspose(LightFrame(up, mProfile, EnvelopeRadius())));
 }
 
-void Ship::Bind(ID3D12GraphicsCommandList* list, const Tables& t, bool compute) const
+void Ship::SetTwinLights(const XMFLOAT3& sun, const XMFLOAT3& up)
+{
+    XMStoreFloat4x4(&mTwinConstants->shadow[0], XMMatrixTranspose(LightFrame(sun, mProfile, EnvelopeRadius())));
+    XMStoreFloat4x4(&mTwinConstants->shadow[1], XMMatrixTranspose(LightFrame(up, mProfile, EnvelopeRadius())));
+}
+
+void Ship::SetTwinPose(const TransportEquipment& state)
+{
+    TransportPoses transforms;
+    TransportMatrices(state,transforms);
+    for (size_t slot=SHIP_LEGACY_POSES+1;slot<transforms.size();++slot)
+        XMStoreFloat4x4(&mTwinConstants->pose[slot-1],XMMatrixTranspose(transforms[slot]));
+}
+
+void Ship::Bind(ID3D12GraphicsCommandList* list, const Tables& t, bool compute, bool twin) const
 {
     if (compute) {
         list->SetComputeRootSignature(mRoot.Get());
@@ -868,13 +889,13 @@ void Ship::Bind(ID3D12GraphicsCommandList* list, const Tables& t, bool compute) 
     }
     list->SetGraphicsRootSignature(mRoot.Get());
     list->SetGraphicsRootConstantBufferView(0, t.frame);
-    list->SetGraphicsRootConstantBufferView(1, mConstantsBuffer->GetGPUVirtualAddress());
+    list->SetGraphicsRootConstantBufferView(1, (twin ? mTwinConstantsBuffer : mConstantsBuffer)->GetGPUVirtualAddress());
     list->SetGraphicsRootShaderResourceView(3, mVertices->GetGPUVirtualAddress());
     list->SetGraphicsRootShaderResourceView(4, mMaterials->GetGPUVirtualAddress());
     list->SetGraphicsRootDescriptorTable(5, t.luts);
     list->SetGraphicsRootDescriptorTable(6, Gpu(MaxImages + 9));
     list->SetGraphicsRootDescriptorTable(7, t.planetMap);
-    list->SetGraphicsRootDescriptorTable(8, Gpu(0));
+    list->SetGraphicsRootDescriptorTable(8, Gpu(twin ? TwinTable : 0));
     list->SetGraphicsRootShaderResourceView(9, mWeather->GetGPUVirtualAddress());
     list->SetGraphicsRootShaderResourceView(17, mFieldRadii->GetGPUVirtualAddress());
     list->SetGraphicsRootShaderResourceView(20, mPaneChart->GetGPUVirtualAddress());
@@ -885,53 +906,55 @@ void Ship::Bind(ID3D12GraphicsCommandList* list, const Tables& t, bool compute) 
     list->IASetIndexBuffer(&mIndexView);
 }
 
-void Ship::DrawShadows(ID3D12GraphicsCommandList* list, const Tables& t)
+void Ship::DrawShadows(ID3D12GraphicsCommandList* list, const Tables& t, bool twin)
 {
-    if (mShadowsReadable) {
+    Resource* const maps = twin ? mTwinShadowMaps : mShadowMaps;
+    bool& readable = twin ? mTwinShadowsReadable : mShadowsReadable;
+    if (readable) {
         const CD3DX12_RESOURCE_BARRIER toWrite[2] = {
-            CD3DX12_RESOURCE_BARRIER::Transition(mShadowMaps[0].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
-            CD3DX12_RESOURCE_BARRIER::Transition(mShadowMaps[1].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE) };
+            CD3DX12_RESOURCE_BARRIER::Transition(maps[0].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+            CD3DX12_RESOURCE_BARRIER::Transition(maps[1].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE) };
         list->ResourceBarrier(2, toWrite);
     }
-    Bind(list, t, false);
+    Bind(list, t, false, twin);
     const CD3DX12_VIEWPORT viewport(0.0f, 0.0f, float(ShadowSize), float(ShadowSize));
     const CD3DX12_RECT scissor(0, 0, LONG(ShadowSize), LONG(ShadowSize));
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
     for (UINT k = 0; k < 2; ++k) {
         D3D12_CPU_DESCRIPTOR_HANDLE dsv = mDsvHeap->GetCPUDescriptorHandleForHeapStart();
-        dsv.ptr += SIZE_T(k) * mDsvStride;
+        dsv.ptr += SIZE_T(k + (twin ? 2 : 0)) * mDsvStride;
         list->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
         list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         list->SetGraphicsRoot32BitConstant(2, k, 1);
         list->SetPipelineState(mShadowPSO.Get());
         for (const Draw& d : mDraws)
-            if (mModes[d.material] == 0 && VisibleInView(d))
+            if (mModes[d.material] == 0 && VisibleInView(d, twin))
                 list->DrawIndexedInstanced(d.count, 1, d.first, 0, 0);
         if (mMaskedShadowPSO) {
             list->SetPipelineState(mMaskedShadowPSO.Get());
             for (const Draw& d : mDraws)
-                if (mModes[d.material] == 3 && VisibleInView(d)) {
+                if (mModes[d.material] == 3 && VisibleInView(d, twin)) {
                     list->SetGraphicsRoot32BitConstant(2, d.material, 0);
                     list->DrawIndexedInstanced(d.count, 1, d.first, 0, 0);
                 }
         }
     }
     const CD3DX12_RESOURCE_BARRIER toRead[2] = {
-        CD3DX12_RESOURCE_BARRIER::Transition(mShadowMaps[0].Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-        CD3DX12_RESOURCE_BARRIER::Transition(mShadowMaps[1].Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) };
+        CD3DX12_RESOURCE_BARRIER::Transition(maps[0].Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::Transition(maps[1].Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) };
     list->ResourceBarrier(2, toRead);
-    mShadowsReadable = true;
+    readable = true;
 }
 
-void Ship::DrawOpaque(ID3D12GraphicsCommandList* list, const Tables& t)
+void Ship::DrawOpaque(ID3D12GraphicsCommandList* list, const Tables& t, bool twin)
 {
     // An opaque exterior hides the whole cabin. Leave all ship geometry out of its scene-reflection source.
-    if (mProfile.sceneReflections && mConstants->options.y < 0.5f) return;
-    Bind(list, t, false);
+    if (mProfile.sceneReflections && (twin || mConstants->options.y < 0.5f)) return;
+    Bind(list, t, false, twin);
     list->SetPipelineState(mOpaquePSO.Get());
     for (const Draw& d : mDraws)
-        if ((mModes[d.material] == 0 || mModes[d.material] == 3) && VisibleInView(d) &&
+        if ((mModes[d.material] == 0 || mModes[d.material] == 3) && VisibleInView(d, twin) &&
             !(mProfile.sceneReflections && mRoles[d.material] == 10)) {
             list->SetGraphicsRoot32BitConstant(2, d.material, 0);
             list->DrawIndexedInstanced(d.count, 1, d.first, 0, 0);
@@ -1053,6 +1076,33 @@ void Ship::DrawGlass(ID3D12GraphicsCommandList* list, const Tables& t, D3D12_CPU
         list->SetPipelineState(mEntryParticlesPSO.Get());
         list->DrawInstanced(6, 256, 0, 0); // one depth-tested short streak per live slot, no simulation buffer
     }
+}
+
+// The twin's canopy, seen from outside, then its jets, over the same overlay.
+void Ship::DrawTwinGlass(ID3D12GraphicsCommandList* list, const Tables& t, D3D12_CPU_DESCRIPTOR_HANDLE dsv, bool plumes)
+{
+    if (mProfile.sceneReflections) return;
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = mRtvHeap->GetCPUDescriptorHandleForHeapStart();
+    list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+    Bind(list, t, false, true);
+    list->SetPipelineState(mGlassPSO.Get());
+    for (uint32_t mode : { 2u, 1u })
+        for (const Draw& d : mDraws)
+            if (mModes[d.material] == mode) {
+                list->SetGraphicsRoot32BitConstant(2, d.material, 0);
+                list->DrawIndexedInstanced(d.count, 1, d.first, 0, 0);
+            }
+    if (!plumes || !mProfile.jetCount) return;
+    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(mSceneDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    list->ResourceBarrier(1, &toRead);
+    list->SetGraphicsRootDescriptorTable(19, Gpu(MaxImages + 11));
+    list->SetPipelineState(mPlumePSO.Get());
+    const bool lifting = mTwinConstants->thrust.z > .01f || mTwinConstants->automation.w > .01f;
+    list->DrawInstanced(36, HasTransportRig() && !lifting ? 2 : mProfile.jetCount, 0, 0);
+    const auto toDepth = CD3DX12_RESOURCE_BARRIER::Transition(mSceneDepth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    list->ResourceBarrier(1, &toDepth);
+    list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
 }
 
 void Ship::OverlayToRead(ID3D12GraphicsCommandList* list)

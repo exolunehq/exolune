@@ -285,20 +285,22 @@ def compose(terrain,library,seed):
         x0,y0,x1,y1=shape.bounds;prepared_shape=prep(shape)
         out=[terrain.sample(x,y) for y in np.arange(y0,y1+step,step) for x in np.arange(x0,x1+step,step) if prepared_shape.contains(Point(x,y))]
         return out or [terrain.sample(*shape.centroid.coords[0])]
-    def settle(p,heights,cap=EARTHWORK_M/2):
+    def settle(p,heights,cap=EARTHWORK_M/2,steepen=False):
         """The pad at its median ground, dry, and within the levels its graded neighbours allow; its bank twice as
         steep as the ground under it, so its earthworks stay local. None when its neighbours would hold it more than
-        `cap` from its own ground, or when its earthworks would show more than REACH_M beyond its edge."""
+        `cap` from its own ground, or when its earthworks would show more than REACH_M beyond its edge. `steepen`
+        (the spaceport's wide platform on a shore) tries the steeper banks too before giving up on the reach."""
         median=max(float(np.median(heights)),terrain.water_level+1)
         least=bank(terrain.slope(p[0],p[1],max(p[4],p[5])))
         # Where a close neighbour stands at another level, the bank steepens as a terrace's would, up to TALUS_MAX.
         for talus in sorted({least,*[t for t in (1.0,1.5,TALUS_MAX) if t>least]}):
             lo,hi=grade.bounds(earthwork(p[0],p[1],math.atan2(p[3],p[2]),p[4],p[5],median,p[6],talus),cap)
             h=min(max(median,lo),hi)
-            if lo<=hi and abs(h-median)<=cap:break
-        else:return None
-        q=earthwork(p[0],p[1],math.atan2(p[3],p[2]),p[4],p[5],h,p[6],talus)
-        return q if grade.local(q)[0]<=REACH_M else None
+            if not (lo<=hi and abs(h-median)<=cap):continue
+            q=earthwork(p[0],p[1],math.atan2(p[3],p[2]),p[4],p[5],h,p[6],talus)
+            if grade.local(q)[0]<=REACH_M:return q
+            if not steepen:return None
+        return None
     radii=[(12 if districts[i]['density']>.6 else 9) if i<len(districts) else 18 for i in range(len(hubs))]
     commons=[organic(x,y,radii[i],i*.8) for i,(x,y) in enumerate(hubs)]
     # A planted off-centre island keeps each district's pedestrian surface porous.
@@ -368,26 +370,33 @@ def compose(terrain,library,seed):
             flat=pad_shape(p).buffer(-1)
             if any(not flat.contains(shape) or keep_clear.intersects(shape) for shape in shapes):return None
             return {'terminal':hall,'landings':landings,'heading':heading,'at':at,'shapes':shapes}
-        best=None
+        best=None;why={};found=[]
+        def no(k):why[k]=why.get(k,0)+1
         for dx in np.arange(-60,61,10):
             for dy in np.arange(-60,61,10):
                 for turn in np.radians(np.arange(0,180,15)):
                     candidate=earthwork(cx+dx,cy+dy,turn,*PORT_HALF,0,10);shape=pad_shape(candidate)
-                    if not shape.buffer(-12).contains(Point(cx,cy)) or shape.intersects(corridors):continue
-                    if max(map(abs,shape.bounds))>terrain.half-10 or (elevated and shape.intersects(rail.buffer(20))):continue
-                    if any(shape.intersects(LineString(b).buffer(20)) for b in branches):continue
-                    if any(shape.intersects(Point(*h).buffer(20)) for k,h in enumerate(hubs) if k!=i):continue
+                    if not shape.buffer(-12).contains(Point(cx,cy)):no('hub');continue
+                    if shape.intersects(corridors):no('corridor');continue
+                    if max(map(abs,shape.bounds))>terrain.half-10:no('edge');continue
+                    if elevated and shape.intersects(rail.buffer(20)):no('rail');continue
+                    if any(shape.intersects(LineString(b).buffer(20)) for b in branches):no('branch');continue
+                    if any(shape.intersects(Point(*h).buffer(20)) for k,h in enumerate(hubs) if k!=i):no('hubs');continue
                     plan=plan_port(candidate,1) or plan_port(candidate,-1)
-                    if plan is None:continue
+                    if plan is None:no('plan');continue
                     x0,y0,x1,y1=shape.bounds
                     if any(terrain.wet(qx,qy,WATER_MARGIN_M) for qx in np.linspace(x0,x1,7) for qy in np.linspace(y0,y1,7) if shape.contains(Point(qx,qy))):continue
                     heights=np.array(ground(shape,6.0))
-                    if np.ptp(heights)>2*EARTHWORK_M:continue
+                    if np.ptp(heights)>2*EARTHWORK_M:no('relief');continue
                     depth=float(np.mean(np.abs(heights-np.median(heights))))
+                    found.append((depth,candidate,heights,plan))
                     if best is None or depth<best[0]:best=(depth,candidate,heights,plan)
-        if best:
-            port=settle(best[1],best[2])
-            if port:port_index=dig(port);port_plan=best[3]
+        import sys;print('PORT SEARCH',why,'best',best is not None,file=sys.stderr)
+        # The platform that moves the least earth may not settle among its neighbours: the next ones are tried in order.
+        for _,candidate,heights,plan in sorted(found,key=lambda f:f[0]):
+            port=settle(candidate,heights,steepen=True)
+            if port:port_index=dig(port);port_plan=plan;break
+        print('PORT SETTLED',port is not None,len(found),file=sys.stderr)
     # Plazas: one level court per district at the median ground under its common.
     for i,(x,y) in enumerate(hubs[:len(districts)]):
         if port and pad_shape(port).contains(Point(x,y)):continue
@@ -484,9 +493,13 @@ def compose(terrain,library,seed):
         lots.append(port_plan['shapes'][0]);lot_bins.add(port_plan['shapes'][0])
         llo,lhi=models[lookup['landing_pad']]['bounds_z_up']
         for k,(x,y,yaw) in enumerate(port_plan['landings']):
-            placed.append({'model':lookup['landing_pad'],'id':'landing_pad','position':[x,y,h-EMBED_M-llo[2]],'yaw':yaw,'tint':1,'zone':'arrival'})
+            # `"flush_pads": true` in the site's sidecar sinks a pad until its deck is a step above the platform: people on
+            # foot follow the ground, and a raised deck would leave them underneath it.
+            sink=(lhi[2]-llo[2])*DECK-.18 if terrain.meta.get('flush_pads') else 0.0  # the deck stays a step above the grass
+            placed.append({'model':lookup['landing_pad'],'id':'landing_pad','position':[x,y,h-EMBED_M-llo[2]-sink],'yaw':yaw,'tint':1,'zone':'arrival'})
             props.append(port_plan['shapes'][1+k]);prop_bins.add(port_plan['shapes'][1+k])
-            if 'civil_shuttle' in lookup:
+            # A site may leave its landing decks free (`"parked_shuttles": false` in its sidecar): a film lands on one.
+            if 'civil_shuttle' in lookup and terrain.meta.get('parked_shuttles',True):
                 deck=h-EMBED_M+(lhi[2]-llo[2])*DECK-models[lookup['civil_shuttle']]['bounds_z_up'][0][2]
                 placed.append({'model':lookup['civil_shuttle'],'id':'civil_shuttle','position':[x,y,deck],
                                'yaw':yaw+(.6 if k else -.4),'tint':1,'zone':'arrival','carried':True,'static_preview':True})

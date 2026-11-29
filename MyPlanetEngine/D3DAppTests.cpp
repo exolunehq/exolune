@@ -143,6 +143,7 @@ void D3DApp::GoToTest(size_t index) {
     if (t.keepShip && t.cockpit && mShip.Ready()) UpdateShip(0);
     if (!t.hasSequence && !t.keepShip && mView != View::Free) {
         mGameplay.Stop(Gameplay::SequenceId::ShuttleBoarding);
+        mGameplay.Stop(Gameplay::SequenceId::ShuttleDisembark);
         PlaceShipAtCamera();
         if (!t.walk) {
             mShipVelocity = mShipForward * t.initialSpeed;

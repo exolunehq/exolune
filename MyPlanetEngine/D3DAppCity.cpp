@@ -24,6 +24,19 @@ void D3DApp::GradeMoonSurface() {
     };
 }
 
+bool D3DApp::CityPoint(int moon, double x, double y, double z, Vec3d& point, Vec3d& east, Vec3d& north, Vec3d& up) const {
+    const City& city=moon<0?mCity:mMoonCity;
+    if(!city.Ready() || (moon>=0 && (moon!=int(MoonCityBody) || !mMoonFrameValid)))return false;
+    const Anchor k=AnchorOf(city);
+    Vec3d centre={};
+    if(moon>=0){const auto& c=mMoonCentres[moon];centre={c.x,c.y,c.z};}
+    // The bank bends with its body (CityBend, City.hlsli).
+    const double radius=city.Radius();
+    point=centre+k.up*(radius+z-(x*x+y*y)/(2*radius))+k.east*x+k.north*y;
+    east=k.east;north=k.north;up=k.up;
+    return true;
+}
+
 City* D3DApp::CityAt(const Vec3d& position,Vec3d& centre) {
     const int moon=MoonAt(position);
     centre=SurfaceCentre(position);

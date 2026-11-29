@@ -6,7 +6,7 @@
 #include <string>
 
 struct Gameplay {
-    enum class SequenceId : uint32_t { ShuttleBoarding = 0, Count };
+    enum class SequenceId : uint32_t { ShuttleBoarding = 0, ShuttleDisembark, Count };
     enum class SequencePhase : uint8_t { Dormant = 0, Armed, Running, Completed };
 
     struct SequenceState {
@@ -23,12 +23,17 @@ struct Gameplay {
             out = SequenceId::ShuttleBoarding;
             return true;
         }
+        if (token == L"shuttle_disembark" || token == L"debarquement") {
+            out = SequenceId::ShuttleDisembark;
+            return true;
+        }
         return false;
     }
 
     static const wchar_t* SequenceTitle(SequenceId id) {
         switch (id) {
         case SequenceId::ShuttleBoarding: return L"Embarquement navette";
+        case SequenceId::ShuttleDisembark: return L"D\u00e9barquement navette";
         default: return L"";
         }
     }

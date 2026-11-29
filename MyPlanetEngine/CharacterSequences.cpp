@@ -10,6 +10,7 @@ using namespace CharactersDetail;
 void Characters::LoadSequences(const std::wstring& folder, uint32_t modelCount) {
     mBoardingOrigin = {};
     mBoardingActorCount = 0;
+    mBoardingLastDelay = 0.0f;
 
     std::wstring seqPath = folder + L"\\sequences\\shuttle_boarding.txt";
     if (GetFileAttributesW(seqPath.c_str()) == INVALID_FILE_ATTRIBUTES)
@@ -92,12 +93,14 @@ void Characters::LoadSequences(const std::wstring& folder, uint32_t modelCount) 
             mImpl->contexts.push_back(std::make_unique<ozz::animation::SamplingJob::Context>(mModels[mdl].skeleton->num_joints()));
             mImpl->idleContexts.push_back(std::make_unique<ozz::animation::SamplingJob::Context>(mModels[mdl].skeleton->num_joints()));
             ++mBoardingActorCount;
+            mBoardingLastDelay = std::max(mBoardingLastDelay, delay);
         }
     }
 }
 
 bool Characters::HasSequence(Gameplay::SequenceId id) const {
-    return id == Gameplay::SequenceId::ShuttleBoarding && mBoardingActorCount > 0;
+    return (id == Gameplay::SequenceId::ShuttleBoarding || id == Gameplay::SequenceId::ShuttleDisembark)
+        && mBoardingActorCount > 0;
 }
 
 Characters::SequenceAnchor Characters::SequenceOrigin(Gameplay::SequenceId id) const {
@@ -299,8 +302,72 @@ void Characters::UpdateSequenceActor(size_t i, double dt, bool historyValid, con
             a.sitBlend = 0.0f;
             a.clipTime = std::fmod(double(i) * 0.85, std::max<double>((m.clips[a.seatClip] ? m.clips[a.seatClip] : m.clips[0])->duration(), 1e-4));
         }
+    } else if (a.boardPhase == 5) {
+        // Leaving replays the boarding path backwards: down the aisle, down the airstair, back to the apron.
+        a.walkWeight = std::min(1.0f, a.walkWeight + float(dt) * 2.2f);
+        const float walkEaseB = a.walkWeight * a.walkWeight * (3.0f - 2.0f * a.walkWeight);
+        double rem = a.boardDist;
+        for (size_t w = 0; w + 2 < a.waypoints.size(); ++w) {
+            const auto& p0 = a.waypoints[w];
+            const auto& p1 = a.waypoints[w + 1];
+            const double dx = double(p1.x) - p0.x, dy = double(p1.y) - p0.y, dz = double(p1.z) - p0.z;
+            const double seg3 = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (rem <= seg3 || w + 3 == a.waypoints.size()) {
+                const double t = seg3 > 1e-6 ? ClampD(rem / seg3, 0.0, 1.0) : 0.0;
+                sx = p0.x + dx * t;
+                sy = p0.y + dy * t;
+                sz = p0.z + dz * t;
+                if (std::hypot(dx, dy) > 1e-4) {
+                    double diff = std::atan2(-dy, -dx) - double(a.yaw);
+                    while (diff > XM_PI) diff -= 2.0 * XM_PI;
+                    while (diff < -XM_PI) diff += 2.0 * XM_PI;
+                    a.yaw = float(double(a.yaw) + diff * (1.0 - std::exp(-dt * 9.0)));
+                }
+                break;
+            }
+            rem -= seg3;
+        }
+        const float stairFactor = (sy >= 3.30 && sy <= 6.00) ? 0.65f : 1.0f;
+        a.curSpeed = a.speed * walkEaseB * stairFactor;
+        const double stepM = double(a.curSpeed) * dt;
+        a.boardDist = std::max(0.0, a.boardDist - stepM);
+        const double effStride = double(m.strideMeters) * std::max(double(a.tint.w), 0.5);
+        a.walkCycle = std::fmod(a.walkCycle + stepM / effStride, 1.0);
+        a.idleTime = std::fmod(a.idleTime + dt, idleDur);
+        sampleClip(0, mImpl->idleContexts[i].get(), a.idleTime, mImpl->localsA);
+        ozz::animation::SamplingJob sjWalk;
+        sjWalk.animation = &walkAnim;
+        sjWalk.context = mImpl->contexts[i].get();
+        sjWalk.ratio = float(a.walkCycle);
+        sjWalk.output = ozz::span<ozz::math::SoaTransform>(mImpl->localsB.data(), soaCount);
+        sjWalk.Run();
+        blendLocals(walkEaseB);
+        if (a.boardDist <= 1e-4) a.boardPhase = 6;
+    } else if (a.boardPhase == 6) {
+        a.walkWeight = std::max(0.0f, a.walkWeight - float(dt) * 3.2f);
+        const float walkEaseB = a.walkWeight * a.walkWeight * (3.0f - 2.0f * a.walkWeight);
+        a.idleTime = std::fmod(a.idleTime + dt, idleDur);
+        sampleClip(0, mImpl->idleContexts[i].get(), a.idleTime, mImpl->localsA);
+        ozz::animation::SamplingJob sjWalk;
+        sjWalk.animation = &walkAnim;
+        sjWalk.context = mImpl->contexts[i].get();
+        sjWalk.ratio = float(a.walkCycle);
+        sjWalk.output = ozz::span<ozz::math::SoaTransform>(mImpl->localsB.data(), soaCount);
+        sjWalk.Run();
+        blendLocals(walkEaseB);
     } else {
-        a.sitBlend = std::min(1.0f, a.sitBlend + float(dt) / 0.85f);
+        // Seated. Once released, the last boarders stand first and the cabin empties towards the hatch.
+        const bool leaving = a.boardPhase == 4 || (seq.leaveClock >= double(mBoardingLastDelay - a.startDelay)
+                                                   && !a.isPilot && a.sitBlend >= 0.99f);
+        if (leaving) a.boardPhase = 4;
+        a.sitBlend = leaving ? std::max(0.0f, a.sitBlend - float(dt) / 0.85f)
+                             : std::min(1.0f, a.sitBlend + float(dt) / 0.85f);
+        if (leaving && a.sitBlend <= 0.0f) {
+            a.boardPhase = 5;
+            a.boardDist = a.pathLength;
+            a.walkWeight = 0.0f;
+            a.walkCycle = 0.0;
+        }
         const float sEase = a.sitBlend * a.sitBlend * (3.0f - 2.0f * a.sitBlend);
         sx = double(standEnd.x) + (double(seatEnd.x) - double(standEnd.x)) * double(sEase);
         sy = double(standEnd.y) + (double(seatEnd.y) - double(standEnd.y)) * double(sEase);
@@ -364,7 +431,7 @@ void Characters::UpdateSequenceActor(size_t i, double dt, bool historyValid, con
     if (seq.cockpitCamera && a.isPilot && d2 < 0.85 * 0.85) scB = 0.0f;
     if (scB > 0.0f) minDist2 = std::min(minDist2, d2);
 
-    const float aimAllow = (a.boardPhase == 0 || (a.boardPhase == 3 && !a.isPilot)) ? 0.50f : 0.0f;
+    const float aimAllow = (a.boardPhase == 0 || a.boardPhase == 6 || (a.boardPhase == 3 && !a.isPilot)) ? 0.50f : 0.0f;
     if (m.ik.neck >= 0 && m.ik.head >= 0 && (aimAllow > 0.01f || a.aimBlend > 0.01f) && scB > 0.0f) {
         float headPos[4];
         ozz::math::StorePtrU(mImpl->models[size_t(m.ik.head)].cols[3], headPos);

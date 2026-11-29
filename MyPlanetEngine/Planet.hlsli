@@ -61,6 +61,8 @@ cbuffer Frame : register(b0)
     float4 cityCorridor[192];      // segments: start xy, end xy (city frame)
     float4x4 charSunShadow;        // face-local point -> local dynamic character shadow map
     float4 charShadowInfo;         // x: enabled (0 or 1), y: 1 / shadowSize
+    float4x4 twinSunShadow;        // face-local point -> the parked twin shuttle's map towards the sun (Ship.h)
+    float4 twinShadowInfo;         // x: 1 while the twin is drawn
 };
 
 struct FaceVertex
