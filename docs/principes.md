@@ -184,7 +184,7 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Depth damping cannot erase the wave energy that feeds breaking near shore.
 - Filter height moments with displacement; unresolved crests retain a breaking probability.
 - Condition the foam mean on water, excluding the dry part of a mixed coastal pixel.
-- At a resolved shore, the rasterized surface above a wave can occlude the water and its foam. Give the signed terrain contour authority as the mesh or pixel outgrows the physical shore support. [Shore coverage](spec-eaux-interieures.md)
+- At a resolved shore, the rasterized surface above a wave can occlude the water and its foam. Give the signed terrain contour authority as the mesh or pixel outgrows the physical shore support, and wherever the surface's parallax over the sea stays within its mesh cell. [Shore coverage](spec-eaux-interieures.md)
 - Keep the same source in near and distant shading; pore detail may disappear, its mean coverage must remain.
 
 **Generated settlements follow shared life and existing land** (`spec-ville-procedurale.md`).
@@ -338,6 +338,12 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Reproject an opaque ship surface with its rigid motion. Reuse temporal colour only when the full filtered sample belongs to the current motion frame.
 - Complete missing directions with a coherent sky and planet; state which off-screen objects the fallback cannot reflect.
 - Use the world's exposure, shadows and atmospheric attenuation for the reflective surface.
+
+**A mission leads the pilot through the cockpit's instruments, never through an overlay** (`spec-mission-transport.md`, since 2026-11-28).
+- The destination, the distance, the aim and every cue are drawn on the ship's own glass.
+- One route rule serves every body and every pad. A pad's coordinates are mission data, never conditions.
+- Mission state is pure and fed by the game. It acts on the ship only through the ship's own commands and automatisms.
+- Without a mission, every key, screen and automatism is unchanged. A route keeps a control row that proves it.
 
 **Out-of-real-time rendering follows the movie clock, never the time of the calculation** (`lancement.md`, the cinematic mode).
 - **A common step to everything that advances:** sea, plants, glass and histories; poses and the weather moment come from the course.

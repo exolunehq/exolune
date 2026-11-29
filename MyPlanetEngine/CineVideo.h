@@ -18,9 +18,12 @@ public:
         wchar_t cmd[4096];
         if (losslessRgb) {
             // Preserve the display dither and RGB samples. The take driver keeps wall-time PTS for each frame.
+            // MYPLANETENGINE_TAKE_CRF trades exact samples for disk: a long take at a small CRF stays visually lossless.
+            wchar_t crf[16] = L"0";
+            GetEnvironmentVariableW(L"MYPLANETENGINE_TAKE_CRF", crf, 16);
             swprintf_s(cmd, L"ffmpeg -v error -y -f rawvideo -pix_fmt rgb0 -s %ux%u -r %.6g -i - "
-                L"-c:v libx264rgb -preset ultrafast -crf 0 -bf 0 -g 60 -threads 8 -color_range pc -colorspace rgb "
-                L"-color_primaries bt709 -color_trc iec61966-2-1 \"%s\"", width, height, fps, path.c_str());
+                L"-c:v libx264rgb -preset ultrafast -crf %s -bf 0 -g 60 -threads 8 -color_range pc -colorspace rgb "
+                L"-color_primaries bt709 -color_trc iec61966-2-1 \"%s\"", width, height, fps, crf, path.c_str());
         } else swprintf_s(cmd, L"ffmpeg -v error -y -f rawvideo -pix_fmt rgb0 -s %ux%u -r %.6g -i - -c:v hevc_nvenc -preset p7 "
             L"-tune hq -rc vbr -cq 12 -b:v 0 -g %u -bf 0 -movflags +frag_keyframe+empty_moov+default_base_moof \"%s\"",
             width, height, fps, UINT(fps + 0.5), path.c_str());

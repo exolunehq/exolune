@@ -34,6 +34,7 @@ STREET_Y, TERMINAL_X, TUBES_PER_GAP = -90.0, 150.0, 2
 LANDING = [(90.0, -380.0), (310.0, -330.0)]
 HANGAR = (270.0, -200.0, math.radians(-23))
 DECK_FRACTION = .544  # the lunar pad's deck, 2.48 m of its 4.56 m, ray-cast on its source
+DECK_RADIUS_M, DECK_SEAT_M = 12.4, .03  # the flat deck inside the blast wall; the raised ground under it
 # Tubes enter the airlock collars. Per building: the collar's offset beside the building's axis and the depth of its ring
 # face behind the building's end, both ends alike (ray-cast on the delivery-01 sources). The habitat uses its central
 # collar, the terminal its collar on the pads' side. A tube end sits PRESS_M past the ring face; neighbouring segments
@@ -76,7 +77,7 @@ def cook(delivery, terrain):
                     '--terrain', str(terrain), '--overrides', str(delivery / 'overrides.json'), '--assets-only'], cwd=ROOT, check=True)
 
 
-def place(delivery, terrain_path):
+def place(delivery, terrain_path, shuttles=True, deck_ground=False):
     terrain = Terrain(terrain_path)
     bank_dir = delivery / 'bank'
     library = json.loads((bank_dir / 'library.json').read_text())
@@ -135,13 +136,22 @@ def place(delivery, terrain_path):
     # Landing pads, each with a shuttle on its deck; the hangar on its own pad, its office door towards the pads.
     plo, phi = size('lunar_landing_pad')
     slo, _ = size(SHUTTLE)
+    decks = []
     for k, (px, py) in enumerate(LANDING):
         yaw = math.radians(90)  # the rover ramp towards the street
         # A round pad under a round deck: a square one drew a terrace's corners under a grazing Sun.
         half = (phi[0] - plo[0]) / 2 + MARGIN_M
         h = earthwork(px, py, yaw, half, half, half)
         put('lunar_landing_pad', px, py, h + SEAT_M - plo[2], yaw, 'arrival')
-        put(SHUTTLE, px, py, h + SEAT_M + (phi[2] - plo[2]) * DECK_FRACTION - slo[2], yaw + (.6 if k else -.4), 'arrival')
+        deck = h + SEAT_M + (phi[2] - plo[2]) * DECK_FRACTION
+        if shuttles:
+            put(SHUTTLE, px, py, deck - slo[2], yaw + (.6 if k else -.4), 'arrival')
+        if deck_ground:
+            # The engine lands, parks and walks on the relief, not on a mesh: the ground rises under the deck, DECK_SEAT_M
+            # below it, and comes back down inside the blast wall around it.
+            mesa = pad(px, py, yaw, DECK_RADIUS_M, DECK_RADIUS_M, deck - DECK_SEAT_M, DECK_RADIUS_M, 1.0)
+            grade.add(mesa)
+            decks.append((px, py, deck))
     hlo, hhi = size('lunar_hangar')
     hx, hy, hyaw = HANGAR
     h = earthwork(hx, hy, hyaw, (hhi[0] - hlo[0]) / 2 + MARGIN_M, (hhi[1] - hlo[1]) / 2 + MARGIN_M)
@@ -169,8 +179,8 @@ def place(delivery, terrain_path):
         base = p['position'][2] + lo[2] - SEAT_M
         for u in (lo[0], 0, hi[0]):
             for v in (lo[1], 0, hi[1]):
-                if p['id'] == 'lunar_landing_pad' and u and v:
-                    continue  # a round deck leaves its bounding box's corners empty
+                if p['id'] == 'lunar_landing_pad' and ((u and v) or (deck_ground and not u and not v)):
+                    continue  # a round deck leaves its bounding box's corners empty; its centre may stand on raised ground
                 x, y = p['position'][0] + u * c - v * s, p['position'][1] + u * s + v * c
                 if abs(grade.exact(x, y) - base) > .05:
                     raise ValueError(f"{p['id']} not level on its pad at {x:.1f}, {y:.1f}: {grade.exact(x, y) - base:+.2f} m")
@@ -178,7 +188,8 @@ def place(delivery, terrain_path):
     counts = {}
     for p in instances:
         counts[p['id']] = counts.get(p['id'], 0) + 1
-    print(json.dumps({'instances': counts, 'pads': len(grade.pads), 'street_level_m': round(street_level, 2)}, indent=1))
+    print(json.dumps({'instances': counts, 'pads': len(grade.pads), 'street_level_m': round(street_level, 2),
+                      'decks_m': [[round(v, 3) for v in d] for d in decks]}, indent=1))
 
 
 def main():
@@ -186,10 +197,12 @@ def main():
     p.add_argument('--delivery', type=Path, required=True)
     p.add_argument('--terrain', type=Path, required=True)
     p.add_argument('--cook', action='store_true')
+    p.add_argument('--no-shuttles', action='store_true', help='leave the landing pads free')
+    p.add_argument('--deck-ground', action='store_true', help='raise the ground under each deck: a ship lands on it')
     a = p.parse_args()
     if a.cook:
         cook(a.delivery.resolve(), a.terrain.resolve())
-    place(a.delivery.resolve(), a.terrain.resolve())
+    place(a.delivery.resolve(), a.terrain.resolve(), not a.no_shuttles, a.deck_ground)
 
 
 if __name__ == '__main__':

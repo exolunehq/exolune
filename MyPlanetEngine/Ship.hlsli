@@ -32,6 +32,16 @@ cbuffer ShipFrame : register(b3) // b1: the clouds' frame (Clouds.hlsli)
     float4 shipEquipment, shipAutomation;
     ShipNozzle shipNozzles[2];
     ShipExhaustPort shipPorts[SHIP_TRANSPORT_PORT_PAIRS];
+    // The shuttle's mission computer (ShipShuttleGuide.hlsli), written from Mission.h's display.
+    float4 shipGuide;        // xyz: where to point the nose, ship axes; w: the distance to go, in its legend's unit
+    float4 shipGuideBody;    // xyz: the nearest body's centre, a direction in ship axes; w: its angular radius (rad), 0 without
+    float4 shipGuideFlow;    // xyz: the direction of travel, ship axes; w: 1 while the ship moves
+    float4 shipGuideState;   // x: 0 off, 1 route scope, 2 pad plan, 3 text page; y: time to go (s), negative when opening;
+                             // z: the brake cue, 0 to 1; w: standby, 1 the screens dark
+    float4 shipGuidePad;     // the plan: x: the pad to the right (m), y: ahead (m); z: the outer ring (m); w: height above the pad (m)
+    float4 shipGuideCue;     // x: 1 within the automatic approach's capture; y: a refused command's flash, 1 to 0
+    float4 shipTextState[2]; // the eight lines' states: 0 hidden, 1 waiting, 2 current, 3 running, 4 done, 5 plain, 6 emphasis
+    uint4  shipText[8];      // eight lines of twenty glyph codes, six bits each, five to a uint
 };
 
 cbuffer ShipDraw : register(b2)

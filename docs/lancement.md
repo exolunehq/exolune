@@ -51,6 +51,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours to
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours tools/tests/2026-11-25.txt -ModeleVaisseau navette -Camera cockpit -DepartTest 4 -Resolution fenetre
 ~~~
 
+**The playable transport mission** uses the [ten-stop mission route](../tools/tests/2026-11-28-mission-premier-vol.txt). See [`spec-mission-transport.md`](spec-mission-transport.md).
+
+- Run `tools\tests\check_mission.ps1` first. It checks the mission's state on the CPU, without the engine.
+- A `mission=<id>` row parks the shuttle on its departure pad with the pilot at the ramp's foot. `cockpit` seats the pilot. `v=<m/s>` starts en route. `depart=` and `vers=` replace a pad with `latitude,longitude[,heading[,altitude]]`.
+- Departure checklist: J boards within 14 m of the shuttle, 7 calls the passengers, 5 closes the ramp, 8 prepares the cabin, 9 starts the engines, Enter asks for clearance, L takes off. A command out of turn is refused.
+- In flight, read the navigation glass. Bring the gold diamond to the centre. Brake with X while `FREIN` is lit. Press L once `AUTO L` is lit, then 5 to open the ramp.
+- F1 and F2 depart from the regolith beside lunar Aire 1, on foot and seated. F3 departs from Aire 1 itself and needs a bank with a free pad. F4 to F6 start en route, on approach and on final. F7 and F8 fly the return. F9 and F10 check that nothing changes without a mission.
+- Pass the Exolune bank, the lunar bank and the character bank. The route's header lists the last known paths.
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\check_mission.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours tools\tests\2026-11-28-mission-premier-vol.txt -DepartTest 1 -ModeleVaisseau navette -Camera cockpit -Ville <Exolune bank> -VilleLune <lunar bank> -Personnages <character bank>
+~~~
+
 **Camera review** uses `tools/tests/2026-11-10.txt` with `-Camera orbite -DepartTest 1`. At F1, hold forward to descend towards the coast in Horizon. Press Home, select F1 again and repeat in Fixed altitude. F5 points straight down at Moon 2.
 
 **Three-moon review:** `tools/tests/2026-11-08-trois-lunes.txt`. Launch with `-DepartTest 1 -Resolution fenetre -Camera libre` to begin at moon 2. F1–F8 cover orbit, approach, contact and walking on the new surfaces; F9–F12 cover moon 1, distant moon 2, Exolune and polar terrain. `J` disembarks. `lune` / `lune1`, `lune2` and `lune3` select a body; lunar altitude means clearance above its own terrain. `marche` explicitly selects walking for a route row. Cook all atlases with `tools/prepare_airless.ps1` in a fresh worktree. See `spec-lune-terrain.md` for limits.

@@ -499,13 +499,19 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     oceanCoverage = lerp(oceanCoverage, preciseOcean, refine);
     // Only a mesh that resolves the shore can occlude its water. A mixed, coarse triangle is lifted by
     // its dry vertices over the sea and otherwise cuts the pixel's coastline back to a moving mesh edge.
-    const float shoreMeshWeight = (1.0 - screenWeight)
+    const float shoreMeshReach = (1.0 - screenWeight)
                                 * (1.0 - smoothstep(0.5 * SHORE_BASELINE, SHORE_BASELINE, max(input.cellSize, footprint)));
     // Expand the sphere equation about its sea-level radius to keep metre-scale heights precise.
     const float3 seaOffset = input.pos + float3(camPlane.xy, faceParams.z);
     const float rasterHeight = seaOffset.z + 0.5 * dot(seaOffset, seaOffset) / faceParams.y - input.seaHeight;
     const float rasterAA = max(abs(ddx(rasterHeight)) + abs(ddy(rasterHeight)), 0.10);
     const float rasterWet = 1.0 - smoothstep(0.5 * rasterAA, rasterAA, rasterHeight);
+    // The lifted surface occludes the sea only where the view sees it apart from the sea beneath: its parallax over
+    // the sea level exceeds what the mesh can place, its cell. Seen from above, a coarse coastal triangle hides
+    // nothing, and its zero crossing drew the cells' saw teeth along the coast.
+    const float cosView = max(abs(dot(normalize(input.pos), up)), 0.05);
+    const float parallax = max(rasterHeight, 0.0) * sqrt(1.0 - cosView * cosView) / cosView;
+    const float shoreMeshWeight = shoreMeshReach * smoothstep(0.5 * input.cellSize, input.cellSize, parallax);
     oceanCoverage = lerp(oceanCoverage, min(oceanCoverage, rasterWet), shoreMeshWeight);
     // Blend wet moments before decoding. Interpolating conditional depths/stages with dry values changed the water
     // colour and current as the fine grid, pixel contour and screen samples exchanged their weights on approach.

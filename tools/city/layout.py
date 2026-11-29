@@ -132,7 +132,8 @@ def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=
             cache[key]=max(heights)+PATH_LIFT
         return cache[key]
     def height(p,lift):
-        return terrain.sample(*p)+lift if turn is not None else level(*p)+lift
+        # A turned surface on the site's edge reads the regional export beyond it, as the guideway does.
+        return terrain.height(*p)+lift if turn is not None else level(*p)+lift
     def triangle(a,b,c,material,lift):
         # Boundary segmentation makes long narrow borders triangulate locally.
         # Bisect only the longest edge; four-way splitting wastes most vertices

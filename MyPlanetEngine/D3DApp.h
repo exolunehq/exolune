@@ -14,9 +14,12 @@
 #include <vector>
 #include <array>
 #include "Ship.h"
+#include "Dome.h"
+#include "Trail.h"
 #include "City.h"
 #include "Characters.h"
 #include "Gameplay.h"
+#include "Mission.h"
 #include "Audio.h"
 #include "Glare.h"
 #include "Adaptation.h"
@@ -75,7 +78,10 @@ protected:
     // starts a comment; view is a diagnostic name or "marche" for grounded walking), a "Tests" palette beside the render
     // window has a button for each, and F1 to F12 do the same: the camera goes there, in the test's view or the game's,
     // the temporal smoothing starts afresh, the test's label shows in the title, and the focus comes back to fly.
-    struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false; };
+    struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false;
+        // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
+        // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
+        const Mission::Definition* mission=nullptr; bool airborne=false; int missionPadValues[2]={0,0}; double missionPad[2][4]={}; };
     std::vector<TestView> mTests;
     HWND mTestsWnd = nullptr;
     std::wstring mTestLabel;
@@ -83,6 +89,8 @@ protected:
     void CreateTestsWindow();
     void GoToTest(size_t index);
     void ParkTransportAtSpaceport(bool resetHatch);
+    void SpaceportPark(Vec3d& ground, Vec3d& forward, double& surface) const;
+    void ParkTransport(Vec3d ground, Vec3d up, Vec3d forward, bool resetHatch);
     void TriggerSequence(Gameplay::SequenceId id);
     static LRESULT CALLBACK TestsProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -173,6 +181,8 @@ protected:
         XMFLOAT4 cityCorridor[192];
         XMFLOAT4X4 charSunShadow;
         XMFLOAT4 charShadowInfo;
+        XMFLOAT4X4 twinSunShadow;
+        XMFLOAT4 twinShadowInfo;
     };
     static_assert(sizeof(FrameConstants) <= 65536, "The frame constants must fit one constant buffer view.");
 
@@ -624,6 +634,28 @@ protected:
     enum class View { Free, Cockpit, Chase, Bare, Walk }; // Walk leaves the stationary ship at its saved pose
     View mView = View::Free;
     Ship mShip;
+    // The lunar pad's pressurised dome: set where the shuttle first parks on a moon, opened once it is sealed to leave.
+    Dome mDome;
+    // MYPLANETENGINE_SHUTTLE_TRAFFIC: a file of written flights for a second shuttle, the player's own model drawn twice
+    // (Ship.h, the twin). One flight a block: `flight <bank: -1 Exolune's, 0 moon 1's> <start: seconds, or key>
+    // <ground: the pad's height in the bank's frame> <stay|leave>`, then `at` rows: seconds, x, y (bank metres), height
+    // of the gear over that ground, heading (degrees from east), pitch (degrees), forward and lift thrust (0 to 1).
+    // Key 9 starts the flights that wait for it. Before its start a flight stands at its first row; after its last
+    // it stays there or has left.
+    struct TrafficPoint { double t, x, y, h, heading, pitch, ahead, lift; };
+    struct TrafficFlight { int bank = -1; bool keyed = false, leaves = false; double start = 0, ground = 0, begun = -1; std::vector<TrafficPoint> path; };
+    std::vector<TrafficFlight> mTraffic;
+    double mTrafficClock = 0.0;
+    bool mTwinDrawn = false, mTwinFlying = false, mTwinPlumes = false, mTrailDrawn = false;
+    Vec3d mTwinPos = {};
+    ShuttleTrail mTrail;
+    void LoadShuttleTraffic();
+    void UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);
+    // MYPLANETENGINE_DOME: per dome, separated by semicolons: the deck's centre (x, y, z), the dome's radius (m), its
+    // axis (degrees from east) and its first state (0 closed, 1 open), in the moon bank's frame.
+    struct PadDome { double spec[6] = {}; double open = 0.0; bool held = false, drawn = false; };
+    std::vector<PadDome> mDomes;
+    static constexpr double DomeFootAboveDeck = 2.08; // the lunar pad's blast wall over its deck (m)
     City mCity;
     Characters mCharacters;
     // A second bank standing on moon 1 (the lunar spaceport, MYPLANETENGINE_CITY_MOON_ASSETS), drawn in that moon's frame;
@@ -633,6 +665,9 @@ protected:
     // The bank that stands on the body holding `position`, with its body's centre; nullptr where none does.
     City* CityAt(const Vec3d& position, Vec3d& centre);
     void GradeMoonSurface(); // moon 1's CPU field meets its bank's earthworks (Airless::MoonGrades)
+    // A point of a bank's frame (metres east, north, above the body's radius) in the world, with that frame's axes;
+    // moon < 0 is Exolune's bank. False without that bank.
+    bool CityPoint(int moon, double x, double y, double z, Vec3d& point, Vec3d& east, Vec3d& north, Vec3d& up) const;
     void UpdateCityFrame(const Vec3d&,const Vec3d&,const Vec3d&,DirectX::FXMMATRIX);
     void ApplyCityWalking();
     void ConstrainCityWalking(Vec3d& next);
@@ -764,6 +799,31 @@ protected:
     void HoldMouse(bool hold);
     void SetView(View view);
     Gameplay mGameplay;
+    // A transport mission (Mission.h, D3DAppMission.cpp): its two pads on their bodies, its checklist on the keys, its
+    // guidance on the shuttle's navigation glass. Without a mission, every key, screen and automatism is as before.
+    Mission::State mMission;
+    struct MissionPad {
+        Vec3d point = {}, up = {0, 1, 0};              // the ground under the parked shuttle, from its body's centre; the vertical
+        Vec3d normal = {0, 1, 0}, forward = {0, 0, 1}; // the parked attitude
+        double surface = 0;                            // on Exolune, that ground above the sea (m)
+        int body = -1;                                 // Exolune -1, else the moon
+        bool air = false;                              // the cast may walk to the ramp
+    } mMissionPads[2];                                 // departure, arrival
+    double mMissionFarUntil = 0;                       // on foot, the shuttle was out of reach: the action overlay says so
+    MissionPad ResolveMissionPad(const Mission::Site& site) const;
+    Mission::Place MissionPlace(const MissionPad& pad) const;
+    Mission::World MissionWorld() const;
+    void StartMission(const TestView& row);
+    void AdvanceMission(double dt);
+    bool MissionKey(WPARAM key);
+    bool MissionMayBoard();
+    bool MissionMayTakeOff();
+    bool MissionBoardingCalled() const { return !mMission.Active() || mMission.called; }
+    bool MissionEnginesRunning() const { return mMission.phase == Mission::Phase::Departure && mMission.engines >= 0; }
+    bool MissionLandable() const;
+    Vec3d MissionPadDrift(Vec3d vertical) const;
+    const wchar_t* MissionHint() const;
+    void WriteMissionGlass(Ship::Constants& ship, const Vec3d& left, const Vec3d& back) const;
     double mMouseDx = 0.0;
     double mMouseDy = 0.0;
     UINT mMoveKeys[6] = {};     // physical W S A D Q E, whatever the keyboard layout
