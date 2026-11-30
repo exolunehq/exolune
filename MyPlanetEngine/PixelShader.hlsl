@@ -287,7 +287,9 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     rough = lerp(rough, 0.80 + m.sand.roughness, m.beach);
     rough = lerp(rough, 0.88, 0.82 * m.shoreBands.y);
     rough = lerp(rough, 0.90, moss.weight);
-    const float snowRough = lerp(0.40, 0.52, smoothstep(-10.0, -1.0, m.temperature));
+    // Snow is matte: measured snow BRDFs are near Lambertian at nadir, with only a broad forward lobe at grazing
+    // angles. Cold powder is the most matte; near 0 C, coarse grains and crust shine a little more.
+    const float snowRough = lerp(0.90, 0.74, smoothstep(-10.0, -1.0, m.temperature));
     rough = clamp(lerp(rough, snowRough + m.snowRoughness, m.snow), 0.16, 0.95);
 
     const float wet = saturate(max(m.shoreBands.x, inlandWet)) * (1.0 - m.snow);

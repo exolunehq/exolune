@@ -24,6 +24,12 @@ History of field adjustments: what changed, why, what it cost or brought, and ho
 - Nearby dry, steep folds narrow the rendering face towards a 2–4 cm pitch. Distance to the actual folded sheet controls the transition from 7 to 16 m. The two contact grids keep the same 0.125 m spacing.
 - Native flight stopped the camera at both the ceiling and floor on the inland wall and the cold coast. The walking probe found crouched clearance inland and standing clearance on the coast. All 81 queries on the dry low-slope control returned open sky. [Native route](../tools/tests/2026-11-30-corniches.txt) · [Contact fixture](../tools/tests/contact_columns.py)
 - Eight fixed-ground views retained a readable inland recess. The refined coastal lip has slight residual faceting. The flat land and lagoon controls reproduced the reference pixels. Local tree tag `piste/corniches-surplombs-2026-11-30`.
+**2026-11-30 · Matte snow, clean and worn snow**
+
+- **Specular:** snow roughness 0.40–0.52 → 0.90 (cold powder) to 0.74 (near 0 C). It was the glossiest ground on the planet and read as plastic from 3 km. Measured snow BRDFs are near Lambertian with a broad forward lobe only.
+- **Clean snow:** the snow_02 scan's twigs and grit covered every snowfield. They now stay on worn snow only: warmer snow, near rock, and regional patches of 25 m to 1.5 km. Clean snow keeps the scan's grain at half relief, without its colour. About 80 % clean on the cold plateau at 78.07, 120.32.
+- **Settings:** `SNOW_CLEAN` in `PlanetSettings.hlsli`. Back: `SNOW_CLEAN.z = -10` gives worn snow everywhere.
+- [Snow from the air and on foot](../tools/tests/2026-11-30-neige.txt)
 
 **2026-11-29 · Planetary rendering study on main**
 

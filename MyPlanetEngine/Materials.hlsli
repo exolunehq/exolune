@@ -1344,12 +1344,23 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     m.beach = beach; m.snow = snow;
     m.rockAll = rock;
     m.textureSlope = textureSlope;
-    // The snow scan carries the crust up to one metre. Wider snow forms stay procedural.
+    // Two snows. Worn snow is the snow_02 scan: crust, grit and twigs up to one metre. Clean snow is fresh or
+    // wind-packed: the scan's grain at half relief, without its debris colour. Clean snow wins where it is cold
+    // (altitude and shaded slopes, through the temperature), away from rock, and in regional patches of 25 m to 1.5 km.
     Texture snowTexture = FlatTexture();
     [branch] if (snow > 0.001 && gMaterialTextures > 0.0)
-        snowTexture = WithBands(GeneratedTexture(MATERIAL_SNOW, TILES[MATERIAL_SNOW], MATERIAL_FINE + MATERIAL_SAND,
-            q, dqdx, dqdy, normalPlanet, upPlanet, 8.0 * regional.z, false),
-            DetailBands(q, pixel, 0.0, SNOW_BANDS.y, SNOW_BANDS.z, SNOW_BANDS.w, 0x5A0Bu));
+    {
+        const Texture bands = DetailBands(q, pixel, 0.0, SNOW_BANDS.y, SNOW_BANDS.z, SNOW_BANDS.w, 0x5A0Bu);
+        const Texture worn = WithBands(GeneratedTexture(MATERIAL_SNOW, TILES[MATERIAL_SNOW], MATERIAL_FINE + MATERIAL_SAND,
+            q, dqdx, dqdy, normalPlanet, upPlanet, 8.0 * regional.z, false), bands);
+        const float patches = Fbm3(q, log2(1500.0), log2(25.0), pixel, 0.6, 0x5A1Du).x / 0.146; // about unit deviation
+        const float cold = 1.0 - SpreadStep(SNOW_CLEAN.x, SNOW_CLEAN.y, temperature, coldSigma);
+        const float clean = smoothstep(-0.5, 0.5, patches + SNOW_CLEAN.z * cold - SNOW_CLEAN.w * rockBase);
+        snowTexture = worn;
+        snowTexture.color = lerp(worn.color, lerp(1.0, bands.color, 0.6), clean);
+        snowTexture.slope = lerp(worn.slope, 0.5 * worn.slope + 0.3 * bands.slope, clean);
+        snowTexture.roughness += 0.04 * clean; // fresh grains: more matte
+    }
     m.snowColor = snowTexture.color;
     m.snowRoughness = snowTexture.roughness;
     m.snowSlope = TangentSlope(snowTexture.slope, normal);
