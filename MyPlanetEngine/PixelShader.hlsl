@@ -926,7 +926,8 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                 LatticePoint(q, unitLog + 5, cell, w);
                 const float3 center = 0.5 + 0.25 * LatticeRandom(cell + 0x7E31u);
                 const float3 d = w - center;
-                const float mask = saturate(1.0 - 10.0 * dot(d, d));
+                // A crystal is a point of 2 to 3 mm: wider discs read as confetti from a few metres.
+                const float mask = saturate(1.0 - 160.0 * dot(d, d));
                 const float3 facetN = normalize(normal + 0.55 * LatticeRandom(cell + 0x3C9Du));
                 const float sparkle = mask * pow(saturate(dot(facetN, halfVec)), 96.0);
                 floorSunSpec += (glintFade * 1.8 * sparkle) * (sunBeam * sunShare * directCanopy);
