@@ -24,10 +24,6 @@ void D3DApp::ResetFlightContact() {
 }
 void D3DApp::InitializeFlightContact() {
     if (mSettings.Automated()) return;
-    const auto shader=LoadShader(L"FlightGround.cso");
-    D3D12_COMPUTE_PIPELINE_STATE_DESC desc={}; desc.pRootSignature=mComputeRootSignature.Get();
-    desc.CS=CD3DX12_SHADER_BYTECODE(shader.Get());
-    Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mFlightContactPSO)),"Flight contact PSO failed.");
     for (unsigned i=0;i<2;++i) {
         // The probe, then the city's earthworks: the contact meets the graded ground the terrain draws.
         mFlightPoints[i]=CreateBuffer(md3dDevice.Get(),(sizeof(FlightContact::Probe)+sizeof(CityGradeConstants)+255)&~size_t(255),
@@ -40,7 +36,7 @@ void D3DApp::InitializeFlightContact() {
 void D3DApp::PrepareFlightContact(const FlightPose& before) {
     MoonFlightContact(before);
     if(NearMoon(mCamPos) || NearMoon(before.camera)) {mFlightPending=mFlightQueued=false;return;}
-    if (!mFlightContactPSO || mView==View::Walk || !mCine.empty()) return;
+    if (!mFlightPoints[0] || mView==View::Walk || !mCine.empty()) return;
     mFlightBefore=before; mFlightAfter=FlightPoseNow(); mFlightView=mView;
     const bool ship=mView!=View::Free && !(mShip.HasTransportRig() && mTransport.GroundLocked());
     // The last contact's tangent carries sliding. Its influence ends after separation or a short tangential move;
@@ -86,7 +82,18 @@ void D3DApp::PrepareFlightContact(const FlightPose& before) {
         mFlightSpans[i]=FlightContact::Clip(ContactVec(starts[i]),ContactVec(ends[i]),radii[i],depth);
         mFlightActive[i]=mFlightSpans[i].active;
         if (mFlightActive[i]) {
-            mFlightProbes[i]=FlightContact::Corridor(mFlightSpans[i],radii[i],depth);
+            mFlightProbes[i]=FlightContact::PreparedCorridor(mFlightSpans[i],radii[i],depth);
+            if (mFlightRecovery) {
+                auto& probe=mFlightProbes[i];
+                probe.count[2]=1;
+                double offset=0.0;
+                if (mFlightAcceptedView==mView && std::abs(mFlightSafeRadius[i]-radii[i])<1e-5 &&
+                    std::abs(mFlightSafeDepth[i]-depth)<1e-5 &&
+                    FlightContact::SameColumnAnchor(ContactVec(mFlightSafeCentre[i]),ContactVec(starts[i]),radii[i],offset)) {
+                    probe.count[2]=2;
+                    probe.along[3]=offset;
+                }
+            }
             if (samplePads && mFlightSpans[i].last==1) {
                 for (unsigned pad=0; pad<3; ++pad) {
                     const Vec3d d=Normalize(TransportPad(pad, ends[i], mFlightAfter.shipForward, mFlightAfter.shipUp));
@@ -104,9 +111,24 @@ void D3DApp::PrepareFlightContact(const FlightPose& before) {
 void D3DApp::QueueFlightContact() {
     if (!mFlightQueued) return;
     mFlightQueued=false;
+    if (!mFlightContactPSO) {
+        const auto shader=LoadShader(L"FlightGround.cso");
+        const auto terrain=LoadShader(L"FlightTerrain.cso");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC desc={}; desc.pRootSignature=mComputeRootSignature.Get();
+        desc.CS=CD3DX12_SHADER_BYTECODE(terrain.Get());
+        Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mFlightTerrainPSO)),"Flight terrain PSO failed.");
+        CD3DX12_ROOT_PARAMETER params[3];
+        params[0].InitAsConstantBufferView(0);
+        params[1].InitAsUnorderedAccessView(0);
+        params[2].InitAsShaderResourceView(0);
+        mFlightContactRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(3,params));
+        desc.pRootSignature=mFlightContactRoot.Get();
+        desc.CS=CD3DX12_SHADER_BYTECODE(shader.Get());
+        Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mFlightContactPSO)),"Flight contact PSO failed.");
+        mFlightSource=CreateBuffer(md3dDevice.Get(),FlightContact::MaxSourceEntries*sizeof(XMFLOAT4),D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    }
     ID3D12DescriptorHeap* heaps[]={mSrvHeap.Get()}; mCommandList->SetDescriptorHeaps(1,heaps);
-    mCommandList->SetComputeRootSignature(mComputeRootSignature.Get()); mCommandList->SetPipelineState(mFlightContactPSO.Get());
-    mCommandList->SetComputeRootDescriptorTable(2,mWorldTectonics);
     for (unsigned i=0;i<2;++i) if (mFlightActive[i]) {
         void* upload=nullptr; CD3DX12_RANGE noRead(0,0);
         Check(mFlightPoints[i]->Map(0,&noRead,&upload),"Flight contact points map failed.");
@@ -114,9 +136,20 @@ void D3DApp::QueueFlightContact() {
         std::memcpy(static_cast<char*>(upload)+sizeof(mFlightProbes[i]),&mCityGrade,
                     mCityGrade.north.w>0.5f?sizeof(mCityGrade):offsetof(CityGradeConstants,pads));
         mFlightPoints[i]->Unmap(0,nullptr);
+        mCommandList->SetComputeRootSignature(mComputeRootSignature.Get()); mCommandList->SetPipelineState(mFlightTerrainPSO.Get());
+        mCommandList->SetComputeRootConstantBufferView(0,mFlightPoints[i]->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootUnorderedAccessView(1,mFlightSource->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootDescriptorTable(2,mWorldTectonics);
+        mCommandList->Dispatch(mFlightProbes[i].SourceGroups(),1,1);
+        auto sourceBarrier=CD3DX12_RESOURCE_BARRIER::Transition(mFlightSource.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        mCommandList->ResourceBarrier(1,&sourceBarrier);
+        mCommandList->SetComputeRootSignature(mFlightContactRoot.Get()); mCommandList->SetPipelineState(mFlightContactPSO.Get());
         mCommandList->SetComputeRootConstantBufferView(0,mFlightPoints[i]->GetGPUVirtualAddress());
         mCommandList->SetComputeRootUnorderedAccessView(1,mFlightContacts[i]->GetGPUVirtualAddress());
-        mCommandList->Dispatch(mFlightProbes[i].Groups(),1,1);
+        mCommandList->SetComputeRootShaderResourceView(2,mFlightSource->GetGPUVirtualAddress());
+        mCommandList->Dispatch(mFlightProbes[i].RowGroups(),mFlightProbes[i].ColumnGroups(),1);
+        sourceBarrier=CD3DX12_RESOURCE_BARRIER::Transition(mFlightSource.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        mCommandList->ResourceBarrier(1,&sourceBarrier);
         auto barrier=CD3DX12_RESOURCE_BARRIER::Transition(mFlightContacts[i].Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
         mCommandList->ResourceBarrier(1,&barrier); mCommandList->CopyResource(mFlightReadback[i].Get(),mFlightContacts[i].Get());
         barrier=CD3DX12_RESOURCE_BARRIER::Transition(mFlightContacts[i].Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -129,17 +162,26 @@ void D3DApp::ReadFlightContact() {
     if (!mFlightPending) return;
     mFlightPending=false;
     if (mView!=mFlightView || mView==View::Walk) return;
-    double fraction=1.0,recovery=0.0,cameraGround=mGroundHeight;
+    double fraction=1.0,certified=1.0,cameraGround=mGroundHeight;
+    FlightContact::AirInterval recovery={-1e20,1e20};
+    double exterior=-1e20;
+    bool retainedLayer=false,restoreAccepted=false;
     Vec3d normal={}; unsigned body=0; bool valid=true;
     for (unsigned i=0;i<2;++i) if (mFlightActive[i]) {
         const auto& span=mFlightSpans[i];
+        certified=std::min(certified,span.certified);
         if (span.sea<fraction) {
             fraction=span.sea; normal={span.seaNormal.x,span.seaNormal.y,span.seaNormal.z}; body=i;
         }
         XMFLOAT4* values=nullptr; CD3DX12_RANGE read(0,ContactBytes),noWrite(0,0);
         Check(mFlightReadback[i]->Map(0,&read,reinterpret_cast<void**>(&values)),"Flight contact read failed.");
+        FlightContact::ColumnReduction column;
         for (unsigned group=0;group<mFlightProbes[i].Groups();++group) {
             const XMFLOAT4 hit=values[group];
+            if (mFlightRecovery) {
+                if (!column.Add(hit.x,hit.y,hit.z,hit.w)) valid=false;
+                continue;
+            }
             if (!std::isfinite(hit.x) || hit.x<0) { valid=false; continue; }
             if (hit.x<=1 && span.Fraction(hit.x)<fraction) {
                 fraction=span.Fraction(hit.x); const auto n=mFlightProbes[i].WorldNormal(hit.y,hit.z,hit.w);
@@ -147,8 +189,19 @@ void D3DApp::ReadFlightContact() {
             }
         }
         const XMFLOAT4 support=values[FlightContact::MaxGroups];
-        valid=valid&&std::isfinite(support.x)&&std::isfinite(support.y)&&std::isfinite(support.z);
-        recovery=std::max(recovery,double(support.x));
+        valid=valid&&std::isfinite(support.x)&&std::isfinite(support.y)&&std::isfinite(support.z)&&std::isfinite(support.w);
+        if (mFlightRecovery) {
+            FlightContact::AirInterval layer={0};
+            const bool anchored=mFlightProbes[i].count[2]==2;
+            retainedLayer=retainedLayer || anchored;
+            if (!column.Interval(anchored,layer)) {
+                if (anchored) restoreAccepted=true;
+                valid=false;
+            }
+            recovery.floor=std::max(recovery.floor,layer.floor);
+            recovery.ceiling=std::min(recovery.ceiling,layer.ceiling);
+            exterior=std::max(exterior,column.exterior);
+        }
         if (i==0 && (mFlightRecovery || span.last==1)) cameraGround=mFlightRecovery?support.y:support.z;
         if (i==1 && mShip.HasTransportRig() && valid && (mFlightRecovery || span.last==1)) {
             mTransportGround=std::max(0.0f,mFlightRecovery ? support.y : support.z);
@@ -168,18 +221,40 @@ void D3DApp::ReadFlightContact() {
         }
         mFlightReadback[i]->Unmap(0,&noWrite);
     }
+    if (restoreAccepted) { SetFlightPose(mFlightLastAccepted); mFlightRecovery=false; return; }
     if (!valid) { SetFlightPose(mFlightBefore); mFlightRecovery=true; return; }
+    auto remember=[&](const FlightPose& accepted) {
+        mFlightLastAccepted=accepted; mFlightAcceptedView=mView;
+        for (unsigned i=0;i<2;++i) if (mFlightActive[i]) {
+            mFlightSafeCentre[i]=i==0 ? accepted.camera : accepted.ship;
+            mFlightSafeRadius[i]=mFlightProbes[i].shape[1];
+            mFlightSafeDepth[i]=mFlightProbes[i].across[3];
+        }
+    };
     if (mFlightRecovery) {
         FlightPose pose=mFlightBefore;
-        if (recovery>0) {
-            const Vec3d lift=Normalize(pose.camera)*(recovery+0.01);
+        // Camera and attached hull must accept the same shift. On a fresh
+        // teleport with disjoint layers the common exterior is always reachable.
+        if (recovery.floor>recovery.ceiling) {
+            if (retainedLayer && mFlightAcceptedView==mView) {
+                SetFlightPose(mFlightLastAccepted);
+                mFlightRecovery=false;
+                return;
+            }
+            recovery={exterior};
+        }
+        const double offset=recovery.Recover(0.0);
+        if (offset!=0.0) {
+            const Vec3d lift=Normalize(pose.camera)*offset;
             pose.camera=pose.camera+lift;
             if (mView!=View::Free && !(mShip.HasTransportRig() && mTransport.GroundLocked())) pose.ship=pose.ship+lift;
         }
-        SetFlightPose(pose); mFlightRecovery=false; mGroundHeight=std::max(cameraGround,0.0); return;
+        SetFlightPose(pose);
+        remember(pose);
+        mFlightRecovery=false; mGroundHeight=std::max(cameraGround,0.0); return;
     }
     FlightPose accepted=mFlightAfter;
-    if (fraction<1.0) {
+    if (fraction<1.0 && fraction<=certified) {
         const Vec3d travel=(body==1?mFlightAfter.ship-mFlightBefore.ship:mFlightAfter.camera-mFlightBefore.camera);
         fraction=std::max(0.0,fraction-0.002/std::max(Length(travel),0.002));
         accepted.camera=mFlightBefore.camera+(mFlightAfter.camera-mFlightBefore.camera)*fraction;
@@ -191,11 +266,16 @@ void D3DApp::ReadFlightContact() {
             if (body==1) mShipContactImpulse=mShipContactImpulse-normal*into;
         }
         mFlightSlideNormal=normal; mFlightSlideOrigin=body==1?accepted.ship:accepted.camera; mFlightSlideBody=body;
+    } else if (certified<1.0) {
+        accepted.camera=mFlightBefore.camera+(mFlightAfter.camera-mFlightBefore.camera)*certified;
+        if (!(mShip.HasTransportRig() && mTransport.GroundLocked()))
+            accepted.ship=mFlightBefore.ship+(mFlightAfter.ship-mFlightBefore.ship)*certified;
     } else mGroundHeight=std::max(cameraGround,0.0);
     // Keep the eye attached to the cockpit when translation stops; the fixed hull envelope already bounds its arc.
     if (mView==View::Cockpit || mView==View::Bare)
         accepted.camera=accepted.ship+(mFlightAfter.camera-mFlightAfter.ship);
     SetFlightPose(accepted);
+    remember(accepted);
     if (mView==View::Chase) {
         mChaseOffset=mCamPos-mShipPos;
         mCamForward=Normalize(mShipPos+mShipForward*2.0-mCamPos);

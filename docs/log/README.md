@@ -10,6 +10,8 @@
 
 ## What it contains
 
+- [Proximity geometry experiments](recherche-geometrie-proximite-historique.md) records the intersections, contact intervals and coastal mesh refinement of the folded bed.
+
 - [Inland water history](spec-eaux-interieures-historique.md) records the river and lake tests of screen-edge extrapolation, shallow foam and stationary shoreline flicker.
 
 - [Flight and immersion history](spec-vol-immersion-historique.md) records the earlier drive responses, long-lived entry heat and cockpit rendering trials reviewed by the pilot.

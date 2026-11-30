@@ -1,0 +1,19 @@
+# Seed 0. Altitudes in metres, negative pitch looks up. Use the detached camera.
+# F1/F2 reproduce 15_cornice_approach and 09_cornice from 29 Nov. F3 aims from their nadir at the tested inland layer.
+# F4/F5 and F8/F9 see the same point of each underside from two independently unobstructed angles in the folded mesh.
+# The CPU terrain port gives 5.79, 2.84, 7.89 and 9.27 m of uncut vertical clearance. Use the absolute altitudes below in the native engine.
+# F6/F10 repeat the low views under another sun.
+# Look for a lip concealing part of the recess as the eye moves. The uncut surface is the baseline whenever the review switch is off.
+# F11 is a low-slope dry control and F12 is the flat wet control from the seed-zero erosion route.
+Inland approach at 18.9 m clearance | 4024.9 -8.150569 126.172951 20.81 -164.61 sol-fixe | -10 168
+Inland approach at 4.0 m clearance | 4009.9 -8.150569 126.172951 20.81 -164.61 sol-fixe | -10 168
+Inland bed from the historical approach | 4054.90 -8.150569 126.172951 38.971 153.374 sol-fixe | -10 168
+Inland bed from the front | 4031.089 -8.150784312 126.173095708 15.642 -149.800 sol-fixe | -10 168
+Inland underside from the side | 4027.981 -8.150784233 126.173057524 -24.702 150.040 sol-fixe | -10 168
+Inland underside in western sunlight | 4027.981 -8.150784233 126.173057524 -24.702 150.040 sol-fixe | -10 85
+Coastal bed from the known cliff approach | 70.30 -46.984989 -32.983334 73.193 71.903 sol-fixe | -40 -10
+Coastal bed from the front | 14.997 -46.984979429 -32.983129526 6.843 6.773 sol-fixe | -40 -10
+Coastal underside from the side | 12.561 -46.984964464 -32.983078609 -24.702 -53.388 sol-fixe | -40 -10
+Coastal underside in western sunlight | 12.561 -46.984964464 -32.983078609 -24.702 -53.388 sol-fixe | -10 85
+Dry low-slope control | 31.65 -11.04542 50.06777 12 55.3 sol-fixe | 10 70
+Flat coast and lagoon control | 60 16.70628 -89.28981 6 9 sol-fixe | 30 -70

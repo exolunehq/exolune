@@ -60,7 +60,7 @@ void PlanetPlantPlacement::Scan(ID3D12GraphicsCommandList* list,UINT length) {
 void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignature* objectRoot,ID3D12CommandSignature* dispatchSignature,
     D3D12_GPU_VIRTUAL_ADDRESS frame,ID3D12Resource* mesh,ID3D12Resource* instances,ID3D12Resource* counters,
     D3D12_GPU_DESCRIPTOR_HANDLE materials,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE tectonics,
-    const void* placementConstants,UINT constantWords,UINT planes,UINT activeSlices) {
+    const void* placementConstants,UINT constantWords,UINT planes,UINT activeSlices,D3D12_GPU_DESCRIPTOR_HANDLE foldTable) {
     if (activeSlices == 0) return;
     const UINT tileCount=512*512*activeSlices*planes;
 
@@ -72,6 +72,7 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
         list->SetComputeRootUnorderedAccessView(6,mRecords->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(7,mValues->GetGPUVirtualAddress());
         if (heavy) { list->SetComputeRootShaderResourceView(8,mTiles->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(9,mTileDispatch->GetGPUVirtualAddress()); }
         list->SetComputeRootDescriptorTable(10,planetMap); list->SetComputeRootDescriptorTable(18,tectonics);
+        if (foldTable.ptr) list->SetComputeRootDescriptorTable(19,foldTable);
         list->SetComputeRootUnorderedAccessView(11,mRecords->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(12,mValues->GetGPUVirtualAddress());
         list->SetComputeRootUnorderedAccessView(13,mScratch->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(14,mMasks->GetGPUVirtualAddress());
     };

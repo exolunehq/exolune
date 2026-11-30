@@ -2,6 +2,12 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Folded dry rock beds, 2026-11-30**
+
+- Added terrain detail in the native review branch. The existing 8 m bed, 32 m fold and 12 m joints govern a retreat of up to 2.2 m along the substrate normal. The displaced sheet can have a floor, a ceiling and a roof on the same radial line.
+- The field uses the planet-fixed 0.125 m relief footprint and a 2 m normal stencil. Soft beds on steep, dry, ungraded rock can retreat. Local curvature limits their travel. Water, graded pads and hard layers retain their support.
+- `TERRAIN_FOLD_REVIEW` switches the fold in rendering, flight and walking together. Flight and walking query the physical field at 0.125 m around the body. The near mesh reconstructs its displacement from a body-fixed sample grid. This changes the rendered silhouette, depth and occlusion of the folded ground. [Geometry and motion controls](recherche-geometrie-proximite.md#folded-bed-review)
+
 **River reflection and bed optics, 2026-11-29**
 
 - The off-screen reflection samples a reduced drawing of the existing terrain vertices and the same planet-placed trees. The refracted bed uses the slope and depth of that terrain. Both are optical representations of the planetary geometry. [Inland water](spec-eaux-interieures.md)

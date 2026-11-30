@@ -5,7 +5,10 @@
 #include "../../MyPlanetEngine/CelestialManifest.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <functional>
+#include <fstream>
+#include <sstream>
 #include <memory>
 #include <limits>
 
@@ -125,7 +128,127 @@ struct Trial {
     void Run(double seconds,int hz,Walker::Input input) { for(int i=0;i<int(seconds*hz);++i) Frame(1.0/hz,input); }
 };
 
+static void FoldWalkingChecks() {
+    using Column=WalkTerrain::Column;
+    WalkTerrain terrain;
+    terrain.heights.fill(10);
+    terrain.ceilings.fill(11.90f); // already excludes the radius of the head sphere
+    Walker jump; jump.elevation=10;
+    double highest=10;
+    for (int frame=0;frame<120;++frame) {
+        jump.Advance(1.0/60,{0,0,false,false,frame==0},terrain);
+        highest=std::max(highest,jump.elevation);
+        Require(jump.elevation+jump.eye<=11.90001,"a jumping head cannot cross a ledge from below");
+    }
+    Require(highest>10.20 && highest<10.23 && jump.grounded && jump.elevation==10,
+        "the underside arrests ascent and the capsule lands on its original floor");
+
+    terrain.ceilings.fill(WalkTerrain::OpenSky);
+    for (int y=0;y<WalkTerrain::Side;++y) for (int x=5;x<WalkTerrain::Side;++x)
+        terrain.ceilings[y*WalkTerrain::Side+x]=11.30f;
+    Walker enter; enter.x=-.5; enter.elevation=10;
+    for (int i=0;i<60;++i) enter.Advance(1.0/60,{1,0},terrain);
+    Require(enter.x<=.001 && enter.grounded,"standing cannot enter an adjacent low passage");
+    for (int i=0;i<90;++i) enter.Advance(1.0/60,{1,0,false,true},terrain);
+    Require(enter.x>.6 && enter.eye<1.07,"a crouched capsule enters the same air interval");
+    for (int i=0;i<60;++i) enter.Advance(1.0/60,{},terrain);
+    Require(enter.eye<=1.30001 && enter.eye>1.29,"release under a low ceiling extends only into free air");
+    for (int i=0;i<110;++i) enter.Advance(1.0/60,{-1,0},terrain);
+    Require(enter.x<-.45 && enter.eye>1.65,"standing height returns on leaving the underside");
+
+    Column base; base.floor=10.25f; base.radial=13; base.folded=1;
+    Column roof; roof.ceiling=12; roof.exterior=13.25f; roof.winding=1;
+    Column underside; underside.winding=-1;
+    base.Merge(roof); base.Merge(underside);
+    for (int i=0;i<WalkTerrain::Count;++i) terrain.Resolve(i,base,Walker::Radius,false);
+    double h,sx,sy,ceiling;
+    Require(terrain.Sample(0,0,h,sx,sy,ceiling) && h==10 && ceiling==12,
+        "opposed sheets in different source tiles leave the lower walkable interval");
+    terrain.Resolve(4*WalkTerrain::Side+5,base,Walker::Radius,true);
+    Require(terrain.heights[4*WalkTerrain::Side+5]==13,"explicit exterior initialization uses one layer throughout the patch");
+    terrain.Resolve(4*WalkTerrain::Side+5,base,Walker::Radius,false);
+    Walker recover; recover.elevation=9.96; recover.grounded=false;
+    recover.Advance(1.0/60,{},terrain);
+    Require(recover.elevation==10 && recover.grounded,"a slightly embedded foot recovers onto its accessible lower floor");
+    Require(recover.Fits(10.03,12) && !recover.Fits(10.35,12) && !recover.Fits(10,11.20),
+        "a recentered patch tolerates settling and rejects a body intersecting its new floor or ceiling");
+    base.winding=1; base.overlap=1;
+    for (int i=0;i<WalkTerrain::Count;++i) terrain.Resolve(i,base,Walker::Radius,false);
+    recover.Advance(1.0/60,{1,0,false,false,true},terrain);
+    Require(recover.elevation==10 && recover.x==0 && recover.grounded && recover.vertical==0
+        && !terrain.Sample(0,0,h,sx,sy,ceiling),
+        "invalidating an occupied layer never promotes its walker onto the roof");
+    for (int i=0;i<WalkTerrain::Count;++i) terrain.Resolve(i,base,Walker::Radius,true);
+    Require(terrain.Sample(0,0,h,sx,sy,ceiling) && h==13 && ceiling==WalkTerrain::OpenSky,
+        "first entry inside solid recovers only into the certified exterior");
+    terrain.ceilings.fill(11.4f);
+    terrain.heights.fill(10);
+    terrain.heights[4*WalkTerrain::Side+5]=13;
+    Require(!terrain.Sample(.25,0,h,sx,sy,ceiling),
+        "bilinear interpolation cannot connect an upper floor to an incompatible lower ceiling");
+    terrain.heights.fill(10);
+    terrain.ceilings.fill(WalkTerrain::OpenSky);
+    terrain.inflated.fill(true);
+    for (int y=0;y<WalkTerrain::Side;++y) terrain.ceilings[y*WalkTerrain::Side+5]=-WalkTerrain::OpenSky;
+    Walker beside; beside.elevation=10; beside.x=-.05;
+    for (int i=0;i<45;++i) beside.Advance(1.0/60,{0,1},terrain);
+    Require(beside.y>.8 && std::abs(beside.x+.05)<1e-6,"a sphere-tested wall permits tangential movement without adding a second radius");
+    std::printf("Walking folds: lower and upper air intervals, jump, crouch, standing clearance and recovery pass.\n");
+}
+
+// Replay the shipped controller against the 81 columns actually returned by WalkGround.cso.
+static int NativeFoldReplay(const wchar_t* path) {
+    std::ifstream input(path);
+    Require(input.good(),"native walking CSV opens");
+    std::array<WalkTerrain,3> terrain;
+    std::array<unsigned,3> count={};
+    std::string line;
+    std::getline(input,line);
+    while (std::getline(input,line)) {
+        std::istringstream row(line);
+        std::string field;
+        std::getline(row,field,',');
+        const int site=field=="coast_0"?0:field=="inland_0"?1:field=="flat_0"?2:-1;
+        if (site<0) continue;
+        std::array<double,9> value;
+        for (auto& v:value) { Require(bool(std::getline(row,field,',')),"native walking row has its columns"); v=std::stod(field); }
+        const int i=int(std::lround(value[1]/WalkTerrain::Cell))+4+(int(std::lround(value[2]/WalkTerrain::Cell))+4)*WalkTerrain::Side;
+        Require(i>=0 && i<WalkTerrain::Count,"native walking grid index is in range");
+        terrain[site].heights[i]=float(value[5]); terrain[site].ceilings[i]=float(value[6]);
+        terrain[site].inflated[i]=value[8]!=0; ++count[site];
+    }
+    for (auto n:count) Require(n==WalkTerrain::Count,"native walking site has its complete grid");
+    auto jump=[&](int site,double& peak,double& floor,double& ceiling) {
+        double sx,sy; Require(terrain[site].Sample(0,0,floor,sx,sy,ceiling),"native centre is walkable");
+        Walker w; w.elevation=floor; peak=floor+w.eye;
+        for (unsigned n=0;n<240;++n) {
+            w.Advance(1./120,{0,0,false,false,n==0},terrain[site]);
+            peak=std::max(peak,w.elevation+w.eye);
+            Require(w.elevation+w.eye<=ceiling+.0001,"normal jump remains under the measured ceiling");
+        }
+        Require(w.grounded && std::abs(w.elevation-floor)<.001,"normal jump lands on its original measured floor");
+    };
+    double coastPeak,coastFloor,coastCeiling,flatPeak,flatFloor,flatCeiling;
+    jump(0,coastPeak,coastFloor,coastCeiling); jump(2,flatPeak,flatFloor,flatCeiling);
+    const double coastLift=coastPeak-coastFloor-Walker::Eye,flatLift=flatPeak-flatFloor-Walker::Eye;
+    Require(std::abs(coastPeak-coastCeiling)<.001 && flatLift>coastLift+.05 && flatLift>.75,
+        "the coastal native ceiling truncates the normal jump and the flat control remains ballistic");
+    double floor,sx,sy,ceiling;
+    Require(terrain[1].Sample(0,.5,floor,sx,sy,ceiling) && ceiling-floor>=Walker::CrouchEye && ceiling-floor<Walker::Eye,
+        "measured inland neighbour accepts crouching");
+    Walker crouch; crouch.y=.5; crouch.eye=Walker::CrouchEye; crouch.elevation=floor;
+    for (int n=0;n<120;++n) crouch.Advance(1./120,{0,0,false,n<4,n==0},terrain[1]);
+    Require(crouch.grounded && std::abs(crouch.elevation-floor)<.001 && std::abs(crouch.elevation+crouch.eye-ceiling)<.001,
+        "a crouch jump stays grounded and standing under the measured inland bed stops at its ceiling");
+    std::printf("{\"coast_jump_foot_rise_m\":%.6f,\"coast_jump_peak_head_m\":%.6f,\"coast_ceiling_m\":%.6f,"
+                "\"inland_extended_eye_m\":%.6f,\"inland_clearance_m\":%.6f,\"flat_jump_foot_rise_m\":%.6f}\n",
+                coastLift,coastPeak,coastCeiling,crouch.eye,ceiling-floor,flatLift);
+    return 0;
+}
+
 int wmain(int argc,wchar_t** argv) {
+    if (argc==3 && !std::wcscmp(argv[1],L"--contact-columns")) return NativeFoldReplay(argv[2]);
+    FoldWalkingChecks();
     ContactChecks();
     Trial idle; idle.Run(2,60,{}); Require(idle.steps==0&&idle.x==0,"idle has no footsteps or drift");
     Trial walk,diagonal,slow,fast;

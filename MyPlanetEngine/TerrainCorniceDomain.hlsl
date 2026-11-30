@@ -3,6 +3,9 @@
 #include "Noise.hlsli"
 #include "TerrainCornice.hlsli"
 #include "TerrainCorniceTess.hlsli"
+#if TERRAIN_FOLD_REVIEW
+#include "TerrainFoldAtlas.hlsli"
+#endif
 
 [domain("tri")]
 PSInput DSMain(CorniceFactors factors, float3 b : SV_DomainLocation, const OutputPatch<PSInput, 3> patch)
@@ -13,9 +16,15 @@ PSInput DSMain(CorniceFactors factors, float3 b : SV_DomainLocation, const Outpu
     precise float share = b.x * refine.x + b.y * refine.y + b.z * refine.z;
     if (share == 0.0)
     {
+#if TERRAIN_FOLD_REVIEW
+        if (b.x == 1.0 && patch[0].folded == 0.0) return patch[0];
+        if (b.y == 1.0 && patch[1].folded == 0.0) return patch[1];
+        if (b.z == 1.0 && patch[2].folded == 0.0) return patch[2];
+#else
         if (b.x == 1.0) return patch[0];
         if (b.y == 1.0) return patch[1];
         if (b.z == 1.0) return patch[2];
+#endif
     }
 
     // Triangular interpolation retains the actual diagonal of the parent cell.
@@ -27,8 +36,27 @@ PSInput DSMain(CorniceFactors factors, float3 b : SV_DomainLocation, const Outpu
     BARY(chart);     BARY(corner);   BARY(geology); BARY(slopeSpread);
     BARY(decision);  BARY(shore);    BARY(seaParam); BARY(seaHeight);
     BARY(water);     BARY(inland);   BARY(horizon); BARY(cellSize); BARY(cornice);
+#if TERRAIN_FOLD_REVIEW
+    BARY(folded); BARY(foldParent);
+#endif
 #undef BARY
 
+#if TERRAIN_FOLD_REVIEW
+    if (o.folded>0) {
+        const float3 baseline=o.pos-o.foldParent.xyz;
+        float weight; float3 oriented;
+        const float3 delta=FoldDelta(o.dir,o.foldParent.w,baseline,weight,oriented);
+        // A shared edge sees only its two endpoint weights. Preserve both the
+        // exact control corners and the untouched side of a dry/wet boundary.
+        const float support=smoothstep(0.0,.22,o.folded);
+        o.pos+=support*(delta-o.foldParent.xyz);
+        o.elevation+=support*(o.foldParent.w+dot(delta,o.dir)-o.elevation);
+        const float3 shading=lerp(o.normal,oriented,support*weight);
+        if(dot(shading,shading)>1e-12) o.normal=normalize(shading);
+        o.position=mul(float4(o.pos,1),viewProj);
+        return o;
+    }
+#endif
     [branch] if (share > 0.0 && o.cornice.x > 0.0)
     {
         // Recover the unit direction just as TerrainAt does. The face basis is

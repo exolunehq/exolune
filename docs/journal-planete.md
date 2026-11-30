@@ -2,6 +2,29 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-11-30 · Irregular rock beds**
+
+- The user found the ledges systematic, regular and straight, with parallel bands under each overhang (F04, F05).
+- Cause: one bed every 8 m exactly, horizontal, recessed everywhere a slope passed 33°. The radial lip drew a sine of the same period, out of phase with the fold, plus a 4 m harmonic.
+- Beds now vary from 5 to 15 m in thickness. Two in five keep no recess. They dip about 5° and lie in patchy outcrops. The radial lip shares the fold's recess. [Folded bed review](recherche-geometrie-proximite.md#folded-bed-review)
+- The far pixel relay fades where the grid cannot place a bed, as other height limits do. It drew zigzag ledges on coarse coastal walls.
+- To go back: restore `TerrainBedProfile.hlsli` and `CorniceBedAt` to a fixed 8 m phase with a 2.4 m warp.
+
+**2026-11-30 · Rock ledges during approach and retreat**
+
+- The review follows the same coastal and inland lips from about 90 m to 5 m, with a fixed sun at each site. A second point on each ledge distinguishes a visible underside from a foreground rock crossing the view. [Motion route](../tools/tests/2026-11-30-corniches-mouvement.txt)
+- Rendering reconstructs the displaced bed from samples fixed to the planet. Flight and walking use the existing 0.125 m contact field. [Geometry classification](geometrie.md) · [Camera controls and earlier sampling](log/recherche-geometrie-proximite-historique.md)
+- The eight source grids each have 128 cells per side. Their chart pitch doubles from 0.0625 m to 8 m. The draw evaluates the bed phase after interpolating substrate height and layer shift. Its distance fade runs from 100 to 180 m.
+- The near parent mesh approaches a 0.25 m pitch on rough ground. Tessellation targets a drawn edge of 0.03125 m within 8 m of the eye and 0.125 m beyond 90 m, capped at 25 segments per edge. [Source grid](../MyPlanetEngine/TerrainFoldGrid.h) · [Edge factors](../MyPlanetEngine/TerrainCorniceHull.hlsl)
+
+**2026-11-30 · Folded dry rock beds**
+
+- The experimental branch enables `TERRAIN_FOLD_REVIEW` in `TerrainFoldSettings.h`. The shared terrain sheet retreats by up to 2.2 m along its normal. Setting the switch to zero selects the radial terrain configuration.
+- Near rendering, walking and flight divide the eight physical terrain samples across GPU lanes. The first combined shader exhausted practical driver compilation memory. The cooperative revision splits terrain generation from triangle reduction. [Measurements and build history](log/recherche-geometrie-proximite-historique.md)
+- Nearby dry, steep folds narrow the rendering face towards a 2–4 cm pitch. Distance to the actual folded sheet controls the transition from 7 to 16 m. The two contact grids keep the same 0.125 m spacing.
+- Native flight stopped the camera at both the ceiling and floor on the inland wall and the cold coast. The walking probe found crouched clearance inland and standing clearance on the coast. All 81 queries on the dry low-slope control returned open sky. [Native route](../tools/tests/2026-11-30-corniches.txt) · [Contact fixture](../tools/tests/contact_columns.py)
+- Eight fixed-ground views retained a readable inland recess. The refined coastal lip has slight residual faceting. The flat land and lagoon controls reproduced the reference pixels. Local tree tag `piste/corniches-surplombs-2026-11-30`.
+
 **2026-11-29 · Planetary rendering study on main**
 
 - The default game bank now loads the 43 models used in the flight review across 91 habitat roles. Its source manifest identifies each cooked stream. Combined content SHA-256 is `a786a631ea826b5f010a72299e8cef3fe7fa5ec9d2277d92848bbcdb63f1e8f6`.

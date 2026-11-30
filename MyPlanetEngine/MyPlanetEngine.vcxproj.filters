@@ -154,6 +154,8 @@
     <FxCompile Include="PixelShaderScreenNear.hlsl" />
     <FxCompile Include="TerrainContourCells.hlsl" />
     <FxCompile Include="TerrainCompute.hlsl" />
+    <FxCompile Include="TerrainFoldVertices.hlsl" />
+    <FxCompile Include="TerrainFoldSource.hlsl" />
     <FxCompile Include="TerrainComputePairs.hlsl" />
     <FxCompile Include="Horizon.hlsl" />
     <FxCompile Include="FineTerrain.hlsl" />

@@ -2,8 +2,11 @@
 #include "D3DApp.h"
 #include "GpuHelpers.h"
 #include "Ocean.h"
+#include "TerrainFoldSettings.h"
 #include <algorithm>
 #include <cstring>
+#include <fstream>
+#include <iomanip>
 
 namespace {
     float Smooth(float a,float b,float value) {
@@ -11,19 +14,40 @@ namespace {
     }
 }
 
+void D3DApp::InitializeWalkGround() {
+    if (mWalkGroundPSO) return;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC desc={};
+    desc.pRootSignature=mComputeRootSignature.Get();
+#if TERRAIN_FOLD_REVIEW
+    constexpr UINT pointBytes=(3*4*sizeof(double)+sizeof(CityGradeConstants)+255)&~255u;
+    constexpr UINT bytes=WalkTerrain::Count*WalkTerrain::Tiles*WalkTerrain::Tiles*sizeof(WalkTerrain::Column);
+    const auto sampling=LoadShader(L"WalkGroundSource.cso");
+    desc.CS=CD3DX12_SHADER_BYTECODE(sampling.Get());
+    Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mWalkSourcePSO)),"Walking source PSO failed.");
+    static_assert(.125*(WalkTerrain::SourceSide-1)/2>=WalkTerrain::Cell*(WalkTerrain::Side/2)+TERRAIN_FOLD_REACH+Walker::Radius,
+        "Walking source grid must cover every cell, the physical displacement and the body radius.");
+    mWalkSource=CreateBuffer(md3dDevice.Get(),WalkTerrain::SourceSide*WalkTerrain::SourceSide*5*sizeof(float),
+        D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    CD3DX12_ROOT_PARAMETER roots[3];
+    roots[0].InitAsConstantBufferView(0); roots[1].InitAsUnorderedAccessView(0); roots[2].InitAsShaderResourceView(0);
+    mWalkColumnRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(3,roots));
+    desc.pRootSignature=mWalkColumnRoot.Get();
+#else
+    constexpr UINT pointBytes=256;
+    constexpr UINT bytes=WalkTerrain::Count*sizeof(float);
+#endif
+    const auto shader=LoadShader(L"WalkGround.cso");
+    desc.CS=CD3DX12_SHADER_BYTECODE(shader.Get());
+    Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mWalkGroundPSO)),"Walking ground PSO failed.");
+    mWalkPoints=CreateBuffer(md3dDevice.Get(),pointBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    mWalkGround=CreateBuffer(md3dDevice.Get(),bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mWalkReadback=CreateBuffer(md3dDevice.Get(),bytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+}
+
 void D3DApp::InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics,D3D12_GPU_DESCRIPTOR_HANDLE planet,
     D3D12_GPU_DESCRIPTOR_HANDLE clouds,D3D12_GPU_DESCRIPTOR_HANDLE materials) {
     // The same world probe supplies observer lighting in hidden captures.
     mWorldTectonics=tectonics; mWorldPlanet=planet; mWorldClouds=clouds; mWorldMaterials=materials;
-    D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {};
-    auto shader=LoadShader(L"WalkGround.cso");
-    desc.pRootSignature=mComputeRootSignature.Get(); desc.CS=CD3DX12_SHADER_BYTECODE(shader.Get());
-    Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mWalkGroundPSO)),"Walking ground PSO failed.");
-    mWalkPoints=CreateBuffer(md3dDevice.Get(),256,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-    constexpr UINT bytes=WalkTerrain::Count*sizeof(float);
-    mWalkGround=CreateBuffer(md3dDevice.Get(),bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    mWalkReadback=CreateBuffer(md3dDevice.Get(),bytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
-
     const CD3DX12_DESCRIPTOR_RANGE tectonicRanges[2]={CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,18),
         CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,60)}; // and the erosion's built courses (Erosion.hlsli)
     CD3DX12_DESCRIPTOR_RANGE planetRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),
@@ -38,7 +62,9 @@ void D3DApp::InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics,D3D12_GPU_DES
         CD3DX12_STATIC_SAMPLER_DESC(3,D3D12_FILTER_MIN_MAG_MIP_LINEAR,D3D12_TEXTURE_ADDRESS_MODE_WRAP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
         CD3DX12_STATIC_SAMPLER_DESC(4,D3D12_FILTER_MIN_MAG_MIP_LINEAR,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP) };
     mWorldSoundRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(7,params,5,samplers));
-    shader=LoadShader(L"WorldSound.cso"); desc.pRootSignature=mWorldSoundRoot.Get(); desc.CS=CD3DX12_SHADER_BYTECODE(shader.Get());
+    const auto shader=LoadShader(L"WorldSound.cso");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC desc={};
+    desc.pRootSignature=mWorldSoundRoot.Get(); desc.CS=CD3DX12_SHADER_BYTECODE(shader.Get());
     Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mWorldSoundPSO)),"World sound PSO failed.");
     mWorldSound=CreateBuffer(md3dDevice.Get(),sizeof(mHabitat),D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mWorldReadback=CreateBuffer(md3dDevice.Get(),sizeof(mHabitat),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
@@ -47,11 +73,22 @@ void D3DApp::InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics,D3D12_GPU_DES
 void D3DApp::QueueWalkGround() {
     const Vec3d up=SurfaceUp(mWalkFoot);
     const Vec3d centre=SurfaceCentre(mWalkFoot);
-    mWalkPatchCentre=centre+up*SurfaceRadius(mWalkFoot);
+    const double radius=SurfaceRadius(mWalkFoot);
+    const Vec3d newCentre=centre+up*radius;
+#if TERRAIN_FOLD_REVIEW
+    const double anchor=mView==View::Walk ? mWalker.elevation+.5*(Walker::Radius+mWalker.eye) : Length(mCamPos-centre)-radius;
+    // Reuse an air interval while the capsule remains inside this measured square and near its certified height.
+    if (mView==View::Walk && mWalkPatchValid && !NearMoon(mWalkFoot) && Length(newCentre-mWalkPatchCentre)<.45
+        && std::abs(anchor-mWalkPatchAnchor)<.35) return;
+    mWalkPatchAnchor=anchor;
+#endif
+    mWalkPatchCentre=newCentre;
     Vec3d east=Cross(kNorth,up);
     mWalkPatchX=Normalize(Length(east)>1e-6?east:Cross(Vec3d{1,0,0},up));
     mWalkPatchY=Cross(up,mWalkPatchX);
     if(NearMoon(mWalkFoot)) {
+        mWalkTerrain.ceilings.fill(WalkTerrain::OpenSky);
+        mWalkTerrain.inflated.fill(false);
         const auto surface=Airless::MoonSurface(unsigned(MoonAt(mWalkFoot)));
         for(int y=0;y<WalkTerrain::Side;++y)for(int x=0;x<WalkTerrain::Side;++x) {
             const Vec3d p=mWalkPatchCentre-centre+mWalkPatchX*((x-WalkTerrain::Side/2)*WalkTerrain::Cell)
@@ -61,16 +98,40 @@ void D3DApp::QueueWalkGround() {
         mWalkPatchValid=true;mWalkProbePending=false;return;
     }
     const Vec3d axes[]={mWalkPatchCentre,mWalkPatchX,mWalkPatchY};
+    InitializeWalkGround();
     double* points=nullptr; CD3DX12_RANGE noRead(0,0);
     Check(mWalkPoints->Map(0,&noRead,reinterpret_cast<void**>(&points)),"Walking points map failed.");
     for (int i=0;i<3;++i) { points[4*i]=axes[i].x; points[4*i+1]=axes[i].y; points[4*i+2]=axes[i].z; points[4*i+3]=0; }
+#if TERRAIN_FOLD_REVIEW
+    points[3]=anchor; points[7]=Walker::Radius;
+    std::memcpy(points+12,&mCityGrade,mCityGrade.north.w>.5f ? sizeof(mCityGrade) : offsetof(CityGradeConstants,pads));
+#endif
     mWalkPoints->Unmap(0,nullptr);
     ID3D12DescriptorHeap* heaps[]={mSrvHeap.Get()}; mCommandList->SetDescriptorHeaps(1,heaps);
-    mCommandList->SetComputeRootSignature(mComputeRootSignature.Get()); mCommandList->SetPipelineState(mWalkGroundPSO.Get());
+    mCommandList->SetComputeRootSignature(mComputeRootSignature.Get());
+    mCommandList->SetComputeRootConstantBufferView(0,mWalkPoints->GetGPUVirtualAddress());
+    mCommandList->SetComputeRootDescriptorTable(2,mWorldTectonics);
+#if TERRAIN_FOLD_REVIEW
+    auto sourceWrite=CD3DX12_RESOURCE_BARRIER::Transition(mWalkSource.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    mCommandList->ResourceBarrier(1,&sourceWrite);
+    mCommandList->SetPipelineState(mWalkSourcePSO.Get());
+    mCommandList->SetComputeRootUnorderedAccessView(1,mWalkSource->GetGPUVirtualAddress());
+    mCommandList->Dispatch((WalkTerrain::SourceSide*WalkTerrain::SourceSide+7)/8,1,1);
+    auto sourceRead=CD3DX12_RESOURCE_BARRIER::Transition(mWalkSource.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    mCommandList->ResourceBarrier(1,&sourceRead);
+    mCommandList->SetComputeRootSignature(mWalkColumnRoot.Get());
+    mCommandList->SetPipelineState(mWalkGroundPSO.Get());
     mCommandList->SetComputeRootConstantBufferView(0,mWalkPoints->GetGPUVirtualAddress());
     mCommandList->SetComputeRootUnorderedAccessView(1,mWalkGround->GetGPUVirtualAddress());
-    mCommandList->SetComputeRootDescriptorTable(2,mWorldTectonics);
+    mCommandList->SetComputeRootShaderResourceView(2,mWalkSource->GetGPUVirtualAddress());
+    mCommandList->Dispatch(WalkTerrain::Tiles,WalkTerrain::Tiles,1);
+#else
+    mCommandList->SetPipelineState(mWalkGroundPSO.Get());
+    mCommandList->SetComputeRootUnorderedAccessView(1,mWalkGround->GetGPUVirtualAddress());
     mCommandList->Dispatch((WalkTerrain::Count+63)/64,1,1);
+#endif
     auto barrier=CD3DX12_RESOURCE_BARRIER::Transition(mWalkGround.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
     mCommandList->ResourceBarrier(1,&barrier);
     mCommandList->CopyResource(mWalkReadback.Get(),mWalkGround.Get());
@@ -81,16 +142,155 @@ void D3DApp::QueueWalkGround() {
 void D3DApp::ReadWalkGround() {
     if (!mWalkProbePending) return;
     mWalkProbePending=false; mWalkPatchValid=true;
-    float* heights=nullptr; CD3DX12_RANGE read(0,WalkTerrain::Count*sizeof(float)), noWrite(0,0);
+    CD3DX12_RANGE noWrite(0,0);
+#if TERRAIN_FOLD_REVIEW
+    constexpr UINT tiles=WalkTerrain::Tiles*WalkTerrain::Tiles;
+    WalkTerrain::Column* parts=nullptr;
+    CD3DX12_RANGE read(0,tiles*WalkTerrain::Count*sizeof(*parts));
+    Check(mWalkReadback->Map(0,&read,reinterpret_cast<void**>(&parts)),"Walking column read failed.");
+    std::array<WalkTerrain::Column,WalkTerrain::Count> combined;
+    for (UINT t=0;t<tiles;++t) for (int i=0;i<WalkTerrain::Count;++i)
+        combined[i].Merge(parts[t*WalkTerrain::Count+i]);
+    const auto& centre=combined[WalkTerrain::Count/2];
+    const bool exterior=mView!=View::Walk && centre.folded && !centre.Accessible();
+    for (int i=0;i<WalkTerrain::Count;++i) {
+        if (!(combined[i].radial>-WalkTerrain::OpenSky) || !std::isfinite(combined[i].radial)) mWalkPatchValid=false;
+        mWalkTerrain.Resolve(i,combined[i],Walker::Radius,exterior);
+    }
+#else
+    float* heights=nullptr; CD3DX12_RANGE read(0,WalkTerrain::Count*sizeof(float));
     Check(mWalkReadback->Map(0,&read,reinterpret_cast<void**>(&heights)),"Walking ground read failed.");
     std::memcpy(mWalkTerrain.heights.data(),heights,read.End);
+#endif
     mWalkReadback->Unmap(0,&noWrite);
     for (float h:mWalkTerrain.heights) if (!std::isfinite(h)) { mWalkPatchValid=false; break; }
     ApplyCityWalking();
+#if TERRAIN_FOLD_REVIEW
+    if (mView==View::Walk) {
+        double floor=0,sx=0,sy=0,ceiling=WalkTerrain::OpenSky;
+        const bool valid=mWalkPatchValid && mWalkTerrain.Sample(0,0,floor,sx,sy,ceiling);
+        if (valid && (!centre.folded || mWalker.Fits(floor,ceiling))) {
+            mWalkSafeFoot=mWalkFoot; mWalkSafeEye=mWalker.eye; mWalkSafeGrounded=mWalker.grounded;
+        } else {
+            // A stricter sample at the new centre can invalidate the old interpolation.
+            // Restore a nearby certified pose, including while airborne. Teleports cannot reuse a distant witness.
+            if (Length(mWalkSafeFoot-mWalkFoot)<WalkTerrain::Side*WalkTerrain::Cell) {
+                mWalkFoot=mWalkSafeFoot;
+                mWalker.elevation=Length(mWalkFoot-SurfaceCentre(mWalkFoot))-SurfaceRadius(mWalkFoot);
+                mWalker.eye=mWalkSafeEye; mWalker.grounded=mWalkSafeGrounded;
+            }
+            mWalkVelocity={}; mWalker.vx=mWalker.vy=mWalker.vertical=0;
+            // Query the restored pose again before the next movement.
+            mWalkPatchValid=false;
+        }
+    }
+#endif
+}
+
+// Optional field readback on the initialized game planet. The normal flight and walking queues
+// provide the measurements, including the two actual vertical flight sweeps.
+bool D3DApp::ExportContactColumns() {
+    wchar_t file[MAX_PATH]={};
+    if (!GetEnvironmentVariableW(L"MYPLANETENGINE_CONTACT_PROBE",file,MAX_PATH)) return false;
+    if (!mFlightPoints[0]) throw std::runtime_error("Contact probes require live gameplay initialization.");
+    std::ifstream request(file);
+    std::ofstream walking((std::wstring(file)+L".walk.csv").c_str());
+    std::ofstream flight((std::wstring(file)+L".flight.csv").c_str());
+    if (!request || !walking || !flight) throw std::runtime_error("Cannot open contact request or its result files.");
+    walking<<std::setprecision(12)<<"site,anchor,x,y,latitude,longitude,foot_floor,head_ceiling,radial,folded,air,standing,crouching,head_below_fits,head_above_fits,jump_peak_head\n";
+    flight<<std::setprecision(12)<<"site,latitude,longitude,anchor,raw_floor,raw_ceiling,exterior,winding,overlap,initial,up_target,up_accepted,down_target,down_accepted\n";
+    constexpr double degrees=3.14159265358979323846/180.;
+    auto begin=[&] {
+        Check(mCommandAllocator->Reset(),"Contact sample allocator reset failed.");
+        Check(mCommandList->Reset(mCommandAllocator.Get(),nullptr),"Contact sample command reset failed.");
+    };
+    auto finish=[&] {
+        Check(mCommandList->Close(),"Contact sample close failed.");
+        ID3D12CommandList* lists[]={mCommandList.Get()};
+        mCommandQueue->ExecuteCommandLists(1,lists); WaitForPreviousFrame();
+    };
+    mView=View::Free;
+    auto fly=[&](const std::string& name,Vec3d up,double anchor) {
+        mCamPos=up*(PlanetRadius+anchor);
+        ResetFlightContact(); mFlightSafeRadius[0]=mFlightSafeRadius[1]=0;
+        PrepareFlightContact(FlightPoseNow());
+        begin(); QueueFlightContact(); finish();
+        if (!mFlightPending || !mFlightActive[0]) throw std::runtime_error("The live free camera did not queue its contact.");
+        XMFLOAT4* values=nullptr; CD3DX12_RANGE read(0,mFlightProbes[0].Groups()*sizeof(XMFLOAT4)),none(0,0);
+        Check(mFlightReadback[0]->Map(0,&read,reinterpret_cast<void**>(&values)),"Contact sample read failed.");
+        FlightContact::ColumnReduction col;
+        for (unsigned g=0;g<mFlightProbes[0].Groups();++g)
+            if (!col.Add(values[g].x,values[g].y,values[g].z,values[g].w)) throw std::runtime_error("Invalid flight column.");
+        mFlightReadback[0]->Unmap(0,&none);
+        ReadFlightContact();
+        const double initial=SurfaceAltitude(mCamPos);
+        FlightContact::AirInterval interval;
+        if (!col.Interval(false,interval)) throw std::runtime_error("Flight column lacks an exterior.");
+        const double upper=interval.ceiling<1e18 ? anchor+interval.ceiling+.30 : initial+.5;
+        const double lower=anchor+interval.floor-.30;
+        auto sweep=[&](double target) {
+            const auto before=FlightPoseNow();
+            mCamPos=up*(PlanetRadius+target); PrepareFlightContact(before);
+            begin(); QueueFlightContact(); finish(); ReadFlightContact();
+            return SurfaceAltitude(mCamPos);
+        };
+        const double high=sweep(upper),low=sweep(lower);
+        flight<<name<<','<<asin(up.y)/degrees<<','<<atan2(up.z,up.x)/degrees<<','<<anchor<<','
+              <<anchor+col.floor<<','<<anchor+col.ceiling<<','<<anchor+col.exterior<<','<<col.winding<<','<<col.overlap<<','
+              <<initial<<','<<upper<<','<<high<<','<<lower<<','<<low<<'\n';
+    };
+    std::string name; double lat,lon,anchor;
+    while (request>>name>>lat>>lon>>anchor) {
+        if (!std::isfinite(lat+lon+anchor) || std::abs(lat)>90 || std::abs(lon)>180)
+            throw std::runtime_error("Invalid contact probe coordinate.");
+        const double a=lat*degrees,b=lon*degrees;
+        const Vec3d up={cos(a)*cos(b),sin(a),cos(a)*sin(b)};
+        mCamPos=mWalkFoot=up*(PlanetRadius+anchor); mWalkPatchValid=false;
+        begin(); QueueWalkGround(); finish(); ReadWalkGround();
+        WalkTerrain measured=mWalkTerrain;
+        std::array<WalkTerrain::Column,WalkTerrain::Count> raw{};
+#if TERRAIN_FOLD_REVIEW
+        WalkTerrain::Column* values=nullptr;
+        constexpr unsigned tiles=WalkTerrain::Tiles*WalkTerrain::Tiles;
+        CD3DX12_RANGE read(0,tiles*WalkTerrain::Count*sizeof(*values)),none(0,0);
+        Check(mWalkReadback->Map(0,&read,reinterpret_cast<void**>(&values)),"Walking sample read failed.");
+        for (unsigned t=0;t<tiles;++t) for (int i=0;i<WalkTerrain::Count;++i) raw[i].Merge(values[t*WalkTerrain::Count+i]);
+        mWalkReadback->Unmap(0,&none);
+        for (int i=0;i<WalkTerrain::Count;++i) measured.Resolve(i,raw[i],Walker::Radius,false);
+#else
+        for (int i=0;i<WalkTerrain::Count;++i) raw[i].radial=measured.heights[i];
+#endif
+        double closest=1e20; Vec3d nearColumn=up;
+        for (int i=0;i<WalkTerrain::Count;++i) {
+            const double x=(i%WalkTerrain::Side-WalkTerrain::Side/2)*WalkTerrain::Cell;
+            const double y=(i/WalkTerrain::Side-WalkTerrain::Side/2)*WalkTerrain::Cell;
+            const Vec3d direction=Normalize(mWalkPatchCentre+mWalkPatchX*x+mWalkPatchY*y);
+            const double lo=measured.heights[i],hi=measured.ceilings[i];
+            const bool air=lo<hi,roof=hi<1e18 && air,stand=air && hi-lo>=Walker::Eye,crouch=air && hi-lo>=Walker::CrouchEye;
+            bool below=false,above=false; double peak=-WalkTerrain::OpenSky;
+            if (roof && crouch) {
+                Walker w; w.x=x; w.y=y; w.grounded=false; w.eye=stand?Walker::Eye:Walker::CrouchEye;
+                w.elevation=hi-w.eye+.08; above=w.Fits(lo,hi);
+                w.elevation=hi-w.eye-.08; below=w.Fits(lo,hi); w.vertical=2.0;
+                // Actual controller, with its bilinear patch and half-metre boundaries.
+                if (x<2 && y<2 && below) for (int n=0;n<20;++n) {
+                    w.Advance(1./120,{0,0,false,!stand,false},measured); peak=std::max(peak,w.elevation+w.eye);
+                }
+            }
+            if (roof && x*x+y*y<closest) { closest=x*x+y*y; nearColumn=direction; }
+            walking<<name<<','<<anchor<<','<<x<<','<<y<<','<<asin(direction.y)/degrees<<','<<atan2(direction.z,direction.x)/degrees
+                   <<','<<lo<<','<<hi<<','<<raw[i].radial<<','<<measured.inflated[i]<<','<<air<<','<<stand<<','<<crouch
+                   <<','<<below<<','<<above<<','<<peak<<'\n';
+        }
+        fly(name,up,anchor);
+        if (closest>0 && closest<1e18) fly(name+"_near",nearColumn,anchor);
+    }
+    if (!request.eof()) throw std::runtime_error("Expected contact rows: name latitude longitude centre_altitude_m.");
+    return true;
 }
 
 void D3DApp::ToggleWalking() {
-    if (!mWalkGroundPSO) return;
+    if (!mWorldSoundPSO) return;
     if (mView==View::Walk) {
         if (!MissionMayBoard()) return; // during a mission the pilot boards from beside the shuttle
         SetView(mWalkReturnView);
@@ -119,8 +319,9 @@ void D3DApp::ToggleWalking() {
     Check(mCommandList->Close(),"Walking ground list close failed.");
     ID3D12CommandList* lists[]={mCommandList.Get()}; mCommandQueue->ExecuteCommandLists(1,lists); WaitForPreviousFrame();
     ReadWalkGround();
-    double h=0,sx=0,sy=0;
-    if (!mWalkPatchValid || !mWalkTerrain.Sample(0,0,h,sx,sy) || (!moon && h<0.15) || std::hypot(sx,sy)>Walker::MaxSlope) {
+    double h=0,sx=0,sy=0,ceiling=WalkTerrain::OpenSky;
+    if (!mWalkPatchValid || !mWalkTerrain.Sample(0,0,h,sx,sy,ceiling) || ceiling-h<Walker::CrouchEye
+        || (!moon && h<0.15) || std::hypot(sx,sy)>Walker::MaxSlope) {
         mWalkNoticeUntil=mClock+5.0; mWalkPatchValid=false; return;
     }
     mWalkReturnView=mView; mWalkReturnPos=mCamPos; mWalkReturnForward=mCamForward; mWalkReturnUp=mCamUp;
@@ -133,14 +334,15 @@ void D3DApp::ToggleWalking() {
     mFlightPilot = {};
     mFlightLoads = {};
     MeasureShipAir(mShipPos, {}, Length(mShipPos) - PlanetRadius, 0); // the parked hull still meets the wind at its own position
-    mWalker={}; mWalker.elevation=h; mWalkVelocity={};
+    mWalker={}; mWalker.elevation=h; mWalker.eye=std::min(Walker::Eye,ceiling-h); mWalkVelocity={};
     if(moon){mWalker.gravity=Celestial::Moons[MoonAt(mCamPos)].gravity;mWalker.waterFloor=-1e10;}
     mWalkFoot=centre+Normalize(mWalkFoot-centre)*(radius+h);
+    mWalkSafeFoot=mWalkFoot; mWalkSafeEye=mWalker.eye; mWalkSafeGrounded=true;
     const Vec3d up=SurfaceUp(mWalkFoot);
     Vec3d forward=mCamForward-up*Dot(mCamForward,up);
     if (Length(forward)<1e-6) forward=mWalkPatchY;
     mCamForward=Normalize(forward);
-    SetView(View::Walk); mCamUp=up; mCamPos=mWalkFoot+up*Walker::Eye;
+    SetView(View::Walk); mCamUp=up; mCamPos=mWalkFoot+up*mWalker.eye;
     mWalkPatchValid=true; mWalkJump=false; mWaveReset=true;
     mGroundHeight=h; mOceanElevation=float(h); mWorldPending=mWorldValid=false; mAudio.ResetWorld();
     mHistoryValid=mCloudHistoryValid=false; mPlanetPlantPlacement.Reset();
@@ -201,9 +403,11 @@ void D3DApp::UpdateWalking(float dt) {
     mWalkJump=false;
     const Vec3d vertical=SurfaceUp(mWalkFoot);
     const double bob=mWalkBob&&mWalker.grounded?0.009*std::sin(mWalker.distance*2*XM_PI/0.78)*std::min(Length(mWalkVelocity)/1.5,1.0):0;
-    mCamPos=mWalkFoot+vertical*(mWalker.eye+bob); mCamUp=vertical;
-    double floor=mWalker.elevation,sx=0,sy=0;
-    if (mWalkPatchValid) mWalkTerrain.Sample(mWalker.x,mWalker.y,floor,sx,sy);
+    double floor=mWalker.elevation,sx=0,sy=0,ceiling=WalkTerrain::OpenSky;
+    if (mWalkPatchValid && !mWalkTerrain.Sample(mWalker.x,mWalker.y,floor,sx,sy,ceiling)) {
+        floor=mWalker.elevation; ceiling=mWalker.elevation+mWalker.eye;
+    }
+    mCamPos=mWalkFoot+vertical*std::min(mWalker.eye+bob,ceiling-mWalker.elevation); mCamUp=vertical;
     mGroundHeight=floor; mOceanElevation=float(floor);
     mSunDir=Rotate(mSunDir,kNorth,(held('P')-held('O'))*0.2*dt);
 }

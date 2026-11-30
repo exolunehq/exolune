@@ -113,11 +113,28 @@ PSInput VSMain(uint id : SV_VertexID)
     output.seaHeight=displacement.y;
     output.dir = v.dir;
     output.elevation = v.elevation;
-    output.cornice = float4(f16tof32(v.corniceSite & 0xffffu), f16tof32(v.corniceSite >> 16), v.corniceOffset, 0.0);
+    output.cornice = float4(f16tof32(v.corniceSite & 0x7fffu), f16tof32((v.corniceSite >> 16) & 0x7fffu), v.corniceOffset, 0.0);
+#if TERRAIN_FOLD_REVIEW
+    output.folded = (float)(v.corniceSite >> 31);
+    output.foldParent=float4(0,0,0,v.elevation);
+    if(output.folded>0) {
+        const float h=v.corniceOffset, r2=dot(v.dir.xy,v.dir.xy);
+        const float dz=-r2/(1.0+sqrt(max(0.0,1.0-r2)));
+        const float3 original=float3(v.dir.xy*(faceParams.y+h)-camPlane.xy,h*v.dir.z-faceParams.z+faceParams.y*dz);
+        output.foldParent=float4(v.pos-original,h);
+        output.cornice.z=0;
+    }
+#endif
     output.water = v.water;
     output.inland = float4(InlandSample(v.water.w, v.waterDepth, v.waterCoverage), v.waterDistance);
     output.water.xyz *= output.inland.x;
     output.normal = unit;
+#if TERRAIN_FOLD_REVIEW
+    // The face axes run right and up. The ring axes run counterclockwise and
+    // outward. This winding stays fixed when the sheet turns back on itself.
+    if (output.folded > 0.0 && length2 > 0.0)
+        output.normal = normal * (id < faceCount ? rsqrt(length2) : -rsqrt(length2));
+#endif
     output.decision = decision;
     output.shore = shore;
     output.cellSize = cellSize;
