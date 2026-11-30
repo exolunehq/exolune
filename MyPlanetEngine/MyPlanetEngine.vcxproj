@@ -221,6 +221,8 @@
     <None Include="WorldWeather.hlsli" />
     <None Include="SurfaceProbe.hlsli" />
     <None Include="FlightSweep.hlsli" />
+    <None Include="FlightColumn.hlsli" />
+    <None Include="FlightProbe.hlsli" />
     <None Include="SurfaceWeights.hlsli" />
     <None Include="PlanetFoliageCommon.hlsli" />
     <None Include="PlanetFoliageLod.hlsli" />
@@ -270,6 +272,10 @@
     <None Include="OceanUniform.hlsli" />
     <None Include="OceanSurface.hlsli" />
     <None Include="SurfaceLighting.hlsli" />
+    <None Include="TerrainBedProfile.hlsli" />
+    <None Include="WalkPatch.hlsli" />
+    <None Include="TerrainFold.hlsli" />
+    <ClInclude Include="TerrainFoldSettings.h" />
     <None Include="TerrainCornice.hlsli" />
     <None Include="TerrainCorniceTess.hlsli" />
     <None Include="WaterSsr.hlsli" />
@@ -477,6 +483,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShader.hlsl">
+      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -485,6 +492,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderScreen.hlsl">
+      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -493,6 +501,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderNear.hlsl">
+      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -501,6 +510,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderScreenNear.hlsl">
+      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -659,6 +669,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TerrainCompute.hlsl">
+      <AdditionalInputs>TerrainBedProfile.hlsli;TerrainCornice.hlsli;Relief.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -670,15 +681,35 @@
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
+    <FxCompile Include="TerrainFoldVertices.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>TerrainFoldSettings.h;TerrainFoldGrid.h;TerrainFoldAtlas.hlsli;TerrainCorniceRange.h;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="TerrainFoldSource.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>TerrainFoldSettings.h;TerrainFoldGrid.h;TerrainFoldAtlas.hlsli;TerrainFold.hlsli;TerrainBedProfile.hlsli;Planet.hlsli;Relief.hlsli;SurfaceProbe.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
     <FxCompile Include="WalkGround.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>Celestial.hlsli;SurfaceProbe.hlsli;Relief.hlsli;CityGrade.hlsli;CityGrade.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>WalkPatch.hlsli;TerrainFoldSettings.h;Celestial.hlsli;SurfaceProbe.hlsli;Relief.hlsli;CityGrade.hlsli;FlightSweep.hlsli;FlightColumn.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WalkGroundSource.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WalkPatch.hlsli;TerrainFoldSettings.h;TerrainFold.hlsli;TerrainCornice.hlsli;TerrainBedProfile.hlsli;Celestial.hlsli;SurfaceProbe.hlsli;Relief.hlsli;CityGrade.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="FlightTerrain.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>FlightProbe.hlsli;TerrainFoldSettings.h;TerrainFold.hlsli;TerrainBedProfile.hlsli;SurfaceProbe.hlsli;Relief.hlsli;CityGrade.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="FlightGround.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>SurfaceProbe.hlsli;FlightSweep.hlsli;Relief.hlsli;CityGrade.hlsli;CityGrade.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>FlightProbe.hlsli;FlightSweep.hlsli;FlightColumn.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="WorldSound.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
@@ -686,6 +717,7 @@
       <AdditionalInputs>Celestial.hlsli;SurfaceProbe.hlsli;SurfaceWeights.hlsli;WorldWeather.hlsli;Materials.hlsli;Vegetation.hlsli;Planet.hlsli;Atmosphere.hlsli;Clouds.hlsli;Relief.hlsli;CityGrade.hlsli;Terrain.hlsli;Mesh.hlsli;Shadows.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="TerrainComputePairs.hlsl">
+      <AdditionalInputs>TerrainBedProfile.hlsli;TerrainCornice.hlsli;TerrainCompute.hlsl;Relief.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -914,7 +946,7 @@
     <FxCompile Include="AirlessPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>TerrainFoldSettings.h;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CelestialSky.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
@@ -951,13 +983,14 @@
     </FxCompile>
     <FxCompile Include="TerrainCorniceHull.hlsl">
       <ShaderType>Hull</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>HSMain</EntryPointName>
-      <AdditionalInputs>Planet.hlsli;TerrainCorniceTess.hlsli;TerrainCorniceRange.h;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;TerrainCorniceTess.hlsli;TerrainCorniceRange.h;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="TerrainCorniceDomain.hlsl">
       <ShaderType>Domain</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>DSMain</EntryPointName>
-      <AdditionalInputs>Planet.hlsli;Noise.hlsli;PlanetSettings.hlsli;TerrainCornice.hlsli;TerrainCorniceTess.hlsli;TerrainCorniceRange.h;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>TerrainFoldSettings.h;TerrainFoldGrid.h;TerrainFoldAtlas.hlsli;Planet.hlsli;Noise.hlsli;PlanetSettings.hlsli;TerrainBedProfile.hlsli;TerrainCornice.hlsli;TerrainCorniceTess.hlsli;TerrainCorniceRange.h;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="VertexShader.hlsl">
+      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;Mesh.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>

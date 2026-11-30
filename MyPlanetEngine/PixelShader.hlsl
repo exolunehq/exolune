@@ -398,7 +398,16 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     const float faceArea2 = dot(faceCross, faceCross);
     const float3 faceNormal = faceArea2 > 1e-20 ? faceCross * rsqrt(max(faceArea2, 1e-20)) : up;
     const float faceUp = dot(faceNormal, up);
+#if TERRAIN_FOLD_REVIEW
+    // The undeformed directions retain the material winding through a fold.
+    // A ceiling can face inward even when both sides are drawn.
+    const float2 chartDx = ddx(input.dir.xy), chartDy = ddy(input.dir.xy);
+    const float winding = chartDy.x * chartDx.y - chartDy.y * chartDx.x;
+    const bool foldedFace = input.folded > 0.0 && winding != 0.0;
+    const float3 outwardFace = (foldedFace ? winding : faceUp) < 0.0 ? -faceNormal : faceNormal;
+#else
     const float3 outwardFace = faceUp < 0.0 ? -faceNormal : faceNormal;
+#endif
     const float2 seaDx=ddx(input.seaParam),seaDy=ddy(input.seaParam);
     const float footprint = sqrt(max(dot(dpdx, dpdx), dot(dpdy, dpdy))); // pixel size (m)
     // The relief's view (Tectonics.hlsli): the ground and the sea floor in hypsometric tints, lit by the sun over the relief
@@ -431,7 +440,13 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     uint4 fineNear = (uint4)0x80u;
     [branch] if (screenWeight < 1.0)
     {
-        if (input.elevation >= -300.0 || input.inland.x > 0.0)
+        // A radial height spline cannot locate the underside of a folded bed.
+        // Sample its material at the visible 3D point on the mesh.
+        bool useHeightSpline = input.elevation >= -300.0 || input.inland.x > 0.0;
+#if TERRAIN_FOLD_REVIEW
+        useHeightSpline = useHeightSpline && !foldedFace;
+#endif
+        if (useHeightSpline)
             splineNormal = SplineNormal(input.chart, input.corner, up, splineSurface, splineElevation, splineWeight);
         fineNormal = FineNormal(up, fineWeight, fineElevation, fineInland, fineFlow, fineUncertainty, fineNear);
     }
@@ -451,6 +466,14 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         if (parentArea > 1e-20)
             vertexNormal = normalize(vertexNormal + outwardFace
                 - parentFace * (dot(parentFace, up) < 0.0 ? -rsqrt(parentArea) : rsqrt(parentArea)));
+    }
+#endif
+#if TERRAIN_FOLD_REVIEW
+    if (foldedFace)
+    {
+        // Interpolate the oriented mesh normal across the lip. At a cusp the
+        // two sides can cancel; the rasterized triangle resolves that side.
+        vertexNormal = dot(input.normal, outwardFace) > 0.0 ? normalize(input.normal) : outwardFace;
     }
 #endif
     // The grain starts below the lighting's cells, and fewer slopes hide within them.
@@ -718,7 +741,12 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         const float wallWeight = max(1.0 - smoothstep(0.57, 0.72, localUp), faceWeight);
         const float3 wallNormal = normalize(lerp(localCover, outwardFace, faceWeight));
         const float3 meshCover = normalize(lerp(broadCover, wallNormal, wallWeight));
-        const float3 coverNormal = normalize(lerp(meshCover, screenNormal, screenWeight));
+        float3 coverNormal = normalize(lerp(meshCover, screenNormal, screenWeight));
+#if TERRAIN_FOLD_REVIEW
+        // An undercut ceiling sheds snow and soil, but a recessed shelf on a steep cliff keeps
+        // the field's macro slope so snow or scree stripes do not appear as the fold fades in.
+        if (foldedFace && dot(vertexNormal, up) < dot(coverNormal, up)) coverNormal = vertexNormal;
+#endif
         const float coarseOctaves = max(log2(input.cellSize / SHORE_BASELINE), 0.0);
         const float fineOctaves = max(log2(fineCell / SHORE_BASELINE), 0.0);
         const float wideOctaves = lerp(coarseOctaves, fineOctaves, coverWeight);
@@ -756,6 +784,39 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             grain -= dot(grain, vertexNormal) * vertexNormal;
             const float matteSlope = 0.40;
             normal = normalize(vertexNormal - grain * rsqrt(1.0 + dot(grain, grain) / (matteSlope * matteSlope)));
+#if TERRAIN_FOLD_REVIEW
+            // Distant pixel-space rock-bed shading relay (100-1800 m): uses the exact same beds
+            // and lenses as the 3D fold, taking over smoothly once tessellated edges widen past
+            // the 1.1 m overhang lip and fading out before pixels blur the beds.
+            const float farDist = length(input.pos);
+            // Like the other limits drawn on heights, a bed fades where the grid cannot place it:
+            // drawn on a coarse wall's facets, its contours zigzag with the triangles (docs/principes.md).
+            const float wallSpan = 0.25 * input.cellSize * SlopeOf(dot(vertexNormal, up));
+            const float bedBlur = sqrt(materialSpread * materialSpread + wallSpan * wallSpan);
+            const float farBedGate = smoothstep(100.0, 260.0, farDist)
+                                   * (1.0 - smoothstep(1.5, 4.0, bedBlur))
+                                   * (1.0 - smoothstep(1.4, 2.8, footprint))
+                                   * smoothstep(2.0, 7.0, elevation)
+                                   * smoothstep(0.65, 1.20, SlopeOf(dot(coverNormal, up)));
+            [branch] if (farBedGate > 0.001)
+            {
+                const CorniceBed bed = CorniceBedAt(at);
+                const float farBed = farBedGate * bed.lens;
+                if (farBed > 0.001)
+                {
+                    float dSoft;
+                    const float soft = CorniceBedSoft(elevation - bed.shift, dSoft);
+                    cavity *= 1.0 - 0.58 * farBed * soft;
+                    float3 upTan = up - dot(up, normal) * normal;
+                    const float ut2 = dot(upTan, upTan);
+                    if (ut2 > 1e-6)
+                    {
+                        upTan *= rsqrt(ut2);
+                        normal = normalize(normal + upTan * clamp(dSoft * 1.45, -1.5, 0.95) * farBed);
+                    }
+                }
+            }
+#endif
         }
     }
 

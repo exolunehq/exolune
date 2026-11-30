@@ -110,5 +110,9 @@ PSInput VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     output.slopeSpread = SlopeSpread(roughness, cellSize);
     output.geology     = geology;
     output.horizon     = float2(horizon, skyVis);
+#if TERRAIN_FOLD_REVIEW
+    output.folded      = 0.0;
+    output.foldParent  = float4(0,0,0,elevation);
+#endif
     return output;
 }

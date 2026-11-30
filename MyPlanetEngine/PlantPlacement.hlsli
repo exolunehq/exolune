@@ -397,6 +397,24 @@ void PlacePlantTile(uint4 record, uint tileIndex)
             pos = FaceLocal((float3)(k.p + (double3)(k.up * e) - cam));
             span = k.size / (length(pos) * pixelAngle);
         }
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+        const float undeformedE = e;
+        float plantFoldWeight = 0.0;
+        float3 plantFoldNormal = upLocal;
+        const float3 plantFoldDelta = FoldDeltaAt(k.p * INV_R, upLocal, e, pos, plantFoldWeight, plantFoldNormal);
+        if (plantFoldWeight > 0.0)
+        {
+            const float3 effNormal = normalize(lerp(normalLocal, plantFoldNormal, plantFoldWeight));
+            // Trees, shrubs and herbs cannot root on undercut ceilings or vertical folded walls.
+            if (dot(effNormal, upLocal) < 0.45)
+                continue;
+            pos += plantFoldDelta;
+            e += dot(plantFoldDelta, upLocal);
+            span = k.size / (length(pos) * pixelAngle);
+        }
+#else
+        const float undeformedE = e;
+#endif
         const float meshCell = MeshCell(xy);
         const float2 pixels = PlantPixelRange();
         const float fade = flags & 1u ? step(lerp(pixels.x, pixels.y, 0.5), span) * step(meshCell / k.size, lerp(OBJECT_CELLS.x, OBJECT_CELLS.y, 0.5))
@@ -412,7 +430,7 @@ void PlacePlantTile(uint4 record, uint tileIndex)
         // fade (PlanetFoliageMeshVertex.hlsl), and to a quarter of the mesh's cell there: deeper than the gap to the ground the mesh
         // draws, which grows with its cells (measured: none floats by half a pixel, tools/banc_vegetation.py tests).
         const float burial = max(0.15 * k.size, 0.25 * meshCell);
-        const float gap = (e - drawn - burial - 0.03 * k.size) / (length(pos) * pixelAngle); // px, > 0: floating
+        const float gap = (undeformedE - drawn - burial - 0.03 * k.size) / (length(pos) * pixelAngle); // px, > 0: floating
         counters.InterlockedMax(PLANT_GAP * 4, (uint)(max(gap, 0.0) * 100.0));
         if (gap > 0.5)
             counters.InterlockedAdd(PLANT_FLOATING * 4, 1u);

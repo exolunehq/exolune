@@ -22,6 +22,9 @@
 #include "Vegetation.hlsli"
 #include "Shadows.hlsli"
 #include "Moss.hlsli"
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+#include "TerrainFoldAtlas.hlsli"
+#endif
 
 StructuredBuffer<FaceVertex> mesh : register(t0);         // the mesh as drawn
 RWStructuredBuffer<ObjectInstance> instances : register(u0);
@@ -144,7 +147,13 @@ bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out floa
         const FaceVertex v = mesh[ids[k]];
         if ((asuint(v.pos.x) & 0x7fffffffu) > 0x7f800000u) // culled: NaN
             return false;
-        elevation += bary[k] * max(v.elevation, TERRAIN_MIN_HEIGHT);
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+        // Reconstruct the undeformed substrate elevation; callers apply the 3D fold directly.
+        const float vElev = (v.corniceSite >> 31) != 0u ? v.corniceOffset : v.elevation;
+#else
+        const float vElev = v.elevation;
+#endif
+        elevation += bary[k] * max(vElev, TERRAIN_MIN_HEIGHT);
         waterLevel += bary[k] * v.water.w;
         horizon += bary[k] * v.horizon;
         corners[k] = v.pos;
@@ -402,7 +411,11 @@ void CullMain(uint3 id : SV_DispatchThreadID)
     const bool onMesh = MeshElevationAt(xy, meshElevation, horizon, meshNormal, meshWater);
     if (onMesh)
     {
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+        const float margin = 1.0 + TERRAIN_FOLD_REACH + 0.05 * length(sea + upFace * meshElevation);
+#else
         const float margin = 1.0 + 0.05 * length(sea + upFace * meshElevation);
+#endif
         low = max(meshElevation - margin, TERRAIN_MIN_HEIGHT);
         high = meshElevation + margin;
         // Conservative Pass-1 water rejection: skip deeply submerged ocean/lake/river cells before expensive Pass-2 ExactElevation!
@@ -490,7 +503,19 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
 
     // Its foot, and the camera's say: how far, how large on screen, whether the mesh carries it, whether in view.
     const double3 footPoint = k.p + (double3)(up * e0);
-    const float3 pos = FaceLocal((float3)(footPoint - cam));
+    float3 pos = FaceLocal((float3)(footPoint - cam));
+    float placedE0 = e0;
+    const float3 upLocal = FaceLocal(up);
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+    float foldWeight = 0.0;
+    float3 foldedNormal = upLocal;
+    const float3 foldDelta = FoldDeltaAt(u, upLocal, e0, pos, foldWeight, foldedNormal);
+    if (foldWeight > 0.0)
+    {
+        pos += foldDelta;
+        placedE0 = e0 + dot(foldDelta, upLocal);
+    }
+#endif
     const float dist = length(pos);
     const float span = k.size / (dist * pixelAngle);
     const float3 centred = pos + float3(camPlane.xy, R + faceParams.z);
@@ -510,7 +535,6 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         const float safeR = min((Window(DEADWOOD) * 0.5 - 2.5) * k.cell, 95.0);
         fade *= 1.0 - smoothstep(0.62 * safeR, safeR, dist);
     }
-    const float3 upLocal = FaceLocal(up);
     const float3 shadowSweep = ((stone && k.d >= 0.25) || (deadwood && k.d >= 0.5)) && foliageShadowInfo.x > 0.5 && dist < 44.0
         ? -lightDir.xyz * min(1.8 * k.size / max(dot(upLocal, lightDir.xyz), 0.18), 28.0) : 0.0;
     if ((fade <= 0.0 || !MaybeVisible(pos, pos, shadowSweep, k.size)) && !census)
@@ -526,7 +550,24 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     const float e1 = adjacent.x, e2 = adjacent.y;
     const float3 normal = normalize(cross(t1 * (1.0 + e1 / R) + up * (e1 - e0), t2 * (1.0 + e2 / R) + up * (e2 - e0)));
     const float2 gradient = float2(e1 - e0, e2 - e0); // m per m
-    const float steepness = length(gradient);
+    float steepness = length(gradient);
+    float3 normalLocal = FaceLocal(normal);
+    float3 coverNormalLocal = normalLocal;
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+    if (foldWeight > 0.0)
+    {
+        const float3 blended = lerp(normalLocal, foldedNormal, foldWeight);
+        if (dot(blended, blended) > 1e-12)
+            normalLocal = normalize(blended);
+        const float foldedUp = dot(normalLocal, upLocal);
+        // Reject tufts, deadwood and stones on overhang ceilings or steep undercut faces.
+        if (!census && foldedUp < (stone ? 0.35 : 0.50))
+            return;
+        if (foldedUp < dot(coverNormalLocal, upLocal))
+            coverNormalLocal = normalLocal;
+        steepness = max(steepness, SlopeOf(foldedUp));
+    }
+#endif
     float uphill = 0.0, curvature = 0.0;
     if (stone)
     {
@@ -544,7 +585,6 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     r.pos.xy = float2(steepness, uphill);
 
     // The ground's materials at its place, filtered to its cell: mean albedos without expensive triplanar fetches.
-    const float3 normalLocal = FaceLocal(normal);
     const float3 q = (float3)(footPoint - (double3)detailAnchor.xyz * (double)detailOrigin.w);
     const float3 north = float3(faceX.y, faceY.y, faceZ.y);
     const float sinLat = dot(upLocal, north);
@@ -565,7 +605,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     gBedLens = 0.0;
     gCellSize = k.cell;
     // Pass 0.0 for strataShift (gMaterialTextures == 0.0 skips rock strata completely -> saves 88 dead 3D hashes/candidate!).
-    const Materials m = GroundMaterials(q, e0, upLocal, normalLocal, normalLocal, sinLat, poleward, log2(k.cell),
+    const Materials m = GroundMaterials(q, placedE0, upLocal, coverNormalLocal, coverNormalLocal, sinLat, poleward, log2(k.cell),
                                         t1 * k.cell, t2 * k.cell, 0.0, 0.0, 0.0);
     // The ground's shares as the pixels layer them (PixelShader.hlsl, GroundAt): soils, scree, rock, the beach's sand, snow.
     const float loose = (1.0 - m.snow) * (1.0 - m.beach) * (1.0 - m.rock), soils = loose * (1.0 - m.screeWeight);
@@ -789,7 +829,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     o.axisX = axisX;
     o.burial = burial;
     o.axisY = axisY;
-    o.elevation = e0;
+    o.elevation = placedE0;
     o.albedo = saturate(albedo);
     #ifdef AIRLESS_SURFACE
     o.albedo.b=PackObjectCanopy(o.albedo.b,0);

@@ -30,6 +30,7 @@
 #include "Climate.h"
 #include "WalkController.h"
 #include "FlightContact.h"
+#include "TerrainFoldGrid.h"
 #include "AirlessTerrain.h"
 #include "FlightFrame.h"
 #include "FlightDynamics.h"
@@ -81,6 +82,7 @@ protected:
     // window has a button for each, and F1 to F12 do the same: the camera goes there, in the test's view or the game's,
     // the temporal smoothing starts afresh, the test's label shows in the title, and the focus comes back to fly.
     struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false;
+        bool fixedLocation=false; // sol-fixe pins a terrain landmark to its longitude as weather advances
         // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
         // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
         const Mission::Definition* mission=nullptr; bool airborne=false; int missionPadValues[2]={0,0}; double missionPad[2][4]={}; };
@@ -286,6 +288,14 @@ protected:
     ComPtr<ID3D12PipelineState> mCorniceShadePSO, mCorniceScreenPSO, mCorniceNearPSO, mCorniceScreenNearPSO;
     static constexpr double NearDetailClearance = 1000.0;
     ComPtr<ID3D12PipelineState> mComputePSO;
+    ComPtr<ID3D12PipelineState> mTerrainFoldPSO, mTerrainFoldSourcePSO;
+    ComPtr<ID3D12RootSignature> mFoldComputeRoot, mFoldGraphicsRoot;
+    struct FoldFrame {
+        XMINT4 chart, origin[TERRAIN_FOLD_GRID_LEVELS];
+        double eye[4];
+    };
+    ComPtr<ID3D12Resource> mFoldAtlas, mFoldGridBuffer;
+    FoldFrame* mFoldGrid = nullptr;
     ComPtr<ID3D12PipelineState> mComputePairsPSO; // the same, in a flight: the lattice in pairs of floats (round 8)
 
     // High dynamic range: the scene renders in linear light into mHdrTarget, then the tone map pass
@@ -654,6 +664,13 @@ protected:
     FlightFrame::Orbit mOrbitFrame;
     double mGroundHeight = 0.0; // terrain height under the camera, read back from the GPU
     double mFaceFactor = 2.0;   // face half-width = factor x height above the ground
+#if TERRAIN_FOLD_REVIEW
+    float mFoldRoughness = 0;
+    TerrainFoldGrid::LocalFrame mFoldLocalFrame;
+    bool mFoldAtlasValid = false;
+    UINT mFoldErosion = ~0u;
+    CityGradeConstants mFoldGrade = {};
+#endif
     double mCameraSpeed = 100.0; // detached-camera travel speed in metres per second
     bool mWireframe = false;
 
@@ -776,14 +793,18 @@ protected:
     View mWalkReturnView = View::Cockpit;
     Walker mWalker;
     WalkTerrain mWalkTerrain;
+    double mWalkPatchAnchor=0;
+    Vec3d mWalkSafeFoot={};
+    double mWalkSafeEye=Walker::Eye;
+    bool mWalkSafeGrounded=false;
     Vec3d mWalkFoot = {}, mWalkVelocity = {}, mWalkPatchCentre = {}, mWalkPatchX = {}, mWalkPatchY = {};
     Vec3d mWalkReturnPos = {}, mWalkReturnForward = {}, mWalkReturnUp = {};
     bool mWalkProbePending = false, mWalkPatchValid = false, mStartWalking = false;
     bool mWalkJump = false, mWalkBob = true, mAudioMuted = false, mAudioReady = false;
     double mWalkNoticeUntil = 0.0;
-    ComPtr<ID3D12PipelineState> mWalkGroundPSO, mWorldSoundPSO;
-    ComPtr<ID3D12RootSignature> mWorldSoundRoot;
-    ComPtr<ID3D12Resource> mWalkPoints, mWalkGround, mWalkReadback, mWorldSound, mWorldReadback;
+    ComPtr<ID3D12PipelineState> mWalkGroundPSO, mWalkSourcePSO, mWorldSoundPSO;
+    ComPtr<ID3D12RootSignature> mWalkColumnRoot, mWorldSoundRoot;
+    ComPtr<ID3D12Resource> mWalkPoints, mWalkSource, mWalkGround, mWalkReadback, mWorldSound, mWorldReadback;
     XMFLOAT4 mHabitat[6] = {}; // habitat/weather, foot contacts, then observer canopy/height
     float mObserverCanopy=0;
     FootContact CurrentFootContact() const;
@@ -794,7 +815,9 @@ protected:
     void InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics, D3D12_GPU_DESCRIPTOR_HANDLE planet,
         D3D12_GPU_DESCRIPTOR_HANDLE clouds, D3D12_GPU_DESCRIPTOR_HANDLE materials);
     void QueueWalkGround();
+    void InitializeWalkGround();
     void ReadWalkGround();
+    bool ExportContactColumns();
     void ToggleWalking();
     void UpdateWalking(float dt);
     void QueueWorldSound();
@@ -819,12 +842,17 @@ protected:
     void ReadFlightContact();
     void PrepareFlightContact(const FlightPose& before);
     void QueueFlightContact();
-    ComPtr<ID3D12PipelineState> mFlightContactPSO;
+    ComPtr<ID3D12PipelineState> mFlightContactPSO,mFlightTerrainPSO;
+    ComPtr<ID3D12RootSignature> mFlightContactRoot;
+    ComPtr<ID3D12Resource> mFlightSource;
     ComPtr<ID3D12Resource> mFlightPoints[2],mFlightContacts[2],mFlightReadback[2];
     CityGradeConstants mCityGrade={}; // this frame's earthworks, for the frame and the flight contact
     FlightContact::Probe mFlightProbes[2];
     FlightContact::Span mFlightSpans[2];
-    FlightPose mFlightBefore,mFlightAfter;
+    FlightPose mFlightBefore,mFlightAfter,mFlightLastAccepted;
+    Vec3d mFlightSafeCentre[2]={};
+    double mFlightSafeRadius[2]={},mFlightSafeDepth[2]={};
+    View mFlightAcceptedView=View::Free;
     View mFlightView=View::Free;
     bool mFlightActive[2]={false,false},mFlightPending=false,mFlightQueued=false,mFlightRecovery=true;
     Vec3d mFlightSlideNormal={},mFlightSlideOrigin={};

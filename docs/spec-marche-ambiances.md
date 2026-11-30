@@ -23,7 +23,7 @@
 - Alt releases the cursor; Windows menu activation must not capture route keys or suspend the game loop.
 
 **Disembarkation**
-- Query current relief once, then place the eye instantly on dry ground beside the ship's projected position.
+- Query the dry ground beside the ship. Under a folded bed, place the walker on the floor of the connected air interval if the crouched body fits.
 - Refuse submerged ground and slopes above 45 degrees; show a message in the action overlay.
 - Hold the ship at its saved pose, with throttle and jets stopped.
 - J returns to that pose from any walking distance.
@@ -35,15 +35,15 @@
 - Normalize diagonals; smooth acceleration and braking.
 - Gravity: 9.81 m/s²; jump: 4 m/s at launch, approximately 0.8 m high.
 - Substeps: at most 1/120 s; frame integration capped at 0.1 s.
-- Sample a 9×9 grid of shared relief over 4×4 m, at 0.5 m spacing.
+- Sample 9×9 walking columns over 4×4 m at 0.5 m spacing. In fold review mode their shared source triangles have a 0.125 m pitch and cover the possible 2.2 m overhang around the body.
 - Carry position, look and tangent velocity around the sphere in double precision.
-- Interpolate the local height field; test a 0.25 m footprint and 0.30 m obstacle margin.
+- Interpolate ordinary ground heights and test a 0.25 m footprint with a 0.30 m obstacle margin. At a fold, inflate the source triangles by the body radius and require the foot and head centres to fit within one connected air interval.
 - Block steep ascent; retain motion along a blocked face.
 - Keep ordinary descending slopes grounded; ledges start gravitational falls.
 - Stop at unsampled or submerged ground.
-- The footprint approximates height-field contact; it is not a full capsule sweep against arbitrary meshes.
+- A ceiling arrests a jump and limits standing height until the walker leaves the low passage. If a recentered terrain sample cuts the body, restore the last nearby verified position and probe it again.
 - Trees, placed rocks and the hull currently have no solid collision; swimming is not implemented.
-- Terrain generation, filtering and rendered geometry remain unchanged.
+- The terrain renderer, free-flight contacts and walking probe share the fold review switch. [Terrain geometry](geometrie.md)
 
 **Foot contacts**
 - Trigger by actual grounded distance; no repeated steps while blocked or airborne.
@@ -108,6 +108,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours to
 - Check birds move across stereo when turning; sea and orbit should have no dry-land fauna.
 - Match the contact label and audible material at several sites; cross visible coating boundaries while walking.
 - The focused checks write isolated six-step auditions to ignored `x64/WalkingChecks/pas-*.wav`.
+- With the fold review build, `python tools/tests/contact_columns.py --exe x64/Release/MyPlanetEngine.exe --out G:/Exolune-Revues/contacts --run` reads the live walking columns and sweeps the free camera against the same coastal, inland and flat sites. Choose a new output directory for each run. The CSV files preserve the measured bounds and accepted camera positions.
+- Replay the ordinary jump on those exact returned columns with `x64/WalkingChecks/walking_checks.exe --contact-columns G:/Exolune-Revues/contacts/columns.txt.walk.csv`. This exercises landing on the coastal floor, standing clearance under the inland bed and the flat ballistic control.
 - Initial prototype choices are archived in `log/spec-marche-ambiances-historique.md`.
 
 **Research and decision**

@@ -1,0 +1,10 @@
+# Seed 0. Irregular rock beds: varied thickness, hard beds without recess, dip, patchy outcrops.
+# Look for straight parallel dashes, a bed every few metres, or bands under an overhang. Fly around each site.
+Reported steep slopes from 300 m | 4260.2 -8.149257 126.179265 32.87 -127.23 sol-fixe | -10 168
+Inland approach at 18.9 m clearance | 4024.9 -8.150569 126.172951 20.81 -164.61 sol-fixe | -10 168
+Inland bed from the historical approach | 4054.90 -8.150569 126.172951 38.971 153.374 sol-fixe | -10 168
+Inland underside from the side | 4027.981 -8.150784233 126.173057524 -24.702 150.040 sol-fixe | -10 168
+Reported sea cliff at 20 m | 19.8 -46.985131 -32.984175 6.16 -135.05 sol-fixe | -40 -10
+Coastal bed from the known cliff approach | 70.30 -46.984989 -32.983334 73.193 71.903 sol-fixe | -40 -10
+Coastal bed from the front | 14.997 -46.984979429 -32.983129526 6.843 6.773 sol-fixe | -40 -10
+Dry low-slope control | 31.65 -11.04542 50.06777 12 55.3 sol-fixe | 10 70

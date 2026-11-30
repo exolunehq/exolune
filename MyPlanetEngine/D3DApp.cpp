@@ -12,6 +12,7 @@
 #include "Tectonics.h"
 #include "TerrainFocus.h"
 #include "TerrainCorniceRange.h"
+#include "TerrainFoldSettings.h"
 #include "Climate.h"
 #include "Erosion.h"
 #include "WaterGuardProjection.h"
@@ -64,7 +65,9 @@ namespace
                              WaterSsrSrv = CharactersSrv + Characters::DescriptorCount,
                              WaterSsrUav = WaterSsrSrv + 2,
                              FoliageShadowSrv = WaterSsrUav + 2,
-                             WaterGuardSrv = FoliageShadowSrv + 1, DescriptorCount = WaterGuardSrv + 1 };
+                             WaterGuardSrv = FoliageShadowSrv + 1,
+                             FoldSrv = WaterGuardSrv + 1, FoldCbv = FoldSrv + 1,
+                             DescriptorCount = FoldCbv + 1 };
     // Render target views: the back buffers, then the HDR image, the composite image, the two histories and the terrain's
     // sunlit part, for the clouds' shade.
     // Then the cloud temporal pass's fresh light and data, its two histories, light, data and offset each, and the light
@@ -971,7 +974,7 @@ bool D3DApp::InitDirect3D() {
     CD3DX12_DESCRIPTOR_RANGE citySunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,53);
     CD3DX12_DESCRIPTOR_RANGE charSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,54);
     CD3DX12_DESCRIPTOR_RANGE foliageSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,55);
-    CD3DX12_ROOT_PARAMETER params[17];
+    CD3DX12_ROOT_PARAMETER params[19];
     params[0].InitAsConstantBufferView(0);
     params[1].InitAsShaderResourceView(0, 0, D3D12_SHADER_VISIBILITY_VERTEX);
     params[2].InitAsDescriptorTable(1, &lutRange, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -989,13 +992,23 @@ bool D3DApp::InitDirect3D() {
     params[14].InitAsDescriptorTable(1,&charSunRange,D3D12_SHADER_VISIBILITY_PIXEL);
     params[15].InitAsDescriptorTable(1,&foliageSunRange,D3D12_SHADER_VISIBILITY_PIXEL);
     params[16].InitAsConstants(4,2,0,D3D12_SHADER_VISIBILITY_VERTEX); // shadow cascade index for ObjectShadow.hlsl
+    params[17].InitAsShaderResourceView(96,0,D3D12_SHADER_VISIBILITY_DOMAIN);
+    params[18].InitAsConstantBufferView(3,0,D3D12_SHADER_VISIBILITY_DOMAIN);
     mRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(17, params, 5, samplers));
+#if TERRAIN_FOLD_REVIEW
+    mFoldGraphicsRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(_countof(params),params,5,samplers));
+#endif
     // Terrain compute: frame constants, its output (UAV), the tectonic map the relief reads (Relief.hlsli).
-    CD3DX12_ROOT_PARAMETER computeParams[3];
+    CD3DX12_ROOT_PARAMETER computeParams[5];
     computeParams[0].InitAsConstantBufferView(0);
     computeParams[1].InitAsUnorderedAccessView(0);
     computeParams[2].InitAsDescriptorTable(2, tectonicRanges);
+    computeParams[3].InitAsConstantBufferView(3);
+    computeParams[4].InitAsShaderResourceView(96);
     mComputeRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(3, computeParams, 1, &samplers[3]));
+#if TERRAIN_FOLD_REVIEW
+    mFoldComputeRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(_countof(computeParams),computeParams,1,&samplers[3]));
+#endif
     CD3DX12_ROOT_PARAMETER screenParams[8];
     screenParams[0].InitAsConstantBufferView(0);
     screenParams[1].InitAsUnorderedAccessView(0);
@@ -1014,7 +1027,7 @@ bool D3DApp::InitDirect3D() {
     // Objects' placement, both passes: frame constants, the mesh as drawn (SRV), instances and counters (UAVs), the
     // materials and their sampler, the placement's constants; the candidates' list and the second pass's dispatch, written
     // by the first (UAVs), read by the second (SRVs).
-    CD3DX12_ROOT_PARAMETER objectParams[19];
+    CD3DX12_ROOT_PARAMETER objectParams[20];
     objectParams[0].InitAsConstantBufferView(0);
     objectParams[1].InitAsShaderResourceView(0);
     objectParams[2].InitAsUnorderedAccessView(0);
@@ -1029,8 +1042,17 @@ bool D3DApp::InitDirect3D() {
     for (UINT i = 0; i < 4; ++i) objectParams[11 + i].InitAsUnorderedAccessView(4 + i); // stable plant scratch
     for (UINT i = 0; i < 3; ++i) objectParams[15 + i].InitAsUnorderedAccessView(8 + i); // the plant tiles' kept ground (PlanetPlantPlacement)
     objectParams[18].InitAsDescriptorTable(2, tectonicRanges); // the relief's tectonic map, for the exact ground
+#if TERRAIN_FOLD_REVIEW
+    CD3DX12_DESCRIPTOR_RANGE foldRanges[2];
+    foldRanges[0].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 96, 0, 0); // t96: mFoldAtlas at FoldSrv
+    foldRanges[1].Init(D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 3, 0, 1);  // b3: mFoldGridBuffer at FoldCbv
+    objectParams[19].InitAsDescriptorTable(2, foldRanges);
+    const UINT objectParamCount = 20;
+#else
+    const UINT objectParamCount = 19;
+#endif
     const CD3DX12_STATIC_SAMPLER_DESC objectSamplers[2] = { samplers[1], samplers[3] };
-    mObjectRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(19, objectParams, 2, objectSamplers));
+    mObjectRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(objectParamCount, objectParams, 2, objectSamplers));
     // The atmosphere pass, full screen: frame constants, HDR and atmosphere tables, the relief shadow mesh, the terrain's
     // sunlit part, the clouds' frame (b1) and textures, the planet map, then the cloud temporal pass's images.
     CD3DX12_DESCRIPTOR_RANGE postRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 0); // t0..t3
@@ -1158,6 +1180,9 @@ bool D3DApp::InitDirect3D() {
             "Terrain screen near shade PSO creation failed.");
         const auto hull = LoadShader(L"TerrainCorniceHull.cso"), domain = LoadShader(L"TerrainCorniceDomain.cso");
         const auto cornicePipeline = [&](D3D12_GRAPHICS_PIPELINE_STATE_DESC desc, ComPtr<ID3D12PipelineState>& state) {
+#if TERRAIN_FOLD_REVIEW
+            desc.pRootSignature=mFoldGraphicsRoot.Get();
+#endif
             desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH;
             desc.HS = CD3DX12_SHADER_BYTECODE(hull.Get());
             desc.DS = CD3DX12_SHADER_BYTECODE(domain.Get());
@@ -1428,6 +1453,16 @@ bool D3DApp::InitDirect3D() {
     ComPtr<ID3DBlob> pairsCs = LoadShader(L"TerrainComputePairs.cso");
     computeDesc.CS = CD3DX12_SHADER_BYTECODE(pairsCs.Get());
     Check(md3dDevice->CreateComputePipelineState(&computeDesc, IID_PPV_ARGS(&mComputePairsPSO)), "Compute PSO creation failed.");
+#if TERRAIN_FOLD_REVIEW
+    const auto foldCs = LoadShader(L"TerrainFoldVertices.cso");
+    computeDesc.pRootSignature=mFoldComputeRoot.Get();
+    computeDesc.CS = CD3DX12_SHADER_BYTECODE(foldCs.Get());
+    Check(md3dDevice->CreateComputePipelineState(&computeDesc, IID_PPV_ARGS(&mTerrainFoldPSO)), "Terrain fold PSO creation failed.");
+    const auto foldSource=LoadShader(L"TerrainFoldSource.cso");
+    computeDesc.CS=CD3DX12_SHADER_BYTECODE(foldSource.Get());
+    Check(md3dDevice->CreateComputePipelineState(&computeDesc,IID_PPV_ARGS(&mTerrainFoldSourcePSO)), "Terrain fold source PSO creation failed.");
+    computeDesc.pRootSignature=mComputeRootSignature.Get();
+#endif
     ComPtr<ID3DBlob> horizonCs = LoadShader(L"Horizon.cso"); // the same signature: it writes into the terrain's vertices
     computeDesc.CS = CD3DX12_SHADER_BYTECODE(horizonCs.Get());
     Check(md3dDevice->CreateComputePipelineState(&computeDesc, IID_PPV_ARGS(&mHorizonPSO)), "Horizon PSO creation failed.");
@@ -1555,6 +1590,27 @@ bool D3DApp::InitDirect3D() {
     mFaceVertexBuffer = CreateBuffer(md3dDevice.Get(), sizeof(FaceVertex) * (MaxVertexCount + 1), D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mReadbackBuffer = CreateBuffer(md3dDevice.Get(), sizeof(FaceVertex), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+#if TERRAIN_FOLD_REVIEW
+    const UINT foldSide=TERRAIN_FOLD_GRID_CELLS+1;
+    const UINT foldElements=foldSide*foldSide*TERRAIN_FOLD_GRID_LEVELS;
+    const UINT foldCbBytes=(sizeof(FoldFrame)+255)&~255;
+    mFoldAtlas=CreateBuffer(md3dDevice.Get(),20ull*foldElements,D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mFoldGridBuffer=CreateBuffer(md3dDevice.Get(),foldCbBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    Check(mFoldGridBuffer->Map(0,&noRead,reinterpret_cast<void**>(&mFoldGrid)),"Terrain fold grid map failed.");
+    *mFoldGrid={};
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC foldSrv={};
+        foldSrv.ViewDimension=D3D12_SRV_DIMENSION_BUFFER;
+        foldSrv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        foldSrv.Format=DXGI_FORMAT_UNKNOWN;
+        foldSrv.Buffer.NumElements=foldElements;
+        foldSrv.Buffer.StructureByteStride=20;
+        md3dDevice->CreateShaderResourceView(mFoldAtlas.Get(),&foldSrv,cpuDescriptor(FoldSrv));
+        D3D12_CONSTANT_BUFFER_VIEW_DESC foldCbv={mFoldGridBuffer->GetGPUVirtualAddress(),foldCbBytes};
+        md3dDevice->CreateConstantBufferView(&foldCbv,cpuDescriptor(FoldCbv));
+    }
+#endif
     mFinePositions = CreateBuffer(md3dDevice.Get(), FineSampleBytes * FineVertexCount, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mFineNormals = CreateBuffer(md3dDevice.Get(), FineSampleBytes * FineVertexCount, D3D12_HEAP_TYPE_DEFAULT,
@@ -1899,6 +1955,7 @@ bool D3DApp::InitDirect3D() {
     CreatePlanetMap();
     InitializeWorld(GpuDescriptor(TectonicSrv),GpuDescriptor(PlanetMapSrv),GpuDescriptor(CloudSrv),GpuDescriptor(MaterialSrv));
     InitializeFlightContact();
+    if (ExportContactColumns()) PostQuitMessage(0);
     return true;
 }
 
@@ -2608,6 +2665,9 @@ void D3DApp::Draw() {
         if (!NearMoon(mCamPos) && !mMeshFrozen && !trembleTest && !mWaveReset && std::isfinite(nadir->elevation)) {
             mGroundHeight = std::max({0.0, (double)nadir->elevation, (double)nadir->water.w});
             mOceanElevation=nadir->elevation;
+#if TERRAIN_FOLD_REVIEW
+            mFoldRoughness=nadir->roughness;
+#endif
         }
         CD3DX12_RANGE noWrite(0, 0);
         mReadbackBuffer->Unmap(0, &noWrite);
@@ -2679,6 +2739,22 @@ void D3DApp::Draw() {
     const bool earthDetailed=!airless && earthProxy<1;
     D3D12_RECT bodyBounds;
     const bool surfaceDetailed=earthDetailed || (airless && CelestialRect(mMoonCentre,bodyRadius+heightEnvelope,bodyBounds));
+#if TERRAIN_FOLD_REVIEW
+    const auto smooth=[](double a,double b,double v) {
+        const double t=std::max(0.0,std::min(1.0,(v-a)/(b-a))); return t*t*(3-2*t);
+    };
+    const bool foldActive=earthDetailed && clearance<900.0;
+    const double foldClearanceFade=foldActive?(1.0-smooth(650.0,900.0,clearance)):0.0;
+    TerrainFoldGrid::BodyChart foldChart=TerrainFoldGrid::Chart(up);
+    if (mFoldAtlasValid) {
+        const TerrainFoldGrid::BodyChart prior={mFoldGrid->chart.x,mFoldGrid->chart.y};
+        const double axis[3]={up.x,up.y,up.z};
+        if (prior.sign*axis[prior.axis]>.82*std::abs(axis[foldChart.axis])) foldChart=prior;
+    }
+    double chartX=0,chartY=0;
+    TerrainFoldGrid::Project(foldChart,up,bodyRadius,chartX,chartY);
+    const double stableMesh=(foldActive && clearance<220.0)?smooth(.42,.70,mFoldRoughness)*(1-smooth(175,220,clearance)):0;
+#endif
     if(mMoonMesh!=mActiveMoon){mTerrainKept=mScreenKept=mHistoryValid=false;mMeshFrozen=false;}
     mMoonMesh=mActiveMoon;
 
@@ -2689,6 +2765,10 @@ void D3DApp::Draw() {
         const double distance = mSettings.trembleSpeed * clearance / 60.0 * (mFrameNumber - TrembleWarmup);
         meshUp = Normalize(Rotate(mCamPos, Normalize(Cross(up, horizontal)), distance / Length(mCamPos)));
     }
+#if TERRAIN_FOLD_REVIEW
+    // The tremble diagnostic moves the same tracking point as flight while its real eye stays still.
+    TerrainFoldGrid::Project(foldChart,meshUp,bodyRadius,chartX,chartY);
+#endif
 
     if (!mMeshFrozen) {
         const double horizon = std::acos(std::min(1.0,(bodyRadius-(airless?16000:0))/Length(bodyCamera)));
@@ -2699,7 +2779,13 @@ void D3DApp::Draw() {
         // every vertex each frame (docs/log/spec-stabilite.md, cause 2).
         const double meshGround = airless ? mMoonSurface.Height(Airless::Vec{ bodyCamera.x, bodyCamera.y, bodyCamera.z },
             std::max(.25, mFaceFactor * clearance)) : mGroundHeight;
-        mMeshHalfWidth = std::min(mFaceFactor * std::max(camAltitude - meshGround, .01), extent);
+        const double meshClearance = std::max(camAltitude - meshGround, .01);
+        mMeshHalfWidth = std::min(mFaceFactor * meshClearance, extent);
+#if TERRAIN_FOLD_REVIEW
+        // A 25 cm native face supplies fixed parent triangles. The domain shader
+        // resolves the same geological sheet at a finer, world-anchored pitch.
+        mMeshHalfWidth+=stableMesh*(.125*FaceCells-mMeshHalfWidth);
+#endif
         mMeshRingCount = std::min(MaxRings, (UINT)std::ceil(std::log(extent / mMeshHalfWidth) / std::log(RingGrowth)));
         mMeshOuterSpan = extent - mMeshHalfWidth;
         const double cell = 2.0 * mMeshHalfWidth / FaceCells;
@@ -2719,6 +2805,27 @@ void D3DApp::Draw() {
         if (Length(mMeshX) < 1e-6) mMeshX = Cross({ 1.0, 0.0, 0.0 }, meshUp); // ponytail: the face spins over the poles
         mMeshX = Normalize(mMeshX);
         mMeshY = Cross(meshUp, mMeshX);
+#if TERRAIN_FOLD_REVIEW
+        if (stableMesh>0) {
+            const Vec3d anchor=TerrainFoldGrid::Direction(foldChart,256.0*std::round(chartX/256.0),256.0*std::round(chartY/256.0),bodyRadius);
+            if (anchor.x!=mFoldLocalFrame.up.x || anchor.y!=mFoldLocalFrame.up.y || anchor.z!=mFoldLocalFrame.up.z)
+                mFoldLocalFrame=TerrainFoldGrid::Rebase(mFoldLocalFrame,anchor,meshUp,bodyRadius);
+            mMeshZ=Normalize(meshUp*(1-stableMesh)+anchor*stableMesh);
+            mMeshX=Cross(kNorth,mMeshZ);
+            if (Length(mMeshX)<1e-6) mMeshX=Cross(Vec3d{1,0,0},mMeshZ);
+            mMeshX=Normalize(mMeshX);
+            const Vec3d aligned=Normalize(mFoldLocalFrame.east-mMeshZ*Dot(mFoldLocalFrame.east,mMeshZ));
+            const double yaw=std::atan2(Dot(Cross(mMeshX,aligned),mMeshZ),Dot(mMeshX,aligned));
+            mMeshX=stableMesh>=1 ? aligned : Normalize(Rotate(mMeshX,mMeshZ,stableMesh*yaw));
+            mMeshY=Cross(mMeshZ,mMeshX);
+            const double scale=bodyRadius/Dot(meshUp,mMeshZ);
+            const double x=Dot(meshUp,mMeshX)*scale, y=Dot(meshUp,mMeshY)*scale;
+            const Vec3d centre=mMeshX*x+mMeshY*y;
+            const Vec3d fixed=mMeshX*TerrainFoldGrid::Snap(x,mFoldLocalFrame.phaseX)
+                             +mMeshY*TerrainFoldGrid::Snap(y,mFoldLocalFrame.phaseY);
+            mMeshOffset=centre+mMeshOffset*(1-stableMesh)+(fixed-centre)*stableMesh;
+        }
+#endif
     }
     const Vec3d faceX = mMeshX, faceY = mMeshY, faceZ = mMeshZ;
     const double halfWidth = mMeshHalfWidth;
@@ -3112,6 +3219,24 @@ void D3DApp::Draw() {
     mConstants->nadir[1] = faceZ.y;
     mConstants->nadir[2] = faceZ.z;
     mConstants->nadir[3] = airless?double(mMoonSurface.seed):0.0;
+#if TERRAIN_FOLD_REVIEW
+    const FoldFrame previousFold=*mFoldGrid;
+    const bool sameGrade=mFoldGrade.north.w==mCityGrade.north.w && (mCityGrade.north.w<=.5f
+        || std::memcmp(&mFoldGrade,&mCityGrade,sizeof(mCityGrade))==0);
+    const bool keepFold=foldActive && mFoldAtlasValid && foldChart.axis==previousFold.chart.x
+        && foldChart.sign==previousFold.chart.y && mFoldErosion==mErosionMode && sameGrade;
+    bool fillFold=foldActive && !keepFold;
+    mFoldGrid->chart={foldChart.axis,foldChart.sign,foldActive?1:0,keepFold?1:0};
+    mFoldGrid->eye[0]=chartX; mFoldGrid->eye[1]=chartY; mFoldGrid->eye[2]=foldClearanceFade; mFoldGrid->eye[3]=0.0;
+    for (unsigned level=0;level<TERRAIN_FOLD_GRID_LEVELS;++level) {
+        const int x=TerrainFoldGrid::Origin(chartX,level), y=TerrainFoldGrid::Origin(chartY,level);
+        const XMINT4& old=previousFold.origin[level];
+        mFoldGrid->origin[level]={x,y,old.x,old.y};
+        fillFold|=foldActive && (x!=old.x || y!=old.y);
+    }
+    if (!sameGrade) mFoldGrade=mCityGrade;
+    mFoldErosion=mErosionMode; mFoldAtlasValid=foldActive;
+#endif
     // The sea's time: the clock's, or a 60 fps frame's when frames are captured, so that captures repeat.
     const bool oceanReset=mWaveReset;
     UpdateOceanPlane(!mCine.empty() ? 1.0 / mCineFps : mSettings.Automated() ? 1.0 / 60.0 : dt, faceX, faceY, faceZ);
@@ -3124,6 +3249,10 @@ void D3DApp::Draw() {
         { 0.0f, 0.0f, 0.0f, mConstants->waveAxisX.w } };
     bool sameMesh = mTerrainKept && std::memcmp(&terrainInputs, &mTerrainInputs, offsetof(TerrainInputs, lightDir)) == 0;
     bool sameTerrain = sameMesh && std::memcmp(&terrainInputs, &mTerrainInputs, sizeof(TerrainInputs)) == 0;
+#if TERRAIN_FOLD_REVIEW
+    if (fillFold || previousFold.chart.z!=mFoldGrid->chart.z
+        || (foldActive && (previousFold.eye[0]!=chartX || previousFold.eye[1]!=chartY || previousFold.eye[2]!=foldClearanceFade))) sameMesh=sameTerrain=false;
+#endif
     mTerrainInputs = terrainInputs;
     mTerrainKept = true;
     // In a flight, the mesh slid this frame and the previous one: the lattice split in pairs of floats, the exact
@@ -3186,6 +3315,36 @@ void D3DApp::Draw() {
     // for the air (Shadows.hlsli).
     auto terrainWritten = CD3DX12_RESOURCE_BARRIER::UAV(mFaceVertexBuffer.Get());
     mCommandList->ResourceBarrier(1, &terrainWritten);
+#if TERRAIN_FOLD_REVIEW
+    if (foldActive && !sameTerrain && faceCell>0) {
+        mCommandList->SetComputeRootSignature(mFoldComputeRoot.Get());
+        mCommandList->SetComputeRootConstantBufferView(0,mConstantBuffer->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootDescriptorTable(2,GpuDescriptor(TectonicSrv));
+        mCommandList->SetComputeRootConstantBufferView(3,mFoldGridBuffer->GetGPUVirtualAddress());
+        if(fillFold) {
+            auto atlasWrite=CD3DX12_RESOURCE_BARRIER::Transition(mFoldAtlas.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            mCommandList->ResourceBarrier(1,&atlasWrite);
+            mCommandList->SetComputeRootUnorderedAccessView(1,mFoldAtlas->GetGPUVirtualAddress());
+            mCommandList->SetPipelineState(mTerrainFoldSourcePSO.Get());
+            mCommandList->Dispatch((TERRAIN_FOLD_GRID_CELLS+8)/8,TERRAIN_FOLD_GRID_CELLS+1,TERRAIN_FOLD_GRID_LEVELS);
+            const auto atlasRead=CD3DX12_RESOURCE_BARRIER::Transition(mFoldAtlas.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            mCommandList->ResourceBarrier(1,&atlasRead);
+        }
+        const double nearSpan=642.0+Length(mMeshOffset)+std::hypot(mConstants->camPlane.x,mConstants->camPlane.y);
+        const int rings=std::min(int(ringCount),int(std::ceil(std::log(std::max(1.0,nearSpan/halfWidth))/std::log(RingGrowth)))+1);
+        const UINT groups=(FaceVertexCount+UINT(rings)*RingVertexCount+63)/64;
+        mCommandList->SetComputeRootUnorderedAccessView(1,mFaceVertexBuffer->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootShaderResourceView(4,mFoldAtlas->GetGPUVirtualAddress());
+        mCommandList->SetPipelineState(mTerrainFoldPSO.Get());
+        mCommandList->Dispatch(std::min(groups, TERRAIN_FOLD_GROUPS_PER_ROW),
+            (groups + TERRAIN_FOLD_GROUPS_PER_ROW - 1) / TERRAIN_FOLD_GROUPS_PER_ROW, 1);
+        mCommandList->ResourceBarrier(1, &terrainWritten);
+        mCommandList->SetComputeRootSignature(mComputeRootSignature.Get());
+        mCommandList->SetComputeRootConstantBufferView(0,mConstantBuffer->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootUnorderedAccessView(1,mFaceVertexBuffer->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootDescriptorTable(2,GpuDescriptor(TectonicSrv));
+    }
+#endif
     mCommandList->SetPipelineState(airless?mAirlessHorizonPSO.Get():mHorizonPSO.Get());
     if (!sameTerrain) mCommandList->Dispatch((vertexCount + 63) / 64, 1, 1);
     auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(mFaceVertexBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -3348,9 +3507,10 @@ void D3DApp::Draw() {
         mCommandList->ResourceBarrier(1, &toRead);
     }
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
-    if (surfaceDetailed)
+    if (surfaceDetailed) {
         mCommandList->CopyBufferRegion(mReadbackBuffer.Get(), 0, mFaceVertexBuffer.Get(), vertexCount * sizeof(FaceVertex),
             sizeof(FaceVertex));
+    }
 
     // Objects near the camera (docs/spec-objets-proximite.md): placed afresh every frame on the planet's lattice, in the
     // windows of cells around the camera, on the planes of the planet axes that can be the vertical's largest there.
@@ -3402,6 +3562,9 @@ void D3DApp::Draw() {
     mCommandList->SetComputeRootShaderResourceView(9, mObjectDispatch->GetGPUVirtualAddress());
     mCommandList->SetComputeRootDescriptorTable(10, GpuDescriptor(PlanetMapSrv));
     mCommandList->SetComputeRootDescriptorTable(18, GpuDescriptor(TectonicSrv));
+#if TERRAIN_FOLD_REVIEW
+    mCommandList->SetComputeRootDescriptorTable(19, GpuDescriptor(FoldSrv));
+#endif
     const double faceCell = 2.0 * halfWidth / double(FaceCells);
     const auto placeClass = [&](UINT firstSlice, UINT count, int firstOctave, UINT window, double maxCells) {
         UINT skip = 0;
@@ -3444,7 +3607,11 @@ void D3DApp::Draw() {
             mPlanetPlantPlacement.Run(mCommandList.Get(), mObjectRootSignature.Get(), mObjectDispatchSignature.Get(),
                 mConstantBuffer->GetGPUVirtualAddress(), mFaceVertexBuffer.Get(), mObjectInstances.Get(), mObjectCounters.Get(),
                 GpuDescriptor(MaterialSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(TectonicSrv), &placement,
-                sizeof(PlacementConstants) / 4, placement.planeCount, activeSlices);
+                sizeof(PlacementConstants) / 4, placement.planeCount, activeSlices
+#if TERRAIN_FOLD_REVIEW
+                , GpuDescriptor(FoldSrv)
+#endif
+                );
         }
     }
     if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 13);
@@ -3541,8 +3708,16 @@ void D3DApp::Draw() {
     const City& shadowCity=mActiveMoon==int(MoonCityBody)&&mMoonCity.Ready()?mMoonCity:mCity;
 
     ID3D12DescriptorHeap* heaps[] = { mSrvHeap.Get() };
-    const auto bindTerrain = [&](ID3D12PipelineState* pso) {
+    const auto bindTerrain = [&](ID3D12PipelineState* pso, bool patches=false, bool bindIndex=true) {
+#if TERRAIN_FOLD_REVIEW
+        mCommandList->SetGraphicsRootSignature(patches?mFoldGraphicsRoot.Get():mRootSignature.Get());
+        if(patches) {
+            mCommandList->SetGraphicsRootShaderResourceView(17,mFoldAtlas->GetGPUVirtualAddress());
+            mCommandList->SetGraphicsRootConstantBufferView(18,mFoldGridBuffer->GetGPUVirtualAddress());
+        }
+#else
         mCommandList->SetGraphicsRootSignature(mRootSignature.Get());
+#endif
         mCommandList->SetPipelineState(pso);
         mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
         mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
@@ -3561,7 +3736,7 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootDescriptorTable(14,mCharacters.ShadowSrv());
         mCommandList->SetGraphicsRootDescriptorTable(15,GpuDescriptor(FoliageShadowSrv));
         mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        mCommandList->IASetIndexBuffer(&mIndexBufferView);
+        if(bindIndex) mCommandList->IASetIndexBuffer(&mIndexBufferView);
     };
     const UINT faceIndices = 6 * FaceCells * FaceCells;
     UINT corniceStart = 0, corniceEnd = 0;
@@ -3574,8 +3749,15 @@ void D3DApp::Draw() {
         corniceStart = first > 0 ? faceIndices + 6 * RingVertexCount * first : 0;
         corniceEnd = faceIndices + 6 * RingVertexCount * last;
     }
+#if TERRAIN_FOLD_REVIEW
+    if(foldActive && faceCell>0) {
+        const double reach=642.0+Length(mMeshOffset)+std::hypot(mConstants->camPlane.x,mConstants->camPlane.y);
+        const UINT last=std::min(ringCount,UINT(std::ceil(std::log(std::max(1.0,reach/halfWidth))/std::log(RingGrowth)))+1);
+        corniceStart=0; corniceEnd=std::max(corniceEnd,faceIndices+6*RingVertexCount*last);
+    }
+#endif
     const auto terrainPass = [&](ID3D12PipelineState* pso, bool patches) {
-        mCommandList->SetPipelineState(pso);
+        bindTerrain(pso,patches,false);
         mCommandList->IASetPrimitiveTopology(patches ? D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST
                                                     : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     };
