@@ -27,7 +27,8 @@ History of field adjustments: what changed, why, what it cost or brought, and ho
 **2026-11-30 · Matte snow, clean and worn snow**
 
 - **Specular:** snow roughness 0.40–0.52 → 0.90 (cold powder) to 0.74 (near 0 C). It was the glossiest ground on the planet and read as plastic from 3 km. Measured snow BRDFs are near Lambertian with a broad forward lobe only.
-- **Clean snow:** the snow_02 scan's twigs and grit covered every snowfield. They now stay on worn snow only: warmer snow, near rock, and regional patches of 25 m to 1.5 km. Clean snow keeps the scan's grain at half relief, without its colour. About 80 % clean on the cold plateau at 78.07, 120.32.
+- **Clean snow:** the snow_02 scan's twigs and grit covered every snowfield. They now stay on worn snow only: warmer snow, near rock, and regional patches of 25 m to 1.5 km. Clean snow drops the scan entirely: its relief kept the debris as pits. Its grain is the procedural bands at 2.5 times their slope. About 80 % clean on the cold plateau at 78.07, 120.32.
+- **Crystal glints:** points of 2 to 3 mm instead of 1 cm discs, which read as confetti from a few metres (user review in flight).
 - **Settings:** `SNOW_CLEAN` in `PlanetSettings.hlsli`. Back: `SNOW_CLEAN.z = -10` gives worn snow everywhere.
 - [Snow from the air and on foot](../tools/tests/2026-11-30-neige.txt)
 
