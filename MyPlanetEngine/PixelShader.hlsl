@@ -464,10 +464,13 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                                    screenSpread, screenWeight);
     // On the screen relief, what the relief finer than its texels leaves lit, about its own normal: the mesh's, its cells
     // sliding under the view, made the light tremble with them.
-    const float sunShare = SunAboveHorizon(dot(up, lightDir.xyz), input.horizon.x, horizonSpread)
+    // The water's surface is flat over its bed: the bed's finer relief shades the ground, never the water. Under the sea
+    // that relief is the bed's, rough along the young ridges: it cut a dark line through the glint seen from orbit.
+    const float waterSunShare = SunAboveHorizon(dot(up, lightDir.xyz), input.horizon.x, horizonSpread)
+                              * ShipShadowOn(input.pos) * CityShadowOn(input.pos) * CharShadowOn(input.pos);
+    const float sunShare = waterSunShare
                          * FinerReliefLit(dot(normalize(lerp(normalize(input.normal), screenNormal, screenWeight)), lightDir.xyz),
-                                          lerp(input.slopeSpread, slopeSpread, screenWeight))
-                         * ShipShadowOn(input.pos) * CityShadowOn(input.pos) * CharShadowOn(input.pos);
+                                          lerp(input.slopeSpread, slopeSpread, screenWeight));
     float elevation = lerp(lerp(lerp(input.elevation, splineElevation, splineWeight), fineElevation, fineWeight), screenElevation,
                            screenWeight);
     const float4 inlandSample = lerp(lerp(input.inland, fineInland, fineWeight), screenInland, screenWeight);
@@ -765,12 +768,12 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     SeaSurface water = (SeaSurface)0;
     [branch] if (oceanCoverage > 0.0 && inlandCoverage < 1.0)
         water = SeaSurfaceAt(input.pos, dpdx, dpdy, q, dqdx, dqdy, log2(footprint), up, ClimateAt(materialSampler, PlanetDirection(up), footprint).y,
-                             0.0, waterBedElevation, oceanShoreSigma, sunShare, input.seaParam, seaDx, seaDy, input.seaHeight);
+                             0.0, waterBedElevation, oceanShoreSigma, waterSunShare, input.seaParam, seaDx, seaDy, input.seaHeight);
     [branch] if (inlandCoverage > 0.0)
     {
         InlandOpticalSlopes(up, input.cellSize, waterLevel, waterDepth, footprint, dqdx, dqdy, depthStep, levelStep);
         const SeaSurface river = InlandWaterAt(input.pos, q, dqdx, dqdy, log2(footprint), up, vertexNormal, waterLevel,
-                                               waterDepth, depthStep, levelStep, waterFlow, sunShare);
+                                               waterDepth, depthStep, levelStep, waterFlow, waterSunShare);
         const float blend = inlandCoverage / max(sea, 1e-8);
         water.radiance = lerp(water.radiance, river.radiance, blend);
         water.sunRadiance = lerp(water.sunRadiance, river.sunRadiance, blend);
