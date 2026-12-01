@@ -1,7 +1,13 @@
-# Snow: matte BRDF (no plastic sheen) and clean snow beside worn snow with debris. Compare from the air and on foot.
-Reported view, 3 km over the snow plateau, sun high | 7900 78.07 120.32 30 200 | 45 100
-Same plateau, low sun ahead (forward scattering, no highlight) | 7900 78.07 120.32 20 20 | 20 120
+# Snow: clean wind-sculpted snow (sastrugi, powder grain, sparse crystals), subtle crust/grazing specular without plastic sheen, and worn snow beside it. Compare from the air and on foot.
+Reported view, 3 km over the snow plateau, sun high (no plastic) | 7900 78.07 120.32 30 200 | 45 100
+Same plateau, 3 km, low 10° sun ahead (soft forward sheen) | 7900 78.07 120.32 20 180 | -2 120
+Same plateau, 3 km, mid sun behind | 7900 78.07 120.32 20 20 | 20 120
 Low flight, 30 m, clean and worn zones | 4921.5 78.07 120.32 25 20 | 20 120
+Low flight, 30 m, clean snow facing low sun (drifts and sheen) | 4921.5 78.07 120.40 22 180 | 5 120
 On foot in a worn patch (twigs and grit kept) | 4896 78.07 120.32 35 20 | 20 120
-On foot, clean snow nearby | 4896 78.07 120.40 35 20 | 20 120
-On foot, sunset grazing light | 4896 78.07 120.32 20 90 | 10 -5
+On foot, 4.5 m, clean snow (sastrugi and powder grain) | 4896 78.07 120.40 35 20 | 20 120
+Close-up, 1.8 m, clean snow oblique sun (grain, sheen and crystals) | 4893.3 78.07 120.40 28 155 | 5 120
+Close-up, 1.8 m, clean snow sunset grazing light | 4893.3 78.07 120.40 22 275 | 10 -5
+Close-up, 0.3 m, HORIZON sunset grazing light (reported confetti witness) | 4915.1 78.07 120.40 20.62 -72.97 | 10 -5
+On foot, sunset grazing light (worn snow) | 4896 78.07 120.32 20 90 | 10 -5
+Southern cold plateau, overhead sun control | 4770 -47.207948 75.090399 25 -122 | -40 70

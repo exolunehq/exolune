@@ -131,12 +131,13 @@ float3 GrainColor(int2 grain, uint seed)
     return shade * float3(1.0, 0.97, 0.93);
 }
 
-// What a recipe gives at a point: the height (m), and the colour factor and cavity there.
+// What a recipe gives at a point: the height (m), colour factor, cavity, and roughness offset around the material mean.
 struct Sample
 {
     float height;
     float3 color;
     float cavity;
+    float roughness;
 };
 
 // Sand, on an 8 m tile: its mottling and gentle bumps; the grain is in the fine tile. The ripples are drawn
@@ -148,6 +149,7 @@ Sample Sand(float2 p)
     s.height = 0.02 * PeriodicNoise(p * 0.5, 4, 15u);
     s.color = (1.0 + 0.06 * mottle) * float3(1.0, 0.99, 0.97);
     s.cavity = 1.0;
+    s.roughness = 0.0;
     return s;
 }
 
@@ -168,6 +170,7 @@ Sample FineSand(float2 p)
     else if (grainHeight > 0.0)
         s.color *= GrainColor(grain, 62u);
     s.cavity = 1.0;
+    s.roughness = 0.0;
     return s;
 }
 
@@ -272,6 +275,7 @@ Sample Rock(float2 p)
             * (1.0 + 0.30 * crust) * (1.0 - 0.35 * crack) * (1.0 - 0.15 * recess);
     s.color = lerp(s.color, lichenColor, lichen);
     s.cavity = 1.0 - 0.35 * crack - 0.2 * crevice - 0.08 * chamfer * chamfer - 0.15 * recess;
+    s.roughness = 0.0;
     return s;
 }
 
@@ -293,6 +297,7 @@ Sample FineRock(float2 p)
              + 0.0001 * Random(crystal, 83u) - pitDepth;
     s.color = shade * (1.0 - 0.3 * pitted);
     s.cavity = 1.0 - 0.4 * pitted;
+    s.roughness = 0.0;
     return s;
 }
 
@@ -330,6 +335,7 @@ Sample Scree(float2 p)
     s.height = 0.0;
     s.color = 1.35; // dust
     s.cavity = 1.0;
+    s.roughness = 0.0;
     Stones(p, TILES[MATERIAL_SCREE], 10.0, 41u, s);
     Stones(p, TILES[MATERIAL_SCREE], 24.0, 48u, s);
     return s;
@@ -343,6 +349,7 @@ Sample FineScree(float2 p)
     s.height = 0.00015 * speck;
     s.color = 1.0 + 0.08 * speck;
     s.cavity = 1.0;
+    s.roughness = 0.0;
     int2 grain;
     const float grainHeight = Grains(p * 256.0, 256, 91u, 0.3, float2(0.2, 0.4), grain) / 256.0;
     if (grainHeight > 0.0)
@@ -352,6 +359,80 @@ Sample FineScree(float2 p)
     }
     Stones(p, 1.0, 50.0, 100u, s);
     Stones(p, 1.0, 120.0, 108u, s);
+    return s;
+}
+
+// Clean wind-sculpted snow on a 4 m tile (y axis aligned with prevailing wind in Materials.hlsli):
+// streamlined sastrugi drifts and carved flutes (0.4-2.5 m), scalloped wind ripples (12-40 cm), and soft
+// granular snow clusters (1.5-12 cm). Relief comes primarily from 3D sculpted slopes; troughs keep only a
+// delicate glacial-blue micro-cavity and never read as dark smudges or debris.
+Sample CleanSnow(float2 p)
+{
+    const float2 uv = p / TILES[MATERIAL_SNOW_CLEAN];
+    const float2 w1 = float2(PeriodicNoise(uv * 2.0, int2(2, 2), 110u), PeriodicNoise(uv * 2.0, int2(2, 2), 111u));
+    const float2 w2 = float2(PeriodicNoise(uv * 4.0, int2(4, 4), 112u), PeriodicNoise(uv * 4.0, int2(4, 4), 113u));
+    const float2 q = uv + 0.11 * w1 + 0.035 * w2;
+
+    // Sweeping streamlined sastrugi elongated along y (prevailing wind) across mixed scales to avoid regular rhythm.
+    const float s0 = PeriodicNoise(q * float2(4.0, 2.0), int2(4, 2), 114u);
+    const float s0Shift = PeriodicNoise((q + float2(0.028, 0.050)) * float2(4.0, 2.0), int2(4, 2), 114u);
+    const float ridge0 = 0.255 - sqrt(s0 * s0 + 0.016);
+    const float s1 = PeriodicNoise((q + float2(0.035 * s0, 0.025 * ridge0)) * float2(8.0, 3.0), int2(8, 3), 115u);
+    const float ridge1 = 0.255 - sqrt(s1 * s1 + 0.018);
+    const float s2 = PeriodicNoise((q + float2(0.025 * s1, 0.020 * s0)) * float2(14.0, 5.0), int2(14, 5), 123u);
+    const float driftPatch = 0.62 + 0.62 * smoothstep(-0.35, 0.35, PeriodicNoise(uv * 2.0, int2(2, 2), 116u));
+
+    // Transverse wind ripples and scalloped erosion scoops (12-45 cm), heavily warped so they stay organic.
+    const float2 qRip = uv + 0.075 * w1 + 0.032 * w2 + float2(0.022 * s1, 0.042 * s0);
+    const float rip1 = PeriodicNoise(qRip * float2(7.0, 16.0), int2(7, 16), 117u);
+    const float scoop = PeriodicNoise(qRip * float2(18.0, 9.0), int2(18, 9), 118u);
+    const float ripProfile = 0.56 * rip1 + 0.44 * (0.255 - sqrt(scoop * scoop + 0.020));
+
+    // Soft pillowing and sintered granular snow clusters (3-12 cm); drop exact-Nyquist c4=256 to avoid grazing normal boil.
+    const float c1 = PeriodicNoise(uv * 32.0, int2(32, 32), 119u);
+    const float c2 = PeriodicNoise(uv * 64.0, int2(64, 64), 120u);
+    const float c3 = PeriodicNoise(uv * 128.0, int2(128, 128), 121u);
+
+    const float asymLip = 0.48 * (s0 - s0Shift) * smoothstep(-0.16, 0.28, s0);
+    const float hSastrugi = 0.052 * driftPatch * (0.48 * s0 + 0.36 * ridge0 + asymLip + 0.38 * s1 + 0.22 * ridge1 + 0.20 * s2);
+    const float hRipples = 0.018 * (0.65 + 0.50 * driftPatch) * ripProfile;
+    const float hClumps = 0.0058 * c1 + 0.0020 * c2 + 0.00055 * c3;
+
+    // Put delicate glacial-blue cavity inside crisp carved wind flutes and granular pores, not broad bruised blotches.
+    const float hn = clamp((hSastrugi + hRipples) / 0.032, -1.0, 1.0);
+    const float flute = clamp((0.35 * (ridge0 + ridge1) + 0.50 * ripProfile) * driftPatch, -1.0, 1.0);
+    const float hm = clamp(hClumps / 0.0042, -1.0, 1.0);
+    const float recess = saturate(-0.45 * flute - 0.50 * hm - 0.18 * hn);
+
+    Sample s;
+    s.height = hSastrugi + hRipples + hClumps;
+    s.color = (1.0 + 0.016 * hn + 0.022 * flute + 0.020 * hm) * lerp(float3(1.0, 1.0, 1.0), float3(0.942, 0.976, 1.034), recess);
+    s.cavity = saturate(0.968 + 0.028 * hn + 0.032 * flute + 0.020 * hm);
+    // Wind-scoured crests pack into a subtly smoother sintered skin; sheltered troughs stay powdery matte.
+    s.roughness = clamp(-0.12 * hn - 0.030 * hm + 0.018 * c2, -0.18, 0.16);
+    return s;
+}
+
+// Fine pristine snow on a 1 m tile (1 mm/texel): soft powdery micro-clumps (2-4 cm) and gentle sugar-like
+// snow granules (6-12 mm), band-limited well below Nyquist so grazing sunset snow never shimmers.
+Sample FineSnow(float2 p)
+{
+    const float n24 = PeriodicNoise(p * 24.0, int2(24, 24), 131u);
+    const float n48 = PeriodicNoise(p * 48.0, int2(48, 48), 132u);
+    const float n128 = PeriodicNoise(p * 128.0, int2(128, 128), 133u);
+    const float n256 = PeriodicNoise(p * 256.0, int2(256, 256), 134u);
+    int2 grain;
+    const float grainH = Grains(p * 128.0, 128, 130u, 0.65, float2(0.26, 0.48), grain) / 128.0;
+    const float h = 0.0024 * n24 + 0.0012 * n48 + 0.00024 * n128 + 0.00005 * n256
+                  + 0.18 * (grainH - 0.00030);
+    const float micro = clamp(h / 0.0020, -1.0, 1.0);
+    const float pore = saturate(-micro);
+
+    Sample s;
+    s.height = h;
+    s.color = (1.0 + 0.028 * micro) * lerp(float3(1.0, 1.0, 1.0), float3(0.955, 0.982, 1.030), pore);
+    s.cavity = saturate(0.978 + 0.022 * micro);
+    s.roughness = clamp(-0.045 * micro, -0.07, 0.07);
     return s;
 }
 
@@ -369,6 +450,10 @@ Sample Recipe(uint material, float2 p)
         return FineRock(p);
     if (material == MATERIAL_FINE + MATERIAL_SCREE)
         return FineScree(p);
+    if (material == MATERIAL_SNOW_CLEAN || material == MATERIAL_SNOW)
+        return CleanSnow(p);
+    if (material == MATERIAL_FINE_SNOW)
+        return FineSnow(p);
 
     // A missing photo falls back to the same physical tile and material class.
     // Every noise here repeats at the tile boundary, including the slope samples
@@ -382,7 +467,7 @@ Sample Recipe(uint material, float2 p)
         relief += 0.18 * (abs(PeriodicNoise(uv * 8, 8, seed + 2u)) - 0.18);
     else if (material == MATERIAL_GRANITE)
         relief += 0.12 * abs(PeriodicNoise(uv * 20, 20, seed + 3u));
-    else if (material == MATERIAL_SANDSTONE || material == MATERIAL_SNOW)
+    else if (material == MATERIAL_SANDSTONE)
         relief += 0.075 * sin(2.0 * PI * (uv.y * 6.0 + uv.x + 0.65 * body));
     else if (material == MATERIAL_LITTER)
         relief += 0.16 * PeriodicNoise(uv * float2(12, 40), int2(12, 40), seed + 4u);
@@ -395,6 +480,7 @@ Sample Recipe(uint material, float2 p)
     s.height = HEIGHT_RANGE[material] * relief;
     s.color = 1.0 + 0.55 * relief + 0.19 * grain;
     s.cavity = saturate(0.96 + 0.32 * relief);
+    s.roughness = 0.0;
     return s;
 }
 
@@ -428,5 +514,5 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                                 Recipe(id.z, (p + float2(0.0, texel)) * recipeScale).height - Recipe(id.z, (p - float2(0.0, texel)) * recipeScale).height)
                        / (2.0 * texel);
     outColor[id] = float4(saturate(0.5 * s.color), saturate(s.cavity));
-    outSurface[id] = float4(saturate(slope * 0.25 + 0.5), saturate(s.height / HEIGHT_RANGE[id.z] + 0.5), 0.5);
+    outSurface[id] = float4(saturate(slope * 0.25 + 0.5), saturate(s.height / HEIGHT_RANGE[id.z] + 0.5), saturate(s.roughness + 0.5));
 }

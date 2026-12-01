@@ -435,8 +435,8 @@ float3 Axis(int i)
 // wind for sand.
 // With alignUp, it turns instead so that its y axis climbs the local vertical upPlanet wherever that vertical
 // crosses the plane: a cliff photo stays upright.
-Texture GeneratedTexture(uint slice, float tile, uint fineSlice, float3 q, float3 dqdx, float3 dqdy, float3 normalPlanet,
-                         float3 upPlanet, float angle, bool alignUp)
+Texture GeneratedTextureOriented(uint slice, float tile, uint fineSlice, float3 q, float3 dqdx, float3 dqdy, float3 normalPlanet,
+                                 float3 alignAxis, float angle, bool alignCoarse, bool alignFine)
 {
     // The fine tile, while the pixel is small enough to see it.
     const float footprint = max(length(dqdx), length(dqdy));
@@ -468,9 +468,9 @@ Texture GeneratedTexture(uint slice, float tile, uint fineSlice, float3 q, float
         if (weights[k] > 0.0)
         {
             float turn = angle;
-            if (alignUp) // the tile's y axis, from the wind's level direction to the vertical's climb on this plane
+            if (alignCoarse || alignFine) // the tile's y axis along alignAxis projected on this plane
             {
-                const float2 climb = float2(dot(upPlanet, b), dot(upPlanet, c));
+                const float2 climb = float2(dot(alignAxis, b), dot(alignAxis, c));
                 const float2 level = float2(-sin(angle), cos(angle));
                 const float2 axis = normalize(lerp(level, normalize(climb + 1e-6), smoothstep(0.2, 0.5, length(climb))) + 1e-6);
                 turn = atan2(axis.y, axis.x) - 1.5707963;
@@ -481,7 +481,7 @@ Texture GeneratedTexture(uint slice, float tile, uint fineSlice, float3 q, float
             const int2 anchor2 = int2(dot(detailAnchor.xyz, (int3)b), dot(detailAnchor.xyz, (int3)c));
             [branch] if (coarse > 0.0)
             {
-                m = ProjectMaterial(q2, dq2dx, dq2dy, anchor2, slice, tile, turn, meanColor, meanHeight, alignUp);
+                m = ProjectMaterial(q2, dq2dx, dq2dy, anchor2, slice, tile, alignCoarse ? turn : angle, meanColor, meanHeight, alignCoarse);
                 m.color = 1.0 + coarse * (m.color - 1.0);
                 m.cavity = 1.0 + coarse * (m.cavity - 1.0);
                 m.height = 0.5 + coarse * (m.height - 0.5);
@@ -490,7 +490,7 @@ Texture GeneratedTexture(uint slice, float tile, uint fineSlice, float3 q, float
             }
             [branch] if (fine > 0.0) // the fine tile on the coarse one: factors multiplied, heights added
             {
-                const MaterialTaps f = ProjectMaterial(q2, dq2dx, dq2dy, anchor2, fineSlice, FINE_TILE, turn, fineMeanColor, fineMeanHeight, alignUp);
+                const MaterialTaps f = ProjectMaterial(q2, dq2dx, dq2dy, anchor2, fineSlice, FINE_TILE, alignFine ? turn : angle, fineMeanColor, fineMeanHeight, alignFine);
                 m.color *= 1.0 + fine * (f.color - 1.0);
                 m.cavity *= 1.0 + fine * (f.cavity - 1.0);
                 m.height += fine * (f.height - 0.5) * HEIGHT_RANGE[fineSlice] / HEIGHT_RANGE[slice];
@@ -506,6 +506,12 @@ Texture GeneratedTexture(uint slice, float tile, uint fineSlice, float3 q, float
         t.roughness += weights[k] * m.roughness;
     }
     return t;
+}
+
+Texture GeneratedTexture(uint slice, float tile, uint fineSlice, float3 q, float3 dqdx, float3 dqdy, float3 normalPlanet,
+                         float3 upPlanet, float angle, bool alignUp)
+{
+    return GeneratedTextureOriented(slice, tile, fineSlice, q, dqdx, dqdy, normalPlanet, upPlanet, angle, alignUp, alignUp);
 }
 
 // Wind ripples on sand, drawn per pixel rather than tiled: copies of a periodic pattern meet out of phase in
@@ -1077,9 +1083,12 @@ struct Materials
     float screeWeight, rock, beach, snow;
     float rockAll;          // the rock, its covered ledges included
     float3 textureSlope;    // the textures' slope the pixels light, face-local
-    float3 snowColor;       // the snow's detail bands (DetailBands): colour factor of mean 1
+    float3 snowColor;       // the snow's surface colour factor of mean 1
     float3 snowSlope;       // and slope, face-local
     float snowRoughness;
+    float snowCavity;       // gentle snow hollow occlusion [0.80..1.0]
+    float snowCrust;        // wind-slab / melt-freeze crust share [0..1]
+    float snowClean;        // clean pristine snow share [0..1]
     float4 shoreBands;      // x: wetShore, y: wrack, z: algae, w: lichen (docs/recherche-cotes.md step 2)
 };
 
@@ -1345,32 +1354,58 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     m.rockAll = rock;
     m.textureSlope = textureSlope;
     // Two snows. Worn snow is the snow_02 scan: crust, grit and twigs up to one metre. Clean snow is fresh or
-    // wind-packed: the procedural bands' grain, raised, with none of the scan (its relief keeps the debris as pits).
-    // Clean snow wins where it is cold (altitude and shaded slopes, through the temperature), away from rock, and in
-    // regional patches of 25 m to 1.5 km.
+    // wind-packed: dedicated wind-sculpted sastrugi (MATERIAL_SNOW_CLEAN, aligned to climate wind) plus crisp
+    // powdery snow grain (MATERIAL_FINE_SNOW) and gentle 2-16 m wind drifts, with zero debris. Clean snow wins
+    // where it is cold (altitude and shaded slopes), away from rock, and in regional patches of 25 m to 1.5 km.
     Texture snowTexture = FlatTexture();
+    float snowCrust = 0.0;
+    float snowClean = 1.0;
     [branch] if (snow > 0.001 && gMaterialTextures > 0.0)
     {
-        const Texture bands = DetailBands(q, pixel, 0.0, SNOW_BANDS.y, SNOW_BANDS.z, SNOW_BANDS.w, 0x5A0Bu);
+        const float2 climateWind = ClimateAt(materialSampler, upPlanet, max(exp2(pixel), 4000.0), 1).xy;
+        const float3 eastPlanet = normalize(cross(float3(0.0, 1.0, 0.0), upPlanet) + 1e-6);
+        const float3 northPlanet = cross(upPlanet, eastPlanet);
+        const float windSpeed = length(climateWind);
+        const float windFallbackAngle = 8.0 * regional.z;
+        const float3 windFallback = cos(windFallbackAngle) * eastPlanet + sin(windFallbackAngle) * northPlanet;
+        const float3 windUnit = windSpeed > 0.05 ? (climateWind.x * eastPlanet + climateWind.y * northPlanet) / windSpeed : windFallback;
+        const float3 windPlanet = normalize(lerp(windFallback, windUnit, smoothstep(0.5, 2.5, windSpeed)) + 1e-6);
+
+        const Texture bands = DetailBands(q, pixel, SNOW_BANDS.x, SNOW_BANDS.y, SNOW_BANDS.z, SNOW_BANDS.w, 0x5A0Bu);
         const float patches = Fbm3(q, log2(1500.0), log2(25.0), pixel, 0.6, 0x5A1Du).x / 0.146; // about unit deviation
         const float cold = 1.0 - SpreadStep(SNOW_CLEAN.x, SNOW_CLEAN.y, temperature, coldSigma);
-        const float clean = smoothstep(-0.5, 0.5, patches + SNOW_CLEAN.z * cold - SNOW_CLEAN.w * rockBase);
-        snowTexture = bands;
-        snowTexture.color = lerp(1.0, bands.color, 0.6);
-        snowTexture.slope *= 2.5;
-        snowTexture.roughness = 0.04; // fresh grains: more matte
-        [branch] if (clean < 0.999)
+        snowClean = smoothstep(-0.5, 0.5, patches + SNOW_CLEAN.z * cold - SNOW_CLEAN.w * rockBase);
+
+        // Regional + local wind-slab and melt-freeze crust share (0 = loose cold powder, 1 = glazed wind crust).
+        const float crustMacro = Fbm3(q, log2(600.0), log2(12.0), pixel, 0.6, 0x5C33u).x / 0.146;
+        const float crustLocal = Fbm3(q, log2(32.0), log2(2.0), pixel, 0.6, 0x5C79u).x / 0.146;
+        const float warmCrust = SpreadStep(SNOW_CRUST.x, SNOW_CRUST.y, temperature, coldSigma);
+        const float windPack = smoothstep(2.0, 9.0, windSpeed);
+        const float driftWeight = lerp(0.78, 1.32, smoothstep(-1.0, 1.0, crustLocal + 0.5 * windPack));
+        snowCrust = smoothstep(-0.35, 1.35, 0.72 * crustMacro + 0.42 * crustLocal + 0.65 * warmCrust + SNOW_CRUST.z * windPack);
+
+        Texture cleanTex = GeneratedTextureOriented(MATERIAL_SNOW_CLEAN, TILES[MATERIAL_SNOW_CLEAN], MATERIAL_FINE_SNOW,
+            q, dqdx, dqdy, normalPlanet, windPlanet, windFallbackAngle, true, false);
+        cleanTex.slope *= driftWeight;
+        cleanTex.cavity = lerp(1.0, cleanTex.cavity, driftWeight);
+        snowTexture = WithBands(cleanTex, bands);
+        [branch] if (snowClean < 0.999)
         {
-            const Texture worn = WithBands(GeneratedTexture(MATERIAL_SNOW, TILES[MATERIAL_SNOW], MATERIAL_FINE + MATERIAL_SAND,
-                q, dqdx, dqdy, normalPlanet, upPlanet, 8.0 * regional.z, false), bands);
-            snowTexture.color = lerp(worn.color, snowTexture.color, clean);
-            snowTexture.slope = lerp(worn.slope, snowTexture.slope, clean);
-            snowTexture.roughness = lerp(worn.roughness, snowTexture.roughness, clean);
+            const Texture worn = WithBands(GeneratedTextureOriented(MATERIAL_SNOW, TILES[MATERIAL_SNOW], MATERIAL_FINE_SNOW,
+                q, dqdx, dqdy, normalPlanet, upPlanet, windFallbackAngle, false, false), bands);
+            snowTexture.color = lerp(worn.color, snowTexture.color, snowClean);
+            snowTexture.slope = lerp(worn.slope, snowTexture.slope, snowClean);
+            snowTexture.cavity = lerp(worn.cavity, snowTexture.cavity, snowClean);
+            snowTexture.roughness = lerp(worn.roughness, snowTexture.roughness, snowClean);
         }
     }
     m.snowColor = snowTexture.color;
     m.snowRoughness = snowTexture.roughness;
-    m.snowSlope = TangentSlope(snowTexture.slope, normal);
+    m.snowCavity = clamp(snowTexture.cavity, 0.90, 1.0);
+    m.snowCrust = snowCrust;
+    m.snowClean = snowClean;
+    const float snowSlopeDamp = 1.0 - 0.25 * smoothstep(0.006, 0.06, exp2(pixel));
+    m.snowSlope = TangentSlope(snowTexture.slope * snowSlopeDamp, normal);
     m.shoreBands = float4(wetBand, wrack, algae, lichen);
     return m;
 }

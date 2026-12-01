@@ -386,10 +386,13 @@ static const float STRATA_SLOPE = 0.4;
 // The materials' detail bands (Materials.hlsli, DetailBands; docs/spec-texturage-universel.md), the scales their
 // other sources leave empty, measured by tools/valide_bandes.py: x, y the log2 of their finest and widest wavelengths
 // (m); z the slope of each octave, about -49 dB of contrast for 0.05; w its colour change, about -40 dB for 0.04.
-// Snow, 1 cm to 16 m: it had no detail at all; beyond, it smooths the ground, which the relief draws.
-static const float4 SNOW_BANDS = float4(-6.6439, 4.0, 0.08, 0.015);
+// Snow macro drifts, 2 to 16 m: finer wind-sculpted sastrugi and powdery grain come from MATERIAL_SNOW_CLEAN / FINE_SNOW.
+static const float4 SNOW_BANDS = float4(1.0, 4.0, 0.08, 0.015);
 // Clean snow (Materials.hlsli): cold from x to y C, the weight of that cold, and the rock's weight against it.
 static const float4 SNOW_CLEAN = float4(-12.0, -3.0, 1.2, 2.5);
+// Snow crust and grazing sheen (Materials.hlsli, PixelShader.hlsl): melt-freeze crust from x to y C, wind-packing weight z,
+// and low-sun forward-scattering grazing sheen amplitude w.
+static const float4 SNOW_CRUST = float4(-14.0, -1.5, 0.35, 0.22);
 // Sand, 50 cm to 32 m: its photo stops at 50 cm, the relief's light starts at 16 m.
 static const float4 SAND_BANDS = float4(-1.0, 5.0, 0.05, 0.04);
 // Grass, 25 cm to 128 m: between its tufts and patches, and from its 4 m bumps up to the relief's light.
