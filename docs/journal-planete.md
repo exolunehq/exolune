@@ -2,6 +2,22 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-01 · Snow temporal stability and high-altitude float32 precision fix**
+
+- **Root cause of grazing "grey confetti" disappearing in walk mode:** at 4,915 m elevation and 0.3 m clearance (`face ±0.6 m`, `cell = 4.7 mm`), IEEE-754 `float32` elevation rounding (`~0.5 mm` ULP) produced two amplified artifacts: (1) `SunHorizon` (`Shadows.hlsli`) started marching 1 cell away (`4.7 mm`), turning a single `0.5 mm` ULP step into a `+6..18°` phantom horizon shadow that shifted randomly every frame (`sunShare = 0..1`, disappearing in walk mode when `1.7 m` widened cells `5.7×` to `26.6 mm`), and (2) `VertexShader.hlsl` + `SplineNormal` differentiated raw elevation over millimetre cells into `±6–12°` fake normal boil.
+- **Planetary precision rule:** `SunHorizon` (`Shadows.hlsli`) now starts no closer than `max(0.50, abs(h) * 2.5e-4)` m (keeping elevation-ULP angular error `< 0.05°`, 10× below the sun's angular radius while staying 6–27× finer than the `13.5 m` relief); `SkyVisibility`, `VertexShader.hlsl`, and `PixelShader.hlsl` (`splineSafe`) smoothly hand off lighting normals to a `0.50 m` half-baseline when `cellSize < 0.50 m`.
+- **Snow anti-shimmer:** removed exact-Nyquist `c4=256` (`CleanSnow`) and `n512` (`FineSnow`), exempted translucent snow pores from dark grazing `microShadowDry`, anchored crystal glints and `forwardSheen` on smooth `vertexNormal` with pixel-safe radius, and started Toksvig roughness transfer from `4 mm` footprint.
+- **Measured `TREMBLE` at 78.07, 120.40 (4,915 m, 0.3 m clearance, sunset 10 -5):** `TAA=0` MAE `0.905 → 0.201` (-78%), `p99.5` `13.87 → 3.00`; `TAA=1` MAE `0.163 → 0.021` (-87%), `p95` `1.00 → 0.00`; `1.7 m` `TAA=0` MAE `0.476 → 0.132` (-72%).
+- [Snow from the air and on foot](../tools/tests/2026-11-30-neige.txt)
+
+**2026-12-01 · Clean snow micro-relief, sastrugi and nuanced specular**
+
+- **Clean snow texture:** `13d874e` left clean snow with no detail under 1 m (`DetailBands` started at `0.0`). Added two startup procedural material slices (`MATERIAL_SNOW_CLEAN`, 4 m wind-aligned tile, and `MATERIAL_FINE_SNOW`, 1 m isotropic grain tile in `GroundMaterialPalette.h` and `MaterialGenerator.hlsl`) plus gentle 2–16 m macro drifts (`SNOW_BANDS`). Clean snow now shows climate-wind-aligned sastrugi drifts, scalloped wind ripples, fine powdery snow grain down to 1 mm, and delicate glacial-blue micro-cavities (`g.cavity` restored on snow in `PixelShader.hlsl`), with zero twigs or debris. Worn snow keeps `snow_02` paired with `MATERIAL_FINE_SNOW` instead of `FineSand`.
+- **Nuanced snow specular:** loose cold powder stays matte (0.86–0.90), while regional/local wind-slab and melt-freeze crust patches plus wind-polished sastrugi crests lower local roughness to 0.48–0.60 (`SNOW_CRUST`). As the 4 m snow tile mipmaps out past 15 cm/pixel, unresolved sastrugi slope variance transfers into roughness (Toksvig/LEAN), keeping 3 km midday snow completely matte with no plastic sheen or blotches.
+- **Grazing forward sheen and crystal glints:** added a low-sun forward-scattering grazing sheen (`muS < 0.65`, Hudson 2006 / Dumont 2010) that vanishes at midday and softens near extreme horizon grazing. Replaced the dim single-tier 3D crystal test with two planet-fixed Nyquist-filtered tiers (1.56 cm and 6.25 cm, gone past 3.4 cm footprint) whose surface-projected spot radius stays ≤ 0.7 pixel (0.8–2.2 mm close up), yielding sparse HDR diamond pinpoints without confetti or distant flicker.
+- **Settings:** `SNOW_BANDS`, `SNOW_CLEAN`, `SNOW_CRUST` in `PlanetSettings.hlsli`. Back: `SNOW_CRUST.w = 0` disables the grazing forward sheen; `SNOW_CLEAN.z = -10` reverts to worn snow everywhere.
+- [Snow from the air and on foot](../tools/tests/2026-11-30-neige.txt)
+
 **2026-11-30 · Matte snow, clean and worn snow**
 
 - **Specular:** snow roughness 0.40–0.52 → 0.90 (cold powder) to 0.74 (near 0 C). It was the glossiest ground on the planet and read as plastic from 3 km. Measured snow BRDFs are near Lambertian with a broad forward lobe only.
