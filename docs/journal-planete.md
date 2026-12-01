@@ -2,6 +2,26 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-01 · Stabilized coastal cliffs and GPU 3D geological rock formations (A + C)**
+
+- **Cornices disabled:** `TERRAIN_FOLD_REVIEW = 0` and `TERRAIN_CORNICE_RADIAL = 0` (`TerrainFoldSettings.h`, `Relief.hlsli`, `D3DApp.cpp`). The folded and radial bed cornices read as a tacked-on layer and amplified coastal shimmer.
+- **Stage A — Coastal cliff foundation:**
+  - Bounded coastal heightfield face slope (`EROSION_CLIFF_FACE = 0.22`, `EROSION_CLIFF_MAX_SLOPE = float2(1.25, 1.80)`, `EROSION_CLIFF_SCREE.y = 0.28`) with wider symmetric sampling (`1.75 * footprint`) and band-limited meso headlands/coves (420 m, 180 m) in `Erosion.hlsli`.
+  - Replaced raw per-triangle flat normal blending in `PixelShader.hlsl` (`coverNormal`) with the C2-continuous surface normal beyond `DECISION_BASELINE`, removing the diagonal snow/rock sawtooth comb along cliff rims.
+  - Added saltwater splash-zone snow clearance (`Materials.hlsli`, `ShoreBelow(2.2, 0.7, ...)`) on sloped rocky coasts, eliminating white vertical snow needles at the waterline while leaving flat snow coasts untouched.
+- **Stage C — GPU-instanced 3D geological rock formations (`OUTCROPS`, v9 Surface Nets architecture):**
+  - Added a dedicated planet-fixed object class across octaves 2–4 (4–32 m width, `OUTCROP_CAPACITY = 16384`, `OUTCROP_VERTICES = 14400`, `OutcropShapes.cpp`, `ObjectPlacement.hlsl`, `OutcropVertex.hlsl`, `OutcropPixel.hlsl`, `OutcropShadow.hlsl`).
+  - Replaced radial icosphere ray-projection (which caused stretched vertical sliver triangles, Nyquist sawtooth teeth and horizontal diving-board silhouettes in v5) with sixteen watertight **30³ Surface Nets** faceted rock formations (`3,028–4,476` triangles, verified CW outward winding, 1 crisp Taubin pass + exact SDF snap) built from wall-anchored, flared geological rock prisms cut by beveled cleavage planes, band-limited strata and vertical dihedral fissures across four reference-guided habitats: coastal headland buttresses (0–3), tabular escarpment ribs (4–7), slope-hugging alpine granite ribs (8–11), and faceted coastal sea stacks (12–15).
+  - Eliminated close-up striped shadow acne and shark-tooth cast shadows by enabling `D3D12_CULL_MODE_BACK` on `mOutcropPSO`, back-face shadow casting (`D3D12_CULL_MODE_FRONT`, `DepthBias = 140`, `SlopeScaledDepthBias = 1.6`) on `mOutcropShadowPSO`, and smooth geometric normal shadow sampling (`rawNorm` / `vertexNormal`) in `OutcropPixel.hlsl` and `PixelShader.hlsl`.
+  - Fixed distant mountain readability (`OUTCROP_PIXELS = float2(14.0, 32.0)`, `OUTCROP_LAST_OCTAVE = 4`, strict `m.rock * snowFree` bare-bedrock filtering, slope-aligned mountain rib orientation and striated massif bands, bare-rock skirt matching), removing dark horizontal dashes on snowy slopes and isolated warts on gentle scree flanks.
+- **Verification (TAA=0 `MYPLANETENGINE_TREMBLE`, 16 frames, speed 2.0):**
+  - Cold sea cliff 20 m: MAE `0.964 -> 0.428` (-56%), p95 `4.33 -> 2.00` (-54%), p99.5 `16.47 -> 8.40` (-49%).
+  - Temperate sea cliff 18 m: MAE `0.962 -> 0.627` (-35%), p95 `4.00 -> 2.00` (-50%), p99.5 `27.87 -> 18.67` (-33%).
+  - Temperate sea cliff 118 m: MAE `0.427 -> 0.366` (-14%), p95 `2.00 -> 1.00` (-50%), p99.5 `12.07 -> 8.00` (-34%).
+  - Flat lagoon and dry plain controls remain completely clean; full vegetation coexistence verified with `review-bank-v2` on coastal cliffs and sunlit mountain walls.
+- **To go back:** set `OUTCROP_STRENGTH = 0.0` in `PlanetSettings.hlsli` for pure Stage A terrain; restore `TERRAIN_FOLD_REVIEW = 1` / `TERRAIN_CORNICE_RADIAL = 1` in `TerrainFoldSettings.h` for the prior cornice branch.
+- [Multi-site flight review route](../tools/tests/2026-12-01-geometrie-proche.txt)
+
 **2026-12-01 · Snow temporal stability and high-altitude float32 precision fix**
 
 - **Root cause of grazing "grey confetti" disappearing in walk mode:** at 4,915 m elevation and 0.3 m clearance (`face ±0.6 m`, `cell = 4.7 mm`), IEEE-754 `float32` elevation rounding (`~0.5 mm` ULP) produced two amplified artifacts: (1) `SunHorizon` (`Shadows.hlsli`) started marching 1 cell away (`4.7 mm`), turning a single `0.5 mm` ULP step into a `+6..18°` phantom horizon shadow that shifted randomly every frame (`sunShare = 0..1`, disappearing in walk mode when `1.7 m` widened cells `5.7×` to `26.6 mm`), and (2) `VertexShader.hlsl` + `SplineNormal` differentiated raw elevation over millimetre cells into `±6–12°` fake normal boil.

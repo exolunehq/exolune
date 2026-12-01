@@ -648,7 +648,7 @@ float ErosionCliffContact(float hc, float delta, float talus)
     // The quadratic gives an upper bound below t=0.5; four Newton steps converge on this monotone convex interval.
     float t = 2.0 * talus / (delta + sqrt(delta * delta + 4.0 * height * talus));
     [unroll] for (int i = 0; i < 4; ++i)
-        t -= (delta * t + height * t * t * (3.0 - 2.0 * t) - talus) / (delta + 6.0 * height * t * (1.0 - t));
+        t = saturate(t - (delta * t + height * t * t * (3.0 - 2.0 * t) - talus) / (delta + 6.0 * height * t * (1.0 - t)));
     return t;
 }
 
@@ -724,6 +724,16 @@ float ErosionCliffNoise(RlPoint p, float km, uint seed)
     return RlGradientNoise(l.cell, l.q, seed, true) / RL_SIGMA;
 }
 
+// Band-limited coastal variation so meso headlands, coves and talus aprons stay alias-free at wide footprints.
+float ErosionCliffBandNoise(RlPoint p, float km, uint seed)
+{
+    const double f = (double)PLANET_RADIUS_KM / (double)km;
+    const float w = RlWeight((float)f);
+    [branch] if (w <= 0.0) return 0.0;
+    const RlCell l = RlSplit(p, f);
+    return w * RlGradientNoise(l.cell, l.q, seed, true) / RL_SIGMA;
+}
+
 // The slope only includes detail broader than three maximum retreats. The full ground still supplies the contour:
 // a spur below the platform's scale must not open a separate cut behind the cliff.
 float ErosionCoastSlope(float3 formsGradient, float3 d, float3 detailSlope)
@@ -781,7 +791,12 @@ float ErosionCoast(RlPoint p, float h, float shoreKm, float coastSlope, float ro
                          * shelter * max(hard, smoothstep(0.1, EROSION_CLIFF_WAVES.x, exposure));
     [branch] if (presence == 0.0) return h;
     const uint seed = (uint)PLANET_SEED * 4096u + 640u;
-    const float variation = ErosionCliffNoise(p, EROSION_CLIFF_NOISE, seed);
+    const float macroVar = ErosionCliffNoise(p, EROSION_CLIFF_NOISE, seed);
+    // Meso headlands & coves (420 m and 180 m, band-limited) break up uniform extruded sea-cliff curtains
+    // without creating narrow pinched heightfield spikes.
+    const float mesoVar = 0.16 * ErosionCliffBandNoise(p, 0.42, seed + 4u)
+                        + 0.06 * ErosionCliffBandNoise(p, 0.18, seed + 5u);
+    const float variation = macroVar + mesoVar;
     // Sunamura 1992: accumulated recession grows with wave force over rock resistance. Its distance sets the height
     // contour through the real ground's slope, not through an extrapolation of the point's own elevation.
     const float retreat = min(EROSION_CLIFF_RETREAT.z, EROSION_CLIFF_RETREAT.y * exposure * erodibility
@@ -791,21 +806,31 @@ float ErosionCoast(RlPoint p, float h, float shoreKm, float coastSlope, float ro
     // Keep the coastal gradient as a floor in hollows. It sets the physical contour and converts the sampling footprint.
     const float g = max(ErosionCoastSlope(formsGradient, d, detailSlope), max(coastSlope * shoreMetric * 0.001, 1e-6));
     const float hc = clamp(1000.0 * retreat * g, EROSION_CLIFF_HEIGHT.x, EROSION_CLIFF_HEIGHT.y);
-    const float delta = EROSION_CLIFF_FACE * hc, footprint = 1000.0 * cellKm * g;
+    // Physical face width: cap the heightfield wall slope (independent of cellKm) so sliding grids never stretch into
+    // 80-degree sawtooth curtains, and filter over a 3.5-cell symmetric support that vanishes at close range.
+    const float cliffHeight = max(hc - EROSION_CLIFF_PLATFORM.x, 1.0);
+    const float maxSlope = lerp(EROSION_CLIFF_MAX_SLOPE.x, EROSION_CLIFF_MAX_SLOPE.y, hard)
+                         * clamp(1.0 + 0.18 * mesoVar, 0.78, 1.22);
+    const float slopeDelta = 1.5 * cliffHeight * g / max(maxSlope - g, 0.35);
+    const float delta = max(EROSION_CLIFF_FACE * hc, slopeDelta);
+    const float footprint = 1000.0 * cellKm * g;
+    const float filterRadius = 1.75 * footprint;
     const float depth = min(1000.0 * retreat * EROSION_CLIFF_PLATFORM.y, EROSION_CLIFF_PLATFORM.z);
     const float bottom = (EROSION_CLIFF_PLATFORM.x - depth) / (1.0 - depth / hc);
-    [branch] if (h + footprint <= bottom || h - footprint >= hc + delta) return h;
-    // Rockfall at nominally 35 degrees on the coastal slope, attached to the face at its talus height. It cannot
-    // raise the original ground. Valley floors may breach this contour and remain inlets.
-    const float patch = smoothstep(-0.2, 0.6, ErosionCliffNoise(p, 0.9, seed + 1u));
+    [branch] if (h + filterRadius <= bottom || h - filterRadius >= hc + delta) return h;
+    // Rockfall at nominally 35 degrees on the coastal slope, stronger in sheltered coves and varied at 280..900 m.
+    const float talusField = 0.70 * ErosionCliffNoise(p, 0.9, seed + 1u)
+                           + 0.30 * ErosionCliffBandNoise(p, 0.28, seed + 6u)
+                           - 0.35 * mesoVar;
+    const float patch = smoothstep(-0.10, 0.65, talusField);
     const float talus = hc * EROSION_CLIFF_SCREE.y * patch;
-    const float surface = ErosionCliffMean(h, hc, delta, depth, talus, g, footprint);
+    const float surface = ErosionCliffMean(h, hc, delta, depth, talus, g, filterRadius);
     // Sparse crossing bands preserve the original rock as a remnant; they never add a pillar's height. Their mask
     // broadens over two cells while its peak decreases, retaining the narrow band's area as ReliefWidth does.
     const float radius = EROSION_CLIFF_STACK.x, wide = max(radius, 2.0 * cellKm);
     const float x = ErosionCliffNoise(p, EROSION_CLIFF_STACK.y, seed + 2u) * EROSION_CLIFF_STACK.y;
     const float y = ErosionCliffNoise(p, EROSION_CLIFF_STACK.y, seed + 3u) * EROSION_CLIFF_STACK.y;
-    const float remnants = smoothstep(EROSION_CLIFF_STACK.z, EROSION_CLIFF_STACK.z + 0.4, variation);
+    const float remnants = smoothstep(EROSION_CLIFF_STACK.z, EROSION_CLIFF_STACK.z + 0.4, macroVar);
     const float edge = max(EROSION_CLIFF_FACE * radius, 2.0 * cellKm);
     const float stack = remnants * (radius * radius / (wide * wide))
                       * (1.0 - smoothstep(max(0.0, wide - edge), wide, abs(x)))

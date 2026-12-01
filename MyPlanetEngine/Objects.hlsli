@@ -91,6 +91,49 @@ float3 PlantGroundColour(ObjectInstance o) {
 }
 float PlantMoss(ObjectInstance o) { return float((asuint(o.albedo.y)>>21u)&7u)/7.0; }
 
+// Packed metadata for 3D geological rock formations (OUTCROPS): strictly 23 payload bits under 0x3f000000u -> finite float in [0.5, 1.0).
+float PackOutcropGround(float3 colour, float skirt)
+{
+    const uint3 rgb = (uint3)round(saturate(colour) * 127.0);
+    const uint s = min((uint)round(saturate(skirt) * 3.0), 3u);
+    return asfloat(0x3f000000u | rgb.x | (rgb.y << 7u) | (rgb.z << 14u) | (s << 21u));
+}
+float4 UnpackOutcropGround(float packed)
+{
+    const uint u = asuint(packed);
+    return float4(float(u & 127u) / 127.0, float((u >> 7u) & 127u) / 127.0,
+                  float((u >> 14u) & 127u) / 127.0, float((u >> 21u) & 3u) / 3.0);
+}
+float PackOutcropMeta(float litho, float canopy, float moss, bool isStack)
+{
+    const uint l = (uint)round(saturate(litho) * 255.0);
+    const uint c = (uint)round(saturate(canopy) * 127.0);
+    const uint m = (uint)round(saturate(moss) * 127.0);
+    return asfloat(0x3f000000u | l | (c << 8u) | (m << 15u) | ((isStack ? 1u : 0u) << 22u));
+}
+float4 UnpackOutcropMeta(float packed)
+{
+    const uint u = asuint(packed);
+    return float4(float(u & 255u) / 255.0, float((u >> 8u) & 127u) / 127.0,
+                  float((u >> 15u) & 127u) / 127.0, float((u >> 22u) & 1u));
+}
+
+struct OutcropPixel
+{
+    float4 position   : SV_POSITION;
+    float3 pos        : POSITION;
+    float3 normal     : NORMAL;
+    float4 upSize     : TEXCOORD0; // xyz: local vertical, w: formation width (m) for scale-matched seam blend
+    float  elevation  : TEXCOORD1;
+    float  rise       : TEXCOORD2;
+    float  shade      : TEXCOORD3;
+    float3 axisX      : TEXCOORD4;
+    float3 axisY      : TEXCOORD5;
+    nointerpolation float4 baseGround : TEXCOORD6;
+    nointerpolation float4 meta       : TEXCOORD7;
+    nointerpolation uint   variant    : TEXCOORD8;
+};
+
 // From the object vertex shader to its pixels.
 struct ObjectPixel
 {

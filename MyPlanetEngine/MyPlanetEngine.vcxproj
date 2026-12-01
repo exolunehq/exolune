@@ -84,6 +84,7 @@
     <ClCompile Include="WorldAudio.cpp" />
     <ClCompile Include="D3DApp.cpp" />
     <ClCompile Include="DeadwoodShapes.cpp" />
+    <ClCompile Include="OutcropShapes.cpp" />
     <ClCompile Include="D3DAppCelestial.cpp" />
     <ClCompile Include="AirlessTerrain.cpp" />
     <ClCompile Include="D3DAppBench.cpp" />
@@ -353,6 +354,18 @@
     <FxCompile Include="DeadwoodShadow.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
       <AdditionalInputs>ObjectShadow.hlsl;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="OutcropVertex.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;GroundObjectLayout.h;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="OutcropPixel.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;SurfaceLighting.hlsli;Materials.hlsli;Shadows.hlsli;CanopyLighting.hlsli;Mesh.hlsli;FoliageShadow.hlsli;Moss.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="OutcropShadow.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;GroundObjectLayout.h;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AmbientBirdsVS.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>

@@ -178,10 +178,12 @@ static const float2 EROSION_CLIFF_HEIGHT    = float2(8.0, 400.0);
 // 50, 23.7 and 11.2 km; the coast's gradient also filters its octaves and rounds its ria cusps at this scale.
 // The full ground is remapped; a fine coastal fold cannot move the whole cliff's height contour.
 static const float EROSION_CLIFF_SLOPE_KM   = 9.0;
-// The face's transition interval, as a share of its height, at least the height spanned by two cells on the coast.
-static const float EROSION_CLIFF_FACE       = 0.1;
-// Scree at 35 degrees, up to y of the contour's height, in discontinuous patches.
-static const float2 EROSION_CLIFF_SCREE     = float2(0.7002, 0.22);
+// The face's transition interval, as a share of its height, plus the physical heightfield slope cap (soft..hard rock)
+// so a 2D sliding mesh never stretches into an 80-degree picket-fence curtain; true vertical/overhanging rock belongs to 3D formations.
+static const float EROSION_CLIFF_FACE       = 0.22;
+static const float2 EROSION_CLIFF_MAX_SLOPE = float2(1.25, 1.80);
+// Scree at 35 degrees, up to y of the contour's height, in discontinuous cove aprons.
+static const float2 EROSION_CLIFF_SCREE     = float2(0.7002, 0.28);
 // The platform's foot (m), its nominal seaward slope (m/m), and maximum drop to the old shoreline (m), Trenhaile 1987.
 static const float3 EROSION_CLIFF_PLATFORM = float3(-1.0, 0.02, 4.0);
 // Remnants keep the original ground: half-width and noise wavelength (km), regional threshold in noise deviations.
@@ -427,6 +429,13 @@ static const float STRATA_FORMATION_CONTRAST = 0.3;
 static const int2 OBJECT_OCTAVES = int2(STONE_FIRST_OCTAVE, STONE_LAST_OCTAVE);
 static const int2 TUFT_OCTAVES = int2(TUFT_FIRST_OCTAVE, TUFT_LAST_OCTAVE);
 static const int2 DEADWOOD_OCTAVES = int2(WOOD_FIRST_OCTAVE, WOOD_LAST_OCTAVE);
+// Geological 3D rock formations (buttresses, stratified overhanging ledges, alpine crags, coastal sea stacks):
+// planet-fixed octaves 2..5 (4 to 64 m width), visible from kilometres away without clumsy LOD pop-in.
+// OUTCROP_STRENGTH = 0 disables the overlay cleanly (docs/geometrie.md).
+static const float OUTCROP_STRENGTH = 1.0;
+static const int2 OUTCROP_OCTAVES = int2(OUTCROP_FIRST_OCTAVE, OUTCROP_LAST_OCTAVE);
+static const float2 OUTCROP_PIXELS = float2(14.0, 32.0);
+static const float2 OUTCROP_CELLS = float2(1.8, OUTCROP_MAX_CELLS);
 // Where debris lies at all: a field of the planet's gradient noise, regions of 0.5 to 32 km, of deviation 0.29, raised by
 // OBJECT_STONY.z times what strips the ground of its fines or feeds it debris: three times the scree's share, bare ground
 // the drier, the slope's tangent. Debris from OBJECT_STONY.x, wholly past y: none on 80 % of the meadows, half the dry sands

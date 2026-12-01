@@ -1237,6 +1237,15 @@ bool D3DApp::InitDirect3D() {
         Check(md3dDevice->CreateGraphicsPipelineState(&wood, IID_PPV_ARGS(&mDeadwoodPSO)), "Deadwood PSO creation failed.");
     }
     {
+        const auto vs = LoadShader(L"OutcropVertex.cso"), ps = LoadShader(L"OutcropPixel.cso");
+        auto outcrop = psoDesc;
+        outcrop.VS = CD3DX12_SHADER_BYTECODE(vs.Get());
+        outcrop.PS = CD3DX12_SHADER_BYTECODE(ps.Get());
+        // Watertight Surface Nets monoliths have verified outward CW winding: cull back faces cleanly.
+        outcrop.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+        Check(md3dDevice->CreateGraphicsPipelineState(&outcrop, IID_PPV_ARGS(&mOutcropPSO)), "Outcrop PSO creation failed.");
+    }
+    {
         ComPtr<ID3DBlob> objShadowVs = LoadShader(L"ObjectShadow.cso");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC s = psoDesc;
         s.VS = CD3DX12_SHADER_BYTECODE(objShadowVs.Get());
@@ -1251,6 +1260,13 @@ bool D3DApp::InitDirect3D() {
         const auto woodShadow = LoadShader(L"DeadwoodShadow.cso");
         s.VS = CD3DX12_SHADER_BYTECODE(woodShadow.Get());
         Check(md3dDevice->CreateGraphicsPipelineState(&s, IID_PPV_ARGS(&mDeadwoodShadowPSO)), "Deadwood shadow PSO creation failed.");
+        const auto outcropShadow = LoadShader(L"OutcropShadow.cso");
+        s.VS = CD3DX12_SHADER_BYTECODE(outcropShadow.Get());
+        // Closed manifold monoliths cast shadows from back faces only -> eliminates front-face self-shadow acne & stripes!
+        s.RasterizerState.CullMode = D3D12_CULL_MODE_FRONT;
+        s.RasterizerState.DepthBias = 140;
+        s.RasterizerState.SlopeScaledDepthBias = 1.6f;
+        Check(md3dDevice->CreateGraphicsPipelineState(&s, IID_PPV_ARGS(&mOutcropShadowPSO)), "Outcrop shadow PSO creation failed.");
     }
     // Stateless GPU ambient micro-life (soaring bird flocks & Komorebi pollen/leaves/sea spray).
     {
@@ -1657,11 +1673,12 @@ bool D3DApp::InitDirect3D() {
     if (mSettings.batch && (mSettings.objectCensus || mSettings.objectList))
         mObjectInstancesReadback = CreateBuffer(md3dDevice.Get(), sizeof(ObjectInstance) * ObjectCapacity, D3D12_HEAP_TYPE_READBACK,
             D3D12_RESOURCE_STATE_COPY_DEST);
-    std::vector<ShapeVertex> shapeVertices, tuftVertices, woodVertices;
-    std::vector<UINT> shapeIndices, tuftIndices, woodIndices;
+    std::vector<ShapeVertex> shapeVertices, tuftVertices, woodVertices, outcropVertices;
+    std::vector<UINT> shapeIndices, tuftIndices, woodIndices, outcropIndices;
     BuildRocks(shapeVertices, shapeIndices);
     BuildTufts(tuftVertices, tuftIndices);
     BuildDeadwood(woodVertices, woodIndices);
+    BuildOutcrops(outcropVertices, outcropIndices);
     const UINT rockIndexCount = UINT(shapeIndices.size());
     mTuftShapeOffset = sizeof(ShapeVertex) * shapeVertices.size();
     shapeVertices.insert(shapeVertices.end(), tuftVertices.begin(), tuftVertices.end());
@@ -1670,6 +1687,10 @@ bool D3DApp::InitDirect3D() {
     const UINT woodFirstIndex = UINT(shapeIndices.size());
     shapeVertices.insert(shapeVertices.end(), woodVertices.begin(), woodVertices.end());
     shapeIndices.insert(shapeIndices.end(), woodIndices.begin(), woodIndices.end());
+    mOutcropShapeOffset = sizeof(ShapeVertex) * shapeVertices.size();
+    const UINT outcropFirstIndex = UINT(shapeIndices.size());
+    shapeVertices.insert(shapeVertices.end(), outcropVertices.begin(), outcropVertices.end());
+    shapeIndices.insert(shapeIndices.end(), outcropIndices.begin(), outcropIndices.end());
     {
         UINT* reset = nullptr;
         CD3DX12_RANGE none(0, 0);
@@ -1680,6 +1701,8 @@ bool D3DApp::InitDirect3D() {
         reset[TuftArguments + 2] = rockIndexCount; // the tufts' first index
         reset[DeadwoodArguments] = UINT(woodIndices.size());
         reset[DeadwoodArguments + 2] = woodFirstIndex;
+        reset[OutcropArguments] = UINT(outcropIndices.size());
+        reset[OutcropArguments + 2] = outcropFirstIndex;
         reset[ObjectCounters + 1] = reset[ObjectCounters + 2] = 1; // the dispatch: no group, 1, 1; no candidate
         mObjectCountersReset->Unmap(0, nullptr);
     }
@@ -3581,8 +3604,10 @@ void D3DApp::Draw() {
         placeClass(0, RockSlices, STONE_FIRST_OCTAVE, ObjectWindow / 2, ROCK_MAX_CELLS);
         if (!airless) {
             placeClass(RockSlices, TuftSlices, TUFT_FIRST_OCTAVE, ObjectWindow, TUFT_MAX_CELLS * TUFT_MAX_WIDTH_SCALE);
-            if (!(placement.flags & 2u))
+            if (!(placement.flags & 2u)) {
                 placeClass(RockSlices + TuftSlices, DeadwoodSlices, WOOD_FIRST_OCTAVE, ObjectWindow / 2, ROCK_MAX_CELLS);
+                placeClass(RockSlices + TuftSlices + DeadwoodSlices, OutcropSlices, OUTCROP_FIRST_OCTAVE, ObjectWindow / 2, OUTCROP_MAX_CELLS);
+            }
         }
     }
     const CD3DX12_RESOURCE_BARRIER candidatesToRead[2] = {
@@ -3668,17 +3693,21 @@ void D3DApp::Draw() {
             mCommandList->RSSetScissorRects(1, &shadowSc);
             if (mPlanetFoliage.Enabled())
                 mPlanetFoliage.DrawShadows(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), cascade);
-            // The coarse cascade has no rock or deadwood casters.
-            if (cascade != 0) continue;
+            // Geological 3D rock formations cast shadows into BOTH cascades (0..120 m); small rocks/deadwood cast in cascade 0 only.
             mCommandList->SetGraphicsRootSignature(mRootSignature.Get());
-            mCommandList->SetPipelineState(mObjectShadowPSO.Get());
             mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
-            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress());
-            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress());
             const UINT cascadeConsts[4] = { cascade, 0, 0, 0 };
             mCommandList->SetGraphicsRoot32BitConstants(16, 4, cascadeConsts, 0);
             mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             mCommandList->IASetIndexBuffer(&mShapeIndexView);
+            mCommandList->SetPipelineState(mOutcropShadowPSO.Get());
+            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * OutcropBase);
+            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mOutcropShapeOffset);
+            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), OutcropArguments * sizeof(UINT), nullptr, 0);
+            if (cascade != 0) continue;
+            mCommandList->SetPipelineState(mObjectShadowPSO.Get());
+            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress());
+            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress());
             mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), 0, nullptr, 0);
             mCommandList->SetPipelineState(mDeadwoodShadowPSO.Get());
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * DeadwoodBase);
@@ -3740,6 +3769,7 @@ void D3DApp::Draw() {
     };
     const UINT faceIndices = 6 * FaceCells * FaceCells;
     UINT corniceStart = 0, corniceEnd = 0;
+#if TERRAIN_CORNICE_RADIAL || TERRAIN_FOLD_REVIEW
     if (earthDetailed && faceCell > 0.0 && faceCell < CORNICE_LAST_CELL) {
         const auto ringAtCell = [&](float metres) { return std::log(metres / faceCell) / std::log(RingGrowth); };
         // One extra ring on either side absorbs float rounding. Both boundaries
@@ -3749,6 +3779,7 @@ void D3DApp::Draw() {
         corniceStart = first > 0 ? faceIndices + 6 * RingVertexCount * first : 0;
         corniceEnd = faceIndices + 6 * RingVertexCount * last;
     }
+#endif
 #if TERRAIN_FOLD_REVIEW
     if(foldActive && faceCell>0) {
         const double reach=642.0+Length(mMeshOffset)+std::hypot(mConstants->camPlane.x,mConstants->camPlane.y);
@@ -3802,6 +3833,10 @@ void D3DApp::Draw() {
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * DeadwoodBase);
             mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mDeadwoodShapeOffset);
             mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), DeadwoodArguments * sizeof(UINT), nullptr, 0);
+            mCommandList->SetPipelineState(mOutcropPSO.Get());
+            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * OutcropBase);
+            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mOutcropShapeOffset);
+            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), OutcropArguments * sizeof(UINT), nullptr, 0);
         }
     }
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 5);
