@@ -620,8 +620,8 @@ SeaSurface SeaSurfaceAt(float3 pos,float3 dpdx,float3 dpdy,float3 q,float3 dqdx,
         const float4 climate = ClimateAt(materialSampler, planetUp, exp2(pixel), 1);
         const float3 along = OceanWindAxis(planetUp, climate.xy);
         const float2 dir = float2(dot(along, PlanetDirection(axisX)), dot(along, PlanetDirection(orbitAxisY)));
-        const float speed = length(climate.xy);
-        const float2 variance = OrbitalWaveVariance(speed, exp2(pixel));
+        const float speed = OrbitalWindSpeed(climate.xy);
+        const float2 variance = OrbitalWaveVariance(climate.xy, exp2(pixel));
         const float3 climatology = float3(dot(variance, dir * dir), dot(variance, dir.yx * dir.yx),
                                            (variance.x - variance.y) * dir.x * dir.y);
         covariance = lerp(covariance, climatology, orbit);

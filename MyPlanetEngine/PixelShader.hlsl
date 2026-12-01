@@ -126,6 +126,7 @@ struct Ground
     float3 canopyAlbedo;
     float4 surface;     // x: base roughness [0.08..0.95], y: wetness [0..1], z: snow [0..1], w: macro exposure [-1..1]
     float  treesDrawn;  // fraction of local canopy represented by drawn casters (for unbiased Komorebi shadow blend)
+    float2 snowState;   // x: wind-slab/melt-freeze crust [0..1], y: clean snow [0..1]
 };
 
 // The view of the pixel, for the plants the objects draw (Vegetation.hlsli): its distance (m), its angle (rad), the
@@ -287,8 +288,15 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     rough = lerp(rough, 0.80 + m.sand.roughness, m.beach);
     rough = lerp(rough, 0.88, 0.82 * m.shoreBands.y);
     rough = lerp(rough, 0.90, moss.weight);
-    const float snowRough = lerp(0.40, 0.52, smoothstep(-10.0, -1.0, m.temperature));
-    rough = clamp(lerp(rough, snowRough + m.snowRoughness, m.snow), 0.16, 0.95);
+    // Snow roughness varies spatially: loose cold powder stays matte (0.86-0.90), while wind-packed slabs and
+    // melt-freeze crusts gleam softly in patches (0.48-0.60). Transfer unresolved micro-slope variance into
+    // roughness smoothly from close range (Toksvig/LEAN) so grazing specular never shimmers on camera motion
+    // while keeping 3 km midday snow completely matte and subtle close gleams intact.
+    const float farSnowRough = 0.08 * smoothstep(0.004, 0.05, footprint) + 0.18 * smoothstep(0.08, 2.5, footprint);
+    const float powderRough = lerp(0.90, 0.80, smoothstep(SNOW_CRUST.x, SNOW_CRUST.y, m.temperature));
+    const float crustRough = lerp(0.60, 0.48, smoothstep(SNOW_CRUST.x, SNOW_CRUST.y, m.temperature));
+    const float snowRough = min(lerp(powderRough, crustRough, m.snowCrust) + farSnowRough, 0.92);
+    rough = clamp(lerp(rough, max(snowRough + m.snowRoughness, 0.48), m.snow), 0.16, 0.95);
 
     const float wet = saturate(max(m.shoreBands.x, inlandWet)) * (1.0 - m.snow);
     if (wet > 0.001)
@@ -308,6 +316,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     g.slope = lerp(soilSlope, TangentSlope(crowns.slope, normal), canopySeen);
     g.surface = float4(rough, wet, m.snow, v.exposure);
     g.treesDrawn = treesDrawn;
+    g.snowState = float2(m.snowCrust, m.snowClean);
     const float aerial = TEXTURE_DETAIL * smoothstep(2.0, 5.0, pixel);
     [branch] if (aerial > 0.0 && pixel < 10.0)
     {
@@ -331,7 +340,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     const float soilCavity = lerp(lerp(1.0, m.sand.cavity, m.sandAmount) * lerp(1.0, m.soil.cavity, m.soilAmount), litter.cavity, litterDetail);
     const float cavity = lerp(lerp(soilCavity, lerp(1.0, m.scree.cavity, TEXTURE_DETAIL), m.screeWeight),
                               lerp(1.0, m.stone.cavity, TEXTURE_DETAIL), m.rock);
-    g.cavity = lerp(1.0, cavity, 1.0 - m.snow);
+    g.cavity = lerp(cavity, m.snowCavity, m.snow);
     // The diagnostic views, in the order of D3DApp's names: the decisions' weights, before the layers cover
     // each other, and the fields they are made of.
     const float view = taa.y;
@@ -398,7 +407,16 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     const float faceArea2 = dot(faceCross, faceCross);
     const float3 faceNormal = faceArea2 > 1e-20 ? faceCross * rsqrt(max(faceArea2, 1e-20)) : up;
     const float faceUp = dot(faceNormal, up);
+#if TERRAIN_FOLD_REVIEW
+    // The undeformed directions retain the material winding through a fold.
+    // A ceiling can face inward even when both sides are drawn.
+    const float2 chartDx = ddx(input.dir.xy), chartDy = ddy(input.dir.xy);
+    const float winding = chartDy.x * chartDx.y - chartDy.y * chartDx.x;
+    const bool foldedFace = input.folded > 0.0 && winding != 0.0;
+    const float3 outwardFace = (foldedFace ? winding : faceUp) < 0.0 ? -faceNormal : faceNormal;
+#else
     const float3 outwardFace = faceUp < 0.0 ? -faceNormal : faceNormal;
+#endif
     const float2 seaDx=ddx(input.seaParam),seaDy=ddy(input.seaParam);
     const float footprint = sqrt(max(dot(dpdx, dpdx), dot(dpdy, dpdy))); // pixel size (m)
     // The relief's view (Tectonics.hlsli): the ground and the sea floor in hypsometric tints, lit by the sun over the relief
@@ -431,14 +449,23 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     uint4 fineNear = (uint4)0x80u;
     [branch] if (screenWeight < 1.0)
     {
-        if (input.elevation >= -300.0 || input.inland.x > 0.0)
+        // A radial height spline cannot locate the underside of a folded bed.
+        // Sample its material at the visible 3D point on the mesh.
+        bool useHeightSpline = input.elevation >= -300.0 || input.inland.x > 0.0;
+#if TERRAIN_FOLD_REVIEW
+        useHeightSpline = useHeightSpline && !foldedFace;
+#endif
+        if (useHeightSpline)
             splineNormal = SplineNormal(input.chart, input.corner, up, splineSurface, splineElevation, splineWeight);
         fineNormal = FineNormal(up, fineWeight, fineElevation, fineInland, fineFlow, fineUncertainty, fineNear);
     }
     const float fineCell = FineGridCell();
     // The fine grid lights the ground from face cells of FINE_LIGHT_MIN_CELL; the materials are decided on it further down.
+    // Below ~0.5 m cells, SplineNormal differentiates float32 elevation across centimetre/millimetre cells (magnifying
+    // high-altitude ULP steps into normal boil); hand off smoothly to the 0.5 m-baseline vertex normal from VertexShader.
+    const float splineSafe = splineWeight * smoothstep(0.20, 0.50, input.cellSize);
     const float lightWeight = fineWeight * smoothstep(FINE_LIGHT_MIN_CELL, 2.0 * FINE_LIGHT_MIN_CELL, 2.0 * faceParams.x / faceParams.w);
-    float3 vertexNormal = normalize(lerp(normalize(lerp(normalize(lerp(normalize(input.normal), splineNormal, splineWeight)),
+    float3 vertexNormal = normalize(lerp(normalize(lerp(normalize(lerp(normalize(input.normal), splineNormal, splineSafe)),
                                                               fineNormal, lightWeight)), screenNormal, screenWeight));
 #ifdef PIXEL_NEAR_DETAIL
     // The spline and fine grid carry the parent terrain. Add only the change of
@@ -453,6 +480,14 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                 - parentFace * (dot(parentFace, up) < 0.0 ? -rsqrt(parentArea) : rsqrt(parentArea)));
     }
 #endif
+#if TERRAIN_FOLD_REVIEW
+    if (foldedFace)
+    {
+        // Interpolate the oriented mesh normal across the lip. At a cusp the
+        // two sides can cancel; the rasterized triangle resolves that side.
+        vertexNormal = dot(input.normal, outwardFace) > 0.0 ? normalize(input.normal) : outwardFace;
+    }
+#endif
     // The grain starts below the lighting's cells, and fewer slopes hide within them.
     const float cellSize = lerp(rcp(lerp(rcp(input.cellSize), rcp(fineCell), lightWeight)), max(footprint * screenRelief.w, CREASE_MIN_CELL),
                                 screenWeight);
@@ -464,10 +499,13 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                                    screenSpread, screenWeight);
     // On the screen relief, what the relief finer than its texels leaves lit, about its own normal: the mesh's, its cells
     // sliding under the view, made the light tremble with them.
-    const float sunShare = SunAboveHorizon(dot(up, lightDir.xyz), input.horizon.x, horizonSpread)
+    // The water's surface is flat over its bed: the bed's finer relief shades the ground, never the water. Under the sea
+    // that relief is the bed's, rough along the young ridges: it cut a dark line through the glint seen from orbit.
+    const float waterSunShare = SunAboveHorizon(dot(up, lightDir.xyz), input.horizon.x, horizonSpread)
+                              * ShipShadowOn(input.pos) * CityShadowOn(input.pos) * CharShadowOn(input.pos);
+    const float sunShare = waterSunShare
                          * FinerReliefLit(dot(normalize(lerp(normalize(input.normal), screenNormal, screenWeight)), lightDir.xyz),
-                                          lerp(input.slopeSpread, slopeSpread, screenWeight))
-                         * ShipShadowOn(input.pos) * CityShadowOn(input.pos) * CharShadowOn(input.pos);
+                                          lerp(input.slopeSpread, slopeSpread, screenWeight));
     float elevation = lerp(lerp(lerp(input.elevation, splineElevation, splineWeight), fineElevation, fineWeight), screenElevation,
                            screenWeight);
     const float4 inlandSample = lerp(lerp(input.inland, fineInland, fineWeight), screenInland, screenWeight);
@@ -635,8 +673,8 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     float3 surfacePos = input.pos;
     const float3 ray = normalize(input.pos);
     const float along = dot(ray, splineNormal);
-    if (SPLINE_SURFACE > 0.0 && splineWeight > 0.0 && abs(along) > 0.05)
-        surfacePos += ray * (SPLINE_SURFACE * splineWeight * dot(splineSurface - input.pos, splineNormal) / along);
+    if (SPLINE_SURFACE > 0.0 && splineSafe > 0.0 && abs(along) > 0.05)
+        surfacePos += ray * (SPLINE_SURFACE * splineSafe * dot(splineSurface - input.pos, splineNormal) / along);
     // On the screen relief, the ground itself: the triangle's point rose and sank by the mesh's interpolation as it slid,
     // and every 3D noise of the materials read there changed with it.
     surfacePos = lerp(surfacePos, screenPosition, screenWeight);
@@ -661,6 +699,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     float cavity = 1.0, under = 0.0, canopy = 0.0, nearer = 0.0, treesDrawn = 0.0;
     float3 canopyAlbedo = 0.0;
     float4 groundSurface = float4(0.85, 0.0, 0.0, 0.0);
+    float2 snowState = float2(0.0, 1.0);
     gPlantView = float3(length(input.pos), taa.w, saturate(-dot(ray, up))); // the placement's pixel angle
     gRay = ray;
     float diagnostic = 0.0; // the diagnostic view's weight
@@ -704,18 +743,21 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             wideCover *= FineCoverNormal(up, fineElevation, fineCell, wideNormal);
         const float coverWeight = coarseFineCover + wideCover;
         const float3 broadCover = normalize(coarseCover * (1.0 - coverWeight) + fineNormal * coarseFineCover + wideNormal * wideCover);
-        // The wide baseline spans cliffs and terraces. On a resolved wall, even the centred local normal
-        // can average over the cliff edge. Use the rendered slope where the fine field cannot resolve it.
-        const float3 localCover = normalize(lerp(input.decision, fineNormal, fineWeight));
-        const float localUp = dot(localCover, up), faceCosine = abs(faceUp);
-        const float faceSupport = smoothstep(2.0 * DECISION_BASELINE, 6.0 * DECISION_BASELINE, sampleCell)
-                                * (1.0 - smoothstep(0.5 * SHORE_BASELINE, SHORE_BASELINE, max(sampleCell, footprint)));
-        const float lostSlope = smoothstep(0.03, 0.12, localUp - faceCosine);
-        const float faceWeight = (1.0 - fineWeight) * faceSupport * lostSlope * (1.0 - smoothstep(0.58, 0.76, faceCosine));
-        const float wallWeight = max(1.0 - smoothstep(0.57, 0.72, localUp), faceWeight);
-        const float3 wallNormal = normalize(lerp(localCover, outwardFace, faceWeight));
-        const float3 meshCover = normalize(lerp(broadCover, wallNormal, wallWeight));
-        const float3 coverNormal = normalize(lerp(meshCover, screenNormal, screenWeight));
+        // The wide baseline spans cliffs and terraces. Beyond DECISION_BASELINE, use the C2-continuous B-spline/fine
+        // surface normal instead of raw per-triangle flat normals (which drew diagonal sawtooth combs along cliff rims
+        // and feet and boiled across sliding quads).
+        const float3 smoothLocal = normalize(lerp(input.decision, vertexNormal,
+            smoothstep(DECISION_BASELINE, 2.5 * DECISION_BASELINE, sampleCell)));
+        const float3 localCover = normalize(lerp(smoothLocal, fineNormal, fineWeight));
+        const float localUp = dot(localCover, up);
+        const float wallWeight = 1.0 - smoothstep(0.57, 0.72, localUp);
+        const float3 meshCover = normalize(lerp(broadCover, localCover, wallWeight));
+        float3 coverNormal = normalize(lerp(meshCover, screenNormal, screenWeight));
+#if TERRAIN_FOLD_REVIEW
+        // An undercut ceiling sheds snow and soil, but a recessed shelf on a steep cliff keeps
+        // the field's macro slope so snow or scree stripes do not appear as the fold fades in.
+        if (foldedFace && dot(vertexNormal, up) < dot(coverNormal, up)) coverNormal = vertexNormal;
+#endif
         const float coarseOctaves = max(log2(input.cellSize / SHORE_BASELINE), 0.0);
         const float fineOctaves = max(log2(fineCell / SHORE_BASELINE), 0.0);
         const float wideOctaves = lerp(coarseOctaves, fineOctaves, coverWeight);
@@ -743,6 +785,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         nearer = ground.nearer * (1.0 - sea);
         canopyAlbedo = ground.canopyAlbedo;
         groundSurface = ground.surface;
+        snowState = ground.snowState;
         treesDrawn = ground.treesDrawn;
         diagnostic = ground.diagnostic * (1.0 - sea);
         if (lightDir.w < 0.5)
@@ -753,6 +796,39 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             grain -= dot(grain, vertexNormal) * vertexNormal;
             const float matteSlope = 0.40;
             normal = normalize(vertexNormal - grain * rsqrt(1.0 + dot(grain, grain) / (matteSlope * matteSlope)));
+#if TERRAIN_FOLD_REVIEW
+            // Distant pixel-space rock-bed shading relay (100-1800 m): uses the exact same beds
+            // and lenses as the 3D fold, taking over smoothly once tessellated edges widen past
+            // the 1.1 m overhang lip and fading out before pixels blur the beds.
+            const float farDist = length(input.pos);
+            // Like the other limits drawn on heights, a bed fades where the grid cannot place it:
+            // drawn on a coarse wall's facets, its contours zigzag with the triangles (docs/principes.md).
+            const float wallSpan = 0.25 * input.cellSize * SlopeOf(dot(vertexNormal, up));
+            const float bedBlur = sqrt(materialSpread * materialSpread + wallSpan * wallSpan);
+            const float farBedGate = smoothstep(100.0, 260.0, farDist)
+                                   * (1.0 - smoothstep(1.5, 4.0, bedBlur))
+                                   * (1.0 - smoothstep(1.4, 2.8, footprint))
+                                   * smoothstep(2.0, 7.0, elevation)
+                                   * smoothstep(0.65, 1.20, SlopeOf(dot(coverNormal, up)));
+            [branch] if (farBedGate > 0.001)
+            {
+                const CorniceBed bed = CorniceBedAt(at);
+                const float farBed = farBedGate * bed.lens;
+                if (farBed > 0.001)
+                {
+                    float dSoft;
+                    const float soft = CorniceBedSoft(elevation - bed.shift, dSoft);
+                    cavity *= 1.0 - 0.58 * farBed * soft;
+                    float3 upTan = up - dot(up, normal) * normal;
+                    const float ut2 = dot(upTan, upTan);
+                    if (ut2 > 1e-6)
+                    {
+                        upTan *= rsqrt(ut2);
+                        normal = normalize(normal + upTan * clamp(dSoft * 1.45, -1.5, 0.95) * farBed);
+                    }
+                }
+            }
+#endif
         }
     }
 
@@ -765,12 +841,12 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     SeaSurface water = (SeaSurface)0;
     [branch] if (oceanCoverage > 0.0 && inlandCoverage < 1.0)
         water = SeaSurfaceAt(input.pos, dpdx, dpdy, q, dqdx, dqdy, log2(footprint), up, ClimateAt(materialSampler, PlanetDirection(up), footprint).y,
-                             0.0, waterBedElevation, oceanShoreSigma, sunShare, input.seaParam, seaDx, seaDy, input.seaHeight);
+                             0.0, waterBedElevation, oceanShoreSigma, waterSunShare, input.seaParam, seaDx, seaDy, input.seaHeight);
     [branch] if (inlandCoverage > 0.0)
     {
         InlandOpticalSlopes(up, input.cellSize, waterLevel, waterDepth, footprint, dqdx, dqdy, depthStep, levelStep);
         const SeaSurface river = InlandWaterAt(input.pos, q, dqdx, dqdy, log2(footprint), up, vertexNormal, waterLevel,
-                                               waterDepth, depthStep, levelStep, waterFlow, sunShare);
+                                               waterDepth, depthStep, levelStep, waterFlow, waterSunShare);
         const float blend = inlandCoverage / max(sea, 1e-8);
         water.radiance = lerp(water.radiance, river.radiance, blend);
         water.sunRadiance = lerp(water.sunRadiance, river.sunRadiance, blend);
@@ -849,7 +925,9 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
 
         const float nlRaw = dot(normal, sun), nl = saturate(nlRaw);
         const float nv = max(dot(normal, view), 1e-3), lv = dot(sun, view);
-        const float lit = abs(nlRaw), occlusion = saturate(0.85 * cavity);
+        // Translucent multiple-scattering snow pores keep gentle ambient cavity, never opaque grazing micro-shadows
+        // that turn grazing sunset sastrugi into crawling dark-grey pits.
+        const float lit = abs(nlRaw), occlusion = saturate(0.85 * lerp(cavity, 1.0, snow));
         const float microShadowDry = saturate(saturate(lit + 2.0 * occlusion * occlusion - 1.0)
                                             / max(saturate(lit + 2.0 * 0.85 * 0.85 - 1.0), 1e-3));
         const float microShadow = lerp(microShadowDry, 1.0, 0.70 * wetness);
@@ -858,7 +936,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         canopyLight.direct = 1.0; canopyLight.sky = 1.0; canopyLight.sunScatter = 0.0;
         if (under > 0.0)
             canopyLight = CanopyLight(under, 0.0, muS);
-        const float2 fShadow = SampleFoliageShadow(input.pos, normal, sun, false);
+        const float2 fShadow = SampleFoliageShadow(input.pos, vertexNormal, sun, false);
         const float directCanopy = ComposeCanopyDirect(canopyLight.direct, fShadow.x, fShadow.y, treesDrawn);
         const float3 canopyBounce = sunBeam * sunShare * canopyLight.sunScatter * float3(0.45, 0.65, 0.32);
 
@@ -866,7 +944,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         const float3 bounceAlbedo = lerp(float3(0.22, 0.19, 0.15), albedo, 0.55);
         const TerrainBounce bounce = TerrainBounceIrradiance(bounceAlbedo, sunBeam, skyIrr, normal, up, sun, muS, skyVis, sunShare);
 
-        const float alphaBase = FilterTerrainAlpha(roughness, screenVar, slopeSpread);
+        const float alphaBase = FilterTerrainAlpha(roughness, screenVar * lerp(1.0, 2.2, snow), slopeSpread);
         const float effRough = sqrt(alphaBase);
         const float3 halfVec = normalize(view + sun);
         const float nh = saturate(dot(normal, halfVec)), vh = saturate(dot(view, halfVec));
@@ -905,29 +983,65 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             floorSkySpec = lerp(floorSkySpec, skyReflRad * (fWetSky * skyVis * canopyLight.sky), wetFilm);
         }
 
-        // Snow cool subsurface terminator wrap + near-field world-fixed crystalline micro-glint.
+        // Snow cool subsurface terminator wrap, low-sun forward grazing sheen, and pinpoint crystalline micro-glints.
         [branch]
         if (snow > 0.001 && sunShare > 0.001)
         {
+            const float snowCrust = snowState.x, snowClean = snowState.y;
             const float snowWrap = saturate((nlRaw + 0.30) / 1.30) - nl;
             floorSunDiff += (snow * snowWrap) * float3(0.10, 0.16, 0.24)
                           * (sunBeam * sunShare * directCanopy) / PI;
 
-            // Nyquist-filtered 3.125 cm crystal cells: active within ~30 m, zero far/orbit flicker.
-            const float glintFade = snow * (1.0 - smoothstep(0.008, 0.032, footprint)) * smoothstep(0.02, 0.12, nl);
+            // Broad silky forward-scattering sheen at low sun and grazing view (Hudson 2006 / Dumont 2010):
+            // vanishes at high sun (muS > 0.65) so 3 km midday snow never reads as plastic, and rolls off gently
+            // at extreme horizon grazing so distant ridges stay velvety snow rather than liquid ice.
+            const float lowSun = 1.0 - smoothstep(0.10, 0.65, muS);
+            const float grazing = pow(saturate(1.0 - nv), 2.0) * smoothstep(0.03, 0.22, nv);
+            const float forwardDir = pow(saturate(-lv), 2.0) * pow(saturate(dot(refl, sun)), 1.8);
+            const float sheenCrust = lerp(0.75, 1.25, snowCrust);
+            const float smoothNl = saturate(dot(vertexNormal, sun));
+            const float forwardSheen = snow * lowSun * grazing * forwardDir * sheenCrust * smoothstep(0.02, 0.16, smoothNl) * SNOW_CRUST.w;
+            floorSunSpec += forwardSheen * directVis;
+
+            // Two pixel-filtered planet-fixed crystal tiers (1.56 cm close + 6.25 cm mid-range, zero >25 m flicker).
+            // Facet normals anchor on smooth vertexNormal (never bumped micro-normal) with >=1 px filter radius so
+            // glints catch the sun organically without sub-pixel strobing or TAA clamping trails.
+            const float glintLit = snow * smoothstep(0.03, 0.15, smoothNl);
             [branch]
-            if (glintFade > 0.001)
+            if (glintLit > 0.001 && footprint < 0.036)
             {
                 const int unitLog = (int)log2(detailOrigin.w);
-                uint3 cell;
-                float3 w;
-                LatticePoint(q, unitLog + 5, cell, w);
-                const float3 center = 0.5 + 0.25 * LatticeRandom(cell + 0x7E31u);
-                const float3 d = w - center;
-                const float mask = saturate(1.0 - 10.0 * dot(d, d));
-                const float3 facetN = normalize(normal + 0.55 * LatticeRandom(cell + 0x3C9Du));
-                const float sparkle = mask * pow(saturate(dot(facetN, halfVec)), 96.0);
-                floorSunSpec += (glintFade * 1.8 * sparkle) * (sunBeam * sunShare * directCanopy);
+                const float3 normalP = PlanetDirection(vertexNormal);
+                const float cleanBoost = lerp(0.55, 1.25, snowClean);
+                float3 glintTotal = 0.0;
+                [unroll]
+                for (int tier = 0; tier < 2; ++tier)
+                {
+                    const int oct = tier == 0 ? 6 : 4; // 1.5625 cm and 6.25 cm cells
+                    const float cellM = tier == 0 ? 0.015625 : 0.0625;
+                    const float tierFade = tier == 0
+                        ? (1.0 - smoothstep(0.004, 0.012, footprint))
+                        : (smoothstep(0.0025, 0.007, footprint) * (1.0 - smoothstep(0.014, 0.032, footprint)));
+                    if (tierFade <= 0.001) continue;
+                    uint3 cell;
+                    float3 w;
+                    LatticePoint(q, unitLog + oct, cell, w);
+                    const float3 rnd = LatticeRandom(cell + (tier == 0 ? 0x7E31u : 0x4B95u));
+                    if (rnd.z < -0.10) continue; // keep glints naturally sparse
+                    const float3 center = 0.5 + 0.28 * rnd;
+                    const float3 d = w - center;
+                    const float dN = dot(d, normalP);
+                    const float3 dT = d - dN * normalP;
+                    const float slice = saturate(1.0 - 4.0 * dN * dN);
+                    const float rCell = clamp(0.75 * footprint / cellM, 0.055, 0.14);
+                    const float spot = slice * saturate(1.0 - dot(dT, dT) / (rCell * rCell));
+                    const float3 facetN = normalize(vertexNormal + 0.62 * LatticeRandom(cell + (tier == 0 ? 0x3C9Du : 0x6A1Bu)));
+                    const float spec = pow(saturate(dot(facetN, halfVec)), 140.0);
+                    const float intensity = (tier == 0 ? 4.2 : 2.4) * tierFade * spot * spot * spec;
+                    const float3 tint = 1.0 + 0.08 * float3(rnd.x, 0.2 * rnd.y, -rnd.x);
+                    glintTotal += intensity * tint;
+                }
+                floorSunSpec += (glintLit * cleanBoost) * glintTotal * directVis;
             }
         }
 

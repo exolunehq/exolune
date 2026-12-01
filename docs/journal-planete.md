@@ -2,6 +2,72 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-01 · Stabilized coastal cliffs and GPU 3D geological rock formations (A + C)**
+
+- **Cornices disabled:** `TERRAIN_FOLD_REVIEW = 0` and `TERRAIN_CORNICE_RADIAL = 0` (`TerrainFoldSettings.h`, `Relief.hlsli`, `D3DApp.cpp`). The folded and radial bed cornices read as a tacked-on layer and amplified coastal shimmer.
+- **Stage A — Coastal cliff foundation:**
+  - Bounded coastal heightfield face slope (`EROSION_CLIFF_FACE = 0.22`, `EROSION_CLIFF_MAX_SLOPE = float2(1.25, 1.80)`, `EROSION_CLIFF_SCREE.y = 0.28`) with wider symmetric sampling (`1.75 * footprint`) and band-limited meso headlands/coves (420 m, 180 m) in `Erosion.hlsli`.
+  - Replaced raw per-triangle flat normal blending in `PixelShader.hlsl` (`coverNormal`) with the C2-continuous surface normal beyond `DECISION_BASELINE`, removing the diagonal snow/rock sawtooth comb along cliff rims.
+  - Added saltwater splash-zone snow clearance (`Materials.hlsli`, `ShoreBelow(2.2, 0.7, ...)`) on sloped rocky coasts, eliminating white vertical snow needles at the waterline while leaving flat snow coasts untouched.
+- **Stage C — GPU-instanced 3D geological rock formations (`OUTCROPS`, v9 Surface Nets architecture):**
+  - Added a dedicated planet-fixed object class across octaves 2–4 (4–32 m width, `OUTCROP_CAPACITY = 16384`, `OUTCROP_VERTICES = 14400`, `OutcropShapes.cpp`, `ObjectPlacement.hlsl`, `OutcropVertex.hlsl`, `OutcropPixel.hlsl`, `OutcropShadow.hlsl`).
+  - Replaced radial icosphere ray-projection (which caused stretched vertical sliver triangles, Nyquist sawtooth teeth and horizontal diving-board silhouettes in v5) with sixteen watertight **30³ Surface Nets** faceted rock formations (`3,028–4,476` triangles, verified CW outward winding, 1 crisp Taubin pass + exact SDF snap) built from wall-anchored, flared geological rock prisms cut by beveled cleavage planes, band-limited strata and vertical dihedral fissures across four reference-guided habitats: coastal headland buttresses (0–3), tabular escarpment ribs (4–7), slope-hugging alpine granite ribs (8–11), and faceted coastal sea stacks (12–15).
+  - Eliminated close-up striped shadow acne and shark-tooth cast shadows by enabling `D3D12_CULL_MODE_BACK` on `mOutcropPSO`, back-face shadow casting (`D3D12_CULL_MODE_FRONT`, `DepthBias = 140`, `SlopeScaledDepthBias = 1.6`) on `mOutcropShadowPSO`, and smooth geometric normal shadow sampling (`rawNorm` / `vertexNormal`) in `OutcropPixel.hlsl` and `PixelShader.hlsl`.
+  - Fixed distant mountain readability (`OUTCROP_PIXELS = float2(14.0, 32.0)`, `OUTCROP_LAST_OCTAVE = 4`, strict `m.rock * snowFree` bare-bedrock filtering, slope-aligned mountain rib orientation and striated massif bands, bare-rock skirt matching), removing dark horizontal dashes on snowy slopes and isolated warts on gentle scree flanks.
+- **Verification (TAA=0 `MYPLANETENGINE_TREMBLE`, 16 frames, speed 2.0):**
+  - Cold sea cliff 20 m: MAE `0.964 -> 0.428` (-56%), p95 `4.33 -> 2.00` (-54%), p99.5 `16.47 -> 8.40` (-49%).
+  - Temperate sea cliff 18 m: MAE `0.962 -> 0.627` (-35%), p95 `4.00 -> 2.00` (-50%), p99.5 `27.87 -> 18.67` (-33%).
+  - Temperate sea cliff 118 m: MAE `0.427 -> 0.366` (-14%), p95 `2.00 -> 1.00` (-50%), p99.5 `12.07 -> 8.00` (-34%).
+  - Flat lagoon and dry plain controls remain completely clean; full vegetation coexistence verified with `review-bank-v2` on coastal cliffs and sunlit mountain walls.
+- **To go back:** set `OUTCROP_STRENGTH = 0.0` in `PlanetSettings.hlsli` for pure Stage A terrain; restore `TERRAIN_FOLD_REVIEW = 1` / `TERRAIN_CORNICE_RADIAL = 1` in `TerrainFoldSettings.h` for the prior cornice branch.
+- [Multi-site flight review route](../tools/tests/2026-12-01-geometrie-proche.txt)
+
+**2026-12-01 · Snow temporal stability and high-altitude float32 precision fix**
+
+- **Root cause of grazing "grey confetti" disappearing in walk mode:** at 4,915 m elevation and 0.3 m clearance (`face ±0.6 m`, `cell = 4.7 mm`), IEEE-754 `float32` elevation rounding (`~0.5 mm` ULP) produced two amplified artifacts: (1) `SunHorizon` (`Shadows.hlsli`) started marching 1 cell away (`4.7 mm`), turning a single `0.5 mm` ULP step into a `+6..18°` phantom horizon shadow that shifted randomly every frame (`sunShare = 0..1`, disappearing in walk mode when `1.7 m` widened cells `5.7×` to `26.6 mm`), and (2) `VertexShader.hlsl` + `SplineNormal` differentiated raw elevation over millimetre cells into `±6–12°` fake normal boil.
+- **Planetary precision rule:** `SunHorizon` (`Shadows.hlsli`) now starts no closer than `max(0.50, abs(h) * 2.5e-4)` m (keeping elevation-ULP angular error `< 0.05°`, 10× below the sun's angular radius while staying 6–27× finer than the `13.5 m` relief); `SkyVisibility`, `VertexShader.hlsl`, and `PixelShader.hlsl` (`splineSafe`) smoothly hand off lighting normals to a `0.50 m` half-baseline when `cellSize < 0.50 m`.
+- **Snow anti-shimmer:** removed exact-Nyquist `c4=256` (`CleanSnow`) and `n512` (`FineSnow`), exempted translucent snow pores from dark grazing `microShadowDry`, anchored crystal glints and `forwardSheen` on smooth `vertexNormal` with pixel-safe radius, and started Toksvig roughness transfer from `4 mm` footprint.
+- **Measured `TREMBLE` at 78.07, 120.40 (4,915 m, 0.3 m clearance, sunset 10 -5):** `TAA=0` MAE `0.905 → 0.201` (-78%), `p99.5` `13.87 → 3.00`; `TAA=1` MAE `0.163 → 0.021` (-87%), `p95` `1.00 → 0.00`; `1.7 m` `TAA=0` MAE `0.476 → 0.132` (-72%).
+- [Snow from the air and on foot](../tools/tests/2026-11-30-neige.txt)
+
+**2026-12-01 · Clean snow micro-relief, sastrugi and nuanced specular**
+
+- **Clean snow texture:** `13d874e` left clean snow with no detail under 1 m (`DetailBands` started at `0.0`). Added two startup procedural material slices (`MATERIAL_SNOW_CLEAN`, 4 m wind-aligned tile, and `MATERIAL_FINE_SNOW`, 1 m isotropic grain tile in `GroundMaterialPalette.h` and `MaterialGenerator.hlsl`) plus gentle 2–16 m macro drifts (`SNOW_BANDS`). Clean snow now shows climate-wind-aligned sastrugi drifts, scalloped wind ripples, fine powdery snow grain down to 1 mm, and delicate glacial-blue micro-cavities (`g.cavity` restored on snow in `PixelShader.hlsl`), with zero twigs or debris. Worn snow keeps `snow_02` paired with `MATERIAL_FINE_SNOW` instead of `FineSand`.
+- **Nuanced snow specular:** loose cold powder stays matte (0.86–0.90), while regional/local wind-slab and melt-freeze crust patches plus wind-polished sastrugi crests lower local roughness to 0.48–0.60 (`SNOW_CRUST`). As the 4 m snow tile mipmaps out past 15 cm/pixel, unresolved sastrugi slope variance transfers into roughness (Toksvig/LEAN), keeping 3 km midday snow completely matte with no plastic sheen or blotches.
+- **Grazing forward sheen and crystal glints:** added a low-sun forward-scattering grazing sheen (`muS < 0.65`, Hudson 2006 / Dumont 2010) that vanishes at midday and softens near extreme horizon grazing. Replaced the dim single-tier 3D crystal test with two planet-fixed Nyquist-filtered tiers (1.56 cm and 6.25 cm, gone past 3.4 cm footprint) whose surface-projected spot radius stays ≤ 0.7 pixel (0.8–2.2 mm close up), yielding sparse HDR diamond pinpoints without confetti or distant flicker.
+- **Settings:** `SNOW_BANDS`, `SNOW_CLEAN`, `SNOW_CRUST` in `PlanetSettings.hlsli`. Back: `SNOW_CRUST.w = 0` disables the grazing forward sheen; `SNOW_CLEAN.z = -10` reverts to worn snow everywhere.
+- [Snow from the air and on foot](../tools/tests/2026-11-30-neige.txt)
+
+**2026-11-30 · Irregular rock beds**
+
+- The user found the ledges systematic, regular and straight, with parallel bands under each overhang (F04, F05).
+- Cause: one bed every 8 m exactly, horizontal, recessed everywhere a slope passed 33°. The radial lip drew a sine of the same period, out of phase with the fold, plus a 4 m harmonic.
+- Beds now vary from 5 to 15 m in thickness. Two in five keep no recess. They dip about 5° and lie in patchy outcrops. The radial lip shares the fold's recess. [Folded bed review](recherche-geometrie-proximite.md#folded-bed-review)
+- The far pixel relay fades where the grid cannot place a bed, as other height limits do. It drew zigzag ledges on coarse coastal walls.
+- To go back: restore `TerrainBedProfile.hlsli` and `CorniceBedAt` to a fixed 8 m phase with a 2.4 m warp.
+
+**2026-11-30 · Rock ledges during approach and retreat**
+
+- The review follows the same coastal and inland lips from about 90 m to 5 m, with a fixed sun at each site. A second point on each ledge distinguishes a visible underside from a foreground rock crossing the view. [Motion route](../tools/tests/2026-11-30-corniches-mouvement.txt)
+- Rendering reconstructs the displaced bed from samples fixed to the planet. Flight and walking use the existing 0.125 m contact field. [Geometry classification](geometrie.md) · [Camera controls and earlier sampling](log/recherche-geometrie-proximite-historique.md)
+- The eight source grids each have 128 cells per side. Their chart pitch doubles from 0.0625 m to 8 m. The draw evaluates the bed phase after interpolating substrate height and layer shift. Its distance fade runs from 100 to 180 m.
+- The near parent mesh approaches a 0.25 m pitch on rough ground. Tessellation targets a drawn edge of 0.03125 m within 8 m of the eye and 0.125 m beyond 90 m, capped at 25 segments per edge. [Source grid](../MyPlanetEngine/TerrainFoldGrid.h) · [Edge factors](../MyPlanetEngine/TerrainCorniceHull.hlsl)
+
+**2026-11-30 · Folded dry rock beds**
+
+- The experimental branch enables `TERRAIN_FOLD_REVIEW` in `TerrainFoldSettings.h`. The shared terrain sheet retreats by up to 2.2 m along its normal. Setting the switch to zero selects the radial terrain configuration.
+- Near rendering, walking and flight divide the eight physical terrain samples across GPU lanes. The first combined shader exhausted practical driver compilation memory. The cooperative revision splits terrain generation from triangle reduction. [Measurements and build history](log/recherche-geometrie-proximite-historique.md)
+- Nearby dry, steep folds narrow the rendering face towards a 2–4 cm pitch. Distance to the actual folded sheet controls the transition from 7 to 16 m. The two contact grids keep the same 0.125 m spacing.
+- Native flight stopped the camera at both the ceiling and floor on the inland wall and the cold coast. The walking probe found crouched clearance inland and standing clearance on the coast. All 81 queries on the dry low-slope control returned open sky. [Native route](../tools/tests/2026-11-30-corniches.txt) · [Contact fixture](../tools/tests/contact_columns.py)
+- Eight fixed-ground views retained a readable inland recess. The refined coastal lip has slight residual faceting. The flat land and lagoon controls reproduced the reference pixels. Local tree tag `piste/corniches-surplombs-2026-11-30`.
+**2026-11-30 · Matte snow, clean and worn snow**
+
+- **Specular:** snow roughness 0.40–0.52 → 0.90 (cold powder) to 0.74 (near 0 C). It was the glossiest ground on the planet and read as plastic from 3 km. Measured snow BRDFs are near Lambertian with a broad forward lobe only.
+- **Clean snow:** the snow_02 scan's twigs and grit covered every snowfield. They now stay on worn snow only: warmer snow, near rock, and regional patches of 25 m to 1.5 km. Clean snow drops the scan entirely: its relief kept the debris as pits. Its grain is the procedural bands at 2.5 times their slope. About 80 % clean on the cold plateau at 78.07, 120.32.
+- **Crystal glints:** points of 2 to 3 mm instead of 1 cm discs, which read as confetti from a few metres (user review in flight).
+- **Settings:** `SNOW_CLEAN` in `PlanetSettings.hlsli`. Back: `SNOW_CLEAN.z = -10` gives worn snow everywhere.
+- [Snow from the air and on foot](../tools/tests/2026-11-30-neige.txt)
+
 **2026-11-29 · Planetary rendering study on main**
 
 - The default game bank now loads the 43 models used in the flight review across 91 habitat roles. Its source manifest identifies each cooked stream. Combined content SHA-256 is `a786a631ea826b5f010a72299e8cef3fe7fa5ec9d2277d92848bbcdb63f1e8f6`.

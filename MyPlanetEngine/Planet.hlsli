@@ -2,6 +2,7 @@
 // Must match D3DApp::FrameConstants and D3DApp::FaceVertex.
 #ifndef PLANET_HLSLI
 #define PLANET_HLSLI
+#include "TerrainFoldSettings.h"
 
 cbuffer Frame : register(b0)
 {
@@ -81,7 +82,7 @@ struct FaceVertex
     float4 water;     // xyz: downstream velocity, planet frame; w: water stage above sea level
     float waterDistance; // conservative candidate distance for contour refinement
     float waterDepth, waterCoverage; // mean depth and physical wet fraction of the footprint
-    uint corniceSite;     // half2: dry rock weight and parent slope
+    uint corniceSite;     // unsigned half2: rock weight and slope; bits 15/31 mark a tested/displaced vertex
     float corniceOffset;  // physical displacement already present in elevation (m)
 };
 
@@ -134,6 +135,10 @@ struct PSInput
     float4 inland : TEXCOORD15; // premultiplied stage/depth and candidate distance, at shading resolution
     float2 horizon   : TEXCOORD11; // x: sun horizon (rad), y: relief sky visibility [0..1] (Shadows.hlsli)
     float4 cornice   : TEXCOORD9;  // weight, parent slope, offset in the mesh, extra offset after subdivision (m)
+#if TERRAIN_FOLD_REVIEW
+    float folded     : TEXCOORD10; // marks triangles touching a deformed bed
+    float4 foldParent : TEXCOORD16; // applied parent displacement in face metres, uncut source height
+#endif
 };
 
 #endif

@@ -128,6 +128,7 @@ python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs
 
 - **`-Build`,** **`-NoLaunch`:** build, then do not open.
 - **`-Parcours <fichier>`:** the “Tests” palette, one button per line and F1 to F12; defaults to `tools\tests\vues.txt`. Line format: `libellé | alt lat lon tangage cap [vue] | lat lon du soleil`, with an optional view name from `MYPLANETENGINE_VIEW`; without it, the game render. The fields are label, altitude, latitude, longitude, pitch, heading, optional view, and sun latitude and longitude.
+- Add `sol-fixe` after the heading to keep a terrain landmark at its geographic coordinates while the weather moves.
 - **`-Position '<alt> <lat> <lon> <tangage> <cap>'`:** starting view, the globe by default.
 - **`-Soleil '<lat> <lon>'`:** sun position, `10 -5` by default.
 - **`-Resolution '1920 1080'`** by default, full screen; `fenetre` for a 1280x720 window, where the palette is visible.

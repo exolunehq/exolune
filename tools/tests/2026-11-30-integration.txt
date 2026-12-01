@@ -1,0 +1,24 @@
+# Integration 2026-11-30: snow, sea reflection, rock beds. One button per view.
+Neige - Reported view, 3 km over the snow plateau, sun high | 7900 78.07 120.32 30 200 | 45 100
+Neige - Same plateau, low sun ahead (forward scattering, no highlight) | 7900 78.07 120.32 20 20 | 20 120
+Neige - Low flight, 30 m, clean and worn zones | 4921.5 78.07 120.32 25 20 | 20 120
+Neige - On foot in a worn patch (twigs and grit kept) | 4896 78.07 120.32 35 20 | 20 120
+Neige - On foot, clean snow nearby | 4896 78.07 120.40 35 20 | 20 120
+Neige - On foot, sunset grazing light | 4896 78.07 120.32 20 90 | 10 -5
+Reflet - Couture du reflet, vue signalee (4764 km) | 4763977 41.531275 -1.346905 85.53 -179.36 | 10 -5
+Reflet - Meme vue, reflet seul (glint) | 4763977 41.531275 -1.346905 85.53 -179.36 glint | 10 -5
+Reflet - Meme vue, vent (wind) | 4763977 41.531275 -1.346905 85.53 -179.36 wind | 10 -5
+Reflet - Reflet depuis l'orbite, vue signalee (5860 km) | 5860396 -43.298353 158.147893 69.04 -124.41 | 10 -5
+Reflet - Meme vue, reflet seul (glint) | 5860396 -43.298353 158.147893 69.04 -124.41 glint | 10 -5
+Reflet - Meme vue, soleil recu (sun) | 5860396 -43.298353 158.147893 69.04 -124.41 sun | 10 -5
+Reflet - Globe entier, reflet au centre | 10000000 -0.5 -18.225 90 0 | 10 -5
+Reflet - Reflet rasant depuis 800 km | 800000 -41.6602 87.7148 75 90 | -41.6602 120
+Reflet - Mer a 300 km, soleil bas | 300000 -12.4805 -148.8867 70 90 | -12.4805 -120
+Strates - Reported steep slopes from 300 m | 4260.2 -8.149257 126.179265 32.87 -127.23 sol-fixe | -10 168
+Strates - Inland approach at 18.9 m clearance | 4024.9 -8.150569 126.172951 20.81 -164.61 sol-fixe | -10 168
+Strates - Inland bed from the historical approach | 4054.90 -8.150569 126.172951 38.971 153.374 sol-fixe | -10 168
+Strates - Inland underside from the side | 4027.981 -8.150784233 126.173057524 -24.702 150.040 sol-fixe | -10 168
+Strates - Reported sea cliff at 20 m | 19.8 -46.985131 -32.984175 6.16 -135.05 sol-fixe | -40 -10
+Strates - Coastal bed from the known cliff approach | 70.30 -46.984989 -32.983334 73.193 71.903 sol-fixe | -40 -10
+Strates - Coastal bed from the front | 14.997 -46.984979429 -32.983129526 6.843 6.773 sol-fixe | -40 -10
+Strates - Dry low-slope control | 31.65 -11.04542 50.06777 12 55.3 sol-fixe | 10 70

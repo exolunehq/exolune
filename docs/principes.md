@@ -240,6 +240,7 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - A radial height clamp does not establish safe wall contact; proper contact must test the travelled segment for each body.
 
 **Flight contact checks the swept body before accepting its motion** (`spec-vaisseau.md`).
+- A folded terrain sheet preserves its oriented ceiling in rendering and contact. Include the full lateral displacement in the source search. Recover the body in its accessible air interval and verify both floor and ceiling with the body radius.
 - Contact rejects inward movement only; retreat and tangential movement remain available from an already touching or recovered pose.
 - Placement and movement use the same collision support; recovery cannot create a pose that the next sweep locks in place.
 - Redirected sliding segments retain the original query budget and must be swept again against subsequent relief.
@@ -451,6 +452,10 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Amplitude divided by wavelength is insufficient when the orientation changes across a ridge or a valley junction.
 - Rock strength changes the admissible slope; it never exempts a pattern from turning and fork bounds.
 - If this envelope suppresses useful detail, fix the direction field at the pattern's scale before increasing the amplitude (`spec-erosion.md`).
+
+**A resolved rock bed keeps its position as the terrain mesh moves.**
+- Anchor substrate samples to the body. Reconstruct height and layer phase consistently on both sides of a shared edge.
+- Validate the silhouette along a clear approach to the same feature. Track points on its front and underside, and check the terrain and water between them and the eye. [Folded bed review](recherche-geometrie-proximite.md#folded-bed-review)
 
 **The climate comes from geography, the noise details it** (`spec-climat.md`, from the 2026-10-31).
 - **Rain and temperature are calculated at startup,** on the large forms: the winds of the three cells, the water vapor carried from the seas, the rain windward of the reliefs. Never an imposed band of latitude: deserts fall where traffic and relief leave them.

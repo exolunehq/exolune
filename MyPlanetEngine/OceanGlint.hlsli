@@ -16,11 +16,26 @@ float3 OceanWindAxis(float3 up, float2 wind)
     return dot(wind, wind) > 1e-6 ? normalize(east * wind.x + north * wind.y) : east;
 }
 
-float2 OrbitalWaveVariance(float speed, float footprint)
+// The climate map holds the year's mean wind vector. Where the trades turn into the westerlies it passes through zero,
+// but the sea there is not calm: the day's winds blow every way. Their spread, about 5 m/s over Earth's oceans, adds
+// to the mean in quadrature; only the mean's share of that energy keeps a direction. A sea sized by the mean's length
+// went mirror-flat along the turning latitude and cut a line through the glint seen from orbit.
+static const float ORBITAL_WIND_SPREAD = 5.0; // m/s
+
+float OrbitalWindSpeed(float2 wind)
+{
+    return sqrt(dot(wind, wind) + ORBITAL_WIND_SPREAD * ORBITAL_WIND_SPREAD);
+}
+
+// The slopes' variance along and across OceanWindAxis(wind), for the mean wind vector `wind` (m/s).
+float2 OrbitalWaveVariance(float2 wind, float footprint)
 {
     const float angle = footprint / (1000.0 * PLANET_RADIUS_KM);
     const float angularVariance = 0.25 * SUN_ANGULAR_RADIUS * SUN_ANGULAR_RADIUS + angle * angle / 12.0;
-    return max(CoxMunk(speed), 0.00015) + angularVariance;
+    const float speed = OrbitalWindSpeed(wind);
+    const float2 sea = CoxMunk(speed);
+    const float2 waves = lerp(0.5 * (sea.x + sea.y), sea, dot(wind, wind) / (speed * speed));
+    return max(waves, 0.00015) + angularVariance;
 }
 float WaterSourceGlint(float3 up,float3 normal,float3 view,float3 sun,float3 along,float2 lost,float2 whole)
 {

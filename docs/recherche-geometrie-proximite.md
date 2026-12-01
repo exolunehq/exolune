@@ -1,79 +1,29 @@
 # Search: proximity geometry, cornices and relief by the meter
 
-Status: search for the 2026-10-24; state of the art and plan, nothing decided. Prepares a spec. Following on from `log/spec-relief-reel.md`, `log/spec-parois.md` and `log/spec-parallaxe.md`. The geometry remains at complexplanet (`geometrie.md`): what is proposed here is an addition of detail, under 13,5 m.
+The October study covers proximity LOD. The radial dry beds entered the terrain in November. The folded-bed candidate below reuses the tectonic terrain and its bed phase. [Geometry classification](geometrie.md)
 
-## 1. The conclusion and the plan
+## Folded bed review
 
-**In brief:**
-- **A relief can only happen without being seen if it happens small on the screen.** Engines that add relief without jumping make it come into being at a few pixels: constant width triangles on the screen in Battlefield 3, pixel-fixed cut-outs in Nanite.
-- **In our case, it is born at 56 to 100 pixels.** The mesh bears a shape only from 8 to grid cells, and a grid cell bears 7 to 13 pixels. Hence the cornice that arises in the last meters.
-- **Our mesh cannot wear it earlier:** its tops slide, and a relief shorter than 8 grid cells shakes (measured, `log/spec-relief-reel.md`).
-- **The recommended way: amplify the nearby grid cells.** Each nearby grid cell is re-cut into 8 × 8, in constant numbers. Only the cheap detail is evaluated there; complexplanet is not evaluated either. The relief is born at 8 under-grid cells, or 7 to 13 pixels.
-- **The shape first:** a cornice is not a level line. It is a hard bed that advances above a soft bed dug, uneven along itself, cut by diaclases and ravines, buried under its scree. The section 4 gives the field, linked to the stratigraphic column.
-- **Overlay family:** detail addition, the beds from 1 to 13 m, of zero average. The seats of the formations of 20 to 60 m remain a replacement, on `piste/parois-gradins`.
+- Soft parts of a rock bed retreat into the ground along its inward normal. The floor, ceiling and roof belong to one connected surface. Their orientations distinguish a ledge from a terrace.
+- **Beds are irregular by rule, not by site** (`TerrainBedProfile.hlsli`, `CorniceBedAt`):
+  - thickness varies from 5 to 15 m along a monotonic bed coordinate;
+  - about two beds in five are hard and keep no recess; the others recess by 50 to 100 %, from a top that varies by bed;
+  - beds dip about 5° over kilometres and bend a few metres over 200 m;
+  - lenses follow 60 m joints broken by 12 m ones, inside patchy outcrops of about 400 m.
+- **One profile for every pass:** the fold atlas, its normal, the walking and flight probes, the far pixel relay and the radial lip all call `CorniceBedSoft`. The radial lip is the same recess in phase with the fold. The former sine lip and its 4 m harmonic drew extra bands under each overhang.
+- The retreat starts at a local slope of 0.65 m/m (33°) and reaches full weight at 1.20 m/m (50°). Clearance above local water contributes from 2 to 7 m. Wet ground, riverbanks and city earthworks suppress the fold. A dry lowland escarpment is eligible. Gentle plains retain their channels, banks, dry benches and floodplain relief. [Channel geometry](spec-erosion.md)
+- A 2 m stencil measures substrate slope and curvature. Travel is bounded by both 2.2 m and 0.35 times the local radius of curvature. A 32 m fold and the joints interrupt the bed along the wall.
+- The renderer stores substrate height, layer shift and the available retreat vector on nested grids attached to a cube face. It blends these quantities across grid levels, then evaluates the layer. The base mesh and its tessellated triangles use that field on shared edges.
+- Flight and walking sample the physical field at 0.125 m around the body. Oriented crossings identify the floor, ceiling and roof in a tested column.
+- Flight sweeps the surface triangles against the camera sphere or hull ellipsoid. During recovery each tile returns the free interval around the last accepted height, the highest exterior contact and the oriented crossing count. The CPU intersects the intervals for an attached eye and hull. A long shell crossing advances only through its verified prefix.
+- Walking samples the same triangles at 0.125 m for the 0.25 m capsule. The controller takes foot and head support from the same free interval. A single camera view cannot establish clearance beneath a ledge.
+- The nadir display and the three transport gear-pad readings retain scalar elevations. Use the body interval to measure clearance under a roof. Upper-surface landing and plant roots on an undercut edge remain flight-review cases.
+- Reproduce the geometry with `tools/tests/check_flight_contact.ps1`, then `python tools/hydro/surplombs.py --cache x64/Release --images x64/etude-surplombs --coast-refinement`. Use native seed-zero tectonics, volcano, climate and erosion caches. The local images draw the same triangles as the contact fixture.
+- Run the actual GPU queues with `python tools/tests/contact_columns.py --exe x64/Release/MyPlanetEngine.exe --out x64/etude-surplombs/contacts --run` in a free GPU slot. Use a fresh output directory. The report records both sphere sweeps, the walking clearance and the exact executable and shader hashes.
+- The motion route approaches one coastal lip at F1–F4 and one inland lip at F5–F8, from roughly 90 m to 5 m slant range. Each group keeps its sun fixed. F9–F12 cover a dry plain, a lagoon, the coastal cavity and a river. [Motion route](../tools/tests/2026-11-30-corniches-mouvement.txt)
+- In the approach and retreat, follow a point on the front and one on the underside while the camera remains clear of the rock. The two-sun route provides complementary close views. [Close views](../tools/tests/2026-11-30-corniches.txt) · [Measured intersections and movement controls](log/recherche-geometrie-proximite-historique.md)
 
-**Dismissed:**
-- **The fixed-vertices quadtree, CDLOD:** stable, but variable cost; POC closed, 34 % of snapshots.
-- **Competing binary trees, CBT:** a state kept from one frame to another, contrary to integral calculation at each frame.
-- **Parallax only:** no silhouette, 0,8 to 1 ms.
-- **The cornices drawn in light alone:** the felt effect.
-
-**The plan, by stages:**
-1. **The benchmark arrival, without touching the rendering.**
-   - The same view, fixed camera, rendered with a mesh increasingly thin: `MYPLANETENGINE_FACE_FACTOR` from 2 to 0,125, by octaves, 33 rendered in a `MYPLANETENGINE_BATCH` launch.
-   - Measurements: the change from one rendering to the next, its peak and its total, on six walls.
-   - Witnesses: the build of the tag `piste/parois-gradins`, where relief of materials and grades were active and appeared; and the last tag that keeps them in the code, `jalon/28-vaisseau-habitacle`, with `MATERIAL_RELIEF` = 1 and `WALL_RELIEF` = 1; they are removed since the 2026-10-30. The benchmark must detect them clearly; otherwise it is not sensitive enough.
-   - Done when: the today's reference and the two witnesses are encrypted, and the thresholds of the section 5 set. A Python script, no engine changes.
-2. **The cornice field, for diagnosis.**
-   - `MYPLANETENGINE_VIEW` = `ledge`: the retreat in gray, without geometry.
-   - Judged by the photos `cible-*.jpg` and measured by the right segments of the quality benchmark.
-   - Done when: no cornice crosses a wall of a line, and the user validates the shapes.
-3. **The grid cells amplified, without relief.**
-   - An instanced draw of a grid of 9 × 9 vertices by grid cell near, calculated in the vertex shader, on the current triangle. Nothing in memory.
-   - A fixed range of grid cells around the nadir, the face and the first rings: a constant cost. The mesh slider no longer draws these grid cellss.
-   - At the edge of the beach, the relief is extinguished and the sub-summits remain on the ridge of the neighboring grid cell: no slit.
-   - Two cost settings: the range width, and the cut, 8 × 8 or 4 × 4. All the face in 8 × 8 would make 3 millions of vertices.
-   - Made when: image identical to 1/255 near, cost measured at 3, 30 and 300 m.
-4. **The vertical relief of the cornices** in the amplified grid cells, filtered to 8 sub-grid cells; light carries the rest, as did `Texture.carried` of the relief of the materials, removed.
-   - Entered in `geometrie.md`; shut down by a setting, `CORNICE_RELIEF` = 0; camera floor raised from maximum amplitude.
-   - Arrival, jitter, Quality and Downhill benchmarks.
-5. **Retreat along the wall and overhangs:** the movement follows the smoothed normal of the wall, and extinguishes where it would fold the surface.
-6. **The shadows:** contact shadows on the screen under the lips; from afar, the average darkening of the hollows, taken from the same field.
-7. **Only if the jitter exceeds the criteria:** a proximity grid fixed on the planet, in nested and blended rings, in the manner of geometry clipmaps. The detail is captured in fixed points and does not shake at all.
-
-## 2. Why our trials failed
-
-**Three distinct problems, mixed in each test:** shape, filtering and arrival with stability. The plan separates them and measures each.
-
-### The relief of materials in the mesh, disabled the 2026-10-23, removed the 2026-10-30
-
-- **He was shaking.** A relief taken at the sliding vertices is re-sampled at each frame. The triangle error is about 5·A/n² for a wave of n grid cells (`log/pistes-glissement.md`).
-  - Filtered to 2 grid cells: 0,17 with smoothing, against 0,04 without relief.
-  - Filtered to 8 grid cells: 0,06. Again +50 %.
-- **Non-linear decisions taken by vertex** made the relief jump from one neighbor to another: mixing by height, projection to the power 8, snow decided on the relief. Hence blades and needles.
-- **He was coming up.** Filtered to 8 grid cells, it only carries the waves of more than 8 grid cells.
-  - On the face, a grid cell is equal to altitude / 48; the shortest wave-bearing, altitude / 6.
-  - A shape of 2 m wavelength is therefore born towards 12 m altitude: this is the cornice seen from 11 to 5 m.
-  - On the screen, 8 grid cells make 56 to 100 pixels. It comes big.
-- **The state of the art is the opposite:** CDLOD, clipmaps and Nanite take the detail in fixed points of the terrain, and make it come to a few pixels.
-
-### The walls in steps, disabled on 2026-10-23, removed on 2026-10-30
-
-- **The gradient is a non-linear function of `s`,** the altitude minus the offset of strata. Taken on the altitude interpolated between summits that slide, it amplifies their error of the slope of the cliff, three times that of the wall.
-  - Net stands: 2,5 times more than jitter. Rounded on 16 grid cells: almost invisible.
-- **A wall has only two or three vertices in height:** horizontal displacement in Outerra's way folded the surface, into black holes and saw tooth.
-- **The noise of the ravines stretched from the anchor** (`WallRelief`), which jumps from 64 m: the pattern was re-cut in flight. `principes.md` keeps the rule.
-- **The scale:** from beds of 10 to 60 m, above 13,5 m. This is a replacement for complexplanet, not an addition of detail.
-
-### The cornices in the light, removed the 2026-10-24
-
-- **Shape:** a `s` function alone draws level lines. Each counterstep becomes a stroke on the whole face, of equal strength. This is the rule "no structure of a uniform stroke" broken.
-- **Filtering:** a counterstep thinner than the pixel, drawn in normal, gives a constant stroke width to the screen, at any distance: the felt.
-  - From afar, a walk should not be seen as a line but as a statistic: average slope, roughness, shaded part. This is the principle of LEAN and LEADR, which filter relief into light without losing it.
-- **Erasing by pixel size:** steps were erased according to `ds`, the step of `s` from one pixel to the next. They appeared and disappeared with distance, against the rule "a noise never fades according to the size of the pixel".
-- **The parallax was the right transition technique:** the cornice had its depth as early as 11 m. But it cost 0,8 to 1 ms and drew the same bad shape.
-
-### Our concept has a name in literature
+## Continuous terrain in the literature
 
 - **Persistent grid mapping,** Livny et al. 2008: a grid attached to the camera, projected on the ground, moved in height by the ground. It's our slippery slope.
 - **Its known defect:** the tops slide, tops and crests sparkle.
@@ -157,30 +107,20 @@ Status: search for the 2026-10-24; state of the art and plan, nothing decided. P
 - **Cordonnier et al. 2018:** deep layers raised and eroded; strata pleated on the cliffs.
 - **Jones et al. 2010:** alteration by curvature: alveoli in the hollows, rounded bumps.
 
-### Our cornice field
+### Other relief of the same kind
 
-**A backlash R(p), along the smoothed normal of the wall,** fixed on the planet grid, never relative to the anchor.
+Each item is a planetary rule for metre-scale relief that a height field cannot draw. Ordered by visibility in flight.
 
-- **The stratum:** `s` = smoothed altitude − `StrataShift`, like the colors. Smoothed on some grid cells, like the height of the stands, not to amplify the jitter of the base.
-- **Hardness ρ(s):** the hard and soft beds of the column, those of `PlaneDrop`. So the cornices fall on the color strips.
-- **The profile of a benchmark:**
-  - the hard one advances in almost vertical face, its lip rounded on 10 to 50 cm;
-  - tender retreats into concave hollow, the deepest in the upper third, under the lip;
-  - zero average on each benchmark: the average wall remains that of complexplanet, and the relief keeps its average height.
-- **The presence along the wall,** a factor w(p) between 0 and 1, product of:
-  - the lenses, `BedLenses`, already in place;
-  - a noise along the layers, from 8 to 64 m: the strong cornice here, erased there;
-  - blocks of diaclases, a Voronoi in the wall plane, from 2 to 8 m: some fallen blocks;
-  - ravines: vertical stripes where w falls to 0, in V;
-  - the burial under the scree, at the foot of the wall.
-- **Amplitude:** a portion of the thickness of the hard bed, 0,2 to 0,4, capped at 2 or 3 m. Zero on slopes softer than the angle of scree.
-- **The scale:** the beds from 1 to 13 m. The formations of 20 to 60 m remain color, or replacement on their experiment.
-- **Colour follows the same field:** darker hollows, varnish runs under the lips, debris on the replat.
-- **The rules of irregularity,** verifiable:
-  - no cornice keeps the same advance on more than 5 to 10 times its thickness;
-  - it thins on a few times its width, never net;
-  - none of them crosses a wall with a stroke.
-- **From far, the same field in statistics:** mean slope zero, its variance in roughness, its shaded part in darkening. Never a stroke, never erased by pixel.
+- **Sea cliffs:** a wave-cut notch at the water line, sea caves, stacks and a boulder beach. The fold is suppressed from 2 to 7 m above water, so the most viewed cliffs lack their most typical overhang. The notch follows the water stage, not the beds.
+- **Scree at the foot of walls:** debris at `WALL_REPOSE` buries the lower beds and breaks their continuity. Instanced blocks, as in the rendering study.
+- **Fallen blocks under a lip:** where a lens ends, blocks lie below with a pale scar above.
+- **Gullies:** ravines cut each cornice in a V and stop it.
+- **Geology:** beds belong to sedimentary rock. Volcanic slopes need lava-flow fronts and columnar joints instead. Gate the beds by rock type.
+- **Dip slopes:** with dipping beds, a ridge has a gentle slab side and a cliff side (cuesta, hogback).
+- **Gentle slopes, 20 to 33°:** outcrop benches and terracettes, below the fold's slope threshold. Hills look moulded without them.
+- **River banks:** an undercut outer bend and terraces. Riverbanks suppress the fold today.
+- **Ridges under snow:** a snow cornice on the lee side.
+- **Airless moons:** no beds. Crater rims, ejecta blocks and regolith.
 
 ## 5. How to measure
 
@@ -193,27 +133,7 @@ Status: search for the 2026-10-24; state of the art and plan, nothing decided. P
   - Schwarz and Stamminger 2009: a predictor of detail jumps, validated by a user study.
 - **The common practice:** freeze the level of detail, scan it with a fixed camera, compare images. This is the principle of the benchmark arrival.
 
-### No benchmarks
-
-1. **The benchmark of arrival, new.**
-   - Fixed camera; `MYPLANETENGINE_FACE_FACTOR` = 2 × 2^(−k/8), k from 0 to 32: four octaves of mesh.
-   - For each step, the relative change of the ground light, after a blur of 8 pixels, as the mutation of the quality benchmark.
-   - **The jump:** the largest step on the middle step. **The mutation:** the sum of the steps. And a heat map.
-2. **The benchmark of jitter,** with and without smoothing, on six positions:
-   - cornice, `2182.0 31.16045 8.58814 1.9 -17.1` and `2181.5 31.16051 8.58812 2.3 -11.8`;
-   - Very steep wall, `1391.1 -11.04542 50.06777 2.6 55.3`;
-   - red rock, `586.6 -25.21899 135.73187 -0.2 92.0`;
-   - mountain at 45°, `3756.3 -39.55694 12.77814 -13.1 -141.1`;
-   - wall of wallpaper, `2828.4 -0.03727 118.14886 -9.7 176.8`;
-   - wall level, `1758.2 0.00182 118.14986 -10.9 81.8`.
-   - Climates have changed the 2026-10-24, not the relief: check that these walls are still rock.
-3. **The quality benchmark:** mutation, straight segments, scale holes, spreading.
-4. **The benchmark of descent:** the average altitude and the part of rock, from 800 to 8 km.
-5. **The shape against the photos,** new in the quality benchmark:
-   - on wall crops at 30, 100 and 300 m, the length of the dark almost horizontal segments, the hollows, in relation to the wall height;
-   - the same measure on `cible-falaise-alcoves.jpg`, `cible-gres-zion.jpg`, `cible-basalte.jpg`.
-6. **The cost,** calculation and rendering, at 3, 30 and 300 m.
-7. **Flight:** `MYPLANETENGINE_FLIGHT` along one wall, for the bumps, and a `tools/tests/<date>.txt` file of approaches to 300, 100, 30, 10 and 3 m on five walls.
+The current witnesses and flight route are listed in the [folded bed review](#folded-bed-review). The original experiment sequence and retired coordinates are archived with the [October proposal](log/recherche-geometrie-proximite-historique.md#october-research-notes).
 
 ### Proposed criteria
 

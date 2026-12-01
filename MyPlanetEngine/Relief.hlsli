@@ -1097,12 +1097,19 @@ static float2 gCorniceSite;
 static float gCorniceOffset;
 #endif
 
+#ifdef RELIEF_FOLD_TAPS
+float ReliefFinishGround(double3 position, ReliefGround ground, bool valleys, bool courses, out float natural)
+{
+    natural = ReliefFinishGroundNatural(position, ground, valleys, courses);
+#else
 float ReliefFinishGround(double3 position, ReliefGround ground, bool valleys, bool courses)
 {
     const float natural = ReliefFinishGroundNatural(position, ground, valleys, courses);
+#endif
     const float base = CityGrade(position, natural);
     const float cell = ground.cellKm * 1000.0;
     float weight = 0.0, offset = 0.0;
+#if TERRAIN_CORNICE_RADIAL || TERRAIN_FOLD_REVIEW
     // Above this pitch even the subdivided mesh cannot resolve the eight-metre bed.
     // Dry near-shore rocks keep a continuous margin around the physical waterline.
     const float dryHeight = base - max(0.0, ground.lakeLevel);
@@ -1122,12 +1129,21 @@ float ReliefFinishGround(double3 position, ReliefGround ground, bool valleys, bo
         // water stage. It must follow a recess or TerrainAt would cap it.
         if (offset < 0.0) gWaterLevel = min(gWaterLevel, base + offset);
     }
+#endif
 #ifdef CORNICE_MESH_OUTPUT
     gCorniceSite = float2(weight, ground.wallSlope);
     gCorniceOffset = offset;
 #endif
     return base + offset;
 }
+
+#ifdef RELIEF_FOLD_TAPS
+float ReliefFinishGround(double3 position, ReliefGround ground, bool valleys, bool courses)
+{
+    float natural;
+    return ReliefFinishGround(position, ground, valleys, courses, natural);
+}
+#endif
 
 float ReliefElevation(double3 position, bool valleys, bool courses)
 {

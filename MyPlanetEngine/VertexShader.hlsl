@@ -68,6 +68,26 @@ PSInput VSMain(uint id : SV_VertexID)
     const float2 xy = MeshPlanePoint(id < faceCount ? (float2(id % (n + 1), id / (n + 1)) / n * 2.0 - 1.0) * faceParams.x
                     : BorderPoint((id - faceCount) % (4 * n), n) * faceParams.x * pow(ringParams.y, (float)((id - faceCount) / (4 * n) + 1)));
 
+    // Minimum lighting-normal baseline: at high altitude (e.g. 5 km -> float32 ULP ~0.5 mm) and very low clearance
+    // (0.3 m -> cellSize ~5 mm), differentiating elevation over 1-2 cells turns float rounding steps into +-6-12 deg
+    // fake normal noise that boils at grazing sun. Blending to a 0.5 m half-baseline (1 m span, 99% of the 13.5 m
+    // finest relief octave) cuts elevation-ULP slope noise by >100x with zero change above ~32 m altitude.
+    if (cellSize < 0.50)
+    {
+        float3 px, mx, py, my;
+        if (MeshSurface(xy + float2(0.50, 0.0), px) && MeshSurface(xy - float2(0.50, 0.0), mx)
+            && MeshSurface(xy + float2(0.0, 0.50), py) && MeshSurface(xy - float2(0.0, 0.50), my))
+        {
+            const float3 across = cross(px - mx, py - my);
+            const float aLen2 = dot(across, across);
+            if (aLen2 > 0.0)
+            {
+                const float3 smoothUnit = across * rsqrt(aLen2) * (dot(across, v.dir) < 0.0 ? -1.0 : 1.0);
+                unit = normalize(lerp(unit, smoothUnit, smoothstep(0.50, 0.20, cellSize)));
+            }
+        }
+    }
+
     // The materials' normal (docs/principes.md, the decisions see the relief's forms at any height): across
     // DECISION_BASELINE either way where the cells are finer, read on the mesh's surface; the vertices' own elsewhere.
     float3 decision = unit;
@@ -113,11 +133,28 @@ PSInput VSMain(uint id : SV_VertexID)
     output.seaHeight=displacement.y;
     output.dir = v.dir;
     output.elevation = v.elevation;
-    output.cornice = float4(f16tof32(v.corniceSite & 0xffffu), f16tof32(v.corniceSite >> 16), v.corniceOffset, 0.0);
+    output.cornice = float4(f16tof32(v.corniceSite & 0x7fffu), f16tof32((v.corniceSite >> 16) & 0x7fffu), v.corniceOffset, 0.0);
+#if TERRAIN_FOLD_REVIEW
+    output.folded = (float)(v.corniceSite >> 31);
+    output.foldParent=float4(0,0,0,v.elevation);
+    if(output.folded>0) {
+        const float h=v.corniceOffset, r2=dot(v.dir.xy,v.dir.xy);
+        const float dz=-r2/(1.0+sqrt(max(0.0,1.0-r2)));
+        const float3 original=float3(v.dir.xy*(faceParams.y+h)-camPlane.xy,h*v.dir.z-faceParams.z+faceParams.y*dz);
+        output.foldParent=float4(v.pos-original,h);
+        output.cornice.z=0;
+    }
+#endif
     output.water = v.water;
     output.inland = float4(InlandSample(v.water.w, v.waterDepth, v.waterCoverage), v.waterDistance);
     output.water.xyz *= output.inland.x;
     output.normal = unit;
+#if TERRAIN_FOLD_REVIEW
+    // The face axes run right and up. The ring axes run counterclockwise and
+    // outward. This winding stays fixed when the sheet turns back on itself.
+    if (output.folded > 0.0 && length2 > 0.0)
+        output.normal = normal * (id < faceCount ? rsqrt(length2) : -rsqrt(length2));
+#endif
     output.decision = decision;
     output.shore = shore;
     output.cellSize = cellSize;

@@ -101,7 +101,7 @@ BodyOutput PSMain(float4 position:SV_POSITION) {
         {
             const float2 wind = ClimateAt(lunarSampler, world, footprint, 1).xy;
             const float3 alongWind = CelestialLocal(OceanWindAxis(world,wind));
-            const float2 variance = OrbitalWaveVariance(length(wind),footprint);
+            const float2 variance = OrbitalWaveVariance(wind,footprint);
             glint = SUN_ILLUMINANCE * water * WaterSourceGlint(normal,normal,-view,lightDir.xyz,alongWind,variance,variance);
         }
         const float3 radiance=albedo*(daylight+night/CELESTIAL_PI) + glint;

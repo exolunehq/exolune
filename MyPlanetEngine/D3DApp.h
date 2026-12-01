@@ -30,6 +30,7 @@
 #include "Climate.h"
 #include "WalkController.h"
 #include "FlightContact.h"
+#include "TerrainFoldGrid.h"
 #include "AirlessTerrain.h"
 #include "FlightFrame.h"
 #include "FlightDynamics.h"
@@ -81,6 +82,7 @@ protected:
     // window has a button for each, and F1 to F12 do the same: the camera goes there, in the test's view or the game's,
     // the temporal smoothing starts afresh, the test's label shows in the title, and the focus comes back to fly.
     struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false;
+        bool fixedLocation=false; // sol-fixe pins a terrain landmark to its longitude as weather advances
         // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
         // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
         const Mission::Definition* mission=nullptr; bool airborne=false; int missionPadValues[2]={0,0}; double missionPad[2][4]={}; };
@@ -286,6 +288,14 @@ protected:
     ComPtr<ID3D12PipelineState> mCorniceShadePSO, mCorniceScreenPSO, mCorniceNearPSO, mCorniceScreenNearPSO;
     static constexpr double NearDetailClearance = 1000.0;
     ComPtr<ID3D12PipelineState> mComputePSO;
+    ComPtr<ID3D12PipelineState> mTerrainFoldPSO, mTerrainFoldSourcePSO;
+    ComPtr<ID3D12RootSignature> mFoldComputeRoot, mFoldGraphicsRoot;
+    struct FoldFrame {
+        XMINT4 chart, origin[TERRAIN_FOLD_GRID_LEVELS];
+        double eye[4];
+    };
+    ComPtr<ID3D12Resource> mFoldAtlas, mFoldGridBuffer;
+    FoldFrame* mFoldGrid = nullptr;
     ComPtr<ID3D12PipelineState> mComputePairsPSO; // the same, in a flight: the lattice in pairs of floats (round 8)
 
     // High dynamic range: the scene renders in linear light into mHdrTarget, then the tone map pass
@@ -488,18 +498,22 @@ protected:
     static void BuildRocks(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static void BuildTufts(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static void BuildDeadwood(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
+    static void BuildOutcrops(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static const UINT RockVariants = ROCK_VARIANTS, RockVertices = ROCK_VERTICES;
     static const UINT TuftVariants = TUFT_VARIANTS, TuftBlades = TUFT_BLADES, TuftVertices = TUFT_VERTICES;
     static const UINT DeadwoodVariants = DEADWOOD_VARIANTS, DeadwoodVertices = DEADWOOD_VERTICES;
+    static const UINT OutcropVariants = OUTCROP_VARIANTS, OutcropVertices = OUTCROP_VERTICES;
     // The stones' instances, then the tufts' from ObjectClassCapacity, the plants' from twice it, the far ones' from three
-    // times it (PlanetPlantPlacement); the census writes one record per candidate.
+    // times it (PlanetPlantPlacement), deadwood from four times it, then geological outcrops; the census writes one record per candidate.
     static const UINT ObjectClassCapacity = CLASS_CAPACITY, ObjectCandidates = 262144;
     static const UINT DeadwoodBase = 4 * ObjectClassCapacity, DeadwoodCapacity = DEADWOOD_CAPACITY;
-    static const UINT ObjectCapacity = DeadwoodBase + DeadwoodCapacity;
+    static const UINT OutcropBase = DeadwoodBase + DeadwoodCapacity, OutcropCapacity = OUTCROP_CAPACITY;
+    static const UINT ObjectCapacity = OutcropBase + OutcropCapacity;
     static const UINT RockSlices = STONE_LAST_OCTAVE - STONE_FIRST_OCTAVE + 1;
     static const UINT TuftSlices = TUFT_LAST_OCTAVE - TUFT_FIRST_OCTAVE + 1;
     static const UINT DeadwoodSlices = WOOD_LAST_OCTAVE - WOOD_FIRST_OCTAVE + 1;
-    static const UINT ObjectSlices = RockSlices + TuftSlices + DeadwoodSlices;
+    static const UINT OutcropSlices = OUTCROP_LAST_OCTAVE - OUTCROP_FIRST_OCTAVE + 1;
+    static const UINT ObjectSlices = RockSlices + TuftSlices + DeadwoodSlices + OutcropSlices;
     static constexpr double ObjectFinestCell = 0.125; // the finest lattice cell, the stones' at OBJECT_OCTAVES.x
     static const UINT ObjectWindow = GROUND_OBJECT_WINDOW;
     static const UINT PlanetPlantWindow = 512; // the plants' tiles per side: trees keep their volume down to 5 pixels
@@ -512,7 +526,8 @@ protected:
     enum ObjectStat : UINT { DrawInstances = 1, Placed = 5, Measured, GapSum, GapBelow, GapAbove, FloatRatio, Floating, Evaluated,
                              SinkRatio, GapPixels, TuftsPlaced, TuftArguments, TuftInstances, PlantsPlaced = 21, PlantInstances = 23,
                              PlantFloating = 27, PlantGap, PlantsCoarse, PlantCoarseInstances = 31,
-                             DeadwoodPlaced = COUNT_DEADWOOD, DeadwoodArguments = DEADWOOD_ARGUMENTS, ObjectCounters = DeadwoodArguments + 5 };
+                             DeadwoodPlaced = COUNT_DEADWOOD, DeadwoodArguments = DEADWOOD_ARGUMENTS,
+                             OutcropsPlaced = COUNT_OUTCROPS, OutcropArguments = OUTCROP_ARGUMENTS, ObjectCounters = OutcropArguments + 5 };
     static constexpr float ObjectsView = 13.0f; // the objects' diagnostic view, MYPLANETENGINE_VIEW=objects
     static constexpr float HeightView = 25.0f;  // the height seen over the ground, then the distance: every object drawn
     ComPtr<ID3D12RootSignature> mObjectRootSignature;
@@ -522,6 +537,7 @@ protected:
     ComPtr<ID3D12PipelineState> mObjectPSO;
     ComPtr<ID3D12PipelineState> mTuftPSO;
     ComPtr<ID3D12PipelineState> mDeadwoodPSO, mDeadwoodShadowPSO;
+    ComPtr<ID3D12PipelineState> mOutcropPSO, mOutcropShadowPSO;
     ComPtr<ID3D12CommandSignature> mObjectCommandSignature;
     ComPtr<ID3D12Resource> mObjectInstances;
     ComPtr<ID3D12Resource> mObjectCounters;
@@ -533,7 +549,7 @@ protected:
     ComPtr<ID3D12Resource> mShapeVertices; // the rocks', then the tufts' from mTuftShapeOffset bytes
     ComPtr<ID3D12Resource> mShapeIndices;  // the same, one index list per class
     D3D12_INDEX_BUFFER_VIEW mShapeIndexView = {};
-    UINT64 mTuftShapeOffset = 0, mDeadwoodShapeOffset = 0;
+    UINT64 mTuftShapeOffset = 0, mDeadwoodShapeOffset = 0, mOutcropShapeOffset = 0;
     bool mFoliageFade = true; // key H: impostor-mesh fade of the plants (PlanetFoliageLod.hlsli)
     UINT mFoliageFadeFrame = 0;
     // The plants (docs/vegetation-planetaire.md): placed on the planet's lattice, sorted by model and representation,
@@ -654,6 +670,13 @@ protected:
     FlightFrame::Orbit mOrbitFrame;
     double mGroundHeight = 0.0; // terrain height under the camera, read back from the GPU
     double mFaceFactor = 2.0;   // face half-width = factor x height above the ground
+#if TERRAIN_FOLD_REVIEW
+    float mFoldRoughness = 0;
+    TerrainFoldGrid::LocalFrame mFoldLocalFrame;
+    bool mFoldAtlasValid = false;
+    UINT mFoldErosion = ~0u;
+    CityGradeConstants mFoldGrade = {};
+#endif
     double mCameraSpeed = 100.0; // detached-camera travel speed in metres per second
     bool mWireframe = false;
 
@@ -776,14 +799,18 @@ protected:
     View mWalkReturnView = View::Cockpit;
     Walker mWalker;
     WalkTerrain mWalkTerrain;
+    double mWalkPatchAnchor=0;
+    Vec3d mWalkSafeFoot={};
+    double mWalkSafeEye=Walker::Eye;
+    bool mWalkSafeGrounded=false;
     Vec3d mWalkFoot = {}, mWalkVelocity = {}, mWalkPatchCentre = {}, mWalkPatchX = {}, mWalkPatchY = {};
     Vec3d mWalkReturnPos = {}, mWalkReturnForward = {}, mWalkReturnUp = {};
     bool mWalkProbePending = false, mWalkPatchValid = false, mStartWalking = false;
     bool mWalkJump = false, mWalkBob = true, mAudioMuted = false, mAudioReady = false;
     double mWalkNoticeUntil = 0.0;
-    ComPtr<ID3D12PipelineState> mWalkGroundPSO, mWorldSoundPSO;
-    ComPtr<ID3D12RootSignature> mWorldSoundRoot;
-    ComPtr<ID3D12Resource> mWalkPoints, mWalkGround, mWalkReadback, mWorldSound, mWorldReadback;
+    ComPtr<ID3D12PipelineState> mWalkGroundPSO, mWalkSourcePSO, mWorldSoundPSO;
+    ComPtr<ID3D12RootSignature> mWalkColumnRoot, mWorldSoundRoot;
+    ComPtr<ID3D12Resource> mWalkPoints, mWalkSource, mWalkGround, mWalkReadback, mWorldSound, mWorldReadback;
     XMFLOAT4 mHabitat[6] = {}; // habitat/weather, foot contacts, then observer canopy/height
     float mObserverCanopy=0;
     FootContact CurrentFootContact() const;
@@ -794,7 +821,9 @@ protected:
     void InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics, D3D12_GPU_DESCRIPTOR_HANDLE planet,
         D3D12_GPU_DESCRIPTOR_HANDLE clouds, D3D12_GPU_DESCRIPTOR_HANDLE materials);
     void QueueWalkGround();
+    void InitializeWalkGround();
     void ReadWalkGround();
+    bool ExportContactColumns();
     void ToggleWalking();
     void UpdateWalking(float dt);
     void QueueWorldSound();
@@ -819,12 +848,17 @@ protected:
     void ReadFlightContact();
     void PrepareFlightContact(const FlightPose& before);
     void QueueFlightContact();
-    ComPtr<ID3D12PipelineState> mFlightContactPSO;
+    ComPtr<ID3D12PipelineState> mFlightContactPSO,mFlightTerrainPSO;
+    ComPtr<ID3D12RootSignature> mFlightContactRoot;
+    ComPtr<ID3D12Resource> mFlightSource;
     ComPtr<ID3D12Resource> mFlightPoints[2],mFlightContacts[2],mFlightReadback[2];
     CityGradeConstants mCityGrade={}; // this frame's earthworks, for the frame and the flight contact
     FlightContact::Probe mFlightProbes[2];
     FlightContact::Span mFlightSpans[2];
-    FlightPose mFlightBefore,mFlightAfter;
+    FlightPose mFlightBefore,mFlightAfter,mFlightLastAccepted;
+    Vec3d mFlightSafeCentre[2]={};
+    double mFlightSafeRadius[2]={},mFlightSafeDepth[2]={};
+    View mFlightAcceptedView=View::Free;
     View mFlightView=View::Free;
     bool mFlightActive[2]={false,false},mFlightPending=false,mFlightQueued=false,mFlightRecovery=true;
     Vec3d mFlightSlideNormal={},mFlightSlideOrigin={};

@@ -21,6 +21,9 @@
     <ClCompile Include="DeadwoodShapes.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
+    <ClCompile Include="OutcropShapes.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
     <ClCompile Include="D3DApp.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
@@ -154,6 +157,8 @@
     <FxCompile Include="PixelShaderScreenNear.hlsl" />
     <FxCompile Include="TerrainContourCells.hlsl" />
     <FxCompile Include="TerrainCompute.hlsl" />
+    <FxCompile Include="TerrainFoldVertices.hlsl" />
+    <FxCompile Include="TerrainFoldSource.hlsl" />
     <FxCompile Include="TerrainComputePairs.hlsl" />
     <FxCompile Include="Horizon.hlsl" />
     <FxCompile Include="FineTerrain.hlsl" />
@@ -172,6 +177,9 @@
     <FxCompile Include="DeadwoodVertex.hlsl" />
     <FxCompile Include="DeadwoodPixel.hlsl" />
     <FxCompile Include="DeadwoodShadow.hlsl" />
+    <FxCompile Include="OutcropVertex.hlsl" />
+    <FxCompile Include="OutcropPixel.hlsl" />
+    <FxCompile Include="OutcropShadow.hlsl" />
     <FxCompile Include="AmbientBirdsVS.hlsl" />
     <FxCompile Include="AmbientBirdsPS.hlsl" />
     <FxCompile Include="AmbientParticlesVS.hlsl" />

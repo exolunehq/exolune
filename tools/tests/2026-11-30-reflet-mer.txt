@@ -1,0 +1,9 @@
+Couture du reflet, vue signalee (4764 km) | 4763977 41.531275 -1.346905 85.53 -179.36 | 10 -5
+Meme vue, reflet seul (glint) | 4763977 41.531275 -1.346905 85.53 -179.36 glint | 10 -5
+Meme vue, vent (wind) | 4763977 41.531275 -1.346905 85.53 -179.36 wind | 10 -5
+Reflet depuis l'orbite, vue signalee (5860 km) | 5860396 -43.298353 158.147893 69.04 -124.41 | 10 -5
+Meme vue, reflet seul (glint) | 5860396 -43.298353 158.147893 69.04 -124.41 glint | 10 -5
+Meme vue, soleil recu (sun) | 5860396 -43.298353 158.147893 69.04 -124.41 sun | 10 -5
+Globe entier, reflet au centre | 10000000 -0.5 -18.225 90 0 | 10 -5
+Reflet rasant depuis 800 km | 800000 -41.6602 87.7148 75 90 | -41.6602 120
+Mer a 300 km, soleil bas | 300000 -12.4805 -148.8867 70 90 | -12.4805 -120

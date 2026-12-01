@@ -1,0 +1,14 @@
+# Seed 0. Free camera. F1–F4 and F5–F8 follow one rock lip per approach.
+# Each approach holds its sun fixed. Distances are slant range to the target, rounded to the nearest metre.
+Côte — à 90 m | 22.338071 -46.985511478 -32.982288155 5.000805 -45.000610 sol-fixe | -40 -10
+Côte — à 46 m | 18.479 -46.985231323 -32.982698835 5.000 -45.000 sol-fixe | -40 -10
+Côte — à 20 m | 16.195 -46.985065537 -32.982941859 5.000 -45.000 sol-fixe | -40 -10
+Côte — sous la lèvre | 12.561000 -46.984964464 -32.983078609 -24.707335 -53.387514 sol-fixe | -40 -10
+Intérieur — à 90 m | 4055.388 -8.150147937 126.172685712 16.417 149.958 sol-fixe | -10 168
+Intérieur — à 44 m | 4040.973 -8.150492804 126.172863367 14.266 146.942 sol-fixe | -10 168
+Intérieur — à 20 m | 4033.215 -8.150671535 126.172971055 9.144 144.351 sol-fixe | -10 168
+Intérieur — sous la lèvre | 4027.981 -8.150784233 126.173057524 -24.702 150.040 sol-fixe | -10 168
+Plaine sèche — pente douce | 31.65 -11.04542 50.06777 12 55.3 sol-fixe | 10 70
+Littoral bas — lagune | 60 16.70628 -89.28981 6 9 sol-fixe | 30 -70
+Côte — dans la cavité | 12.928 -46.984941962 -32.983123003 -20.0 -173.2 sol-fixe | -40 -10
+Rivière — caméra du signalement | 1536.2 -6.298899 125.335559 13.89 -126 sol-fixe | 20 120

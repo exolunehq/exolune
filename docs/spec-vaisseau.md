@@ -115,10 +115,10 @@ after `tools\lance.ps1 -Build -NoLaunch` if the code has changed.
 - Free and chase cameras use a 0.25 m sphere; the hull uses a fixed sphere around `mShipPos`, radius `Ship::Radius + hypot(CentreY, CentreZ)`, about 8.851 m.
 - The hull envelope contains every intermediate attitude; the cockpit eye remains attached inside it, including when translation stops.
 - Chase mode tests the hull and external eye separately, then accepts their common first-contact fraction; it is a constrained rig, not an independently retracting boom.
-- Sample shared `ReliefElevation` with exact lattice coordinates and the physical 2 m crease floor; contact uses the maximum of terrain, inland water stage and sea level.
+- Sample the shared physical relief with exact lattice coordinates and a 2 m crease floor. Water uses the greater of the inland stage and sea level. In the folded-bed review, dry rock supplies the shared three-dimensional terrain triangles.
 - Sweep each sphere continuously against the sampled triangles, including faces, edges and vertices; keep a 2 mm separation and remove velocity into the contact normal.
 - Retain the last tangent for sliding over at most 1 m, rechecking every proposed movement; moving away and tangency remain free.
-- After placement or a view change, initialize a valid pose with conservative local vertical recovery; ordinary travel never uses this recovery to climb a wall.
+- Placement and view changes find the connected air interval around a certified centre in the same radial column. A fresh placement in solid moves to the exterior. Flight keeps the intersection of the camera and attached hull clearances. A previous pose with the same body dimensions supplies recovery under a ceiling.
 - Queue probes in the existing command list and read them after the ordinary frame fence; no extra GPU wait or terrain-field readback.
 - Reuse a validated stationary body's clearance; looking around only resamples an external eye if its position changes.
 - Near terrain, translation is accepted one frame later; free-camera look remains immediate.
@@ -130,11 +130,10 @@ after `tools\lance.ps1 -Build -NoLaunch` if the code has changed.
 - Probe from the outer-envelope entry to its exit, or to the first analytic sea-sphere contact if earlier; convert local contacts back to the original movement fraction.
 - From a valid flight pose, this interval stays in one tangent hemisphere; a planet-spanning chord stops on its near side without a clamped projection.
 - An existing sea overlap permits outward or tangent movement; only inward travel is blocked, with placement recovery handled separately.
-- Ordinary grid spacing is 0.5 m for the camera and about 0.59 m for the hull; projected sphere bounds include curvature at long range.
-- Each body uses at most 33 columns and 8,192 cell rows; exceptionally long corridors increase the longitudinal spacing instead of skipping the remaining path or adding a budget wall.
-- The bound is 270,369 distinct vertices, or 278,785 height evaluations including shared group edges and the endpoint; a zero-length hull placement probe uses about 1,090 evaluations.
-- At most two bodies return 8,224 bytes in total: group contact fractions, normals and support metadata.
-- Sweeps are exact against this triangulated contact field, not a proof of the continuous terrain between samples; very long chords can miss features below their larger sample spacing.
+- The radial configuration uses 0.5 m cells for the camera and about 0.59 m for the hull. Its grid has at most 33 columns and 8,192 cell rows. Exceptionally long radial corridors use a wider longitudinal pitch.
+- The folded configuration samples 0.125 m cells over the sphere or hull footprint plus the 2.2 m lateral source margin. Each 32×32-cell tile emits one contact or one air-interval contribution. At most 256 tiles enter a query. A longer request advances through the verified prefix and can continue on the next frame.
+- One source pass generates the request's vertices and four end or landing-pad records. Eight lanes divide the canonical samples for each folded vertex. The sweep then reads these same vertices from a 4.33 MB GPU buffer shared by the eye and hull. Both flight pipelines load on their first request.
+- Each body returns 4,160 bytes for the tile contributions, start and end ground and three landing-pad samples. Sweeps are exact for the sampled triangles. [Resolution and multi-layer checks](recherche-geometrie-proximite.md#folded-bed-review)
 - The transport sweeps a broad ellipsoid with vertical reach from the animated parts. Other profiles use the conservative hull sphere. The contact field includes the terrain and its graded surfaces. Individual props and FFT wave displacement have separate representations.
 - Walking retains its own controller; automated captures and cinematic routes retain their existing positioning path and do not validate this interactive solver.
 - A spherical free-camera contact never restores an older look direction, including during placement recovery or invalid-query rollback.

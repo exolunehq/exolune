@@ -1,0 +1,16 @@
+# Seed 0. Sea-level altitudes (m). Review stabilized cliffs + Surface Nets 3D geological rock formations (v9).
+# F1-F3: cold sea cliff + exact reported close-up shadow/geometry witnesses. F4-F6: temperate cliff approach & 11 m seam.
+# F7-F10: sunlit mountains & steep bare mountain rock walls (mid-range 485 m witness, 55 m wall, 180 m face, snowy alpine crest).
+# F11-F12: tropical rocky coast & flat dry plain control (must stay clean).
+Falaise froide 20 m (promontoire et stacks) | 19.8 -46.985131 -32.984175 6.16 -135.05 | -40 -10
+Temoin falaise froide 8.8 m (ombres/volume) | 8.8 -46.985402 -32.985212 -5.07 -8.40 | -40 -10
+Temoin falaise froide 12.6 m (gros plan) | 12.6 -46.985596 -32.985641 21.23 -79.56 | -40 -10
+Falaise temperee approche 172 m | 172.5 -23.191912 157.871651 8.48 -75.44 | -20 150
+Falaise temperee rase-mottes 18 m | 18.2 -23.189057 157.862012 3.19 -77.63 | -20 150
+Gros plan couture falaise temperee 11 m | 11.0 -23.189080 157.861200 2.50 -72.00 | -20 150
+Montagne 485 m (temoin mi-distance) | 2953.0 -22.961673 158.112204 0.69 22.21 | -20 150
+Paroi montagne proche 55 m (soleil) | 2684.9 -22.961000 158.114088 28.02 93.71 | -20 150
+Paroi montagne mi-distance 180 m (soleil) | 2788.2 -22.960500 158.113000 18.00 42.00 | -20 150
+Crete alpine neigeuse 160 m (soleil) | 4578.7 -26.501266 166.745418 12.00 -45.00 | -46.5 -158.25
+Cote tropicale rocheuse 197 m | 197.2 8.489970 -103.556460 40.00 231.10 | 10 -100
+Temoin plaine seche (intact) | 31.65 -11.045420 50.067770 12.00 55.30 | 10 70

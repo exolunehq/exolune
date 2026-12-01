@@ -46,6 +46,7 @@ void D3DApp::ReadTests() {
         std::wstring view;
         while (place >> view) {
             if(view==L"marche")t.walk=true;
+            else if(view==L"sol-fixe")t.fixedLocation=true;
             else if(view==L"depuis-espace")t.incoming=true;
             else if(view.compare(0,9,L"sequence=")==0 && Gameplay::ParseSequence(view.substr(9),t.sequence))t.hasSequence=true;
             else if(Gameplay::ParseSequence(view,t.sequence))t.hasSequence=true;
@@ -124,7 +125,8 @@ void D3DApp::GoToTest(size_t index) {
         mOcean->SetWind(mOceanSpeed, mOceanDirection, mOceanSwell);
     }
     // The test palette follows the shared cloud wind, without resetting the weather clock (fixed landmark tests stay pinned).
-    const double windLongitude = (t.hasSequence || t.keepShip || t.mission) ? 0.0 : mWeatherTime * kWeatherWindSpeed / PlanetRadius * 180.0 / XM_PI;
+    const double windLongitude = (t.fixedLocation || t.hasSequence || t.keepShip || t.mission) ? 0.0
+        : mWeatherTime * kWeatherWindSpeed / PlanetRadius * 180.0 / XM_PI;
     mSunDir = t.sun ? LatLonToDir(t.sunLatitude, t.sunLongitude) : mStartSunDir;
     if (t.hasSequence || t.keepShip) {
         if (t.hasSequence) {
