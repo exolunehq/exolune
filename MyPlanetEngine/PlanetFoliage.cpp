@@ -6,6 +6,8 @@
 #include <cstring>
 #include <cwchar>
 #include <fstream>
+#include <future>
+#include <thread>
 #include <limits>
 #include <stdexcept>
 #include <DirectXPackedVector.h>
@@ -272,7 +274,45 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         }
         detail.textureSize=resolution;return bytes;
     };
+    // Reading each bank model and building its texture pyramid is pure CPU work: it runs ahead on worker threads,
+    // a bounded window of models at a time, while this loop creates the GPU resources in order.
+    struct Prepared { std::vector<unsigned char> mesh, material; std::vector<MeshLevel> levels; };
+    auto sharedWith=[&](UINT modelId) {
+        for (UINT previous=0;previous<modelId;++previous)
+            if (folders[previous]==folders[modelId] && leafMasks[previous]==leafMasks[modelId] &&
+                FoliageModelSpecies(previous)==FoliageModelSpecies(modelId)) return previous;
+        return modelId;
+    };
+    auto prepare=[&](UINT modelId) {
+        Prepared p;
+        const std::wstring folder=root+L"/"+folders[modelId]+L"/";
+        p.mesh=Read(folder+L"mesh.bin");
+        const std::wstring materialPath=folder+L"material.bin";
+        const DWORD attributes=GetFileAttributesW(materialPath.c_str());
+        if (attributes!=INVALID_FILE_ATTRIBUTES && !(attributes&FILE_ATTRIBUTE_DIRECTORY)) p.material=Read(materialPath);
+        // Only a mesh the loop below will accept: it reports every other case itself.
+        if (p.mesh.size()<52 || memcmp(p.mesh.data(),"FOLMESH1",8)) return p;
+        const UINT vertices=Field<UINT>(p.mesh,8), indices=Field<UINT>(p.mesh,12), texWidth=Field<UINT>(p.mesh,16),
+                   texHeight=Field<UINT>(p.mesh,20), materials=Field<UINT>(p.mesh,24);
+        const size_t atlasOffset=52+size_t(vertices)*36+size_t(indices)*4, atlasBytes=size_t(texWidth)*texHeight*4;
+        if (!vertices || !indices || !materials || !texWidth || !texHeight || atlasOffset>p.mesh.size() ||
+            size_t(texWidth)>(p.mesh.size()-atlasOffset)/4/texHeight || texWidth%materials) return p;
+        if (!p.material.empty() && (p.material.size()!=16+atlasBytes*2 || Field<UINT>(p.material,8)!=texWidth ||
+            Field<UINT>(p.material,12)!=texHeight)) return p;
+        p.levels=MeshPyramid(p.mesh.data()+atlasOffset,p.material.empty() ? nullptr : p.material.data()+16,texWidth,texHeight,materials);
+        return p;
+    };
+    std::vector<std::future<Prepared>> prepared(mModelCount);
+    const UINT window=std::max(2u,std::min(8u,std::thread::hardware_concurrency()));
+    UINT launched=0;
     for (UINT modelId=0; modelId<mModelCount; ++modelId) {
+        while (launched<mModelCount) {
+            UINT running=0;
+            for (UINT id=modelId; id<launched; ++id) running+=prepared[id].valid();
+            if (running>=window) break;
+            if (sharedWith(launched)==launched) prepared[launched]=std::async(std::launch::async,prepare,launched);
+            ++launched;
+        }
         const UINT species=FoliageModelSpecies(modelId);
         mImpostorTables[modelId][0] = CD3DX12_GPU_DESCRIPTOR_HANDLE(impostorGpu, modelId * FOLIAGE_MESH_LODS * 7, descriptorSize);
         // Keep a valid texture table even where a model has no precomputed light.
@@ -287,9 +327,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         }
         nullSrv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
         Model& model = mModel[modelId];
-        UINT shared=modelId;
-        for (UINT previous=0;previous<modelId;++previous)
-            if (folders[previous]==folders[modelId] && leafMasks[previous]==leafMasks[modelId] && FoliageModelSpecies(previous)==species) { shared=previous;break; }
+        const UINT shared=sharedWith(modelId);
         if (shared<modelId) {
             model=mModel[shared];model.meshBytes=0;model.proxyBytes=0;
             const float heights[6]={.65f,.85f,.60f,.30f,1.0f,1.15f};
@@ -301,7 +339,8 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
             continue;
         }
         const std::wstring folder = root + L"/" + folders[modelId] + L"/";
-        const auto mesh = Read(folder + L"mesh.bin");
+        Prepared ready=prepared[modelId].get();
+        const auto& mesh=ready.mesh;
         if (mesh.size()<52 || memcmp(mesh.data(),"FOLMESH1",8)) throw std::runtime_error("Invalid planetary foliage mesh.");
         const UINT vertices=Field<UINT>(mesh,8), indices=Field<UINT>(mesh,12), texWidth=Field<UINT>(mesh,16),
                    texHeight=Field<UINT>(mesh,20), materials=Field<UINT>(mesh,24);
@@ -309,12 +348,11 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         if (!vertices || !indices || !materials || !texWidth || !texHeight || atlasOffset>mesh.size() ||
             size_t(texWidth) > (mesh.size()-atlasOffset)/4/texHeight) throw std::runtime_error("Truncated planetary foliage mesh.");
         const size_t atlasBytes = size_t(texWidth)*texHeight*4;
-        std::vector<unsigned char> material;
+        const auto& material=ready.material;
         const std::wstring materialPath = folder + L"material.bin";
         const DWORD materialAttributes = GetFileAttributesW(materialPath.c_str());
         if (materialAttributes != INVALID_FILE_ATTRIBUTES) {
             if (materialAttributes & FILE_ATTRIBUTE_DIRECTORY) throw std::runtime_error("Invalid planetary foliage material file.");
-            material = Read(materialPath);
             if (material.size() < 16 || memcmp(material.data(), "FOLMAT01", 8) ||
                 Field<UINT>(material,8) != texWidth || Field<UINT>(material,12) != texHeight ||
                 atlasBytes > (material.size()-16)/2 || material.size()-16 != atlasBytes*2 || atlasBytes > UINT_MAX/3)
@@ -377,7 +415,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
             if (texWidth % materials || materials > D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION ||
                 texWidth/materials > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || texHeight > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION)
                 throw std::runtime_error("Invalid planetary foliage material tile dimensions.");
-            const auto levels=MeshPyramid(mesh.data()+atlasOffset,material.empty() ? nullptr : material.data()+16,texWidth,texHeight,materials);
+            const auto& levels=ready.levels;
             const UINT mipCount=UINT(levels.size()), subresources=materials*mipCount;
             for (UINT channel=0;channel<3;++channel) {
                 const DXGI_FORMAT format=channel==0 ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
