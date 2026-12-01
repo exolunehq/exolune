@@ -732,17 +732,15 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             wideCover *= FineCoverNormal(up, fineElevation, fineCell, wideNormal);
         const float coverWeight = coarseFineCover + wideCover;
         const float3 broadCover = normalize(coarseCover * (1.0 - coverWeight) + fineNormal * coarseFineCover + wideNormal * wideCover);
-        // The wide baseline spans cliffs and terraces. On a resolved wall, even the centred local normal
-        // can average over the cliff edge. Use the rendered slope where the fine field cannot resolve it.
-        const float3 localCover = normalize(lerp(input.decision, fineNormal, fineWeight));
-        const float localUp = dot(localCover, up), faceCosine = abs(faceUp);
-        const float faceSupport = smoothstep(2.0 * DECISION_BASELINE, 6.0 * DECISION_BASELINE, sampleCell)
-                                * (1.0 - smoothstep(0.5 * SHORE_BASELINE, SHORE_BASELINE, max(sampleCell, footprint)));
-        const float lostSlope = smoothstep(0.03, 0.12, localUp - faceCosine);
-        const float faceWeight = (1.0 - fineWeight) * faceSupport * lostSlope * (1.0 - smoothstep(0.58, 0.76, faceCosine));
-        const float wallWeight = max(1.0 - smoothstep(0.57, 0.72, localUp), faceWeight);
-        const float3 wallNormal = normalize(lerp(localCover, outwardFace, faceWeight));
-        const float3 meshCover = normalize(lerp(broadCover, wallNormal, wallWeight));
+        // The wide baseline spans cliffs and terraces. Beyond DECISION_BASELINE, use the C2-continuous B-spline/fine
+        // surface normal instead of raw per-triangle flat normals (which drew diagonal sawtooth combs along cliff rims
+        // and feet and boiled across sliding quads).
+        const float3 smoothLocal = normalize(lerp(input.decision, vertexNormal,
+            smoothstep(DECISION_BASELINE, 2.5 * DECISION_BASELINE, sampleCell)));
+        const float3 localCover = normalize(lerp(smoothLocal, fineNormal, fineWeight));
+        const float localUp = dot(localCover, up);
+        const float wallWeight = 1.0 - smoothstep(0.57, 0.72, localUp);
+        const float3 meshCover = normalize(lerp(broadCover, localCover, wallWeight));
         float3 coverNormal = normalize(lerp(meshCover, screenNormal, screenWeight));
 #if TERRAIN_FOLD_REVIEW
         // An undercut ceiling sheds snow and soil, but a recessed shelf on a steep cliff keeps
@@ -924,7 +922,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         canopyLight.direct = 1.0; canopyLight.sky = 1.0; canopyLight.sunScatter = 0.0;
         if (under > 0.0)
             canopyLight = CanopyLight(under, 0.0, muS);
-        const float2 fShadow = SampleFoliageShadow(input.pos, normal, sun, false);
+        const float2 fShadow = SampleFoliageShadow(input.pos, vertexNormal, sun, false);
         const float directCanopy = ComposeCanopyDirect(canopyLight.direct, fShadow.x, fShadow.y, treesDrawn);
         const float3 canopyBounce = sunBeam * sunShare * canopyLight.sunScatter * float3(0.45, 0.65, 0.32);
 

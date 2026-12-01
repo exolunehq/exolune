@@ -1166,8 +1166,6 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     }
 #endif
     float grassAmount = TEXTURE_DETAIL * SpreadStep(0.20, 0.45, humidity, localRain.y) * SpreadStep(-2.0, 6.0, temperature, coldSigma);
-    const float snowBase = (1.0 - SpreadStep(-3.0, -1.0, temperature, coldSigma)) * (1.0 - slopeShares.z);
-    const bool snowBlankets = snowBase >= 0.999 && (gHeightBlend <= 0.0 || rockBase <= 0.01 || rockBase >= 0.99);
     // Sand: deserts and beaches, its ripples turned by a regional wind.
     // The shore's band (docs/recherche-cotes.md): heights of water up to the berm, scaled by the coast's exposure to
     // the waves (CoastExposure) and the open water offshore (CoastFetch).
@@ -1188,6 +1186,13 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     const float wetTop = min(WET_SHORE.x, WET_SHORE.z * shoreSlope);
     const float wetSoft = WET_SHORE.y * wetTop / WET_SHORE.x;
     const float wetBand = ShoreBelow(wetTop, wetSoft, exposure, elevation, shoreSigma, land);
+    // Saltwater surf and spray clear dry snow from the wave-washed splash zone on exposed rocky shores;
+    // calm flat snow coasts retain snow down to the shoreline.
+    const float splashZone = ShoreBelow(2.2, 0.7, exposure, elevation, shoreSigma, land);
+    const float waveWashSnowClear = smoothstep(0.12, 0.45, shoreSlope) * smoothstep(0.05, 0.65, splashZone);
+    const float snowBase = (1.0 - SpreadStep(-3.0, -1.0, temperature, coldSigma))
+                         * (1.0 - slopeShares.z) * (1.0 - waveWashSnowClear);
+    const bool snowBlankets = snowBase >= 0.999 && (gHeightBlend <= 0.0 || rockBase <= 0.01 || rockBase >= 0.99);
     const float beachBase = beachBand > 0.0
         ? beachBand * SpreadStep(0.0, 3.0, temperature, coldSigma) * (1.0 - SlopeShare1(meshSlope, slopeSpread, BEACH_SLOPE))
         : 0.0;

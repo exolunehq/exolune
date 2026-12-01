@@ -498,18 +498,22 @@ protected:
     static void BuildRocks(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static void BuildTufts(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static void BuildDeadwood(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
+    static void BuildOutcrops(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static const UINT RockVariants = ROCK_VARIANTS, RockVertices = ROCK_VERTICES;
     static const UINT TuftVariants = TUFT_VARIANTS, TuftBlades = TUFT_BLADES, TuftVertices = TUFT_VERTICES;
     static const UINT DeadwoodVariants = DEADWOOD_VARIANTS, DeadwoodVertices = DEADWOOD_VERTICES;
+    static const UINT OutcropVariants = OUTCROP_VARIANTS, OutcropVertices = OUTCROP_VERTICES;
     // The stones' instances, then the tufts' from ObjectClassCapacity, the plants' from twice it, the far ones' from three
-    // times it (PlanetPlantPlacement); the census writes one record per candidate.
+    // times it (PlanetPlantPlacement), deadwood from four times it, then geological outcrops; the census writes one record per candidate.
     static const UINT ObjectClassCapacity = CLASS_CAPACITY, ObjectCandidates = 262144;
     static const UINT DeadwoodBase = 4 * ObjectClassCapacity, DeadwoodCapacity = DEADWOOD_CAPACITY;
-    static const UINT ObjectCapacity = DeadwoodBase + DeadwoodCapacity;
+    static const UINT OutcropBase = DeadwoodBase + DeadwoodCapacity, OutcropCapacity = OUTCROP_CAPACITY;
+    static const UINT ObjectCapacity = OutcropBase + OutcropCapacity;
     static const UINT RockSlices = STONE_LAST_OCTAVE - STONE_FIRST_OCTAVE + 1;
     static const UINT TuftSlices = TUFT_LAST_OCTAVE - TUFT_FIRST_OCTAVE + 1;
     static const UINT DeadwoodSlices = WOOD_LAST_OCTAVE - WOOD_FIRST_OCTAVE + 1;
-    static const UINT ObjectSlices = RockSlices + TuftSlices + DeadwoodSlices;
+    static const UINT OutcropSlices = OUTCROP_LAST_OCTAVE - OUTCROP_FIRST_OCTAVE + 1;
+    static const UINT ObjectSlices = RockSlices + TuftSlices + DeadwoodSlices + OutcropSlices;
     static constexpr double ObjectFinestCell = 0.125; // the finest lattice cell, the stones' at OBJECT_OCTAVES.x
     static const UINT ObjectWindow = GROUND_OBJECT_WINDOW;
     static const UINT PlanetPlantWindow = 512; // the plants' tiles per side: trees keep their volume down to 5 pixels
@@ -522,7 +526,8 @@ protected:
     enum ObjectStat : UINT { DrawInstances = 1, Placed = 5, Measured, GapSum, GapBelow, GapAbove, FloatRatio, Floating, Evaluated,
                              SinkRatio, GapPixels, TuftsPlaced, TuftArguments, TuftInstances, PlantsPlaced = 21, PlantInstances = 23,
                              PlantFloating = 27, PlantGap, PlantsCoarse, PlantCoarseInstances = 31,
-                             DeadwoodPlaced = COUNT_DEADWOOD, DeadwoodArguments = DEADWOOD_ARGUMENTS, ObjectCounters = DeadwoodArguments + 5 };
+                             DeadwoodPlaced = COUNT_DEADWOOD, DeadwoodArguments = DEADWOOD_ARGUMENTS,
+                             OutcropsPlaced = COUNT_OUTCROPS, OutcropArguments = OUTCROP_ARGUMENTS, ObjectCounters = OutcropArguments + 5 };
     static constexpr float ObjectsView = 13.0f; // the objects' diagnostic view, MYPLANETENGINE_VIEW=objects
     static constexpr float HeightView = 25.0f;  // the height seen over the ground, then the distance: every object drawn
     ComPtr<ID3D12RootSignature> mObjectRootSignature;
@@ -532,6 +537,7 @@ protected:
     ComPtr<ID3D12PipelineState> mObjectPSO;
     ComPtr<ID3D12PipelineState> mTuftPSO;
     ComPtr<ID3D12PipelineState> mDeadwoodPSO, mDeadwoodShadowPSO;
+    ComPtr<ID3D12PipelineState> mOutcropPSO, mOutcropShadowPSO;
     ComPtr<ID3D12CommandSignature> mObjectCommandSignature;
     ComPtr<ID3D12Resource> mObjectInstances;
     ComPtr<ID3D12Resource> mObjectCounters;
@@ -543,7 +549,7 @@ protected:
     ComPtr<ID3D12Resource> mShapeVertices; // the rocks', then the tufts' from mTuftShapeOffset bytes
     ComPtr<ID3D12Resource> mShapeIndices;  // the same, one index list per class
     D3D12_INDEX_BUFFER_VIEW mShapeIndexView = {};
-    UINT64 mTuftShapeOffset = 0, mDeadwoodShapeOffset = 0;
+    UINT64 mTuftShapeOffset = 0, mDeadwoodShapeOffset = 0, mOutcropShapeOffset = 0;
     bool mFoliageFade = true; // key H: impostor-mesh fade of the plants (PlanetFoliageLod.hlsli)
     UINT mFoliageFadeFrame = 0;
     // The plants (docs/vegetation-planetaire.md): placed on the planet's lattice, sorted by model and representation,
