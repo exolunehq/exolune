@@ -104,7 +104,7 @@ ShadowVOut VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
         const float3 anchored = pos;
         if ((flags & 64u) != 0u) {
             const ExtraVertex extra = vertexExtra[vertex];
-            AnimateFoliageWeighted(o, v.pos.y, leaf, extra.shoot.w, extra.leaf.w, extra.info.x, pos, normal);
+            AnimateFoliageWeighted(o, v.pos.y, leaf, extra.shoot.xyz, extra.shoot.w, extra.leaf.xyz, extra.leaf.w, extra.info.x, pos, normal);
         } else {
             AnimateFoliage(o, v.pos.y, leaf, pos, normal);
         }

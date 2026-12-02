@@ -86,3 +86,48 @@ private:
     std::condition_variable mCv;
     std::thread mThread;
 };
+
+// Offline 48 kHz 16-bit stereo WAV writer locked 1:1 with fixed-step gameplay video captures (MYPLANETENGINE_FLIGHT_AUDIO).
+class FlightAudio {
+public:
+    explicit FlightAudio(const std::wstring& path, UINT rate = 48000) : mRate(rate) {
+        if (_wfopen_s(&mFile, path.c_str(), L"wb") || !mFile)
+            throw std::runtime_error("Cannot open MYPLANETENGINE_FLIGHT_AUDIO output WAV.");
+        const BYTE header[44] = {};
+        fwrite(header, 1, sizeof(header), mFile);
+    }
+    ~FlightAudio() { Close(); }
+    FlightAudio(const FlightAudio&) = delete;
+    FlightAudio& operator=(const FlightAudio&) = delete;
+
+    void Write(const float* stereo, UINT frames) {
+        if (!mFile || !frames) return;
+        mPcm.resize(size_t(frames) * 2);
+        for (size_t i = 0; i < mPcm.size(); ++i) {
+            const float v = stereo[i] < -1.0f ? -1.0f : (stereo[i] > 1.0f ? 1.0f : stereo[i]);
+            mPcm[i] = static_cast<int16_t>(v * 32767.0f);
+        }
+        fwrite(mPcm.data(), sizeof(int16_t), mPcm.size(), mFile);
+        mBytes += static_cast<uint32_t>(mPcm.size() * sizeof(int16_t));
+    }
+
+    void Close() {
+        if (!mFile) return;
+        fseek(mFile, 0, SEEK_SET);
+        const uint32_t riffSize = 36u + mBytes, fmtSize = 16u, byteRate = mRate * 4u;
+        const uint16_t pcmTag = 1u, channels = 2u, blockAlign = 4u, bits = 16u;
+        fwrite("RIFF", 1, 4, mFile); fwrite(&riffSize, 4, 1, mFile);
+        fwrite("WAVEfmt ", 1, 8, mFile); fwrite(&fmtSize, 4, 1, mFile);
+        fwrite(&pcmTag, 2, 1, mFile); fwrite(&channels, 2, 1, mFile);
+        fwrite(&mRate, 4, 1, mFile); fwrite(&byteRate, 4, 1, mFile);
+        fwrite(&blockAlign, 2, 1, mFile); fwrite(&bits, 2, 1, mFile);
+        fwrite("data", 1, 4, mFile); fwrite(&mBytes, 4, 1, mFile);
+        fclose(mFile);
+        mFile = nullptr;
+    }
+
+private:
+    FILE* mFile = nullptr;
+    uint32_t mRate = 48000, mBytes = 0;
+    std::vector<int16_t> mPcm;
+};

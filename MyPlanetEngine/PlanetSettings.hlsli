@@ -456,9 +456,9 @@ static const float2 OBJECT_GATHER = float2(10.0, 20.0);
 // Tufts: share of ground covered per octave: x open meadow, y sparse dry sand/soil.
 // TUFT_HABITAT_COVER: x humid woodland ferns/understorey, y alpine/steppe tussock, z riverbank reeds/sedges.
 // TUFT_PIXELS / TUFT_CELLS: smooth visibility out to ~48-65 m with mesh-aware stem burial.
-static const float2 TUFT_COVER = float2(0.42, 0.025);
-static const float3 TUFT_HABITAT_COVER = float3(0.26, 0.22, 0.34);
-static const float2 TUFT_PIXELS = float2(3.0, 6.5);
+static const float2 TUFT_COVER = float2(0.60, 0.032);
+static const float3 TUFT_HABITAT_COVER = float3(0.42, 0.28, 0.48);
+static const float2 TUFT_PIXELS = float2(2.6, 6.0);
 static const float2 TUFT_CELLS = float2(2.4, TUFT_MAX_CELLS);
 // The ground's form, read over OBJECT_LANDFORM m around a stone: the mean slope above it, and its curvature, the
 // Laplacian of the height (1/m). Below -OBJECT_CREST.x, from x to y, a crest or a cliff top, which loose debris leaves:

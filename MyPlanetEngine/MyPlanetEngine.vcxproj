@@ -345,15 +345,15 @@
     </FxCompile>
     <FxCompile Include="DeadwoodVertex.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
-      <AdditionalInputs>ObjectVertex.hlsl;Objects.hlsli;Planet.hlsli;CanopyLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ObjectVertex.hlsl;Objects.hlsli;GroundObjectLayout.h;Planet.hlsli;CanopyLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="DeadwoodPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
-      <AdditionalInputs>Objects.hlsli;Planet.hlsli;BarkDetail.hlsli;Moss.hlsli;SurfaceLighting.hlsli;FoliageShadow.hlsli;Materials.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Objects.hlsli;GroundObjectLayout.h;Planet.hlsli;BarkDetail.hlsli;Moss.hlsli;SurfaceLighting.hlsli;FoliageShadow.hlsli;Materials.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="DeadwoodShadow.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
-      <AdditionalInputs>ObjectShadow.hlsl;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ObjectShadow.hlsl;Objects.hlsli;GroundObjectLayout.h;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="OutcropVertex.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>

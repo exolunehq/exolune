@@ -560,8 +560,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
                             : smoothstep(pix.x, pix.y, span) * smoothstep(cellLim.y, cellLim.x, cells);
     if (!stone && !deadwood && !outcrop && !census)
     {
-        const float safeR = min((WINDOW * 0.5 - 2.5) * k.cell, 80.0);
-        fade *= 1.0 - smoothstep(0.58 * safeR, safeR, dist);
+        const float safeR = min((WINDOW * 0.5 - 2.5) * k.cell, 84.0);
+        fade *= 1.0 - smoothstep(0.36 * safeR, safeR, dist);
     }
     else if (deadwood && !census)
     {
@@ -806,17 +806,20 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         // 6 rich botanical tuft habitats across 16 variants:
         // 0..3 interlocking meadow swards, 4..5 riverbank reeds, 6..7 alpine/dry tussock,
         // 8..11 lush woodland ferns & sedge, 12..13 wildflower-flecked warm clearings, 14..15 boreal mossy floor cover.
-        const float octaveWeight = k.octave == -1 ? 0.88 : 1.0;
-        const float openGrass = TUFT_COVER.x * soils * m.grassAmount * (1.0 - 0.82 * treeCover);
-        const float fernCluster = pow(saturate(k.clumps * 0.72), 1.35);
-        const float forestUnder = TUFT_HABITAT_COVER.x * fernCluster * soils * treeCover * smoothstep(0.14, 0.48, m.humidity)
-            * (1.0 - smoothstep(0.45, 0.85, steepness));
+        const float octaveWeight = k.octave == -1 ? 0.92 : 1.0;
+        const float openGrass = TUFT_COVER.x * soils * m.grassAmount * (1.0 - 0.72 * treeCover);
+        const float fernCluster = pow(saturate(0.32 + 0.68 * k.clumps * 0.72), 1.15);
+        const float forestUnder = TUFT_HABITAT_COVER.x * fernCluster * soils * treeCover * smoothstep(0.12, 0.44, m.humidity)
+            * (1.0 - smoothstep(0.48, 0.88, steepness));
         const float alpineTussock = TUFT_HABITAT_COVER.y * (1.0 - m.snow) * (1.0 - m.beach) * smoothstep(0.25, 0.70, m.rock)
             * smoothstep(0.12, 0.40, m.humidity) * (1.0 - smoothstep(0.50, 0.95, steepness));
-        const float bankCover = TUFT_HABITAT_COVER.z * loose * riverBank * (1.0 - 0.45 * treeCover)
+        const float bankCover = TUFT_HABITAT_COVER.z * loose * riverBank * (1.0 - 0.40 * treeCover)
             * (1.0 - smoothstep(0.55, 1.0, steepness));
         const float bareTufts = TUFT_COVER.y * bare * (1.0 - 0.7 * treeCover);
-        share = k.clumps * octaveWeight * min(openGrass + forestUnder + alpineTussock + bankCover + bareTufts, 0.52);
+        // Lush humid swards weave into continuous carpets (gentle clumps floor) while dry steppe/alpine stays naturally clumped.
+        const float lushFloor = smoothstep(0.28, 0.62, m.humidity) * smoothstep(0.15, 0.55, m.grassAmount);
+        const float tuftClump = lerp(k.clumps, lerp(0.72, 1.32, saturate(0.5 * k.clumps)), lushFloor);
+        share = tuftClump * octaveWeight * min(openGrass + forestUnder + alpineTussock + bankCover + bareTufts, 0.72);
         if (forestUnder > max(openGrass, max(bankCover, alpineTussock)))
         {
             const bool borealFloor = v.conifer > 0.55 && ((k.looks.z & 3u) < 2u);
@@ -934,11 +937,15 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     {
         const float meshDrop = meshElevation >= 0.0 ? clamp((e0 - meshElevation) / max(0.5 * k.size, 0.08), 0.0, 0.30) : 0.0;
         burial = (isStump ? 0.24 : lerp(0.26, 0.40, saturate(steepness * 1.2))) + meshDrop;
-        const float3 broadleafBark = float3(0.11, 0.095, 0.075);
-        const float3 coniferBark   = float3(0.085, 0.062, 0.048);
-        const float3 driftBark     = float3(0.26, 0.23, 0.19);
+        // Rich dark weathered oak/hardwood & russet conifer bark matching standing trunks; silver-tan driftwood on shores.
+        const float3 broadleafBark = float3(0.118, 0.088, 0.062);
+        const float3 coniferBark   = float3(0.105, 0.068, 0.044);
+        const float3 driftBark     = float3(0.185, 0.162, 0.132);
         const float3 baseWood = isDriftwood ? driftBark : lerp(broadleafBark, coniferBark, v.conifer);
-        albedo = baseWood * (0.82 + 0.36 * saturate(0.5 + 0.5 * LatticeRandom(k.looks).z));
+        const float3 randW = LatticeRandom(k.looks);
+        const float3 ageTint = isDriftwood ? float3(1.0, 1.0, 1.0)
+                                           : lerp(float3(1.10, 0.96, 0.84), float3(0.84, 0.89, 0.94), saturate(0.5 + 0.5 * randW.y));
+        albedo = baseWood * ageTint * (0.78 + 0.40 * saturate(0.5 + 0.5 * randW.z));
     }
     else if (outcrop)
     {
@@ -960,18 +967,18 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     }
     else
     {
-        // Seated into the mesh ground; seamless VegetatedGroundColor base + patch golden/emerald variation.
+        // Seated into the mesh ground; seamless VegetatedGroundColor base + rich organic meadow patch tapestry.
         const float meshDrop = meshElevation >= 0.0 ? clamp((e0 - meshElevation) / max(0.8 * k.size, 0.05), 0.0, 0.22) : 0.0;
         burial = max(0.05, OBJECT_BURIAL.z / (0.8 * k.size)) + meshDrop;
-        const float3 patchTint = lerp(float3(1.08, 0.99, 0.84), float3(0.86, 1.07, 0.88), smoothstep(-0.5, 0.5, k.patches));
+        const float3 patchTint = lerp(float3(1.14, 1.00, 0.78), float3(0.82, 1.10, 0.84), smoothstep(-0.55, 0.55, k.patches));
         const float3 groundCol = VegetatedGroundColor(m, v);
-        albedo = lerp(ClimateColor(m), groundCol, 0.55) * patchTint * (1.0 + 0.18 * LatticeRandom(k.looks).z);
+        albedo = lerp(ClimateColor(m), groundCol, 0.58) * patchTint * (1.0 + 0.22 * LatticeRandom(k.looks).z);
         if (tuftHabitatWeight > 2.5)
-            albedo *= float3(0.86, 1.12, 0.72); // boreal bilberry / mossy forest floor cover
+            albedo *= float3(0.84, 1.08, 0.74); // boreal bilberry / mossy forest floor cover
         else if (tuftHabitatWeight > 1.5)
-            albedo *= float3(0.88, 1.00, 0.78); // riverbank reeds & sedge
+            albedo *= float3(0.90, 1.02, 0.76); // riverbank reeds & sedge
         else if (tuftHabitatWeight > 0.5)
-            albedo *= float3(1.16, 1.34, 0.90); // woodland ferns & forest-floor sedge (lush in canopy shade)
+            albedo *= float3(1.08, 1.24, 0.84); // woodland ferns & forest-floor sedge (rich natural green in shade)
     }
 #endif
     // Store cover separately from reflectance; the material pass transports

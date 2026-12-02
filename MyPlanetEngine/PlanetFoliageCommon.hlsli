@@ -40,6 +40,16 @@ float3 DirectionWorld(float3 n, ObjectInstance o) {
     float3 v = o.axisX*(n.x/s.x) + up*(n.y/s.y) + cross(o.axisX,up)*(n.z/s.z);
     return dot(v,v)>1e-12 ? normalize(v) : up;
 }
+float3 FoliageCrownNormal(float3 position, ObjectInstance o) {
+    const float3 localP = ToLocalVector(position - o.pos, o);
+    const float3 bSize = max(boundsMax - boundsMin, 0.05);
+    const float yFrac = species < SHRUB ? 0.56 : (GroundPlant(o) ? 0.34 : 0.44);
+    const float yRad = species < SHRUB ? 0.44 : 0.56;
+    const float3 center = float3(0.5 * (boundsMin.x + boundsMax.x),
+        boundsMin.y + bSize.y * yFrac, 0.5 * (boundsMin.z + boundsMax.z));
+    const float3 radii = max(bSize * float3(0.50, yRad, 0.50), 0.05);
+    return DirectionWorld((localP - center) / (radii * radii), o);
+}
 uint FoliagePixelHash(float2 pixel, uint seed, uint salt) {
     uint2 p=uint2(pixel); uint h=p.x*0x8da6b343u ^ p.y*0xd8163841u ^ seed ^ salt;
     h^=h>>16; h*=0x7feb352du; h^=h>>15; h*=0x846ca68bu; h^=h>>16;
@@ -122,10 +132,10 @@ float3 LightMaterial(float3 colour, float3 normal, float3 position, ObjectInstan
     const float3 bounce=sunBeam*canopyLight.sunScatter*float3(0.45,0.65,0.32);
     const float skyHemi=SkyHemisphere(normalUp), groundView=saturate(1.0-skyHemi*valleyVis);
     const float3 skyDir=DirectionalSkyIrradiance(sky,sunTrans,normal,up,sunDir,muS,valleyVis);
-    const float3 diffuse=colour/PI*(sun*(lit+0.45*leaf*back)
+    const float3 diffuse=colour/PI*(sun*(lit+0.70*leaf*back*lerp(float3(1,1,1),float3(1.22,1.38,0.56),leaf))
         +ambient*(skyDir+bounce*skyHemi+GROUND_ALBEDO*ground*groundView));
     const float specular=FoliageSpecular(normal,view,sunDir,lerp(saturate(roughness),0.62,0.55*leaf));
-    sunRadiance=colour/PI*(sun*(lit+0.45*leaf*back)+ambient*(sunStat*GROUND_ALBEDO*saturate(muS)*groundView
+    sunRadiance=colour/PI*(sun*(lit+0.70*leaf*back*lerp(float3(1,1,1),float3(1.22,1.38,0.56),leaf))+ambient*(sunStat*GROUND_ALBEDO*saturate(muS)*groundView
         +bounce*skyHemi))+sun*specular;
     return diffuse+sun*specular;
 }
@@ -199,19 +209,55 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
                             localSun.y>=0 ? visibility0.w : visibility1.x,
                             localSun.z>=0 ? visibility1.y : visibility1.z);
     // Remove the acquisition floors before applying the renderer's porous
-    // transport. The old double floor left every crown nearly uniformly lit.
+    // transport. Ground herbs use a softer occlusion floor so sunlit tussocks never crush to black.
+    const bool isGroundHerb = GameVegetation() && GroundPlant(o);
     float sunVisibility=lerp(1.0,0.025+0.975*saturate((dot(axisWeight,sunByAxis)-0.20)/0.80),strength);
-    float skyVisibility=lerp(1.0,0.28+0.72*saturate((visibility0.x-0.30)/0.70),strength);
+    if (isGroundHerb) sunVisibility = lerp(sunVisibility, 0.44 + 0.56 * sunVisibility, 0.68);
+    float skyVisibility=lerp(1.0,0.17+0.83*saturate((visibility0.x-0.28)/0.72),strength);
+    if (isGroundHerb) skyVisibility = lerp(skyVisibility, 0.65 + 0.35 * skyVisibility, 0.58);
+    else if (species >= SHRUB) {
+        // Ground-contact skirt occlusion anchors shrubs solidly into sand and soil instead of floating.
+        const float skirtAO = lerp(0.56, 1.0, smoothstep(0.0, 0.28, localHeight));
+        skyVisibility *= skirtAO;
+        sunVisibility *= lerp(0.76, 1.0, smoothstep(0.0, 0.22, localHeight));
+    } else {
+        // Gentle root-collar ambient grounding on trees.
+        skyVisibility *= lerp(0.68, 1.0, smoothstep(0.0, 0.16, localHeight));
+    }
     float leaf=saturate(visibility1.w);
     uint hash=o.seed ^ 0xd32a9b5du; hash^=hash>>16; hash*=0x7feb352du; hash^=hash>>15;
-    float variation=(((hash&65535u)/65535.0)*2.0-1.0)*min(volumeParams.y,0.06)*strength;
-    colour*=float3(1.0+variation,1.0+0.35*variation,1.0-0.55*variation);
+    float variation=(((hash&65535u)/65535.0)*2.0-1.0)*min(max(volumeParams.y,0.09),0.11)*strength;
+    float valVar=((((hash>>16)&65535u)/65535.0)*2.0-1.0)*0.08*strength;
+    colour*=float3(1.0+variation,1.0+0.35*variation,1.0-0.55*variation)*(1.0+valVar);
     const float3 up=PlantUp(o), sunDir=lightDir.xyz;
     const float muS=dot(up,sunDir), h=max(o.elevation,0.0)/1000.0;
     const float haze=RegionalGround(PlanetDirection(up));
     const float valleyVis=1.0-0.18*saturate((haze-h)/0.30);
     const CanopyTransport canopyLight=CanopyLight(o.axisY.z,localHeight,muS);
-    normal=normalize(normal); if(dot(normal,position)>0.0) normal=-normal;
+    normal=normalize(normal);
+#if defined(PLANET_FOLIAGE_IMPOSTOR)
+    if (leaf > 0.25) {
+        normal = normalize(lerp(normal, FoliageCrownNormal(position, o), 0.36 * leaf));
+    } else if (dot(normal, position) > 0.0) {
+        normal = -normal;
+    }
+#else
+    // Preserve smooth outward volumetric crown normals on leaves (never flip them toward the camera),
+    // preventing adjacent front/back leaf quads from shattering canopy volume into flat-card noise.
+    if (leaf <= 0.25 && dot(normal, position) > 0.0) normal = -normal;
+#endif
+    float nl=dot(normal,sunDir), normalUp=dot(normal,up);
+    // Botanical gamut moderation & AAA volumetric colour temperature gradient:
+    // cooler sky-lit shadow pockets in the interior -> warm sunlit golden-emerald outer crown.
+    if (leaf > 0.25) {
+        const float lum = dot(colour, float3(0.2126, 0.7152, 0.0722));
+        const float excessGreen = saturate((colour.g - max(colour.r, colour.b)) / max(lum + 0.04, 0.08) - 0.26);
+        const float excessTeal  = saturate((min(colour.g, colour.b) - colour.r) / max(lum + 0.04, 0.08) - 0.12);
+        const float3 naturalChloro = float3(lum * 0.90, lum * 1.07, lum * 0.62);
+        colour = lerp(colour, naturalChloro, saturate(excessGreen * 0.48 + excessTeal * 0.56) * leaf);
+        const float crownWarm = saturate(localHeight * 0.62 + 0.38 * saturate(normalUp * 0.5 + 0.5)) * saturate(sunVisibility * 0.80 + 0.20);
+        colour *= lerp(float3(0.87, 0.95, 1.07), float3(1.09, 1.05, 0.88), crownWarm);
+    }
     const float2 fShadow=SampleFoliageShadow(position,normal,sunDir,leaf>0.25);
     const float directVis=ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0);
     // Soften baked coarse intra-plant sun occlusion where real branch/canopy shadow map is active.
@@ -220,7 +266,6 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
     const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*o.axisY.x;
     const float3 sun=sunBeam*directVis, sunStat=sunBeam*canopyLight.direct;
     const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sunStat*saturate(muS)+sky;
-    float nl=dot(normal,sunDir), normalUp=dot(normal,up);
     float3 view=normalize(-position);
 #if defined(PLANET_FOLIAGE_IMPOSTOR)
     // L'imposteur : sa normale est la moyenne des feuilles qu'il couvre, de longueur k. Renormalisée, elle tourne vers la
@@ -230,25 +275,37 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
     const float k=saturate(coherence), spread=0.5*lerp(0.5,abs(nl),k);
     const float lit=lerp(0.5*k*nl+spread,lerp(0.25,FoliageWrappedDiffuse(nl),k),leaf);
     normalUp*=k;
-    float back=lerp(spread-0.5*k*nl,lerp(0.25,FoliageWrappedDiffuse(-nl),k),leaf)*lerp(0.55,1.0,pow(saturate(dot(-sunDir,view)),4.0));
+    float back=lerp(spread-0.5*k*nl,lerp(0.25,FoliageWrappedDiffuse(-nl),k),leaf)*lerp(0.55,1.0,pow(saturate(dot(-sunDir,view)),3.0));
 #else
     const float k=1.0;
     const float lit=lerp(saturate(nl),FoliageWrappedDiffuse(nl),leaf);
-    float back=FoliageWrappedDiffuse(-nl)*lerp(0.55,1.0,pow(saturate(dot(-sunDir,view)),4.0));
+    float back=FoliageWrappedDiffuse(-nl)*lerp(0.55,1.0,pow(saturate(dot(-sunDir,view)),3.0));
 #endif
     float transmitted=material ? saturate(transmission)*leaf : leaf;
-    float ambient=material ? lerp(0.45,1.0,saturate(ao)) : 1.0;
+    float ambient=material ? lerp(0.42,1.0,saturate(ao)) : 1.0;
     const float skyHemi=SkyHemisphere(normalUp), groundView=saturate(1.0-skyHemi*valleyVis);
     const float3 skyDir=DirectionalSkyIrradianceCoherent(sky,sunTrans,normal,up,sunDir,muS,valleyVis,k);
-    float3 radiance=colour/PI*(sun*sunVisibility*(lit+0.45*transmitted*back)
+    // Warm chlorophyll subsurface transmission tint gives backlit canopies authentic luminous emerald-gold glow.
+    const float3 chloroTrans = lerp(float3(1.0, 1.0, 1.0), float3(1.28, 1.46, 0.50), leaf) * (0.84 * transmitted * back);
+    float3 radiance=colour/PI*(sun*sunVisibility*(lit+chloroTrans)
         +ambient*skyVisibility*(skyDir+GROUND_ALBEDO*ground*groundView));
-    float3 solar=colour/PI*(sun*sunVisibility*(lit+0.45*transmitted*back)
+    float3 solar=colour/PI*(sun*sunVisibility*(lit+chloroTrans)
         +ambient*skyVisibility*sunStat*GROUND_ALBEDO*saturate(muS)*groundView);
     if (material) {
-        float rough=lerp(saturate(roughness),0.62,0.55*leaf);
-        float specular=FoliageSpecular(normal,view,sunDir,rough);
+        const float3 specNormal = (leaf > 0.25 && dot(normal, view) < 0.0) ? -normal : normal;
+        float rough=lerp(saturate(roughness),0.46,0.52*leaf);
+        float specular=FoliageSpecular(specNormal,view,sunDir,rough);
         radiance+=sun*sunVisibility*specular;
         solar+=sun*sunVisibility*specular;
+        if (leaf > 0.25) {
+            // Subtle close-range waxy leaf cuticle sky-Fresnel sheen (physically divided by PI); fades before impostor range.
+            const float distFade = 1.0 - smoothstep(22.0, 58.0, length(position));
+            const float nvLeaf = saturate(dot(specNormal, view));
+            const float cuticleRim = pow(1.0 - nvLeaf, 4.6) * (0.022 + 0.032 * saturate(normalUp * 0.5 + 0.5));
+            const float rimScale = cuticleRim * skyVisibility * ambient * leaf * distFade / PI;
+            radiance += (skyDir + 0.12 * sun * sunVisibility) * rimScale;
+            solar += (0.12 * sun * sunVisibility) * rimScale;
+        }
     }
     const float3 canopyBounce=sunBeam*canopyLight.sunScatter*float3(0.45,0.65,0.32);
     const float3 scattered=colour/PI*ambient*skyVisibility*canopyBounce*skyHemi;

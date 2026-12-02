@@ -166,6 +166,11 @@ void D3DApp::SaveCapture(bool batchCapture, UINT trembleIndex) {
         try {
             if (mCineVideo) mCineVideo->Push(pixels + mCaptureFootprint.Offset, mCaptureFootprint.Footprint.RowPitch);
             else SaveBmp(mSettings.cineOut + name, pixels + mCaptureFootprint.Offset, mClientWidth, mClientHeight, mCaptureFootprint.Footprint.RowPitch);
+            if (mFlightAudio && mAudioReady) {
+                float stereo[800 * 2] = {};
+                mAudio.Render(stereo, 800);
+                mFlightAudio->Write(stereo, 800);
+            }
         } catch (...) { const CD3DX12_RANGE noWrite(0,0); mCaptureBuffer->Unmap(0, &noWrite); throw; }
         const CD3DX12_RANGE noWrite(0,0); mCaptureBuffer->Unmap(0, &noWrite);
         return;

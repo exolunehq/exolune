@@ -51,7 +51,7 @@ VOut VSMain(uint vertex:SV_VertexID, uint id:SV_InstanceID) {
         const float3 anchored=r.pos,anchoredNormal=r.normal;
         if ((flags&64u)!=0u) {
             ExtraVertex extra=vertexExtra[vertex];
-            AnimateFoliageWeighted(o,v.pos.y,(reserved&(1u<<(uint)v.material))!=0u,extra.shoot.w,extra.leaf.w,extra.info.x,r.pos,r.normal);
+            AnimateFoliageWeighted(o,v.pos.y,(reserved&(1u<<(uint)v.material))!=0u,extra.shoot.xyz,extra.shoot.w,extra.leaf.xyz,extra.leaf.w,extra.info.x,r.pos,r.normal);
         } else AnimateFoliage(o,v.pos.y,(reserved&(1u<<(uint)v.material))!=0u,r.pos,r.normal);
         r.pos=lerp(r.pos,anchored,contactWeight);r.normal=normalize(lerp(r.normal,anchoredNormal,contactWeight));
     }

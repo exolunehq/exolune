@@ -185,6 +185,7 @@ Settings ReadSettings() {
         s.flightPipe = take;
         if (s.Automated()) throw std::runtime_error("A gameplay take requires live flight.");
         if (GetEnvironmentVariableW(L"MYPLANETENGINE_FLIGHT_VIDEO", take, _countof(take))) s.flightVideo = take;
+        if (GetEnvironmentVariableW(L"MYPLANETENGINE_FLIGHT_AUDIO", take, _countof(take))) s.flightAudio = take;
     }
     if (!s.cinePath.empty()) s.vsync = false;
     s.coordinates = !s.Automated();

@@ -391,7 +391,7 @@ protected:
     ComPtr<ID3D12Resource> mAtmosphereLuts[3];
     // The clouds (Clouds.hlsli): their weather turns east with the wind on one shared clock, independent of the camera
     // and of the render count; paused at startup at MYPLANETENGINE_WEATHER_TIME, 0 by default (Space, V: x5).
-    double mWeatherTime = 0.0, mWeatherRate = 1.0;
+    double mWeatherTime = 0.0, mWeatherRate = 1.0, mWindTime = 0.0;
     bool mWeatherPaused = true;
     bool mCloudsOn = true;         // key N; MYPLANETENGINE_NO_CLOUDS for the benches that want none
     UINT mErosionMode = 2;         // key 1: the erosion shown, 2 full, 1 ravines only, 0 none, to compare in flight
@@ -643,6 +643,7 @@ protected:
     bool mCineClamped = false;
     double mCineGpuMs = 0, mCineWallMs = 0; UINT mCineTimed = 0; LARGE_INTEGER mCineMark = {}; // ms per frame, in cine.log
     std::unique_ptr<CineVideo> mCineVideo; // MYPLANETENGINE_CINE_VIDEO: frames to ffmpeg, not to BMP files
+    std::unique_ptr<FlightAudio> mFlightAudio; // MYPLANETENGINE_FLIGHT_AUDIO: 48 kHz stereo WAV locked to 60 fps flight takes
     ComPtr<ID3D12PipelineState> mCineGroundPSO;
     ComPtr<ID3D12Resource> mCinePoints, mCineGround, mCineGroundReadback;
     D3D12_GPU_DESCRIPTOR_HANDLE mCineTectonics = {};

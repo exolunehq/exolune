@@ -310,83 +310,141 @@ void D3DApp::BuildRocks(std::vector<ShapeVertex>& vertices, std::vector<UINT>& i
     }
 }
 
-// All tuft habitats share a strip index list. The placement shader selects the shape by habitat.
+// All tuft habitats share a 4-segment Bezier strip index list (64 slender interlocking blades x 9 verts = 576 verts).
+// The placement shader selects the botanical habitat variant; ObjectVertex uses paired vertices (lv ^ 1) for view thickening.
 void D3DApp::BuildTufts(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices) {
     for (UINT b = 0; b < TuftBlades; ++b) {
-        const UINT v = 7 * b;
+        const UINT v = TUFT_BLADE_VERTS * b;
         indices.insert(indices.end(), {
             v, v + 2, v + 1,     v + 1, v + 2, v + 3,
             v + 2, v + 4, v + 3, v + 3, v + 4, v + 5,
-            v + 4, v + 6, v + 5 });
+            v + 4, v + 6, v + 5, v + 5, v + 6, v + 7,
+            v + 6, v + 8, v + 7 });
     }
     UINT state = 0x68E31DA4u;
     auto random = [&state]() { state = state * 1664525u + 1013904223u; return double(state >> 8) / 16777216.0; };
     for (UINT variant = 0; variant < TuftVariants; ++variant) {
         const bool meadow = variant < 4 || (variant >= 12 && variant < 14);
+        const bool wildflowerMeadow = variant == 12 || variant == 13;
         const bool reeds = variant == 4 || variant == 5;
         const bool tussock = variant == 6 || variant == 7;
         const bool boreal = variant >= 14;
         const size_t first = vertices.size();
         double top = 0.0;
         for (UINT b = 0; b < TuftBlades; ++b) {
-            const bool frond = !meadow && !reeds && !tussock && b < 14;
-            const double around = frond ? (6.2831853 * (double(b) + 0.5 * random()) / 14.0) : (6.2831853 * random());
-            const double rMax = meadow ? 0.43 : reeds ? 0.24 : tussock ? 0.22 : (frond ? 0.14 : 0.26);
-            const double r = rMax * std::sqrt(random());
-            const double azimuth = around + (frond ? 0.25 : 0.70) * (random() - 0.5);
-            double lean, length, width, arch, drop, shade;
+            const bool frond = !meadow && !reeds && !tussock && !boreal && b < 12;
+            // Stratified golden-angle + jitter distribution avoids radial starburst clumping and fills swards evenly.
+            const double golden = 2.39996322972865332;
+            const double around = frond ? (6.2831853 * (double(b) + 0.45 * random()) / 12.0)
+                                        : (double(b) * golden + 0.65 * (random() - 0.5));
+            const double rMax = meadow ? 0.72 : reeds ? 0.36 : tussock ? 0.34 : boreal ? 0.58 : (frond ? 0.22 : 0.64);
+            const double radialU = (double(b) + 0.35 + 0.55 * random()) / double(TuftBlades);
+            const double r = frond ? (rMax * (0.25 + 0.75 * std::sqrt(random())))
+                                   : (rMax * std::sqrt(std::min(1.0, radialU)));
+            const double azimuth = around + (frond ? 0.28 : 1.15) * (random() - 0.5);
+            const double tier = random(); // 3-tier height layering: dense low turf + arching mid blades + tall culms
+            double lean, length, width, arch, drop, twist, shade;
             if (meadow) {
-                lean = 0.15 + 0.48 * random();
-                length = 0.48 + 0.48 * random();
-                width = 0.055 + 0.036 * random();
-                arch = 0.38; drop = 0.28;
-                shade = 0.74 + 0.42 * random();
+                if (tier < 0.30) {
+                    // Dense ground-hugging basal turf that hides bare soil seams smoothly.
+                    lean = 0.32 + 0.52 * random();
+                    length = 0.24 + 0.22 * random();
+                    width = 0.028 + 0.014 * random();
+                    arch = 0.42; drop = 0.34;
+                    shade = 0.66 + 0.28 * random();
+                } else if (tier < 0.85) {
+                    // Main graceful slender meadow grass blades with organic arch.
+                    lean = 0.14 + 0.44 * random();
+                    length = 0.48 + 0.42 * random();
+                    width = 0.022 + 0.015 * random();
+                    arch = 0.44 + 0.18 * random(); drop = 0.32 + 0.14 * random();
+                    shade = 0.74 + 0.38 * random();
+                } else {
+                    // Tall slender nodding culms and fescue/oat seedheads rising above the sward.
+                    lean = 0.08 + 0.26 * random();
+                    length = 0.82 + 0.34 * random();
+                    width = 0.015 + 0.010 * random();
+                    arch = 0.38 + 0.16 * random(); drop = 0.26 + 0.12 * random();
+                    shade = 0.86 + 0.32 * random();
+                }
+                twist = (random() - 0.5) * 0.70;
             } else if (reeds) {
-                lean = 0.05 + 0.24 * random();
-                length = 0.76 + 0.56 * random();
-                width = 0.042 + 0.026 * random();
-                arch = 0.18; drop = 0.12;
-                shade = 0.78 + 0.36 * random();
+                lean = 0.04 + 0.24 * random();
+                length = (tier < 0.25 ? 0.48 : 0.76) + 0.52 * random();
+                width = 0.024 + 0.016 * random();
+                arch = 0.22 + 0.12 * random(); drop = 0.14 + 0.10 * random();
+                twist = (random() - 0.5) * 0.45;
+                shade = 0.78 + 0.34 * random();
             } else if (tussock) {
-                lean = 0.24 + 0.58 * random();
-                length = 0.36 + 0.38 * random();
-                width = 0.042 + 0.026 * random();
-                arch = 0.42; drop = 0.32;
-                shade = 0.70 + 0.44 * random();
-            } else if (frond) { // woodland fern frond (graceful slender pinnae)
-                lean = 0.46 + 0.46 * random();
-                length = 0.48 + 0.36 * random();
-                width = 0.088 + 0.044 * random();
-                arch = 0.48; drop = 0.40;
-                shade = 0.82 + 0.32 * random();
-            } else { // basal woodland sedge
-                lean = 0.18 + 0.42 * random();
-                length = 0.34 + 0.30 * random();
-                width = 0.050 + 0.028 * random();
-                arch = 0.34; drop = 0.24;
-                shade = 0.68 + 0.34 * random();
+                // Fine fountain-arched dry alpine/steppe tussock blades (matching cible-sol-herbe-rochers.jpg).
+                lean = 0.20 + 0.64 * random();
+                length = (tier < 0.35 ? 0.24 : 0.42) + 0.36 * random();
+                width = 0.018 + 0.012 * random();
+                arch = 0.48 + 0.20 * random(); drop = 0.36 + 0.16 * random();
+                twist = (random() - 0.5) * 0.65;
+                shade = 0.72 + 0.42 * random();
+            } else if (frond) {
+                // Sculpted arching woodland fern frond with scalloped pinnate contour.
+                lean = 0.44 + 0.46 * random();
+                length = 0.46 + 0.36 * random();
+                width = 0.072 + 0.036 * random();
+                arch = 0.52 + 0.12 * random(); drop = 0.42 + 0.10 * random();
+                twist = (random() - 0.5) * 0.25;
+                shade = 0.80 + 0.32 * random();
+            } else if (boreal) {
+                // Low fine boreal heather, bilberry and mossy forest-floor grass carpet.
+                lean = 0.24 + 0.54 * random();
+                length = 0.22 + 0.26 * random();
+                width = 0.026 + 0.016 * random();
+                arch = 0.36 + 0.14 * random(); drop = 0.28 + 0.12 * random();
+                twist = (random() - 0.5) * 0.60;
+                shade = 0.70 + 0.34 * random();
+            } else {
+                // Fine interlocking woodland sedge and soft shade grass carpeting beneath ferns.
+                lean = 0.18 + 0.50 * random();
+                length = (tier < 0.35 ? 0.22 : 0.36) + 0.32 * random();
+                width = 0.020 + 0.014 * random();
+                arch = 0.42 + 0.18 * random(); drop = 0.30 + 0.14 * random();
+                twist = (random() - 0.5) * 0.65;
+                shade = 0.68 + 0.36 * random();
             }
-            if (boreal) { length *= 0.60; width *= 1.45; }
-            const bool blossom = (variant == 12 || variant == 13) && b % 11 == 0;
-            const bool seedhead = !blossom && (reeds || (meadow && (variant & 1u))) && b % 7 == 0;
+            const bool blossom = wildflowerMeadow && tier >= 0.82 && (b % 9 == 0);
+            const bool seedhead = !blossom && (reeds || (meadow && tier >= 0.80)) && (b % 4 == 0);
             const Vec3d base = { r * std::cos(around), 0.0, r * std::sin(around) };
-            const Vec3d out = { std::cos(azimuth), 0.0, std::sin(azimuth) }, side = { -out.z, 0.0, out.x }, up = { 0.0, 1.0, 0.0 };
-            for (int s = 0; s <= 3; ++s) {
-                const double u = s / 3.0;
-                const Vec3d p = base + out * (length * (u * std::sin(lean) + arch * u * u))
-                              + up * (length * (u * std::cos(lean) - drop * u * u));
-                const Vec3d along = out * (std::sin(lean) + 2.0 * arch * u) + up * (std::cos(lean) - 2.0 * drop * u);
-                const Vec3d nBase = Normalize(Cross(along, side)); // facing out and up
-                double w = 0.5 * width * (1.0 - u);
-                if (frond && s < 3)
-                    w = 0.5 * width * std::sin(3.14159265 * std::pow(std::max(u, 0.05), 0.70))
-                        * (0.85 + 0.18 * std::sin(u * 18.0));
-                if (blossom && s == 2) w = width * 0.63;
-                const double tipShade = s >= 2 && blossom ? 3.0 : s >= 2 && seedhead ? 2.15 : shade;
-                for (int e = s < 3 ? -1 : 0; e <= (s < 3 ? 1 : 0); e += 2) {
+            const Vec3d out = { std::cos(azimuth), 0.0, std::sin(azimuth) };
+            const Vec3d side0 = { -out.z, 0.0, out.x };
+            const Vec3d up = { 0.0, 1.0, 0.0 };
+            for (int s = 0; s <= 4; ++s) {
+                const double u = s / 4.0;
+                const double u2 = u * u;
+                const double u3 = u2 * u;
+                // Smooth cubic Bezier-like arch: upright base, graceful parabolic bend, nodding tip.
+                const double horizAmt = u * std::sin(lean) + arch * (0.65 * u2 + 0.35 * u3);
+                const double vertAmt = u * std::cos(lean) - drop * (0.55 * u2 + 0.45 * u3);
+                const Vec3d p = base + out * (length * horizAmt) + up * (length * vertAmt);
+                const double dHoriz = std::sin(lean) + arch * (1.30 * u + 1.05 * u2);
+                const double dVert = std::cos(lean) - drop * (1.10 * u + 1.35 * u2);
+                const Vec3d along = Normalize(out * dHoriz + up * dVert);
+                // Subtle natural helical twist along the blade catches moving sunlight highlights.
+                const double tw = twist * u;
+                const Vec3d nFlat = Normalize(Cross(along, side0));
+                const Vec3d side = Normalize(side0 * std::cos(tw) + nFlat * std::sin(tw));
+                const Vec3d nBase = Normalize(Cross(along, side));
+                // Natural botanical taper: full lower blade, graceful taper to a fine needle tip.
+                double w = 0.5 * width * std::pow(std::max(0.0, 1.0 - u), 0.82);
+                if (frond && s < 4) {
+                    const double env = std::sin(3.14159265 * std::pow(std::max(u, 0.04), 0.68));
+                    w = 0.5 * width * env * (0.82 + 0.22 * std::sin(u * 24.0));
+                } else if (seedhead && s == 3) {
+                    w = 0.65 * width; // subtle slender nodding grass panicle (no giant blocky spike)
+                } else if (blossom && s == 3) {
+                    w = 0.85 * width; // delicate small wildflower bud/petal head on a slender stem
+                }
+                const double tipShade = s >= 3 && blossom ? 3.0 : s >= 3 && seedhead ? 2.15 : shade;
+                for (int e = s < 4 ? -1 : 0; e <= (s < 4 ? 1 : 0); e += 2) {
                     const Vec3d q = p + side * (w * e);
-                    // V-normal cross-section gives each blade 3D volume and soft specular catchlights.
-                    const Vec3d n = Normalize(nBase + side * (0.35 * double(e)));
+                    // Pronounced V-fold midrib cross-section gives each blade crisp 3D depth and specular catchlights.
+                    const Vec3d n = Normalize(nBase + side * (0.42 * double(e)));
                     vertices.push_back({ XMFLOAT3(float(q.x), float(q.y), float(q.z)), 0.0f,
                                          XMFLOAT3(float(n.x), float(n.y), float(n.z)), float(tipShade) });
                 }
@@ -412,6 +470,7 @@ D3DApp::D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, doubl
     mCloudsOn = mSettings.clouds;
     mCoordinates = mSettings.coordinates;
     mWeatherTime = mSettings.weatherTime;
+    mWindTime = mSettings.weatherTime;
     mLabel = mSettings.label;
     mErosionMode = mSettings.erosionMode;
     ReadTests();
@@ -510,7 +569,10 @@ bool D3DApp::Initialize() {
     if(mSettings.firstTest && mSettings.firstTest<=mTests.size())GoToTest(mSettings.firstTest-1);
     if (!mSettings.flightVideo.empty())
         mCineVideo = std::make_unique<CineVideo>(mSettings.flightVideo, mClientWidth, mClientHeight, 60.0, true);
-    if (!mSettings.Automated()) mAudioReady = mAudio.Initialize(); // offline films stay silent
+    if (!mSettings.flightAudio.empty()) {
+        mAudioReady = mAudio.Initialize(false);
+        mFlightAudio = std::make_unique<FlightAudio>(mSettings.flightAudio);
+    } else if (!mSettings.Automated()) mAudioReady = mAudio.Initialize(); // offline films stay silent
     mAudio.SetMix(mSettings.audioMaster,mSettings.audioFootsteps,mSettings.audioAmbience,mSettings.audioShip);
     return true;
 }
@@ -2707,21 +2769,26 @@ void D3DApp::Draw() {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     const double elapsed = mLastTime.QuadPart ? double(now.QuadPart - mLastTime.QuadPart) / mFrequency.QuadPart : 0.0;
-    const float dt = (float)(!mCine.empty() ? 1.0 / mCineFps : std::min(elapsed, 0.1));
+    const double stepElapsed = !mSettings.flightAudio.empty() ? (1.0 / 60.0) : elapsed;
+    const float dt = (float)(!mCine.empty() ? 1.0 / mCineFps : !mSettings.flightAudio.empty() ? (1.0 / 60.0) : std::min(elapsed, 0.1));
     mLastTime = now;
     if (mFlightTake.Connected()) {
-        const FlightTake::Instruments instruments = {mClock, elapsed, mShipPos.x, mShipPos.y, mShipPos.z,
+        const FlightTake::Instruments instruments = {mClock, stepElapsed, mShipPos.x, mShipPos.y, mShipPos.z,
             mShipForward.x, mShipForward.y, mShipForward.z, mShipUp.x, mShipUp.y, mShipUp.z,
             mShipVelocity.x, mShipVelocity.y, mShipVelocity.z, mGroundHeight, mFlightCues.heat,
             mFlightPilot.bank, mFlightCues.equivalentAirspeed, mThrottle, mHeadYaw, mHeadPitch,
             Length(mFlightLoads.seatAcceleration), mFlightLoads.mainJet, mFlightPilot.surfaces.airbrakes, mGpuFrameLastMs};
         if (!mFlightTake.ReadControls(instruments)) {
             if (mCineVideo) mCineVideo->Close();
+            if (mFlightAudio) mFlightAudio->Close();
             DestroyWindow(mhMainWnd);
             return;
         }
     }
-    if (!mSettings.Automated() && !mWeatherPaused) mWeatherTime += elapsed * mWeatherRate;
+    if (!mSettings.Automated()) {
+        mWindTime += stepElapsed * mWeatherRate;
+        if (!mWeatherPaused || !mSettings.flightAudio.empty()) mWeatherTime += stepElapsed * mWeatherRate;
+    }
     // Sun input also moves the outer planets. Resolve their positions before moving an attached camera.
     if (mView == View::Free && GetForegroundWindow() == mhMainWnd) {
         const int turn = int(GetAsyncKeyState('P') < 0) - int(GetAsyncKeyState('O') < 0);
@@ -3091,7 +3158,8 @@ void D3DApp::Draw() {
     const double windAngle = std::fmod(mWeatherTime * kWeatherWindSpeed / PlanetRadius, 2.0 * XM_PI);
     {
         XMStoreFloat4(&mConstants->foliageWind,toLocal(ClimateWindAt(mCamPos)));
-        mConstants->foliageWind.w=float(std::fmod(mWeatherTime,4096.0));
+        const double windClock = mSettings.Automated() ? mWeatherTime : mWindTime;
+        mConstants->foliageWind.w=float(std::fmod(windClock,4096.0));
     }
     {
         const auto& bodies = celestialBodies;
@@ -4339,8 +4407,8 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
         mFaceFactor, ringCount, cameraSpeed.c_str(), mComputeMs / mTitleFrames, mOceanMs / mTitleFrames, mScreenReliefMs / mTitleFrames, mDrawMs / mTitleFrames, mDrawMinMs, mObjectMs / mTitleFrames,
         mObjectDrawMs / mTitleFrames,
         mTitleTimer > 0.0f ? mTitleFrames / mTitleTimer : 0.0f, mWireframe ? L" | fil de fer" : L"");
-    wchar_t cloudTimes[64];
-    swprintf_s(cloudTimes, L" | nuages+air %.2f ms", mCloudPassMs / mTitleFrames);
+    wchar_t cloudTimes[96];
+    swprintf_s(cloudTimes, L" | vent %.1f m/s | nuages+air %.2f ms", Length(ClimateWindAt(mCamPos)), mCloudPassMs / mTitleFrames);
     wcscat_s(title, cloudTimes);
     if (mMeshFrozen) wcscat_s(title, L" | MAILLAGE FIG\u00C9 (G)");
     if (mFaceted) wcscat_s(title, L" | facettes (R)");

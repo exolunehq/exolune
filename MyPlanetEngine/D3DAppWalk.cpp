@@ -497,7 +497,7 @@ void D3DApp::UpdateWorldSound(float dt) {
     if (mSettings.Automated()) return;
     UpdateShipSounds();
     if(NearMoon(mCamPos)) mWorldValid=mWorldPending=false;
-    const bool focused=GetForegroundWindow()==mhMainWnd;
+    const bool focused = GetForegroundWindow() == mhMainWnd || !mSettings.flightAudio.empty();
     const Vec3d up=SurfaceUp(mCamPos);
     Vec3d horizontal=mCamForward-up*Dot(mCamForward,up);
     if (Length(horizontal)<1e-6) horizontal=Cross(up,Vec3d{0,0,1});
