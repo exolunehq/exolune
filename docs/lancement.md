@@ -177,6 +177,7 @@ python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs
 - Optional `translation(state)` returns signed strafe and lift from −1 to 1. Optional `radio_meter(state)` supplies a separate receiver level from 0 to 1 during transmission and −1 when idle.
 - Flight dynamics, collisions, weather, sound state and seat response use the normal elapsed game time. The controller window runs in the background. Cinematic pose tracks remain available for authored camera studies.
 - The capture directory holds lossless RGB frames, the telemetry and the presentation clock. Mux the clock before editing: `mkvmerge -o realtime.mkv --timestamps 0:frames.timecodes frames.mkv`. The stored frame indices alone have a nominal clock of 60 Hz.
+- Set `MYPLANETENGINE_FLIGHT_AUDIO=<out.wav>` alongside `MYPLANETENGINE_FLIGHT_PIPE` / `MYPLANETENGINE_FLIGHT_VIDEO` to step simulation, wind, weather, ocean and walking audio at a locked `1/60 s` cadence and write a synchronized 48 kHz 16-bit stereo WAV directly from the device-free production mixer (footsteps, climate wind, foliage rustle, birds, surf).
 
 ### Authored camera tracks
 

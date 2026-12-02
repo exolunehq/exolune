@@ -6,11 +6,11 @@
                     {
                         "nom":  "vegetation",
                         "dest":  "assets/banks/vegetation",
-                        "fichier":  "vegetation-c522f6beb0f9.tar",
-                        "sha256":  "c522f6beb0f9f2d457c824c71d5cb9d637eb5bb2e340b14e5d67e4d5bb5f3b79",
-                        "octets":  3392589824,
-                        "source":  "E:/ExoluneAssets/biome-diversity-v1/review-bank-v2",
-                        "parts":  13
+                        "fichier":  "vegetation-882cb6d313e9.tar",
+                        "sha256":  "882cb6d313e9fb007feb8e3fe8b70348a7c98518b24de3ac557473e911407829",
+                        "octets":  4052185600,
+                        "source":  "E:/ExoluneAssets/vegetation-iter3-2026-12-02/review-bank-complete",
+                        "parts":  16
                     },
                     {
                         "nom":  "ville",

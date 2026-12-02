@@ -140,12 +140,16 @@ def main():
             (folder/'form.bin').write_bytes(struct.pack('<8s4f',b'FOLFORM1',base_radius,flare,reach,width))
             bake_source=root_reference(source,folder,shape,source_origin,source_height)
         # Artist-style crown normals supply coherent bouquet volume while the
-        # original curved leaf normals retain local variation. Wood is intact.
+        # original curved leaf normals retain local variation. Orient double-sided
+        # leaf normals into the outward crown hemisphere before blending so back-facing
+        # quads never invert the crown gradient. Wood is intact.
         faces=indices.reshape(-1,3);leaf_faces=faces[(~wood[faces]).all(1)&(extra[faces,11].max(1)>0)]
         leaf_ids=np.unique(leaf_faces);leaf_points=v[leaf_ids,:3]
         lower,upper=leaf_points.min(0),leaf_points.max(0);centre=(lower+upper)*.5;radii=np.maximum((upper-lower)*.5,.05)
         outward=(leaf_points-centre)/(radii*radii);outward/=np.maximum(np.linalg.norm(outward,axis=1,keepdims=True),1e-8)
-        shaded=v[leaf_ids,3:6]*.65+outward*.35;shaded/=np.maximum(np.linalg.norm(shaded,axis=1,keepdims=True),1e-8)
+        geom_n=v[leaf_ids,3:6]
+        geom_n=np.where(np.sum(geom_n*outward,axis=1,keepdims=True)<0,-geom_n,geom_n)
+        shaded=geom_n*.52+outward*.48;shaded/=np.maximum(np.linalg.norm(shaded,axis=1,keepdims=True),1e-8)
         v[leaf_ids,3:6]=shaded
         lo=v[:,:3].min(0);hi=v[:,:3].max(0)
         raw=bytearray((folder/'mesh.bin').read_bytes());struct.pack_into('<6f',raw,28,*lo,*hi);raw[52:52+len(v)*36]=v.astype('<f4').tobytes();(folder/'mesh.bin').write_bytes(raw)
@@ -189,7 +193,7 @@ def main():
             'wind':'Existing native height/leaf shader; source attachment attributes archived, not uploaded',
             'scope':'Review candidate in two climate shrub roles' if shrub else 'Comparison candidate in five broadleaf roles'}
     if args.lods:report.update(lods=lod_report,normalization={'origin':source_origin.tolist(),'height':source_height},
-        foliage_normals={'source_curvature_share':.65,'crown_gradient_share':.35,'leaf_vertices':len(leaf_ids),'wood_unchanged':True},
+        foliage_normals={'source_curvature_share':.52,'crown_gradient_share':.48,'outward_aligned':True,'leaf_vertices':len(leaf_ids),'wood_unchanged':True},
         vertex_colour='Source RGBA retained in the vertex sidecar; tint quantisation only for offline proxy baking',
         root_contact='Fixed stem collar uses the existing shrub burial' if shrub else 'Continuous supported root shape and canonical footprint shared by every LOD and impostor',
         wind='Source shoot/leaf weights and phases drive the shared native deformation; bases remain fixed')

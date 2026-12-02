@@ -48,6 +48,7 @@ if ($Publier) {
 
 if ($Envoyer) {
     foreach ($bank in $manifest.banques) {
+        if ($Nom -and $bank.nom -ne $Nom) { continue }
         if (!$bank.fichier) { continue }
         $local = Join-Path $Depot $bank.fichier
         if (!(Test-Path -LiteralPath $local)) { Write-Host "Absente du dépôt local, déjà envoyée ? $($bank.fichier)"; continue }

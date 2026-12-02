@@ -1,0 +1,15 @@
+# Seed 0. Vegetation iteration 3 complete (91/91 zero-legacy AAA organic bank + sculpted deadwood logs).
+# Press J to walk/fly; F1-F12 cover Etienne's 2 witness spots + every upgraded biome, tree/shrub species, and LOD/impostor transitions.
+Coniferes 5.1 m/s - epiceas, pins sylvestres et arbustes proches | 450 41.75 -22.25 10 0 marche | 35 -5
+Desert et steppe 5.2 m/s - temoin arbuste (saltbush et creosote) | 42 -11.040882 49.784122 11 104.64 marche | -10 60
+Foret temperee 3.1 m/s - temoin troncs morts moussus et cornouillers | 525 34.754563 50.750706 14.7 3.09 marche | 30 70
+Toundra boreale 5.8 m/s - bouleaux nains et epiceas a l horizon | 1140 42.002542495 65.003025314 8 41.4837 marche | 35 80
+Clairiere tropicale 3.7 m/s - fougeres, piper et psychotria | 55 -7.74978 -37.2498 18 255 marche | -5 -20
+Savane ouverte 5.2 m/s - acacias parasol et combretums | 40 -11.039991 49.783625 6 -123.35 marche | -20 -15
+Sous-bois 4.5 m/s - mousse, racines et herbe animee | 945 10.17878 3.59027 12 120 marche | 40.18 23.59
+Survol coniferes 35 m - silhouettes et maillages LOD | 482 41.75 -22.25 22 0 | 35 -5
+Survol coniferes 110 m - transition maillage / imposteurs | 557 41.75 -22.25 24 0 | 35 -5
+Approche canopee temperee 120 m - foret et lac | 628 34.75 50.75 20 0 | 30 70
+Vent fort 6.8 m/s - Steppe 40e rugissants Sud | 200 -41.7130 -76.1746 10 90 marche | -25 -30
+Calme 0.0 m/s - Foret temperee abritee (temoin calme) | 600 29.2632 127.5794 12 40 marche | 20 170
+Foret temperee 3.0 m/s - bouleau argente FLUX et chenes | 525 34.74975 50.75090 14 290 marche | 30 70

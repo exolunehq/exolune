@@ -1,0 +1,18 @@
+# Seed 0. Vegetation & planetary wind review route (calm 0.01 m/s to roaring forties 7.1 m/s).
+# F1-F6 compare wind intensity directly from calm to gale; F7-F12 cover multi-biome grass, shrubs and canopies.
+# Press J to walk/fly; V toggles x1/x5 speed to observe calm lulls vs passing gusts.
+Calme 0.0 m/s - Foret temperee abritee (temoin calme) | 600 29.2632 127.5794 12 40 marche | 20 170
+Brise 3.0 m/s - Foret temperee, bouleau et ombres Komorebi | 525 34.74975 50.75090 14 290 marche | 30 70
+Vent fort 6.3 m/s - Foret tropicale alizes (altitude) | 1500 -12.8760 136.2578 12 -45 marche | -5 178
+Vent fort 6.8 m/s - Steppe ouverte 40e rugissants Sud | 200 -41.7130 -76.1746 10 90 marche | -25 -30
+Vent fort 7.1 m/s - Prairie humide 40e rugissants Sud | 180 -43.0502 -77.4475 10 90 marche | -25 -32
+Vent fort 6.9 m/s - Prairie et epiceas 40e rugissants Nord | 200 44.8510 -177.0929 10 90 marche | 25 -130
+Clairiere tropicale 3.7 m/s - fougeres, violettes et sous-bois | 55 -7.74978 -37.2498 18 255 marche | -5 -20
+Prairie boreale 5.8 m/s - vagues d'herbe et ligne d'epiceas | 1140 42.002542495 65.003025314 8 41.4837 marche | 35 80
+Savane ouverte 5.2 m/s - herbe doree et acacias contre-jour | 40 -11.039991 49.783625 6 -123.35 marche | -20 -15
+Sous-bois 4.5 m/s - tapis d'herbe fine et racines | 945 10.17878 3.59027 12 120 marche | 40.18 23.59
+Coniferes 5.1 m/s - epiceas, pins sylvestres et arbustes | 450 41.75 -22.25 10 0 marche | 35 -5
+Berge riviere 3.5 m/s - roseaux et foret riveraine | 1515.5 -6.29505 125.33821 14 -65.7 | 20 120
+Steppe seche 5.2 m/s - arbustes proches dans le vent | 42 -11.04076385 49.78413010 12 115.64 marche | -10 60
+Approche canopee temperee 120 m (relais LOD / imposteur) | 628 34.75 50.75 20 0 | 30 70
+Survol prairie boreale 25 m (transition vagues d'herbe) | 1155 42.002542495 65.003025314 18 41.4837 | 35 80

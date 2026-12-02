@@ -22,8 +22,8 @@ FLOWERS = {
 HERBS = {
     'sorrel_wood_round': dict(kind='sorrel', seed=6117, shoots=6, height=.14, spread=.11),
     'sorrel_wood_spread': dict(kind='sorrel', seed=1159, shoots=8, height=.11, spread=.15),
-    'grass_wood_arching': dict(kind='grass', seed=7913, shoots=27, height=.47, spread=.30),
-    'grass_meadow_upright': dict(kind='grass', seed=1271, shoots=31, height=.57, spread=.23),
+    'grass_wood_arching': dict(kind='grass', seed=7913, shoots=34, height=.40, spread=.44),
+    'grass_meadow_upright': dict(kind='grass', seed=1271, shoots=38, height=.42, spread=.38),
     'fern_wood_arching': dict(kind='fern', seed=4283, shoots=7, height=.49, spread=.43),
     'fern_wood_upright': dict(kind='fern', seed=8779, shoots=8, height=.57, spread=.35),
 }
@@ -54,14 +54,14 @@ class PlantMesh:
                 faces.extend([(a,b+5,b), (a,a+5,b+5)])
         self.surface(points, faces, 0, [(.5,row/2) for row in range(3) for _ in range(5)])
 
-    def blade(self, base, direction, side, normal, length, width, arch, band, lobes):
+    def blade(self, base, direction, side, normal, length, width, arch, band, lobes, droop=0.0):
         points, uv = [], []
-        for row, t in enumerate((0., .42, .77, 1.)):
+        for row, t in enumerate((0., .38, .74, 1.)):
             for col, across in enumerate((-1., 0., 1.)):
                 edge = lobes[row]
-                points.append(base + direction*length*t + side*across*width*edge
-                              + normal*(arch*math.sin(t*math.pi*.75) - abs(across)*width*.23*edge))
-                uv.append((col*.5,t))
+                lift = arch*math.sin(t*math.pi*.78) - droop*(t**2.2) - abs(across)*width*.28*edge
+                points.append(base + direction*length*t + side*across*width*edge + normal*lift)
+                uv.append((col*.5, t))
         faces = []
         for row in range(3):
             for col in range(2):
@@ -125,25 +125,57 @@ def colony(profile):
 def ground_cluster(profile):
     mesh = PlantMesh()
     rng = np.random.default_rng(profile['seed'])
-    for shoot in range(profile['shoots']):
-        angle = shoot*2.399963+rng.uniform(-.18,.18)
+    kind = profile['kind']
+    shoots = profile['shoots']
+    for shoot in range(shoots):
+        angle = shoot*2.399963+rng.uniform(-.22,.22)
         radial = direction(angle)
         side = np.cross(radial,UP)
-        height = profile['height']*rng.uniform(.63,1.07)
-        reach = profile['spread']*rng.uniform(.67,1.13)
-        foot = radial*rng.uniform(.006,.042)
-        kind = profile['kind']
         band = 1+shoot%3
         if kind=='sorrel':
+            height = profile['height']*rng.uniform(.63,1.07)
+            reach = profile['spread']*rng.uniform(.67,1.13)
+            foot = radial*rng.uniform(.006,.042)
             tip = foot + UP*height + radial*reach*.55
             mesh.stem(foot,tip)
             for leaf in range(3):
                 way = direction(angle+leaf*math.tau/3)
                 mesh.blade(tip,way,np.cross(way,UP),UP,reach*.64,reach*.26,.009,band,[.06,1,.84,.07])
         elif kind=='grass':
-            path = radial*reach + UP*height*.65
-            mesh.blade(foot,path,side,UP,1.0,rng.uniform(.006,.013),height*.38,band,[.37,1,.65,.04])
+            # Three-tier wide-footed bunchgrass fountain instead of a tight vertical brush.
+            tier = shoot / max(shoots - 1, 1)
+            if tier < 0.28:
+                # Inner ascending blades with soft tip arch.
+                foot_r = rng.uniform(.014, .058)
+                h = profile['height'] * rng.uniform(.82, 1.08)
+                r = profile['spread'] * rng.uniform(.52, .80)
+                arch = h * .34
+                droop = h * .14
+            elif tier < 0.72:
+                # Middle sweeping fountain blades forming the main tussock crown.
+                foot_r = rng.uniform(.048, .118)
+                h = profile['height'] * rng.uniform(.64, .92)
+                r = profile['spread'] * rng.uniform(.82, 1.15)
+                arch = h * .44
+                droop = h * .28
+            else:
+                # Outer low cascading skirt blades blending smoothly into the ground grass.
+                foot_r = rng.uniform(.092, .168)
+                h = profile['height'] * rng.uniform(.38, .66)
+                r = profile['spread'] * rng.uniform(.98, 1.32)
+                arch = h * .38
+                droop = h * .34
+            foot = radial * foot_r
+            twist_side = side * math.cos(rng.uniform(-.35, .35)) + UP * rng.uniform(-.15, .15)
+            twist_side /= max(np.linalg.norm(twist_side), 1e-8)
+            path = radial * r + UP * (h * .64)
+            width = rng.uniform(.0052, .0096)
+            mesh.blade(foot, path, twist_side, UP, 1.0, width, arch, band,
+                       [.52, 1.0, .64, .04], droop=droop)
         else:
+            height = profile['height']*rng.uniform(.63,1.07)
+            reach = profile['spread']*rng.uniform(.67,1.13)
+            foot = radial*rng.uniform(.006,.042)
             def frond(t):
                 return foot + radial*(reach*t) + UP*height*(1.8*t-.85*t*t)
             spine = [frond(j/8)+side*sign*(.0034-.0024*j/8)
@@ -161,18 +193,47 @@ def ground_cluster(profile):
 
 
 def maps(profile):
-    colors = [((48,65,23),(91,112,39)),((37,64,21),(87,116,43)),
-              profile.get('colour',((39,62,25),(105,139,61))),
-              ((157,83,24),(249,199,66)) if 'petals' in profile else ((44,65,20),(121,141,65))]
-    u = np.linspace(0,1,64)[None,:,None]
-    v = np.linspace(0,1,256)[:,None,None]
-    texture = np.zeros((256,256,4),np.uint8)
-    texture[:,:,3] = 255
-    for i,(low,high) in enumerate(colors):
-        grain = .93 + .07*np.cos((u-.5)*np.pi)**4 + .025*np.sin(u*38+v*12)
+    kind = profile.get('kind', 'flower')
+    if kind == 'grass':
+        # Warmer olive-meadow palette with natural sunlit tips and golden-straw accent band.
+        colors = [((54, 76, 28), (108, 134, 52)),
+                  ((58, 84, 32), (118, 146, 58)),
+                  ((52, 78, 30), (114, 142, 56)),
+                  ((84, 94, 40), (154, 144, 68))]
+    else:
+        colors = [((48,65,23),(91,112,39)),((44,72,24),(98,128,48)),
+                  profile.get('colour',((46,72,28),(112,144,62))),
+                  ((157,83,24),(249,199,66)) if 'petals' in profile else ((50,74,24),(124,146,66))]
+    u = np.linspace(0, 1, 64)[None, :, None]
+    v = np.linspace(0, 1, 256)[:, None, None]
+    texture = np.zeros((256, 256, 4), np.uint8)
+    normal = np.zeros((256, 256, 4), np.uint8)
+    mask = np.zeros((256, 256, 4), np.uint8)
+    texture[:, :, 3] = 255
+    normal[:, :, 3] = 255
+    mask[:, :, 3] = 255
+    # Procedural V-folded blade midrib + parallel veins normal map across all 4 bands.
+    u_rel = np.broadcast_to((u[:, :, 0] - 0.5) * 2.0, (256, 64))
+    v_grid = np.broadcast_to(v[:, :, 0], (256, 64))
+    midrib_nx = np.tanh(u_rel * 4.5) * 0.34 + 0.06 * np.sin(u_rel * 19.0)
+    vein_ny = 0.05 * np.cos(v_grid * 14.0) * (1.0 - 0.5 * np.abs(u_rel))
+    nz = np.sqrt(np.maximum(1.0 - midrib_nx**2 - vein_ny**2, 0.25))
+    band_n = np.stack((midrib_nx, vein_ny, nz), axis=2)
+    band_n /= np.linalg.norm(band_n, axis=2, keepdims=True)
+    band_n_u8 = np.rint(np.clip((band_n * 0.5 + 0.5) * 255.0, 0, 255)).astype('u1')
+    # Subtle base AO + natural cuticle roughness gradient (smoother upper blade, rougher base).
+    band_ao = np.rint(np.clip((0.84 + 0.16 * v_grid) * 255.0, 0, 255)).astype('u1')
+    band_rough = np.rint(np.clip((224.0 - 44.0 * v_grid), 150, 242)).astype('u1')
+    band_trans = np.full((256, 64), 192 if kind == 'grass' else 160, dtype='u1')
+    for i, (low, high) in enumerate(colors):
+        grain = .93 + .07*np.cos((u-.5)*np.pi)**4 + .03*np.sin(u*38+v*12)
         shade = (np.asarray(low)*(1-v)+np.asarray(high)*v)*grain
-        texture[:,i*64:(i+1)*64,:3] = shade.clip(0,255).astype('u1')
-    return Image.fromarray(texture), Image.new('RGBA',(2,2),(128,128,255,255)), Image.new('RGBA',(2,2),(255,215,128,255))
+        texture[:, i*64:(i+1)*64, :3] = shade.clip(0, 255).astype('u1')
+        normal[:, i*64:(i+1)*64, :3] = band_n_u8
+        mask[:, i*64:(i+1)*64, 0] = band_ao
+        mask[:, i*64:(i+1)*64, 1] = band_rough
+        mask[:, i*64:(i+1)*64, 2] = band_trans
+    return Image.fromarray(texture), Image.fromarray(normal), Image.fromarray(mask)
 
 
 def main():
