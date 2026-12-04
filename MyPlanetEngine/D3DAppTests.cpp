@@ -47,6 +47,10 @@ void D3DApp::ReadTests() {
         std::wstring view;
         while (place >> view) {
             if(view==L"marche")t.walk=true;
+            else if (view == L"toundra-a" || view == L"toundra-b") {
+                t.habitat = HabitatTrial::ColdLandscape;
+                t.habitatAfter = view.back() == L'b';
+            }
             else if (view == L"couronnes-a" || view == L"couronnes-b" ||
                      view == L"berges-a" || view == L"berges-b" ||
                      view == L"sediments-a" || view == L"sediments-b" ||

@@ -417,7 +417,8 @@ float3 VegetatedGroundColor(Materials m, Vegetation v) {
     const float moisture=lerp(1.0,0.78,smoothstep(0.55,0.95,m.humidity));
     const float3 organic=dry*moisture*(1.0+0.3*m.local.z)*(1.0+float3(0.2,0,-0.2)*m.regional.z);
     const float grass = m.grassAmount * (1.0 - m.snow) * (1.0 - m.beach) * (1.0 - m.rock);
-    return lerp(SeasonalGrassReflectance(ClimateColor(m), m.grassSeason * grass), organic, litter);
+    const float3 floor = SeasonalGrassReflectance(ClimateColor(m), m.grassSeason * grass);
+    return lerp(ColdPigment(floor, m.coldCover, m.grassSeason, m.local.z), organic, litter);
 }
 float3 CanopyColor(Materials m, float3 species, float aridity)
 {

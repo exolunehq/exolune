@@ -1139,6 +1139,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
 #if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
     if (((flags & 4u) || CanopyHandoffEnabled()) && k.kind == TUFTS && meshElevation >= 0.0)
     {
+        const float2 shape = ColdTuftShape(m.coldCover);
+        o.axisX *= shape.x;
+        o.axisY *= shape.y;
         const bool openGrass = variantBits < MEADOW_SHAPES || variantBits == 12u || variantBits == 13u;
         const float meadow = ((flags & 4u) && openGrass) ? MeadowHabitat(m, soils, treeCover, steepness) : 0.0;
         if (MeadowSurfaceEnabled() || CanopyHandoffEnabled())

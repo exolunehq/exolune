@@ -12,6 +12,7 @@ param(
     [switch]$Build,
     [switch]$NoLaunch,
     [string]$Parcours = (Join-Path $PSScriptRoot 'tests\vues.txt'),
+    [string]$ParcoursSuivant,
     [ValidateRange(0,1000)][int]$DepartTest = 0,
     [string]$Position = '10000000 -0.5 -18.225 90 0',
     [string]$Soleil = '10 -5',
@@ -58,6 +59,7 @@ try {
 }
 try { & (Join-Path $PSScriptRoot 'banques.ps1') } catch { Write-Warning "Banques non téléchargées : $_" }
 $tests = (Resolve-Path -LiteralPath $Parcours).Path
+$nextTests = if ($ParcoursSuivant) { (Resolve-Path -LiteralPath $ParcoursSuivant).Path }
 
 $previous = @{}
 Get-ChildItem Env: | Where-Object { $_.Name -like 'MYPLANETENGINE_*' } | ForEach-Object { $previous[$_.Name] = $_.Value }
@@ -79,7 +81,15 @@ try {
     if ($Resolution -ne 'fenetre') { $env:MYPLANETENGINE_RESOLUTION = $Resolution; $env:MYPLANETENGINE_FULLSCREEN = '1' }
     if ($PassePleine) { $env:MYPLANETENGINE_CLOUD_FULL = '1' }
     if ($SansNuages) { $env:MYPLANETENGINE_NO_CLOUDS = '1' }
-    Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $Position
+    $start = @{ FilePath = $exe; WorkingDirectory = (Split-Path $exe); ArgumentList = $Position }
+    if ($nextTests) {
+        # The planet seed belongs to the process. Release its GPU resources before starting the next route.
+        $firstLeg = Start-Process @start -PassThru
+        $firstLeg.WaitForExit()
+        if ($firstLeg.ExitCode -ne 0) { throw "Le premier parcours s'est arrêté avec le code $($firstLeg.ExitCode)." }
+        $env:MYPLANETENGINE_TESTS = $nextTests
+    }
+    Start-Process @start
 } finally {
     Get-ChildItem Env: | Where-Object { $_.Name -like 'MYPLANETENGINE_*' } | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
     foreach ($key in $previous.Keys) { Set-Item -LiteralPath "Env:$key" -Value $previous[$key] }

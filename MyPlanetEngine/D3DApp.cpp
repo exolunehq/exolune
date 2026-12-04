@@ -3056,7 +3056,8 @@ void D3DApp::Draw() {
     // Pixels work from it in float, with exact lattice indices at the planet's scale.
     const double ax = std::round(bodyCamera.x / kDetailUnit), ay = std::round(bodyCamera.y / kDetailUnit),
         az = std::round(bodyCamera.z / kDetailUnit);
-    const bool gameBiomes = mHabitatTrial == HabitatTrial::Off && mGrassReview == GrassReview::Off
+    const bool coldReview = mHabitatTrial == HabitatTrial::ColdLandscape;
+    const bool gameBiomes = (mHabitatTrial == HabitatTrial::Off || coldReview) && mGrassReview == GrassReview::Off
                          && mBiomeReview == BiomeReview::Off && mShoreReview == ShoreReview::Off;
     const bool formations = mHabitatTrial == HabitatTrial::Formations;
     const bool seasons = mHabitatTrial == HabitatTrial::AnnualCycle;
@@ -3066,6 +3067,7 @@ void D3DApp::Draw() {
     const bool diverse = gameBiomes || handoffReview || seasons || treesInSeason || (formations && mHabitatAfter);
     const bool woodland = diverse || formations || (mHabitatTrial == HabitatTrial::WoodlandLayout && mHabitatAfter);
     const uint32_t surfaceFlags = (mHabitatTrial != HabitatTrial::ShingleRelief || mHabitatAfter ? SHINGLE_RELIEF_FLAG : 0u)
+                                | (gameBiomes && (!coldReview || mHabitatAfter) ? COLD_HABITAT_FLAG : 0u)
                                 | (handoff ? CANOPY_HANDOFF_FLAG : 0u)
                                 | (woodland ? WOODLAND_LAYOUT_FLAG : 0u)
                                 | (diverse ? BIOME_DIVERSITY_FLAG : 0u)
@@ -4593,7 +4595,10 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
 
     const std::wstring cameraSpeed = mView == View::Free ? L" | vitesse " + FormatDistance(mCameraSpeed) + L"/s" : L"";
     wchar_t grassMode[80] = {};
-    if (mHabitatTrial == HabitatTrial::CanopyHandoff) {
+    if (mHabitatTrial == HabitatTrial::ColdLandscape) {
+        swprintf_s(grassMode, L" | toundra et versants %s (%s) | graine %u", mHabitatAfter ? L"B HABITATS" : L"A AVANT",
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12", mSettings.seed);
+    } else if (mHabitatTrial == HabitatTrial::CanopyHandoff) {
         swprintf_s(grassMode,L" | raccord %s (%s) | %02d/%02d | graine %u",mHabitatAfter ? L"B BANQUE" : L"A INITIAL",
             mTests.size()<12 ? L"F12" : L"Ctrl+F12",PlanetYear::DayOfMonth(mYearDay),PlanetYear::Month(mYearDay),mSettings.seed);
     } else if (mHabitatTrial == HabitatTrial::TreeCycle) {
@@ -4896,7 +4901,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             mHistoryValid = mCloudHistoryValid = false;
             return 0;
         }
-        if (wParam == VK_F12 && mGrassReview != GrassReview::Off
+        if (wParam == VK_F12 && (mGrassReview != GrassReview::Off || mHabitatTrial == HabitatTrial::ColdLandscape)
             && (mTests.size() < 12 || (GetKeyState(VK_CONTROL) & 0x8000))) {
             if (mHabitatTrial != HabitatTrial::Off) {
                 mHabitatAfter = !mHabitatAfter;
@@ -4904,7 +4909,8 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     mTerrainKept = mScreenKept = false;
                 if (mHabitatTrial == HabitatTrial::CanopyHandoff)
                     mPlanetPlantPlacement.Reset();
-                if (mHabitatTrial == HabitatTrial::Crowns || mHabitatTrial == HabitatTrial::WoodlandLayout || mHabitatTrial == HabitatTrial::Formations) {
+                if (mHabitatTrial == HabitatTrial::Crowns || mHabitatTrial == HabitatTrial::WoodlandLayout
+                    || mHabitatTrial == HabitatTrial::Formations || mHabitatTrial == HabitatTrial::ColdLandscape) {
                     mPlanetPlantPlacement.Reset();
                     mForestCache.Reset();
                 }

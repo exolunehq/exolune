@@ -1077,8 +1077,11 @@ float Temperature(float seaLevel, float elevation, float poleTilt, float detailX
 }
 
 // The materials at a point, their textures and weights: shared by the pixels and the objects' placement.
+#include "ColdHabitat.hlsli"
+
 struct Materials
 {
+    float3 coldCover; // wet mat, sheltered scrub, exposed heath
     float3 regional, local; // the regional and local noises
     float temperature, humidity;
     float grassSeason; // change in the live fraction of herbaceous leaves relative to the annual climate
@@ -1399,6 +1402,8 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     m.rock = rock - ledge;
     m.screeWeight = 1.0 - ((1.0 - rock) * (1.0 - screeWeight) + ledgeSoil) / max(1.0 - m.rock, 1e-4);
     m.beach = beach; m.snow = snow;
+    m.coldCover = ColdHabitat(upPlanet, normalPlanet, elevation, groundSlope, pixel, temperature, climate.z,
+                              humidity, snow, beach, detailNoise, local);
     m.rockAll = rock;
     m.textureSlope = textureSlope;
     // Two snows. Worn snow is the snow_02 scan: crust, grit and twigs up to one metre. Clean snow is fresh or

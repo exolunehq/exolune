@@ -2,6 +2,12 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-04 · Wet tundra and mountain exposure**
+
+- The growing climate, regional drainage and local surface slope govern wet mats. Climate wind and slope aspect govern the two mountain flanks.
+- Ground pigment, grass dimensions and woody crowns follow the shared habitat. The flight compares the existing mesh bank and source LOD budget at three heights on seeds 0 and 1.
+- The local baseline tag is `piste/2026-12-04-toundra-versants-base`. [Flight sites](recherche-biomes-et-rives.md#wet-tundra-and-opposite-mountain-flanks) · [Native checks](log/vegetation-planetaire-historique.md)
+
 **2026-12-04 · Woodland violet flowering**
 
 - Violet colonies open in the local spring according to temperature at root elevation. A stable rank staggers flowering across a stand. Each dormant colony keeps its original stem bases and basal foliage.

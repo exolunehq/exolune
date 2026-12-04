@@ -8,8 +8,9 @@ static const unsigned int SHINGLE_RELIEF_FLAG = 1u;
 static const unsigned int WOODLAND_LAYOUT_FLAG = 2u;
 static const unsigned int SHINGLE_SORTING_FLAG = 4u;
 static const unsigned int BIOME_DIVERSITY_FLAG = 8u;
+static const unsigned int COLD_HABITAT_FLAG = 32u;
 #ifdef __cplusplus
 #include "CanopyOpticsLayout.hlsli"
-enum class HabitatTrial { Off, Crowns, BankFilter, BeachMaterial, ShingleRelief, WoodlandLayout, ShingleSorting, Formations, AnnualCycle, TreeCycle, CanopyHandoff };
+enum class HabitatTrial { Off, Crowns, BankFilter, BeachMaterial, ShingleRelief, WoodlandLayout, ShingleSorting, Formations, AnnualCycle, TreeCycle, CanopyHandoff, ColdLandscape };
 #endif
 #endif

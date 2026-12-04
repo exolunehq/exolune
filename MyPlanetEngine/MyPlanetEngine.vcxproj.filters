@@ -238,6 +238,7 @@
     <None Include="AirlessPhotometry.hlsli" />
     <None Include="SurfaceStack.hlsli" />
     <None Include="Meadow.hlsli" />
+    <None Include="ColdHabitat.hlsli" />
     <None Include="WoodlandLayout.hlsli" />
     <None Include="TropicalFormation.hlsli" />
     <None Include="ForestRegion.hlsli" />

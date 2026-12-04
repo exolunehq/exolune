@@ -1,5 +1,11 @@
 # Launch the app
 
+**Two-seed tundra flight.** Close the first flight to start the second seed. F12 switches the treatment at the current camera. Each seed has nine stops. Clear skies make ground cover visible on both flanks. N restores the clouds.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours tools/tests/2026-12-04-toundra-versants-g0.txt -ParcoursSuivant tools/tests/2026-12-04-toundra-versants-g1.txt -DepartTest 1 -Camera libre -Resolution fenetre -SansNuages
+```
+
 **Woodland violets in June and December**
 
 - F1/F2 compare a northern colony in December and June. F3/F4 compare a southern colony in June and December. Each pair keeps its camera and sun direction.

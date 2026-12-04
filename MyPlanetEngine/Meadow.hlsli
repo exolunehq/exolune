@@ -54,7 +54,8 @@ float3 MeadowLeafAlbedo(Materials m, float3 q, float pixel)
         const float y = dot(pigment, float3(0.2126, 0.7152, 0.0722));
         pigment = lerp(y.xxx, pigment, lerp(0.84, 0.68, green));
     }
-    return SeasonalGrassReflectance(pigment, m.grassSeason) * clamp(1.0 + 0.085 * patch + 0.105 * m.local.z, 0.86, 1.14);
+    pigment = ColdPigment(SeasonalGrassReflectance(pigment, m.grassSeason), m.coldCover, m.grassSeason, m.local.z);
+    return pigment * clamp(1.0 + 0.085 * patch + 0.105 * m.local.z, 0.86, 1.14);
 }
 
 // Open ribbons, reeds, dry tussocks and woodland fronds share their material at both scales.
@@ -107,8 +108,9 @@ float ApplyUnresolvedTufts(inout float3 ground,Materials m,float3 q,float pixel,
     if (available<=0.001 || dot(shares,1.0)<0.001 || CityOccupied(facePoint)) return 0.0;
     const float tangent=sqrt(saturate(1.0-down*down))/max(0.22,down);
     // Mean squared size in a log-uniform octave, three density weights (1+1+0.92).
-    const float4 depth=(2.164*2.92/1.47)*shares*sqrt(tuftProjection[0]*tuftProjection[0]+
-                                     tangent*tangent*tuftProjection[1]*tuftProjection[1]);
+    const float2 shape = ColdTuftShape(m.coldCover);
+    const float4 depth=(2.164*2.92/1.47)*shares*sqrt(pow(shape.x, 4.0)*tuftProjection[0]*tuftProjection[0]+
+                                     (shape.x*shape.y)*(shape.x*shape.y)*tangent*tangent*tuftProjection[1]*tuftProjection[1]);
     const float total=dot(depth,1.0);
     const float cover=available*(1.0-exp(-total));
     const float3 leaf=MeadowLeafAlbedo(m,q,pixel);

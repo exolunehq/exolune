@@ -1,5 +1,25 @@
 # History of planetary vegetation tests
 
+## 2026-12-04 · Wet tundra and opposite flanks
+
+- Release x64 captured nine matched camera pairs per seed at 1,000 m, 150 m and 1.7 m above the surveyed ground. Each pair used the same date, solar direction and clear sky.
+- GPU flight contacts along the prevailing wind place the two seed 0 stops at 3,109 m and 3,118 m on a 3,203 m ridge. The seed 1 stops are at 1,760 m and 1,762 m on a 1,894 m ridge. Ground elevations are metres above sea level.
+- The northern wetland receives 1,123 mm of annual precipitation at 166 m. The southern wetland receives 1,388 mm at 79 m.
+- Within 350 m of the windward ground cameras, the mean height of the existing woody plants was 68% of its original value on seed 0 and 56% on seed 1. The corresponding leeward samples retained 91% and 100% of their original height.
+- Seventeen A frames matched the baseline executable pixel for pixel. Two pixels in the remaining frame differed by one 8-bit channel level.
+- The source plant roots, ground-object IDs, model counts and counts at every mesh level matched across all 18 pairs. Both draw paths reported zero lost plant tiles or instances. A tuft submits 448 triangles. A woody or herb impostor submits two.
+
+| Seed | Habitat | 1 km | 150 m | 1.7 m |
+| --- | --- | ---: | ---: | ---: |
+| 0 | Wet tundra | 2 | 0 | 3,526,208 |
+| 0 | Leeward flank | 1,164 | 4,374 | 10,686,634 |
+| 0 | Windward flank | 1,260 | 9,501 | 8,151,530 |
+| 1 | Wet tundra | 0 | 2 | 10,633,730 |
+| 1 | Leeward flank | 100 | 64 | 3,449,670 |
+| 1 | Windward flank | 76 | 358 | 6,998,760 |
+
+The table gives submitted vegetation triangles in either state. [Flight routes and controls](../recherche-biomes-et-rives.md#wet-tundra-and-opposite-mountain-flanks)
+
 **2026-12-04 · Woodland violet flowering**
 
 - The installed `flower_wood_violet/mesh.bin` has SHA-256 `9508e80026f5eba9bbe26523a07cc4fe42a236d2961ac0affe4cc0343e6c699e`. Its 738 triangles include 120 stem, 216 leaf, 360 petal and 42 flower-centre triangles. Every triangle belongs to a single organ band.

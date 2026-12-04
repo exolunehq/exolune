@@ -271,14 +271,17 @@ void PlantTileGround(uint4 record)
 // Keep the admitted root's model, projected LOD extents and azimuth. Meshes, proxies
 // and shadows then draw the same reshaped tree. The four original ground probes define
 // the quadratic surface at the smaller root collar as well.
-void ShapeTropicalCrown(Candidate k, float2 formation, float canopyHeight, inout ObjectInstance o)
+void ShapeWoodyPlant(Candidate k, uint species, float width, float height, inout ObjectInstance o)
 {
-    const float width=TropicalCrownWidth(formation);
-    const float height=TropicalTreeHeight(formation,o.size/max(canopyHeight,0.01));
     if (width==1.0 && height==1.0) return;
     if (o.axisX.x<2.0) {
-        const float pixels=PlanetFoliagePixels(o,BROADLEAF), geometry=PlanetFoliageGeometryPixels(o,BROADLEAF);
+        const float pixels=PlanetFoliagePixels(o,species), geometry=PlanetFoliageGeometryPixels(o,species);
         o.axisX=float3(asfloat(0x40000000u|(k.looks.y>>8u)),pixels,geometry);
+    }
+    if (species==SHRUB) {
+        o.size *= width;
+        o.albedo.y *= height/width;
+        return;
     }
     if (width<1.0 && GameVegetation()) {
         const float oldRadius=PlantRootRadius(o.size,o.axisY.y,o.seed);
@@ -545,8 +548,11 @@ void PlacePlantTile(uint4 record, uint tileIndex)
             const uint3 sourceKey = groundKey | uint3(0u,0u,(1u<<11u) | (i<<12u));
             TransportWoodlandPlant(k,species,layoutStrength,k.accept/max(chance,1e-10),sourceKey,t1,t2,o,gap);
         }
-        [branch] if (species==BROADLEAF && any(v.tropical>0.0))
-            ShapeTropicalCrown(k,v.tropical,v.height,o);
+        float2 crownShape = GroundPlant(o) ? 1.0 : ColdWoodyShape(m.coldCover, species==SHRUB);
+        if (species==BROADLEAF && any(v.tropical>0.0))
+            crownShape *= float2(TropicalCrownWidth(v.tropical), TropicalTreeHeight(v.tropical,o.size/max(v.height,0.01)));
+        [branch] if (any(crownShape!=1.0))
+            ShapeWoodyPlant(k,species,crownShape.x,crownShape.y,o);
         counters.InterlockedMax(PLANT_GAP * 4, (uint)(max(gap,0.0)*100.0));
         if (gap>0.5) counters.InterlockedAdd(PLANT_FLOATING * 4,1u);
         if (CanopyHandoffEnabled() && fade<1.0)

@@ -4,6 +4,13 @@
 
 Exolune has seven terrestrial climate classes. The renderer already varies canopy cover and plant families continuously. Ten photographed vegetation formations would give the team recognisable targets for composition. Water margins need their own local habitats across those formations.
 
+## **Wet tundra and opposite mountain flanks**
+
+- Wet tundra forms a low sedge mat in cool, rainy, gently sloping basins. Drainage and terrain variation break the mat into damp ground and raised hummocks.
+- On a cold massif, the projection of the prevailing wind onto the terrain slope separates sheltered scrub from low exposed heath. Snow, bare rock, beaches and water retain their existing surface layers.
+- The same habitat weights shape the installed grass, shrubs and trees and their unresolved projected cover. The source instances select the models and triangle levels.
+- F1–F3 descend over the tundra, F4–F6 visit the lee flank and F7–F9 the windward flank. F12 switches the habitat treatment in place. [Northern tundra route](../tools/tests/2026-12-04-toundra-versants-g0.txt) · [Southern tundra route](../tools/tests/2026-12-04-toundra-versants-g1.txt)
+
 ## **Formation and region flight review**
 
 - Open tropical savanna has low, separated crowns. Seasonal tropical forest retains taller crowns above a shorter woody tier. Warm-half rainfall concentration, warmth and annual aridity weight the structural response continuously. Summer-dry maquis retains its existing crown envelope. The terrain canopy uses the same dimensions as placed trees. [Lehmann et al., tropical savanna distribution](https://nph.onlinelibrary.wiley.com/doi/10.1111/j.1469-8137.2011.03689.x)

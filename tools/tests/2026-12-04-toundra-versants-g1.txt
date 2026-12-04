@@ -1,0 +1,12 @@
+# seed=1
+# F1-F3 tundra, F4-F6 leeward, F7-F9 windward. F12 switches A/B at the current pose.
+# Absolute camera elevations use the native rendered ground at each requested flight height.
+Toundra humide · 1 km | 1078.7 -47.828430923 -53.963197748 54.00 173.33 sol-fixe toundra-b mois=1 | -39.825 -19.945
+Toundra humide · 150 m | 228.8 -47.828430923 -53.963197748 32.00 173.33 sol-fixe toundra-b mois=1 | -39.825 -19.945
+Toundra humide · au sol | 80.5 -47.828430923 -53.963197748 4.00 173.33 sol-fixe toundra-b mois=1 | -39.825 -19.945
+Massif · versant abrité · 1 km | 2761.8 -36.970129251 26.680409743 54.00 -153.81 sol-fixe toundra-b mois=1 | -28.956 60.655
+Massif · versant abrité · 150 m | 1911.5 -36.970129251 26.680409743 32.00 -153.81 sol-fixe toundra-b mois=1 | -28.956 60.655
+Massif · versant abrité · au sol | 1763.3 -36.970129251 26.680409743 4.00 -153.81 sol-fixe toundra-b mois=1 | -28.956 60.655
+Massif · versant exposé · 1 km | 2759.9 -36.968239484 26.665757600 54.00 172.19 sol-fixe toundra-b mois=1 | -28.956 60.655
+Massif · versant exposé · 150 m | 1909.5 -36.968239484 26.665757600 32.00 172.19 sol-fixe toundra-b mois=1 | -28.956 60.655
+Massif · versant exposé · au sol | 1761.0 -36.968239484 26.665757600 4.00 172.19 sol-fixe toundra-b mois=1 | -28.956 60.655

@@ -61,6 +61,10 @@ FilteredStand FilterStand(Materials m,Vegetation v,float3 up,float elevation,flo
     }
     if (trees) AccumulatePool(o.trees,dry.x>dry.y?OPTICS_MAQUIS:OPTICS_MONSOON,
         1.0+smoothstep(-0.18,0.18,m.regional.x),season,angle,broad*(family[1]+family[2])*recruitDry);
+    const float treeArea = ColdProjectedArea(ColdWoodyShape(m.coldCover, false), down);
+    const float shrubArea = ColdProjectedArea(ColdWoodyShape(m.coldCover, true), down);
+    o.trees.sun *= treeArea; o.trees.sky *= treeArea;
+    o.shrubs.sun *= shrubArea; o.shrubs.sky *= shrubArea;
     [branch] if (HerbCover(v)>0.0) {
         const float shade=smoothstep(0.15,0.55,TreesHere(v))*smoothstep(8.0,12.0,v.season)*smoothstep(0.55,0.85,v.aridity);
         AccumulatePool(o.herbs,OPTICS_HERBS,shade,0.0,angle,1.0);

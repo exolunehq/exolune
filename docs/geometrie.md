@@ -2,6 +2,8 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Cold tundra and mountain cover.** The terrain supplies the root support, slope and elevation. The habitat changes the dimensions of existing shoots and crowns. Mesh topology, root admission and source LOD limits are shared by both review states.
+
 **Woodland violet rosettes, 2026-12-04**
 
 - Classification is optical coverage on existing plant triangles. The model's UV bands distinguish stems, basal leaves, petals and flower centres.

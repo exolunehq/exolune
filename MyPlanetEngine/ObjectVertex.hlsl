@@ -6,6 +6,7 @@
 #ifdef OBJECT_IS_TUFT
 #include "FoliageWind.hlsli"
 #include "Meadow.hlsli"
+#include "HabitatReview.hlsli"
 #endif
 
 #ifndef SHAPE_VARIANTS
@@ -37,7 +38,13 @@ StructuredBuffer<ShapeVertex> shapes : register(t8);       // the class's shapes
 ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
 #ifdef OBJECT_IS_TUFT
-    const ObjectInstance o = LoadTuft(instanceId);
+    ObjectInstance o = LoadTuft(instanceId);
+    float2 tuftShape = 1.0;
+    if (((uint)detailAnchor.w & COLD_HABITAT_FLAG) != 0u) {
+        tuftShape = float2(length(o.axisX), length(o.axisY));
+        o.axisX /= tuftShape.x;
+        o.axisY /= tuftShape.y;
+    }
 #else
     const ObjectInstance o = instances[instanceId];
 #endif
@@ -61,7 +68,10 @@ ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     }
 #endif
     const ShapeVertex v = shapes[shapeBase + vertexId];
-    const float3 stretch = 1.0 + float3(0.25, 0.2, 0.25) * (float3((o.seed >> uint3(8, 16, 24)) & 0xFFu) / 127.5 - 1.0);
+    float3 stretch = 1.0 + float3(0.25, 0.2, 0.25) * (float3((o.seed >> uint3(8, 16, 24)) & 0xFFu) / 127.5 - 1.0);
+#ifdef OBJECT_IS_TUFT
+    stretch *= tuftShape.xyx;
+#endif
     const float3 axisZ = cross(o.axisX, o.axisY);
     float3 local = v.pos * stretch;
     float effHeight = v.height * stretch.y;
