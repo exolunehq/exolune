@@ -359,7 +359,8 @@ struct MaterialTaps
 // little, and every coordinate is measured from the vertex, so that nothing depends on where the anchor
 // is. The three taps' colours are blended keeping their variance, so the blend is not washed out.
 MaterialTaps ProjectMaterial(float2 q2, float2 dq2dx, float2 dq2dy, int2 anchor2, uint slice, float tile, float angle,
-                             float4 meanColor, float meanHeight, bool alignUp)
+                             float4 meanColor, float meanHeight, bool alignUp, float heightLod = -1.0,
+                             float2 sizeRange = float2(1.0, 1.0))
 {
     const float cell = 0.5 * tile;
     const int perAnchor = (int)(64.0 / cell + 0.5); // even
@@ -397,15 +398,19 @@ MaterialTaps ProjectMaterial(float2 q2, float2 dq2dx, float2 dq2dy, int2 anchor2
         const float turn = angle + (alignUp ? 0.15 : 6.2831853) * (float(h.z >> 8) / 16777216.0 - 0.5);
         const float2 cs = float2(cos(turn), sin(turn));
         const float2 d = q2 - float2(v[k].x + 0.5 * v[k].y, v[k].y) * cell; // from the vertex, m
-        const float2 uv = float2(dot(cs, d), cs.x * d.y - cs.y * d.x) / tile + offset;
-        const float2 uvdx = float2(dot(cs, dq2dx), cs.x * dq2dx.y - cs.y * dq2dx.x) / tile;
-        const float2 uvdy = float2(dot(cs, dq2dy), cs.x * dq2dy.y - cs.y * dq2dy.x) / tile;
+        // Change the physical calibre of each donor but keep its world-locked cell and barycentric weights.
+        const float scale = lerp(sizeRange.x, sizeRange.y, float(h.x & 255u) / 255.0);
+        const float sampleTile = tile * scale;
+        const float2 uv = float2(dot(cs, d), cs.x * d.y - cs.y * d.x) / sampleTile + offset;
+        const float2 uvdx = float2(dot(cs, dq2dx), cs.x * dq2dx.y - cs.y * dq2dx.x) / sampleTile;
+        const float2 uvdy = float2(dot(cs, dq2dy), cs.x * dq2dy.y - cs.y * dq2dy.x) / sampleTile;
         const float4 c = materialColor.SampleGrad(materialSampler, float3(uv, slice), uvdx, uvdy);
-        const float4 s = materialSurface.SampleGrad(materialSampler, float3(uv, slice), uvdx, uvdy);
+        const float4 s = heightLod >= 0.0 ? materialSurface.SampleLevel(materialSampler, float3(uv, slice), max(0.0, heightLod - log2(scale)))
+                                         : materialSurface.SampleGrad(materialSampler, float3(uv, slice), uvdx, uvdy);
         const float2 slope = (s.xy - 0.5) * 4.0; // along the turned tile
         r.color += w[k] * (c.rgb / meanColor.rgb - 1.0);
         r.cavity += w[k] * (c.a / max(meanColor.a, 1.0 / 255.0) - 1.0);
-        r.height += w[k] * (s.z - meanHeight);
+        r.height += w[k] * scale * (s.z - meanHeight);
         r.roughness += w[k] * (s.w - 128.0 / 255.0);
         r.slope += w[k] * float2(cs.x * slope.x - cs.y * slope.y, cs.y * slope.x + cs.x * slope.y);
     }
@@ -436,11 +441,12 @@ float3 Axis(int i)
 // With alignUp, it turns instead so that its y axis climbs the local vertical upPlanet wherever that vertical
 // crosses the plane: a cliff photo stays upright.
 Texture GeneratedTextureOriented(uint slice, float tile, uint fineSlice, float3 q, float3 dqdx, float3 dqdy, float3 normalPlanet,
-                                 float3 alignAxis, float angle, bool alignCoarse, bool alignFine)
+                                 float3 alignAxis, float angle, bool alignCoarse, bool alignFine, float heightLod = -1.0,
+                                 float2 sizeRange = float2(1.0, 1.0))
 {
     // The fine tile, while the pixel is small enough to see it.
     const float footprint = max(length(dqdx), length(dqdy));
-    const float fine = TEXTURE_FINE * (1.0 - smoothstep(FINE_FADE.x, FINE_FADE.y, footprint));
+    const float fine = heightLod >= 0.0 ? 0.0 : TEXTURE_FINE * (1.0 - smoothstep(FINE_FADE.x, FINE_FADE.y, footprint));
     // Past a pixel of two tiles, a tile's mips hold nothing but its mean: skip all fetches immediately.
     const float coarse = 1.0 - smoothstep(tile, 2.0 * tile, footprint);
     [branch] if (coarse <= 0.0 && fine <= 0.0)
@@ -481,7 +487,7 @@ Texture GeneratedTextureOriented(uint slice, float tile, uint fineSlice, float3 
             const int2 anchor2 = int2(dot(detailAnchor.xyz, (int3)b), dot(detailAnchor.xyz, (int3)c));
             [branch] if (coarse > 0.0)
             {
-                m = ProjectMaterial(q2, dq2dx, dq2dy, anchor2, slice, tile, alignCoarse ? turn : angle, meanColor, meanHeight, alignCoarse);
+                m = ProjectMaterial(q2, dq2dx, dq2dy, anchor2, slice, tile, alignCoarse ? turn : angle, meanColor, meanHeight, alignCoarse, heightLod, sizeRange);
                 m.color = 1.0 + coarse * (m.color - 1.0);
                 m.cavity = 1.0 + coarse * (m.cavity - 1.0);
                 m.height = 0.5 + coarse * (m.height - 0.5);
@@ -1075,7 +1081,8 @@ struct Materials
 {
     float3 regional, local; // the regional and local noises
     float temperature, humidity;
-    float amplitude;        // the seasons' half amplitude (C), the climate map's
+    float grassSeason; // change in the live fraction of herbaceous leaves relative to the annual climate
+    float amplitude, warmHalfRain; // seasonal temperature half-amplitude (C) and warm-half share of annual rainfall
     float coldSigma;        // how the temperature spreads within the pixel (C), for the limits drawn on it
     float grassAmount, sandAmount, soilAmount; // the soils' shares: grass, sand and bare soil, the rest
     Texture soil;           // bare soil's texture
@@ -1089,8 +1096,40 @@ struct Materials
     float snowCavity;       // gentle snow hollow occlusion [0.80..1.0]
     float snowCrust;        // wind-slab / melt-freeze crust share [0..1]
     float snowClean;        // clean pristine snow share [0..1]
+    float4 sandyShore;      // swash and berm heights (m), sandy coast suitability, offshore marine evidence
     float4 shoreBands;      // x: wetShore, y: wrack, z: algae, w: lichen (docs/recherche-cotes.md step 2)
 };
+
+// Thermal growth and available rain, using the same potential evaporation scale as VegetationAt.
+float GrassGrowingFraction(float temperature, float rain)
+{
+    const float water = rain / (58.93 * max(temperature, 5.0));
+    return smoothstep(0.5, 10.0, temperature) * smoothstep(0.10, 0.88, water);
+}
+
+float GrassSeasonAnomaly(float temperature, float humidity, float amplitude, float warmHalfRain, float sinLat)
+{
+    if (planetSeason.w == 0.0) return 0.0;
+    const float hemisphere = clamp(sinLat / 0.07, -1.0, 1.0);
+    const float t = temperature + amplitude * hemisphere * planetSeason.x;
+    const float rain = 100.0 * pow(30.0, saturate(humidity));
+    const float asymmetry = 2.0 * warmHalfRain - 1.0;
+    // A year-round base plus a half-wave pulse. Its yearly mean is one and its wet-half
+    // integral matches the climate cube. The plant response lags rainfall by three weeks.
+    const float localWave = hemisphere * planetSeason.y;
+    const float supply = 1.0 - abs(asymmetry) * abs(hemisphere) + 3.14159265 * max(0.0, asymmetry * localWave);
+    const float usual = GrassGrowingFraction(temperature, rain);
+    const float change = GrassGrowingFraction(t, rain * supply) - usual;
+    return clamp(change / max(change < 0.0 ? usual : 1.0 - usual, 0.40), -1.0, 1.0);
+}
+
+// A leaf pigment, independent of the light falling on it. Carry existing material variation into both endpoints.
+float3 SeasonalGrassReflectance(float3 albedo, float anomaly)
+{
+    const float3 pigment = anomaly < 0.0 ? float3(0.265, 0.192, 0.083) : float3(0.080, 0.144, 0.053);
+    const float brightness = clamp(dot(albedo, float3(0.2126, 0.7152, 0.0722)) / 0.135, 0.53, 1.42);
+    return lerp(albedo, pigment * brightness, abs(anomaly));
+}
 
 // q: planet point from the anchor; up, normal, shoreNormal: face-local; sinLat: sine of the latitude; poleward: the
 // tangent direction towards the nearer pole, face-local; pixel: log2 of the pixel size (m); dqdx, dqdy: q's
@@ -1181,11 +1220,14 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     const float shoreSigma = ShoreSpread(elevationSpread, meshSlope, pixel);
     const float shoreSlope = SlopeOf(dot(shoreNormal, up));
     float2 exposure = CoastExposure(local.y, pixel);
+    float marine = 0.0;
     [branch]
     if (elevation - 3.0 * shoreSigma < 3.5 * max(BEACH.x, LICHEN_BELT.y))
     {
         const float3 shorePlanet = shoreNormal.x * faceX.xyz + shoreNormal.y * faceY.xyz + shoreNormal.z * faceZ.xyz;
-        exposure *= CoastFetch(shorePlanet, upPlanet);
+        const float fetch = CoastFetch(shorePlanet, upPlanet);
+        marine = smoothstep(BEACH.w, lerp(BEACH.w, 1.0, 0.45), fetch);
+        exposure *= fetch;
     }
     const float land = LandShare(elevation, shoreSigma);
     const float beachTop = min(BEACH.x, BEACH.z * shoreSlope);
@@ -1348,7 +1390,8 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
 
     Materials m;
     m.regional = regional; m.local = local;
-    m.temperature = temperature; m.humidity = humidity; m.coldSigma = coldSigma; m.amplitude = climate.z;
+    m.temperature = temperature; m.humidity = humidity; m.coldSigma = coldSigma; m.amplitude = climate.z; m.warmHalfRain = climate.w;
+    m.grassSeason = GrassSeasonAnomaly(temperature, humidity, climate.z, climate.w, sinLat);
     m.grassAmount = grassAmount; m.sandAmount = sandAmount; m.soilAmount = soilAmount; m.soil = soil;
     stone.color *= bedColor;
     m.grass = grass; m.sand = sand; m.scree = scree; m.stone = stone;
@@ -1411,6 +1454,11 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     m.snowClean = snowClean;
     const float snowSlopeDamp = 1.0 - 0.25 * smoothstep(0.006, 0.06, exp2(pixel));
     m.snowSlope = TangentSlope(snowTexture.slope * snowSlopeDamp, normal);
+    // On flat sand the slope cannot reconstruct the wash limit. The offshore sea supplies a physical lower bound.
+    const float wash = max(max(exposure.x, 0.0) * wetTop, 0.85 * marine);
+    const float berm = max(max(exposure.x, 0.0) * beachTop, 2.25 * marine);
+    m.sandyShore = float4(wash, berm, marine * smoothstep(0.0, 3.0, temperature)
+                                      * (1.0 - smoothstep(BEACH_SLOPE.x, BEACH_SLOPE.y, shoreSlope)), marine);
     m.shoreBands = float4(wetBand, wrack, algae, lichen);
     return m;
 }

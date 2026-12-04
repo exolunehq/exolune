@@ -160,7 +160,7 @@ float ShallowCausticGain(float3 sunEntry, float3 upP, float pixel, float depth, 
 
 // Textured submerged pebble/sand bed + strictly zero-mean animated direct-sun caustics in clear shallow water.
 void ShallowBedAndCaustics(float3 q, float3 dqdx, float3 dqdy, float3 upP, float pixel, float depth,
-                           float cobbleShare, float waterType, float3 driftP, float3 sunP, float muS,
+                           float cobbleShare, float sortedShare, float coarse, float3 bedPoint, float waterType, float3 driftP, float3 sunP, float muS,
                            float sunShare, float foamDamp, out float3 bottomAlbedo, out float causticGain)
 {
     const float3 meanBed = 0.54 * lerp(float3(0.30, 0.25, 0.18), float3(0.24, 0.22, 0.19), cobbleShare);
@@ -174,15 +174,27 @@ void ShallowBedAndCaustics(float3 q, float3 dqdx, float3 dqdy, float3 upP, float
         float3 bedMod = sandTap.rgb / max(sandMean.rgb, 1e-4);
         if (cobbleShare > 0.02)
         {
-            const float4 cobbleMean = materialColor.SampleLevel(materialSampler, float3(0.5, 0.5, MATERIAL_COBBLE), MATERIAL_LAST_MIP);
-            const float4 cobbleTap = WaterBiplanarSample(materialColor, materialSampler, MATERIAL_COBBLE, q, dqdx, dqdy, upP, TILES[MATERIAL_COBBLE]);
-            float3 pebbleMod = cobbleTap.rgb / max(cobbleMean.rgb, 1e-4);
-            const float fineWeight = 1.0 - smoothstep(-4.5, -2.5, pixel);
-            if (fineWeight > 0.01)
-            {
-                const float4 fineMean = materialColor.SampleLevel(materialSampler, float3(0.5, 0.5, MATERIAL_FINE + MATERIAL_SCREE), MATERIAL_LAST_MIP);
-                const float4 fineTap = WaterBiplanarSample(materialColor, materialSampler, MATERIAL_FINE + MATERIAL_SCREE, q, dqdx, dqdy, upP, FINE_TILE);
-                pebbleMod = lerp(pebbleMod, pebbleMod * (fineTap.rgb / max(fineMean.rgb, 1e-4)), fineWeight * 0.75);
+            float3 pebbleMod = 1.0;
+            [branch] if (sortedShare < 0.999) {
+                const float4 cobbleMean = materialColor.SampleLevel(materialSampler, float3(0.5, 0.5, MATERIAL_COBBLE), MATERIAL_LAST_MIP);
+                const float4 cobbleTap = WaterBiplanarSample(materialColor, materialSampler, MATERIAL_COBBLE, q, dqdx, dqdy, upP, TILES[MATERIAL_COBBLE]);
+                pebbleMod = cobbleTap.rgb / max(cobbleMean.rgb, 1e-4);
+                const float fineWeight = 1.0 - smoothstep(-4.5, -2.5, pixel);
+                if (fineWeight > 0.01) {
+                    const float4 fineMean = materialColor.SampleLevel(materialSampler, float3(0.5, 0.5, MATERIAL_FINE + MATERIAL_SCREE), MATERIAL_LAST_MIP);
+                    const float4 fineTap = WaterBiplanarSample(materialColor, materialSampler, MATERIAL_FINE + MATERIAL_SCREE, q, dqdx, dqdy, upP, FINE_TILE);
+                    pebbleMod = lerp(pebbleMod, pebbleMod * (fineTap.rgb / max(fineMean.rgb, 1e-4)), fineWeight * 0.75);
+                }
+            }
+            [branch] if (sortedShare > 0.0) {
+                const float resolved = ShingleStoneDetail(coarse, dqdx, dqdy);
+                Texture stones = FlatTexture();
+                [branch] if (resolved > 0.0)
+                    stones = GeneratedTextureOriented(MATERIAL_COBBLE, TILES[MATERIAL_COBBLE], MATERIAL_FINE + MATERIAL_SCREE,
+                        bedPoint, dqdx, dqdy, upP, upP, 0.0, false, false, -1.0, ShingleSizeRange(coarse));
+                const float3 matrix = ShingleMatrixFactor(float3(0.50, 0.42, 0.30));
+                GradeShingle(stones, coarse, resolved, matrix, bedMod);
+                pebbleMod = lerp(pebbleMod, stones.color / lerp(matrix, 1.0, coarse), sortedShare);
             }
             bedMod = lerp(bedMod, pebbleMod, cobbleShare);
         }
@@ -585,7 +597,7 @@ SeaSurface InlandWaterAt(float3 pos, float3 q, float3 dqdx, float3 dqdy, float p
 }
 
 SeaSurface SeaSurfaceAt(float3 pos,float3 dpdx,float3 dpdy,float3 q,float3 dqdx,float3 dqdy,float pixel,float3 up,float temperature,float height,
-    float elevation,float spread,float sunShare,float2 rest,float2 dx,float2 dy,float waveHeight) {
+    float elevation,float spread,float sunShare,float2 rest,float2 dx,float2 dy,float waveHeight,float2 geology,float bedGrade) {
     SeaSurface sea=(SeaSurface)0;
     float3 view=-normalize(pos),sun=lightDir.xyz;
     float3 axisX=normalize(waveAxisX.xyz-dot(waveAxisX.xyz,up)*up);
@@ -648,7 +660,25 @@ SeaSurface SeaSurfaceAt(float3 pos,float3 dpdx,float3 dpdy,float3 q,float3 dqdx,
     const float shelf = SpreadStep(-200.0,-50.0,elevation,spread);
     const float productive = max(1.0 - smoothstep(6.0,20.0,temperature), smoothstep(0.5,3.5,currentCooling));
     float type = productive * (0.6 + 0.4 * shelf);
-    float3 waterAlbedo = WaterAlbedo(elevation, spread, type);
+    float2 sedimentMix = 0.0;
+    float coarse = -1.0;
+    const float3 seaLevelPoint = q - PlanetDirection(up) * waveHeight;
+    float3 bedTint = 1.0;
+    // Carry the mobile sediment under the swash, fading into the offshore bottom within 15 m of depth.
+    [branch] if (((uint)taa.z & BEACH_MATERIAL_FLAG) != 0u && elevation > -15.0) {
+        const float localExposure = Fbm3(q, log2(8000.0), 0.0, pixel, 0.62, 23u).y;
+        sedimentMix = BeachSedimentMix(geology.x, geology.y, localExposure, 1.0, bedGrade)
+                    * smoothstep(-15.0, -3.0, elevation);
+        const float3 sandMean = float3(0.50, 0.42, 0.30);
+        float3 pebbleMean = 1.0;
+        [branch] if (((uint)detailAnchor.w & SHINGLE_SORTING_FLAG) != 0u && sedimentMix.y > 0.001) {
+            coarse = ShingleCoarseShare(seaLevelPoint, min(0.0, elevation), 0.0, 0.65, pixel);
+            pebbleMean = lerp(ShingleMatrixFactor(sandMean), 1.0, coarse) * ShingleGravelTone(seaLevelPoint, pixel, coarse);
+        }
+        bedTint = BeachSedimentColor(sandMean, sedimentMix, 1.0, pebbleMean) / sandMean;
+    }
+    float3 bedVisibility;
+    float3 waterAlbedo = WaterAlbedoEx(elevation, spread, type, 0.54 * float3(0.30, 0.25, 0.18) * bedTint, bedVisibility);
     float3 body = waterAlbedo / PI * irradiance;
     float3 bodySun = waterAlbedo / PI * (sunLight * max(muS, 0.0));
     [branch] if (elevation > -3.5 && pixel < 0.5)
@@ -656,9 +686,13 @@ SeaSurface SeaSurfaceAt(float3 pos,float3 dpdx,float3 dpdy,float3 q,float3 dqdx,
         const float3 upP = PlanetDirection(up), sunP = PlanetDirection(sun);
         const float3 driftP = PlanetDirection(wind.x * axisX + wind.y * axisY) * 0.35;
         float3 bottomAlbedo; float causticGain;
-        ShallowBedAndCaustics(q, dqdx, dqdy, upP, pixel, max(-elevation, 0.0), 0.12, type,
+        const float cobbleShare = lerp(0.12, 1.0, sedimentMix.y);
+        const float sortedShare = coarse >= 0.0 ? sedimentMix.y / cobbleShare : 0.0;
+        ShallowBedAndCaustics(q, dqdx, dqdy, upP, pixel, max(-elevation, 0.0), cobbleShare, sortedShare, coarse,
+                              seaLevelPoint + upP * min(elevation, 0.0), type,
                               driftP, sunP, muS, sunShare, 0.0, bottomAlbedo, causticGain);
         float3 bottomSeen;
+        bottomAlbedo *= bedTint;
         waterAlbedo = WaterAlbedoEx(elevation, spread, type, bottomAlbedo, bottomSeen);
         const float3 directSea = sunLight * max(muS, 0.0) * (1.0 + causticGain * (bottomSeen / max(waterAlbedo, 1e-4) * bottomAlbedo));
         body = waterAlbedo / PI * (skyIrradiance + max(directSea, 0.0));

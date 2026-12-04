@@ -1,0 +1,12 @@
+# Seed zero. Altitudes above mean sea level in metres. F12 compares the selected change at the current pose.
+Maquis · couronnes en vol bas | 11.5 28.25 -42.25 12 0 sol-fixe couronnes-b | 20 0
+Savane de mousson · couronnes en vol bas | 283.0 19.75 99.75 12 0 sol-fixe couronnes-b | 12 140
+Maquis · mosaïque à 100 m | 107.5 28.25 -42.25 28 0 sol-fixe couronnes-b | 20 0
+Savane de mousson · mosaïque à 100 m | 379.0 19.75 99.75 28 0 sol-fixe couronnes-b | 12 140
+Rivière · approche de la capture à 20,9 km | 20909.5 -24.356751 166.592195 63.54 109.17 sol-fixe berges-b | -20 125
+Banc de graviers · confluence | 1557.5 -6.24930 125.34747 13 3 sol-fixe berges-b | 3 155
+Berge boisée · lisière au fil de l’eau | 1520.2 -6.29694 125.33603 18 53 sol-fixe berges-b | 3 155
+Petit chenal · herbe au bord de l’eau | 43.5 -10.453919354 50.159269869 15.0 -36.668 sol-fixe berges-b | -10.4539 82.1593
+Cordon littoral · sable clair | 10.8 -27.310727036 -152.267274568 17.0 99.378 sol-fixe sediments-b | -24 -116
+Rivage exposé · galets | 11.6 -23.289357039 157.804343761 17.0 184.040 sol-fixe sediments-b | -20 125
+Île volcanique · sable noir | 11.4 9.352902134 -50.179537700 17.0 6.820 sol-fixe sediments-b | 12 -23

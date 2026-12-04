@@ -2,6 +2,110 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-04 · Woodland violet flowering**
+
+- Violet colonies open in the local spring according to temperature at root elevation. A stable rank staggers flowering across a stand. Each dormant colony keeps its original stem bases and basal foliage.
+- The renderer builds a second set of views from the installed violet source at load time. These views occupy 30 MiB of texture data. Both seasonal states use the original placement, draw lists and triangle budgets. [Native checks](log/vegetation-planetaire-historique.md)
+- Local baseline tag `piste/2026-12-04-floraison-violettes-base`. [June and December flight](../tools/tests/2026-12-04-floraison-violettes.txt)
+
+**2026-12-04 · Winter understory**
+
+- Six deciduous shrub types use the cold-dormancy curve at their roots. Regional variants share their source's response. Dormancy reduces leaf coverage and changes the pigment of retained leaves.
+- Shrub-only stands sample the seasonal climate for distant colour and forest-floor light. Wind shelter uses the original canopy cover in every month.
+- Local baseline tag `piste/2026-12-04-arbustes-hiver-base`. [June and December flight](../tools/tests/2026-12-04-arbustes-hiver.txt)
+
+**2026-12-04 · Woodland spacing at flight altitude**
+
+- Two planet-fixed cubic displacement fields vary dryland stem spacing. Summer-dry stands open gaps and monsoon woodland concentrates groves. The existing roots and each model's drawing allowance carry through the transport.
+- Each scale fades over its own projected footprint. The inverse deformation gives terrain, forest columns and reflections the missing crown density.
+- The April flight starts at 2,000 m above the reported slope and includes two more dryland regions. The local baseline tag is `piste/2026-12-04-trame-maquis-base`. [Flight route](../tools/tests/2026-12-04-trouees-sans-trame.txt)
+
+**2026-12-04 · Vegetation across viewing distances**
+
+- The ordinary renderer measures projected plant colour and coverage from the loaded impostors and their light maps. The same phenology kernel serves explicit and unresolved crowns.
+- Individual roots adopt a smooth optical ramp within their existing admission interval. Small impostors approach the filtered light response between 4 and 18 crown pixels.
+- The four tuft habitats share leaf pigment and measured blade area across the distance transition. Blade inclination controls unresolved illumination.
+- The April 740 m handoff measured 0.66 CIE76 after filtering, compared with 2.63 in the previous renderer. Sixteen paired native views preserved geometry counts. [Measurements](log/vegetation-planetaire-historique.md)
+- Review with F12 on the April descent and the winter, scrub and grass witnesses. The local baseline tag is `piste/2026-12-04-raccord-vegetation-base`. [Flight route](../tools/tests/2026-12-04-raccord-vegetation.txt)
+
+**2026-12-04 · Seasonal tree foliage**
+
+- Birch and oak respond to winter temperature at the root. Savanna and tropical deciduous trees respond to the local rainfall cycle. Acacia has a 0.70 drought response and combretum and kapok use 0.94. These optical settings apply to the existing model bank.
+- Ordinary play uses seasonal crowns. The flight review compares June and December in both hemispheres. F12 isolates tree phenology at the current date and lighting. [June and December flight](../tools/tests/2026-12-04-feuillage-juin-decembre.txt)
+- Local baseline tag `piste/2026-12-04-feuillage-saisonnier-base`. The pre-trial source and Release shaders are in `E:/ExoluneAssets/feuillage-saisonnier-2026-12-04/initial/`. [Tree phenology](spec-climat.md#seasonal-tree-foliage)
+
+**2026-12-04 · Woody formations and the annual grass cycle**
+
+- Tropical crown recruitment rises between 58% and 77% of annual rain in the warm half-year. Local aridity and stand closure differentiate open savanna from seasonal forest. Summer-dry maquis keeps its own silhouettes. Regional associations select real source models within each original triangle allowance. Maquis openings redistribute edge roots across a broader belt.
+- The 365-day calendar uses 23.44° obliquity. Recent warmth and local wet-season timing control living and cured grass across blades and turf. Normal play enables both the formations and the annual response.
+- Local baseline tag `piste/2026-12-04-diversite-formations-base`. The source and release snapshot is in `E:/ExoluneAssets/diversite-formations-2026-12-04/initial/`. [Flight route](../tools/tests/2026-12-04-formations-et-saisons.txt) [Climate model](spec-climat.md#annual-sunlight-and-grass-growth)
+
+**2026-12-04 · Grain size within coastal shingle**
+
+- Marine shingle now includes local pockets of fine gravel and larger exposed stones. The coarse fraction varies between 14% and 94% across 8–32 m patches. Within the existing stone scan, each donor changes calibre consistently in colour and height. The optical stone diameter ranges from 6.5 to 20 cm. Gravel has mineral variation at 0.25–2 m between the individual stones and the larger deposits.
+- The fine surface fills the gaps in the close mesh and retains 14% of their original relief. At walking distance the measured grain modulates the finer gravel between exposed stones. As projected stones become too small to resolve, their colour and normals fade into the local mixture. The shallow marine bed and reflection use the same mixture.
+- The regular game uses the sorted surface. On the seed 0 route, `depot-a` selects the preceding volume treatment and `depot-b` selects the local sorting. Both use the same terrain allocation. The local baseline tag is `piste/2026-12-04-tri-galets-base`. [Flight route](../tools/tests/2026-12-04-tri-galets.txt)
+
+**2026-12-04 · Maquis openings and monsoon groves**
+
+- On the seed 1 flight trial, the warm-half rainfall response redistributes existing woody roots. Maquis openings use a 128 m cell and monsoon groves use a 256 m cell. Each instance retains its source model, size and projected LOD budget. The target is checked against the terrain and shoreline habitat.
+- The distant terrain estimates the individual share at the source. It integrates the remaining canopy at the destination. The diffuse cover response of the ground is capped at eight percentage points per layer and scales with unresolved crowns.
+- Review with `peuplements-a` and `peuplements-b`. The first line `# seed=1` selects the planet. A/B compares both layouts under the same sun. The local baseline tag is `piste/2026-12-04-trouees-bosquets-base`. The pre-trial executable, shaders and source snapshots are in `E:/ExoluneAssets/trouees-bosquets-2026-12-04/initial/`. [Flight route](../tools/tests/2026-12-04-trouees-bosquets.txt)
+
+**2026-12-04 · Resolved coastal shingle**
+
+- The existing cobble scan supplies the signed height of exposed marine shingle in metres. The vertex samples a two-cell footprint. Displacement fades between 0.07 and 0.24 m cells and across the first 0.18 m above sea level. Low flight uses the remaining scan height for view parallax while pixels resolve the stones. The optical offset fades across 0.035 to 0.095 m pixels.
+- Existing terrain indices carry the relief. The normal game enables it. F12 switches between flat and displaced geometry at the current pose on the shingle route. The local base tag is `piste/2026-12-04-galets-volume-base`. Pre-trial sources and native captures are in `E:/ExoluneAssets/galets-volume-2026-12-04/`. [Flight route](../tools/tests/2026-12-04-galets-en-relief.txt)
+
+**2026-12-04 · Crown families, bank filtering and beach sediment**
+
+- Warm-half rain shares below 15–43% favour the two olive forms in warm dry woodland. Shares above 58–88% favour acacia and bushwillow. The installed bank supplies all source levels and impostors.
+- The near grid forwards dry-bank mobility in a thirteenth float. Unresolved dry gravel is integrated across the pixel footprint. Coastal height bands use the dispersion of the water contour.
+- Low lithology positions and fresh volcanic cover supply dark sand. Resistant lithologies and wave exposure supply rounded shingle. The surface and visible seabed share the colour mixture through 3 m depth, fading to the offshore mean by 15 m.
+- F12 isolates each change in flight. Local baseline tags are `piste/2026-12-04-couronnes-base`, `piste/2026-12-04-filtrage-rives-base` and `piste/2026-12-04-sediments-cotiers-base`. The uncommitted pre-trial source and release snapshot is in `E:/ExoluneAssets/couronnes-et-rives-2026-12-04/initial/`. [Flight route](../tools/tests/2026-12-04-couronnes-et-rives.txt)
+
+**2026-12-03 · Active beach and seasonal grass**
+
+- The coastal trial extends the root exclusion across the mobile dry beach. Rendered beach sand, wave wash and marine evidence define the root habitat. Above the berm, dry tussocks establish before woody plants. The mobile dry top uses 1.45 times the local berm, with a 2.25 m berm floor and a 4.5 m top cap. Sand stabilises over the next 1.35 m. Established cover recovers by 7.5 m on this added profile.
+- A surviving low root can sample four signed terrain heights 60 m away. The scarp test requires a marine bed and less than 13.2 m of landward rise. Warm sandy shores reuse the existing plant cache, grass index buffers and LODs.
+- On the reported point the corrected 1280 × 720 view has zero grass or shrub roots on the foreground sand at 18.5 m and 62 m. [Paired root counts and dune controls](log/vegetation-planetaire-historique.md#2026-12-03--active-beach-on-a-two-sided-sandy-point)
+- Local base tag `piste/2026-12-03-plage-active-base` identifies the Git parent. The earlier uncommitted shore code and complete release shader set are in `E:/ExoluneAssets/plage-active-2026-12-03/initial/`. [Flight route](../tools/tests/2026-12-03-plage-active.txt)
+- The separate terrestrial trial uses the fraction of rainfall in the warm half-year. On warm summer-dry ground, the distributed grass cover can fall to a quarter of its annual value. All plant assets and draw capacities are shared. Local base tag `piste/2026-12-03-biomes-ete-sec-base` identifies the parent. [Terrestrial route](../tools/tests/2026-12-03-biomes-terrestres.txt)
+
+**2026-12-03 · Beach, dune and riverbank vegetation**
+
+- Wave wash thins grass before the upper beach. Exposed sand carries patchy tussocks. Woody roots recover on stable ground behind them.
+- River-margin disturbance scales with channel width and height above the reach. Low gravel can emerge under the same forest climate as a wooded bank.
+- At 1024 × 576, grass triangle counts fell by 62% on the beach, 75% on the gravel bar and 10% on the wooded bank. The inland meadow matched pixel for pixel.
+- Local base tag `piste/2026-12-03-plages-et-berges-base` identifies the Git parent. The preceding working-tree binary, shaders and source snapshot are in `E:/ExoluneAssets/rives-2026-12-03/initial/`. [Flight route](../tools/tests/2026-12-03-plages-et-berges.txt) · [Habitat rules](recherche-biomes-et-rives.md#shore-habitats-in-flight)
+
+**2026-12-03 · Grass colour in direct sun and on sparse slopes**
+
+- Local base tag `piste/2026-12-03-prairies-couleur-base` identifies the Git parent. The exact preceding worktree sources, binary and review shaders are in `E:/ExoluneAssets/prairies-couleur-2026-12-03/initial/`.
+- The colour route compares the previous surface (A), revised leaf reflectance (B) and two-sided grass lighting (C). The same geometry runs through each setting. F3 returns to the reported slope and F12 cycles the three versions in place. [Flight route](../tools/tests/2026-12-03-prairies-couleur.txt)
+- At 86° solar elevation, median meadow chroma fell from 34.2 to 22.5 and lightness from 50.3 to 49.0. The final grazing-light adjustment retains more backlit intensity at 16°. [Photographic and native checks](log/spec-objets-proximite-historique.md#grass-colour-in-sunlight-and-on-a-sparse-slope)
+
+**2026-12-03 · Meadow colour, density and altitude**
+
+- Local base tag `piste/2026-12-03-prairies-raccord-base` identifies the Git parent. The prior working-tree executable and review shaders are saved under `E:/ExoluneAssets/prairies-raccord-2026-12-03/sources-avant/`.
+- The altitude route selects paired leaves and a shared turf material. A fully fitted batch draws 112 leaves with 448 triangles. The previous distributed version draws 64 with the same indices.
+- F2 repeats the reported pitch and heading. F12 restores the previous version at any height. [Flight route](../tools/tests/2026-12-03-prairies-altitude.txt) · [Material and habitat](recherche-prairies.md#in-engine-comparison)
+- The native vertical mask covers 68.17% of the measured ground with leaves. The previous version covered 45.59% with the same 648,704 triangles. [Matched captures](log/spec-objets-proximite-historique.md#meadow-density-and-altitude)
+
+**2026-12-03 · Meadow spacing in flight**
+
+- Local base tag `piste/2026-12-03-prairies-base` identifies the Git parent of the working tree. Both controls include the forest lighting changes from the same working tree.
+- The review preserves the original 64 blades and 448 triangles per batch. Suitable grass can occupy sixteen supported groups across the planetary cell.
+- Use F12 to recover the original tufts in place. Ordinary routes use the original distribution. [Matched flight views](../tools/tests/2026-12-03-prairies.txt) · [Prototype](recherche-prairies.md#in-engine-comparison)
+
+**2026-12-03 · Forest light and distant stand review**
+
+- Review base `piste/2026-12-03-forets-base` identifies the distributed 91-role bank and renderer before this experiment.
+- Grass reads the terrain horizon. Mature conifer and temperate stands increase the share of high-crowned pines and birches.
+- The new 256 KiB canopy cache admits up to 256 samples per moving frame. Dense stands viewed from above hand off small crowns from 320–520 m. Stand shadows fade over 1.10–1.35 km.
+- Classification, scatter and Hi-Z launch work from GPU population counts. [Implementation and flight route](spec-rendu-vegetation.md#forest-edges-and-distant-stands)
+- The temperate edge uses 27% fewer individual impostors. [Native comparisons and cache checks](log/vegetation-planetaire-historique.md)
+
 **2026-12-02 · Vegetation iteration 3 complete (91/91 zero-legacy AAA organic bank + sculpted mossy deadwood logs)**
 
 - **Zero-legacy 91/91 foliage expansion (`tools/foliage/local3d/generate_cutouts.py`, `organic_plants.py`, `compose_tree_review.py`, `assets/banques.json`):**

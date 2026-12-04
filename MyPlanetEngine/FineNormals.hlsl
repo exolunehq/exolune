@@ -42,5 +42,6 @@ void CSMain(uint3 threadId : SV_DispatchThreadID)
     sample.terrain = float4(normal, fine[id].terrain.w);
     sample.inland = fine[id].inland;
     sample.flow = fine[id].flow;
+    sample.barMobility = fine[id].barMobility;
     outNormals[id] = sample;
 }

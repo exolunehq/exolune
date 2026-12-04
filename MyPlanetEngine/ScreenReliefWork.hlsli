@@ -1,5 +1,6 @@
 // The same two ray evaluations, scheduled as ground / rivers / finish to bound live shader state.
 #include "Planet.hlsli"
+#include "HabitatReview.hlsli"
 #include "Relief.hlsli"
 #include "Terrain.hlsli"
 
@@ -9,7 +10,7 @@ struct ScreenWork
     float footprint;
     uint active;
     ReliefGround ground;
-}; // 4 + 40 scalar words; D3DApp::ScreenWorkBytes
+}; // 4 + 41 scalar words; D3DApp::ScreenWorkBytes
 
 RWStructuredBuffer<ScreenSample> outScreen : register(u0);
 RWStructuredBuffer<ScreenWork> screenWork : register(u1);
@@ -17,6 +18,7 @@ cbuffer ScreenPass : register(b1) { uint screenPass; };
 
 void ScreenBandwidth(float footprint)
 {
+    gErosionBarArea = ((uint)(taa.z + 0.5) & SHORE_FILTER_FLAG) != 0u;
     const float R = faceParams.y, band = 4.0;
     gMaxFrequency = R / (band * footprint);
     gCreaseMaxFrequency = R / (band * max(footprint, CREASE_MIN_CELL));
@@ -65,7 +67,7 @@ void ScreenWriteSample(uint id, float2 xy, float footprint, float elevation, Rel
     sample.terrain = float4(RelativePosition(d, r2, L, R, faceParams.z, max(elevation, gWaterLevel)), elevation);
     sample.inland = float4(inland, gWaterDistance);
     sample.flow = float4(min(sample.inland.x, gWaterCoverage) * gWaterFlow, 0.0);
-    sample.ground = float4(roughness, volcanic, 0.0, 0.0);
+    sample.ground = float4(roughness, volcanic, ground.barMobility, 0.0);
     outScreen[id] = sample;
 }
 

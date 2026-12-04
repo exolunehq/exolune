@@ -1,4 +1,5 @@
 #include "PlanetFoliageCommon.hlsli"
+#include "GroundFlower.hlsli"
 #include "BarkDetail.hlsli"
 #include "Moss.hlsli"
 Texture2DArray<float4> meshColour : register(t34);
@@ -81,10 +82,13 @@ Result PSMain(VOut i) {
     float4 colour=meshColour.SampleGrad(meshAnisotropicWrap,uv,duvdx,duvdy);
     colour*=i.tint;
     const float alphaWidth=max(fwidth(colour.a),1e-3);
+    if ((flags&GROUND_FLOWER_FLAG)!=0u && FlowerClosed(o.axisY.y) && FlowerOrganHidden(i.uv.x,i.uv.y)) discard;
+    ClipCrownAdmission(i.position.xy,o);
     Transition(i.position.xy,o,true);
     // Curved cutout leaves need subpixel coverage at their edges, not a
     // binary outline. Depth and material passes use the same seed and frame.
     ClipFoliageCoverage(i.position.xy,saturate((colour.a-0.5)/alphaWidth+0.5),o);
+    if (!wood && o.axisY.z<0.0) colour.rgb=TreeLeafPigment(colour.rgb,DrawTreeSeason(o.axisY.z));
     if (GameVegetation() && species<SHRUB && i.rootBlend>0.0)
         colour.rgb=lerp(colour.rgb,PlantGroundColour(o),0.72*saturate(i.rootBlend));
     if (GameVegetation() && GroundPlant(o)) {
@@ -113,7 +117,7 @@ Result PSMain(VOut i) {
         mask.y=max(mask.y,0.85);
         if (GameVegetation() && species<SHRUB) {
             const float base=1.0-smoothstep(0.08,0.85,max(0.0,i.barkPosition.y));
-            const float habitat=PlantMoss(o)*MossShelter(o.axisY.z)*base*PlanetFoliageStoredWindShare(o);
+            const float habitat=PlantMoss(o)*MossShelter(DrawTreeCover(o.axisY.z))*base*PlanetFoliageStoredWindShare(o);
             const MossMaterial moss=LocalMoss(i.barkPosition,footprint,habitat,0.24*i.rootBlend);
             const float3 up=PlantUp(o), side=o.axisX, across=cross(side,up);
             const float3 slope=moss.slope.x*side+moss.slope.y*up+moss.slope.z*across;

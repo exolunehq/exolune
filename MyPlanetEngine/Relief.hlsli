@@ -52,6 +52,7 @@ static float gWaterLevel = 0.0;
 static float3 gWaterFlow = 0.0;
 static float gWaterDistance = 1e9;
 static float gRiverBank = 0.0;
+static float gBarMobility = 0.0, gChannelDistance = 1e9;
 static float gWaterClearance = -1e9;
 static float gWaterDepth = 0.0; // footprint mean; separate from stage minus the filtered bed
 static float gWaterCoverage = 0.0;
@@ -694,6 +695,7 @@ struct ReliefGround
     float3 formsGradient, cliffSlope;
     float smoothKm, volcanicShare, wallSlope;
     float channelBed, channelSurface, channelDistance, lakeLevel;
+    float barMobility;
     float channelEdge, channelCut, channelCoverage, channelBank; // step B: support, mean depth, wet fraction and dry-bank proximity
     float3 waterFlow;
     VolcanicFinish volcanic;
@@ -948,14 +950,14 @@ ReliefGround ReliefSampleGround(double3 position, bool valleys, bool courses, bo
     ground.channelBed = valley.channelBed, ground.channelSurface = valley.channelSurface;
     ground.channelDistance = valley.channelDistance;
     ground.waterFlow = valley.flow;
-    ground.channelEdge = -1e9, ground.channelCut = 0.0, ground.channelCoverage = 0.0, ground.channelBank = 0.0;
+    ground.channelEdge = -1e9, ground.channelCut = 0.0, ground.channelCoverage = 0.0, ground.channelBank = 0.0, ground.barMobility = 0.0;
     [flatten] if (valleys && courses && ErosionRivers())
     {
         ground.lakeLevel = river.lakeLevel;
         ground.channelBed = river.bed, ground.channelSurface = river.stage;
         ground.channelDistance = river.distance, ground.channelEdge = river.edge, ground.channelCut = river.cut;
         ground.channelCoverage = river.coverage;
-        ground.channelBank = river.bank;
+        ground.channelBank = river.bank, ground.barMobility = river.barMobility;
         ground.waterFlow = river.flow;
     }
     // Roughness: plains 0.1, hills 0.35, old chains 0.5, terraces and badlands 0.6, young chains 1.
@@ -1035,6 +1037,7 @@ float ReliefFinishGroundNatural(double3 position, ReliefGround ground, bool vall
     gVolcanic = ground.volcanicShare;
     h = ReliefFinish(position, h, ground.near, ground.rocky, ground.smoothKm, ground.cellKm, ground.volcanic);
     gRiverBank = ground.channelBank;
+    gBarMobility = ground.barMobility, gChannelDistance = ground.channelDistance;
     // Step B: the channels cut into the finished ground, the water at their stage where they are wet (the prototype's).
     // A wet channel is cut into the ground it crosses, its stage never above it: where a lower corridor's carve or a fill
     // fading with its river left the ground under its stage, the prototype's water stood perched, in a wall at its edge.

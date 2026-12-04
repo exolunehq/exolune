@@ -5,6 +5,9 @@
 - The user's boards guide generated replacements for every tree and undergrowth role.
 - Current direction and tool selection: `direction-artistique-vegetation.md`, `recherche-generation-vegetale.md`.
 - Extend the detailed vegetation renderer, not the planet's terrain or climate model.
+- The installed bank now supports regional forest associations, open savanna, seasonal tropical forest and irregular maquis edges under the existing root and triangle budgets. [Formation review](recherche-biomes-et-rives.md#formation-and-region-flight-review)
+- Deciduous trees change pigment and optical leaf area with local growing conditions. Evergreen sources keep their mature foliage. The renderer follows the final source model after the per-root triangle check. [Tree phenology](spec-climat.md#seasonal-tree-foliage)
+- Grass reflectance follows a planet-wide date and the local rain regime. [Annual cycle](spec-climat.md#annual-sunlight-and-grass-growth)
 - The former fourteen-model catalogue remains a compatible fallback.
 - Build and functional validation use background processes and hidden renders.
 - The user requests end-to-end validation; previous witness measurements do not validate the current root/light revision or a diverse library.

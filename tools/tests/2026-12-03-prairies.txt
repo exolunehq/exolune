@@ -1,0 +1,11 @@
+# Seed 0. F12 switches grass at the current position. Rows 1-3 and 4-6 are matched pairs.
+# F1 retains the original clearing walk. F2/F3 and F7-F9 start in free flight. All sites stay pinned as weather advances.
+Clairière F1 au sol | 450 41.75 -22.25 8 86 marche sol-fixe herbe-prairie | 8 65
+Prairie humide en vol bas | 46.7 -43.0502 -77.4475 12 90 sol-fixe herbe-prairie | -25 -32
+Steppe en vol bas | 60.0 -41.7130 -76.1746 12 90 sol-fixe herbe-prairie | -25 -30
+Clairière F1 au sol · témoin touffes | 450 41.75 -22.25 8 86 marche sol-fixe herbe-touffes | 8 65
+Prairie humide en vol bas · témoin touffes | 46.7 -43.0502 -77.4475 12 90 sol-fixe herbe-touffes | -25 -32
+Steppe en vol bas · témoin touffes | 60.0 -41.7130 -76.1746 12 90 sol-fixe herbe-touffes | -25 -30
+Prairie humide à 9 m | 52.2 -43.0502 -77.4475 32 90 sol-fixe herbe-prairie | -25 -32
+Steppe à 9 m | 65.5 -41.7130 -76.1746 32 90 sol-fixe herbe-prairie | -25 -30
+Clairière F1 à 9 m | 442.6 41.75 -22.25 30 86 sol-fixe herbe-prairie | 8 65

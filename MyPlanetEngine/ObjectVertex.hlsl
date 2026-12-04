@@ -5,6 +5,7 @@
 #include "CanopyLighting.hlsli"
 #ifdef OBJECT_IS_TUFT
 #include "FoliageWind.hlsli"
+#include "Meadow.hlsli"
 #endif
 
 #ifndef SHAPE_VARIANTS
@@ -12,14 +13,54 @@
 #define SHAPE_VERTICES ROCK_VERTICES
 #endif
 
+#ifdef OBJECT_IS_TUFT
+// The same root descriptor points at the tuft class. The optional tail stores one packed offset per group.
+ByteAddressBuffer tuftData : register(t0);
+ObjectInstance LoadTuft(uint instanceId)
+{
+    const uint start = instanceId * 64u;
+    const float4 p = asfloat(tuftData.Load4(start)), x = asfloat(tuftData.Load4(start + 16u));
+    const float4 y = asfloat(tuftData.Load4(start + 32u));
+    const uint4 colourSeed = tuftData.Load4(start + 48u);
+    ObjectInstance o;
+    o.pos = p.xyz; o.size = p.w;
+    o.axisX = x.xyz; o.burial = x.w;
+    o.axisY = y.xyz; o.elevation = y.w;
+    o.albedo = asfloat(colourSeed.xyz); o.seed = colourSeed.w;
+    return o;
+}
+#else
 StructuredBuffer<ObjectInstance> instances : register(t0); // ObjectPlacement.hlsl's output, the class's
+#endif
 StructuredBuffer<ShapeVertex> shapes : register(t8);       // the class's shapes, D3DApp.cpp
 
 ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
+#ifdef OBJECT_IS_TUFT
+    const ObjectInstance o = LoadTuft(instanceId);
+#else
     const ObjectInstance o = instances[instanceId];
+#endif
     const uint variant = o.seed % SHAPE_VARIANTS;
-    const ShapeVertex v = shapes[variant * SHAPE_VERTICES + vertexId];
+    uint shapeBase = variant * SHAPE_VERTICES;
+#ifdef OBJECT_IS_TUFT
+    float3 groupOffset = 0.0;
+    bool meadowShoot = false;
+    [branch] if (o.burial < 0.0)
+    {
+        const uint group = vertexId / (TUFT_BLADE_VERTS * MEADOW_GROUP_BLADES);
+        const uint address = ((MEADOW_SUPPORT_BASE - CLASS_CAPACITY + instanceId) * MEADOW_GROUPS + group) * 4u;
+        const uint packed = tuftData.Load(address);
+        if (packed != 0u)
+        {
+            const uint3 q = (packed >> uint3(0, 10, 20)) & 1023u;
+            groupOffset = (float3(q) - 511.0) * (4.0 * o.size / 511.0);
+            meadowShoot = MeadowSurfaceEnabled();
+            shapeBase += (TUFT_VARIANTS + (meadowShoot ? MEADOW_SHAPES : 0u)) * SHAPE_VERTICES;
+        }
+    }
+#endif
+    const ShapeVertex v = shapes[shapeBase + vertexId];
     const float3 stretch = 1.0 + float3(0.25, 0.2, 0.25) * (float3((o.seed >> uint3(8, 16, 24)) & 0xFFu) / 127.5 - 1.0);
     const float3 axisZ = cross(o.axisX, o.axisY);
     float3 local = v.pos * stretch;
@@ -42,9 +83,12 @@ ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     // view-dependent anti-thinning and shear-free per-blade asynchronous wind animation.
     const uint bladeIdx = vertexId / TUFT_BLADE_VERTS;
     const uint lv = vertexId % TUFT_BLADE_VERTS;
-    const bool hasMate = lv < (TUFT_BLADE_VERTS - 1u);
-    const uint mateId = hasMate ? (bladeIdx * TUFT_BLADE_VERTS + (lv ^ 1u)) : vertexId;
-    float3 mateLocal = shapes[variant * SHAPE_VERTICES + mateId].pos * stretch;
+    const bool paired = meadowShoot && (bladeIdx & 3u) != 0u;
+    // Paired shoots share three basal vertices. Only their two mid-sections broaden toward the viewer.
+    const bool hasMate = paired ? (lv == 1u || lv == 2u || lv == 6u || lv == 7u) : lv < (TUFT_BLADE_VERTS - 1u);
+    const uint opposite = paired && lv <= 2u ? 3u - lv : (lv ^ 1u);
+    const uint mateId = hasMate ? (bladeIdx * TUFT_BLADE_VERTS + opposite) : vertexId;
+    float3 mateLocal = shapes[shapeBase + mateId].pos * stretch;
 
     local.xz *= xzFill;
     mateLocal.xz *= xzFill;
@@ -52,8 +96,8 @@ ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     mateLocal.y *= yScale;
     effHeight *= max(yScale, 1e-4);
 
-    local.y -= o.burial * effHeight;
-    mateLocal.y -= o.burial * effHeight;
+    local.y -= abs(o.burial) * effHeight;
+    mateLocal.y -= abs(o.burial) * effHeight;
     const float3 centerLocal = 0.5 * (local + mateLocal);
     const float3 halfLocal = 0.5 * (local - mateLocal);
     const float3 offset = o.size * local;
@@ -71,7 +115,8 @@ ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const float bRand2 = ((bHash >> 16) & 255u) / 255.0;
 
     ObjectPixel output;
-    float3 centerWorld = o.pos + centerOffset.x * o.axisX + centerOffset.y * o.axisY + centerOffset.z * axisZ;
+    const float3 root = o.pos + groupOffset;
+    float3 centerWorld = root + centerOffset.x * o.axisX + centerOffset.y * o.axisY + centerOffset.z * axisZ;
     const float3 halfWorld = halfOffset.x * o.axisX + halfOffset.y * o.axisY + halfOffset.z * axisZ;
     output.normal = normalize(normal.x * o.axisX + normal.y * o.axisY + normal.z * axisZ);
     output.local = offset + 37.0 * float3((o.seed >> uint3(3, 11, 19)) & 0xFFu) / 255.0;
@@ -81,15 +126,16 @@ ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     output.canopy = ObjectCanopy(o.albedo.b);
     output.moss = packedR;
     output.shade = v.shade;
-    output.variant = variant;
+    output.variant = variant + (meadowShoot ? TUFT_VARIANTS : 0u);
     output.up = normalize(o.pos + float3(camPlane.xy, faceParams.y + faceParams.z));
-    output.elevation = o.elevation;
+    output.elevation = o.elevation + dot(groupOffset, output.up);
     output.rise = centerLocal.y / max(effHeight, 1e-4);
     output.axisX = o.axisX;
     output.axisY = o.axisY;
 
     float windCrest = 0.0;
-    AnimateGrassTuft(o.pos, output.up, output.canopy, o.seed, o.seed ^ (bladeIdx * 0x9e3779b9u),
+    const uint leafSeed = o.seed ^ (bladeIdx * 0x9e3779b9u) ^ (paired && lv >= 5u ? 0x4a2d361bu : 0u);
+    AnimateGrassTuft(root, output.up, output.canopy, o.seed, leafSeed,
                      saturate(output.rise), max(o.size * effHeight, 0.04), v.pos,
                      centerWorld, output.normal, output.axisY, windCrest);
 

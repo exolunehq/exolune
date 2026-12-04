@@ -1,0 +1,8 @@
+# Seed 0. Camera altitudes are above sea level in metres. F12 switches A/B in place.
+Plage · sable lavé et premières touffes | 8.9 -23.19074 157.85128 8 -44.9 sol-fixe rives-b | -20 125
+Dune · de la mer vers l’arrière-plage | 19.0 -23.19112 157.85079 16 43 sol-fixe rives-b | -20 125
+Banc de graviers · pointe entre deux chenaux | 1557.5 -6.24930 125.34747 13 3 sol-fixe rives-b | 3 155
+Berge boisée · lisière au bord de l’eau | 1520.2 -6.29694 125.33603 18 53 sol-fixe rives-b | 3 155
+Confluence · survol du dépôt à 37 m | 1587.2 -6.24988 125.34737 27 6 sol-fixe rives-b | 3 155
+Cordon littoral · seconde plage très plate | 10.5 -27.23120 -152.30160 12 25 sol-fixe rives-b | -24 -116
+Prairie intérieure · témoin | 46.7 -43.05020 -77.44750 8.23 59.95 sol-fixe rives-b | -25 -32

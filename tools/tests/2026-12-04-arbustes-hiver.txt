@@ -1,0 +1,12 @@
+# seed=1
+# Each pair uses the same camera and solar direction in ordinary play. Heights are metres above sea level.
+Clairière à noisetiers · décembre | 475.145 34.225501911 78.840788883 13.06 36.60 sol-fixe mois=12 | 28.23 113.84
+Clairière à noisetiers · juin | 475.145 34.225501911 78.840788883 13.06 36.60 sol-fixe mois=6 | 28.23 113.84
+Lande à saules et genévriers · décembre | 88.534 45.349892572 83.985064644 5.72 45.05 sol-fixe mois=12 | 39.35 118.99
+Lande à saules et genévriers · juin | 88.534 45.349892572 83.985064644 5.72 45.05 sol-fixe mois=6 | 39.35 118.99
+Sous-bois austral · juin | 452.720 -33.602690152 -158.760295846 10.27 -16.41 sol-fixe mois=6 | -39.60 -123.76
+Sous-bois austral · décembre | 452.720 -33.602690152 -158.760295846 10.27 -16.41 sol-fixe mois=12 | -39.60 -123.76
+Survol de la clairière à 125 m · décembre | 597.945 34.225501911 78.840788883 32.00 -160.00 sol-fixe mois=12 | 28.23 113.84
+Survol de la clairière à 125 m · juin | 597.945 34.225501911 78.840788883 32.00 -160.00 sol-fixe mois=6 | 28.23 113.84
+Cornouillers en forêt · décembre | 382.555 33.362076698 -36.798210752 17.00 -45.43 sol-fixe mois=12 | 27.36 -1.80
+Cornouillers en forêt · juin | 382.555 33.362076698 -36.798210752 17.00 -45.43 sol-fixe mois=6 | 27.36 -1.80

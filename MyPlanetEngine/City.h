@@ -37,7 +37,7 @@ public:
     double Grade(double x,double y,double height) const;
     DirectX::XMMATRIX Shadow() const;
     void Initialize(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12DescriptorHeap*,UINT,const std::wstring&,UINT worldSeed,DXGI_FORMAT,DXGI_FORMAT,
-                    float radius=PlanetRadiusM);
+                    float radius=PlanetRadiusM,bool optionalForOtherSeeds=false);
     void ReleaseUploads() { mUploads.clear(); }
     void Update(DirectX::FXMMATRIX model,DirectX::FXMMATRIX viewProj,const DirectX::XMFLOAT3& camera,
                 const DirectX::XMFLOAT3& sun,UINT screenHeight);

@@ -8,6 +8,17 @@
 - The current bank contains three oak derivatives and one radial hybrid kapok candidate.
 - The planar kapok is retired from this bank; source oak branch cycles remain an art limitation.
 
+**Vegetation beyond individual silhouettes**
+
+- The installed bank supplies premultiplied linear colour, leaf area, wood area, directional visibility and projected coverage. Shared source folders are measured once during loading.
+- A small 3D texture stores separate solar and sky responses for three view elevations, 33 seasonal samples and the active vegetation pools. The overhead channel controls forest-floor shelter independently of the camera.
+- Terrain and reflections sample the local recruitment mix. Trees, shrubs and ground plants contribute in visibility order.
+- Crown and landscape slopes redistribute the measured direct and sky responses. A horizontal canopy retains the measured mean.
+- A partially admitted crown transfers coverage progressively from the terrain. The terrain uses the mean of the same admission curve. Fine impostors approach the same broad lighting response during their transition.
+- Tufts use the generated blades' top and side projected areas for open grass, reeds, dry tussocks and woodland fronds. Near blades and the distant material share the habitat mixture and seasonal pigment.
+- The same projections estimate the inclination of the blades that intercept light beyond the grass draw distance.
+- The flight comparison holds date, lighting and camera pose fixed at each stop. [Review route](../tools/tests/2026-12-04-raccord-vegetation.txt)
+
 **Geometry and approach**
 
 - Keep source wood and UVs at L1 through L4.
@@ -32,6 +43,25 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Spreading oak | 53,423 | 33,741 | 29,097 | 19,035 | 14,391 | 6,269 | 2,866 |
 | Radial hybrid kapok | 76,425 | 52,555 | 45,515 | 37,595 | 32,315 | 6,800 | 2,960 |
+
+## Forest edges and distant stands
+
+- **Ground light.** Thin grass tips transmit more amber light toward a low, visible sun. The same terrain horizon gates direct grass light and its bounce. Sky illumination cools gradually beneath closed crowns.
+- **High forest.** Sheltered, tall conifer and temperate broadleaf stands favour the generated Scots pine and silver birch. Placement, model bounds and the seven cooked detail levels use their existing data.
+- **Individual shadows.** The two animated maps span 42 and 220 m in light space. Their contribution fades from 85 to 118 m from the eye.
+- **Stand cache.** The GPU stores 128 × 128 terrain samples on a planet-fixed chart with a 24 m grid pitch. Each 16-byte column holds its ground height, four optical depths, address tag and publication frame. The field occupies 256 KiB.
+- Crown footprint follows the placement height distribution over the 0–4, 4–12, 12–28 and 28–64 m intervals. Water, bare habitat and occupied sites contribute zero.
+- An 8 × 8 page shares 9 × 9 exact terrain samples for slope and ground elevation.
+- Crossing a page boundary admits up to four missing 8 × 8 pages per frame. Missing columns use the analytic canopy. New data blends in over eight frames. Stationary, fully populated pages require zero builds.
+- **Distant light.** Two samples toward the low sun estimate extinction through the stand. Each neighbour uses its own ground height. Stand shadows fade between 1.10 and 1.35 km from the camera.
+- **Distant cover.** Small trees in dense stands begin handing off earlier from 320 to 520 m when viewed from above. The terrain integrates the unresolved optical depth down the view ray. Isolated trees, shrubs and grazing silhouettes keep their individual range.
+- **GPU work.** Placement publishes the two live source counts. Classification and scatter dispatch in 64-thread groups over their sum. Hi-Z rejection and its count pass visit only the populated groups in each species queue.
+- Scatter samples stand visibility at 20% and 80% of each plant's height. Its mesh and impostor interpolate the two samples from the same 64-byte instance.
+- **Review.** Compare grass looking toward and away from the same sun. Fly from the forest floor out over temperate and boreal edges, then check an open savanna. [Flight route](../tools/tests/2026-12-03-forets.txt)
+- The `foresttiles` diagnostic shows valid cache data in red, terrain handover weight in green and distant solar attenuation in blue.
+- A capture of this view writes the 64-byte chart header and its unfiltered columns to `.forest-columns.bin`. It can be inspected independently of the visible terrain.
+- Run `tools/tests/forest_tile_checks.cpp` with the F10 and F11 column dumps to verify identical ground elevations and optical layers under a different camera and sun.
+- **Next decision.** Check ridge silhouettes and the approach in motion. If crown outlines still break up, compare tile geometry derived from individual tree volumes against this four-layer field at the same poses. Per-tree meshlets and virtual shadow pages are separate experiments.
 
 **Foliage light**
 
@@ -118,7 +148,7 @@
 **Limits and validation**
 
 - Contacts use visible depth and cannot cast complete off-screen crown shadows.
-- Precise long tree shadows need a world-space caster solution.
+- Distant shadows resolve stand density. Individual branch shadows use the local maps.
 - Cached six-direction self-visibility remains approximate.
 - Legacy procedural tufts share sun/sky transport but retain simple geometry and self-shading.
 - The reviewed master supplies maximum close detail.

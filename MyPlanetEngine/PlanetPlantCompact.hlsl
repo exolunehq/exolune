@@ -40,6 +40,8 @@ void ScatterPlants(uint id : SV_DispatchThreadID) {
         const uint2 total=totals[0];
         counters.Store(21*4,total.x); counters.Store(29*4,total.y);
         counters.Store(23*4,min(total.x,capacity)); counters.Store(31*4,min(total.y,capacity));
+        const uint live = min(total.x,capacity) + min(total.y,capacity);
+        counters.Store3(PLANT_CLASSIFY_DISPATCH*4, uint3((live+63u)/64u,1,1));
         counters.Store(38*4,total.x-min(total.x,capacity)); counters.Store(39*4,total.y-min(total.y,capacity));
     }
     if (id>=length) return;

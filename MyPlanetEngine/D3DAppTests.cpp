@@ -2,6 +2,7 @@
 // window, a button for each, and F1 to F12.
 #include "D3DApp.h"
 #include "Ocean.h"
+#include "PlanetYear.h"
 #include <fstream>
 #include <sstream>
 
@@ -46,6 +47,60 @@ void D3DApp::ReadTests() {
         std::wstring view;
         while (place >> view) {
             if(view==L"marche")t.walk=true;
+            else if (view == L"couronnes-a" || view == L"couronnes-b" ||
+                     view == L"berges-a" || view == L"berges-b" ||
+                     view == L"sediments-a" || view == L"sediments-b" ||
+                     view == L"galets-a" || view == L"galets-b" ||
+                     view == L"depot-a" || view == L"depot-b" ||
+                     view == L"formations-a" || view == L"formations-b" ||
+                     view == L"cycle-a" || view == L"cycle-b" ||
+                     view == L"raccord-a" || view == L"raccord-b" ||
+                     view == L"feuilles-a" || view == L"feuilles-b" ||
+                     view == L"peuplements-a" || view == L"peuplements-b") {
+                t.habitat = view.compare(0,7,L"raccord") == 0 ? HabitatTrial::CanopyHandoff :
+                            view.compare(0,8,L"feuilles") == 0 ? HabitatTrial::TreeCycle :
+                            view.compare(0,5,L"cycle") == 0 ? HabitatTrial::AnnualCycle :
+                            view[0] == L'f' ? HabitatTrial::Formations :
+                            view[0] == L'c' ? HabitatTrial::Crowns :
+                            view[0] == L'b' ? HabitatTrial::BankFilter :
+                            view[0] == L'g' ? HabitatTrial::ShingleRelief :
+                            view[0] == L'd' ? HabitatTrial::ShingleSorting :
+                            view[0] == L'p' ? HabitatTrial::WoodlandLayout : HabitatTrial::BeachMaterial;
+                t.habitatAfter = view.back() == L'b';
+                t.biome = BiomeReview::Season;
+                t.shore = ShoreReview::ActiveBeach;
+                t.grass = GrassReview::Surface;
+                t.grassPalette = MeadowPalette::Light;
+            }
+            else if (view == L"plage-active-a" || view == L"plage-active-b") {
+                t.shore = view == L"plage-active-a" ? ShoreReview::PreviousBeach : ShoreReview::ActiveBeach;
+                t.grass = GrassReview::Surface;
+                t.grassPalette = MeadowPalette::Light;
+            }
+            else if (view == L"biomes-a" || view == L"biomes-b") {
+                t.biome = view == L"biomes-a" ? BiomeReview::Original : BiomeReview::Season;
+                t.grass = GrassReview::Surface;
+                t.grassPalette = MeadowPalette::Light;
+            }
+            else if (view == L"rives-a" || view == L"rives-b") {
+                t.shore = view == L"rives-a" ? ShoreReview::Original : ShoreReview::Habitat;
+                t.grass = GrassReview::Surface;
+                t.grassPalette = MeadowPalette::Light;
+            }
+            else if(view==L"herbe-prairie")t.grass=GrassReview::Meadow;
+            else if(view==L"herbe-tapis")t.grass=GrassReview::Surface;
+            else if (view == L"herbe-teinte-a" || view == L"herbe-teinte-b" || view == L"herbe-teinte-c") {
+                t.grass = GrassReview::Surface;
+                t.grassPalette = view == L"herbe-teinte-a" ? MeadowPalette::Original
+                               : view == L"herbe-teinte-b" ? MeadowPalette::Pigment : MeadowPalette::Light;
+            }
+            else if(view==L"herbe-touffes")t.grass=GrassReview::Tufts;
+            else if (view == L"soleil-orbital") t.orbitalSun = true;
+            else if (view.compare(0,5,L"mois=") == 0) {
+                std::wistringstream month(view.substr(5));
+                int number;
+                if (month >> number && month.eof() && number >= 1 && number <= 12) t.month = number;
+            }
             else if(view==L"sol-fixe")t.fixedLocation=true;
             else if(view==L"depuis-espace")t.incoming=true;
             else if(view.compare(0,9,L"sequence=")==0 && Gameplay::ParseSequence(view.substr(9),t.sequence))t.hasSequence=true;
@@ -78,6 +133,8 @@ void D3DApp::ReadTests() {
             std::wistringstream wind(line.substr(windBar+1));
             t.wind=static_cast<bool>(wind>>t.windSpeed>>t.windDirection>>t.swellHeight);
         }
+        mGrassReviewRoute |= t.grass != GrassReview::Off;
+        mGrassSurfaceRoute |= t.grass == GrassReview::Surface;
         mTests.push_back(t);
     }
 }
@@ -159,7 +216,24 @@ void D3DApp::GoToTest(size_t index) {
     mStartWalking = t.walk; // each route row selects its own mode, including after an inter-body teleport
     StartMission(t); // a mission row parks the shuttle on its pad, the pilot at its ramp; any other row ends the mission
     mSunDir = t.sun ? LatLonToDir(t.sunLatitude, t.sunLongitude) : mStartSunDir;
+    mFixedDate = t.month != 0;
+    mYearDay = mFixedDate ? PlanetYear::MidMonth(t.month) : mStartYearDay;
+    mOrbitalSun = t.orbitalSun || (!t.sun && std::abs(mSettings.sunLatitude) <= PlanetYear::Tilt);
+    if (mOrbitalSun) UpdateSeasonSun();
     mDiagnosticView = t.view;
+    if (mGrassReview == GrassReview::Off && t.grass != GrassReview::Off)
+        mCameraSpeed = 4.0; // enter at grass-review speed, then keep the pilot's wheel setting between these stops
+    mGrassReview = t.grass;
+    mGrassPalette = t.grassPalette;
+    if (mShoreReview != t.shore || mHabitatTrial != t.habitat || mHabitatAfter != t.habitatAfter)
+        mForestCache.Reset();
+    if ((mHabitatTrial == HabitatTrial::BankFilter && !mHabitatAfter) !=
+        (t.habitat == HabitatTrial::BankFilter && !t.habitatAfter))
+        mTerrainKept = mScreenKept = false;
+    mHabitatTrial = t.habitat;
+    mHabitatAfter = t.habitatAfter;
+    mShoreReview = t.shore;
+    mBiomeReview = t.biome;
     mHistoryValid = false;
     mPlanetPlantPlacement.Reset();
     mTestLabel = t.label;

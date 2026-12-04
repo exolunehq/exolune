@@ -46,6 +46,7 @@ void SampleAux(ViewSample sample, out float3 normal, out float distance, out flo
 Result PSMain(VOut input) {
     ObjectInstance i = plants[input.instance]; clip(i.size - 1e-4);
     const bool reflection=camForward.w<0.0;
+    ClipCrownAdmission(input.position.xy,i);
     if (!reflection) Transition(input.position.xy, i, false);
     float3 origin = ToLocalVector(-i.pos, i), ray = normalize(ToLocalVector(input.ray, i));
     uint a0=input.viewIndex.x, a1=input.viewIndex.y, e0=input.viewIndex.z, e1=input.viewIndex.w;
@@ -65,6 +66,8 @@ Result PSMain(VOut input) {
     float coverage=max(alpha,max(max(support.x,support.y),max(support.z,support.w)));
     // Filtered mip alpha is area coverage. Accumulate it instead of cutting
     // every distant crown into a hard half-alpha silhouette.
+    // Reject the summer silhouette before the expensive depth/visibility samples.
+    // The seasonal pass reuses the same threshold, so the two tests are equivalent to one final coverage test.
     if (reflection) clip(coverage-0.5);
     else ClipFoliageCoverage(input.position.xy,coverage,i);
     float4 vis0[4], vis1[4]; float3 n[4]; float d[4];
@@ -77,6 +80,22 @@ Result PSMain(VOut input) {
     float3 surfacePos = ToWorld(origin + ray * distance, i);
     float4 visibility0=(vis0[0]*covered.x+vis0[1]*covered.y+vis0[2]*covered.z+vis0[3]*covered.w)/alpha;
     float4 visibility1=(vis1[0]*covered.x+vis1[1]*covered.y+vis1[2]*covered.z+vis1[3]*covered.w)/alpha;
+    if (i.axisY.z<0.0) {
+        const float state=DrawTreeSeason(i.axisY.z);
+        const float3 extent=max(boundsMax-boundsMin,0.001);
+        const float3 relative=(origin+ray*distance-boundsMin)/extent;
+        const float leaf=(flags&8u)!=0u ? saturate(visibility1.w)
+            : smoothstep(0.20,0.55,relative.y)*smoothstep(-0.005,0.035,colour.g-colour.r);
+        const float loss=TreeLeafLoss(state);
+        const float cell=2.0*radius*exp2(dot(w,float4(samples[0].lod,samples[1].lod,samples[2].lod,samples[3].lod)))
+                        / (width*max(0.15,min(extent.x,extent.z)));
+        const float keep=lerp(TreeLeafKeep(relative,i.seed,loss),1.0-loss,smoothstep(0.05,0.26,cell));
+        const float retained=lerp(1.0,keep,leaf);
+        if (reflection) clip(coverage*retained-0.5);
+        else ClipFoliageCoverage(input.position.xy,coverage*retained,i);
+        colour=lerp(colour,TreeLeafPigment(colour,state),leaf*keep/max(retained,1e-4));
+        visibility1.w=leaf*keep/max(retained,1e-4);
+    }
     // La cohérence des normales des feuilles couvertes : 1 pour une seule feuille, vers 0 quand elles se dispersent.
     const float coherence=saturate(length(norm)/alpha);
     Result result=OutputVolume(colour, DirectionWorld(norm, i), surfacePos, i, (origin + ray * distance).y, false,1,1,0,visibility0,visibility1,coherence);

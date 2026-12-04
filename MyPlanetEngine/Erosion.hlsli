@@ -5,6 +5,7 @@
 #define EROSION_HLSLI
 #include "PlanetSettings.hlsli"
 #include "Noise.hlsli"
+#include "RiverBank.hlsli"
 #include "Climate.hlsli"
 #include "Tectonics.hlsli" // the river map's cube axes and B-spline weights
 
@@ -18,6 +19,8 @@ static const uint EROSION_HAS_RECEIVER = 8u, EROSION_LAKE = 1u << 12, EROSION_SE
 // The pixel's water contour reads the channels alone (PixelShader.hlsl): a course whose channel cannot reach the point is
 // skipped before its meanders, and no corridor or bed is drawn. Its coverage, stage, cut and current are the full query's.
 static bool gErosionWater = false;
+// Rendering queries may request the mean exposed dry-bank area instead of the point disturbance used by roots.
+static bool gErosionBarArea = false;
 // The wave-shared listing (EROSION_WAVE_LIST), switched off by a caller whose helper lanes feed derivatives.
 static bool gErosionWaveList = true;
 
@@ -1424,6 +1427,7 @@ struct ErosionRiver
     float edge;        // how far inside a channel's edge (m), the farthest; negative outside all
     float distance;    // from the nearest channel's edge (m)
     float bank;        // dry-bank proximity for grounded gravel and tufts
+    float barMobility; // low alluvium reworked by this reach, including its dry margin
     float3 flow;       // downstream velocity, blended with the same wet weights as stage (m/s)
     float lakeLevel;   // the terminal lakes' stage (ErosionLakeLevel)
 };
@@ -1575,7 +1579,7 @@ void ErosionCorridor(ErosionCourse k, float reach, RlPoint ref, float3 pf, float
     const float edgeMax = widthBound * live + radius, bankMax = edgeMax - radius;
     // The water contour: a channel out of reach adds no water. Every branch, its fan's spread included, lies within the
     // width bound, its share of the discharge or not.
-    [branch] if (gErosionWater && (live <= 0.0 || dcLow > widthBound + radius))
+    [branch] if (gErosionWater && (live <= 0.0 || dcLow > widthBound + radius + (gErosionBarArea ? 40.0 : 0.0)))
         return;
     const float channelLow = dcLow > edgeMax + bankMax
                            ? z + (1.0 - RIVER_BANK_DETAIL.y) * RIVER_BANK * size.y * live
@@ -1664,7 +1668,7 @@ void ErosionCorridor(ErosionCourse k, float reach, RlPoint ref, float3 pf, float
             const float signedDistance = offset < 0.0 ? -distance : distance;
             const float banks = gErosionWater ? 0.0
                               : 2.0 * width + max(max(S - z, 0.0) - bankHeight, 0.0) / RIVER_STEEP_BANK + radius;
-            [branch] if (distance >= max(max(edge, width + 40.0), banks))
+            [branch] if (distance >= max(max(edge, width + 40.0 + (gErosionBarArea ? radius : 0.0)), banks))
             {
                 [branch] if (!gErosionWater)
                     river.bed = min(river.bed, S);
@@ -1677,8 +1681,26 @@ void ErosionCorridor(ErosionCourse k, float reach, RlPoint ref, float3 pf, float
             }
             const float cutDepth = depth * pow(fraction, EROSION_RIVER_SHAPE.z);
             const float inside = distance < edge ? ErosionChannelMean(distance, width, cutDepth, radius) : 0.0;
+            float bankBed = S; // the pixel's channel-only query already receives the reconstructed bed
             [branch] if (!gErosionWater)
-                river.bed = min(river.bed, S - ErosionChannelBankCut(distance, width, bankHeight, max(S - z, 0.0), radius) - inside);
+            {
+                bankBed = S - ErosionChannelBankCut(distance, width, bankHeight, max(S - z, 0.0), radius) - inside;
+                river.bed = min(river.bed, bankBed);
+            }
+            const float bend = clamp(-m.z / max(1.5 * width, 1.0), -1.0, 1.0);
+            const float rise = max(bankBed - z, 0.0);
+            [branch] if (gErosionBarArea)
+            {
+                river.barMobility = max(river.barMobility, RiverDryBarCoverage(signedDistance, width, bankHeight, rise, bend, radius));
+            }
+            else if (!gErosionWater)
+            {
+                const float sideBend = bend * clamp(offset / width, -1.0, 1.0);
+                const float belt = clamp((0.55 + 0.38 * sideBend) * width, 2.0, 40.0);
+                const float floodRise = clamp((1.65 + 0.72 * sideBend) * bankHeight, 0.45, 4.0);
+                const float low = 1.0 - smoothstep(0.32 * floodRise, floodRise, rise);
+                river.barMobility = max(river.barMobility, low * (1.0 - smoothstep(0.0, belt, max(distance - width, 0.0))));
+            }
             // Keep a water level wherever this course has a wet section. Fading it by distance to the junction
             // can erase a still-wet tributary before the narrower receiving channel actually covers it.
             const float w = distance < edge ? smoothstep(0.0, max(width, CREASE_MIN_CELL), edge - distance) : 0.0;
@@ -2077,7 +2099,7 @@ ErosionRiver ErosionRiverMapRead(float3 p, float radius, float lakeLevel)
     r.fill = max(v.x, 0.0), r.carve = max(-v.x, 0.0), r.bed = 1e9, r.cut = max(v.y, 0.0), r.coverage = saturate(v.z);
     r.stage = wet ? v.w / v.z : -1e9, r.weight = wet ? 1.0 : 0.0;
     r.edge = wet ? radius : -1e9, r.distance = wet ? 0.0 : 1e9;
-    r.bank = 0.0, r.flow = 0.0, r.lakeLevel = lakeLevel;
+    r.bank = 0.0, r.barMobility = 0.0, r.flow = 0.0, r.lakeLevel = lakeLevel;
     return r;
 }
 
@@ -2093,6 +2115,7 @@ ErosionRiver ErosionRiverMix(ErosionRiver direct, ErosionRiver map, float share)
     r.stage = a + b > 0.0 ? (a * (a > 0.0 ? direct.stage : 0.0) + b * (b > 0.0 ? map.stage : 0.0)) / (a + b) : -1e9;
     r.weight = a + b;
     r.edge = max(direct.edge, map.edge), r.distance = min(direct.distance, map.distance);
+    r.barMobility = (1.0 - share) * direct.barMobility;
     r.bank = (1.0 - share) * direct.bank, r.flow = (1.0 - share) * direct.flow;
     return r;
 }
@@ -2148,7 +2171,7 @@ ErosionRiver ErosionRivers(double3 p, float cellKm, float hr, float parent, floa
     ErosionCandidateWindow((float3)p, x, n, radius, origin, count);
     ErosionRiver river;
     river.fill = 0.0, river.carve = 0.0, river.bed = 1e9, river.stage = 0.0, river.cut = 0.0, river.weight = 0.0, river.edge = -1e9;
-    river.distance = 1e9, river.flow = 0.0, river.coverage = 0.0, river.bank = 0.0;
+    river.distance = 1e9, river.flow = 0.0, river.coverage = 0.0, river.bank = 0.0, river.barMobility = 0.0;
     river.lakeLevel = lakeLevel;
     // A drowned valley never rebuilds its banks across a standing lake or the sea. Only dry support is filled.
     const float sea = smoothstep(0.0, 50.0, hr - river.lakeLevel);
@@ -2240,6 +2263,7 @@ ErosionRiver ErosionRivers(double3 p, float cellKm, float hr, float parent, floa
     river.edge = WaveActiveMax(river.edge);
     river.coverage = WaveActiveMax(river.coverage);
     river.bank = WaveActiveMax(river.bank);
+    river.barMobility = WaveActiveMax(river.barMobility);
     river.bed = WaveActiveMin(river.bed);
     river.distance = WaveActiveMin(river.distance);
     river.stage = WaveActiveSum(river.stage);
@@ -2294,7 +2318,7 @@ ErosionRiver ErosionRiversNear(double3 p, float cellKm, float hr, float parent, 
     const float R = 1000.0 * PLANET_RADIUS_KM, cellM = 2.0 * R / n;
     ErosionRiver river;
     river.fill = 0.0, river.carve = 0.0, river.bed = 1e9, river.stage = 0.0, river.cut = 0.0, river.weight = 0.0, river.edge = -1e9;
-    river.distance = 1e9, river.flow = 0.0, river.coverage = 0.0, river.bank = 0.0;
+    river.distance = 1e9, river.flow = 0.0, river.coverage = 0.0, river.bank = 0.0, river.barMobility = 0.0;
     river.lakeLevel = ErosionLakeLevel(face, x, n, cellM);
     const float sea = smoothstep(0.0, 50.0, hr - river.lakeLevel);
     const RlPoint ref = RlMakePoint(q);

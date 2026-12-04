@@ -35,7 +35,7 @@ PSInput DSMain(CorniceFactors factors, float3 b : SV_DomainLocation, const Outpu
     BARY(pos);       BARY(position); BARY(dir);     BARY(elevation); BARY(normal);
     BARY(chart);     BARY(corner);   BARY(geology); BARY(slopeSpread);
     BARY(decision);  BARY(shore);    BARY(seaParam); BARY(seaHeight);
-    BARY(water);     BARY(inland);   BARY(horizon); BARY(cellSize); BARY(cornice);
+    BARY(water);     BARY(inland);   BARY(horizon); BARY(cellSize); BARY(cornice); BARY(shingleHeight);
 #if TERRAIN_FOLD_REVIEW
     BARY(folded); BARY(foldParent);
 #endif

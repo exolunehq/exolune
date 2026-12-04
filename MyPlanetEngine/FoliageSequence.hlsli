@@ -10,14 +10,15 @@ using FoliageSequenceUint=std::uint32_t;
 #define FoliageSequenceUint uint
 #define FOLIAGE_SEQUENCE_INLINE
 #endif
-// Three independently digitally shifted Sobol dimensions: mesh/proxy relay,
-// mesh-level relay, then leaf alpha. Powers-of-two frame groups retain balance;
+// Four digitally shifted Sobol dimensions cover mesh/proxy, mesh levels, leaf alpha and crown admission.
+// Powers-of-two frame groups retain balance;
 // independent white samples had long visible runs of missing crown pixels.
 FOLIAGE_SEQUENCE_INLINE float FoliageSequence(FoliageSequenceUint frame,FoliageSequenceUint dimension,FoliageSequenceUint scramble) {
-    const FoliageSequenceUint directions[3][6]={
+    const FoliageSequenceUint directions[4][6]={
         {0x80000000u,0x40000000u,0x20000000u,0x10000000u,0x08000000u,0x04000000u},
         {0x80000000u,0xc0000000u,0xa0000000u,0xf0000000u,0x88000000u,0xcc000000u},
-        {0x80000000u,0xc0000000u,0x60000000u,0x90000000u,0xe8000000u,0x5c000000u}};
+        {0x80000000u,0xc0000000u,0x60000000u,0x90000000u,0xe8000000u,0x5c000000u},
+        {0x80000000u,0xc0000000u,0x20000000u,0x50000000u,0xf8000000u,0x74000000u}};
     FoliageSequenceUint value=scramble;
 #ifndef __cplusplus
     [unroll]

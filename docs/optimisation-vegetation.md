@@ -13,11 +13,12 @@
 | Terrain | Peaks outside the visible volume, with margins for normals, waves and shadows |  `TerrainCompute.hlsl`, `Terrain.hlsli::MaybeVisible`  |
 | Relief noise | Octaves invisible to the grid cell and field branches with weight zero; average retained |  `Noise.hlsli`, `Relief.hlsli`  |
 | Placement | Tiles out of field, out of reach or without ground support; reject before exact ground and heavy noise functions |  `PlantPlacement.hlsli::CullPlantTile`  |
-| Individual plants | Projected size, medium fineness and presence; choice mesh or proxy |  `PlantPlacement.hlsli`, `PlanetFoliageClassify.hlsl`  |
+| Individual plants | Projected size and terrain resolution select individual crowns or distant canopy cover | `PlantPlacement.hlsli`, `Vegetation.hlsli` |
+| GPU queues | Source counts size both classification passes. Per-species proxy counts size both Hi-Z passes. | `PlanetPlantCompact.hlsl`, `PlanetFoliageFinalize.hlsl` |
 | Drawing | Empty indirect commands ignored on GPU and depth test |  `PlanetFoliage.cpp`  |
 
-- The next pass `vegetation-hiz.md` adds a depth pyramid running to avoid the work of impostors completely hidden by the ground or nearby meshes.
-- impostorss rebuild their depth in the pixel shader; so depth testing does not necessarily save all of their pixel work.
+- The depth pyramid rejects impostors hidden by terrain or nearby meshes. [Hi-Z culling](vegetation-hiz.md)
+- Dense stands viewed from above share a four-layer canopy field. Its page build is capped at four pages per frame. [Forest edges and distant stands](spec-rendu-vegetation.md#forest-edges-and-distant-stands)
 - The foliage is double-sided; no general rejection of the back faces is enabled.
 
 **First pass:**

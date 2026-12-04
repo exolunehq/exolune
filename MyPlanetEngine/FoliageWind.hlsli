@@ -1,5 +1,6 @@
 #ifndef FOLIAGE_WIND_HLSLI
 #define FOLIAGE_WIND_HLSLI
+#include "TreeLeafSeason.hlsli"
 
 float WindWave(float x) {
     float a = abs(frac(x + 0.5) * 2.0 - 1.0);
@@ -169,7 +170,7 @@ void AnimateFoliageWeighted(ObjectInstance o, float localHeight, bool leaf,
     const WindField wf = EvaluateWindField(o.pos, up, foliageWind.w);
     const bool isGroundHerb = GameVegetation() && GroundPlant(o);
     // Ground herbs and understory shrubs benefit from canopy shelter just like procedural grass.
-    const float canopyShelter = (isGroundHerb || kind == SHRUB) ? lerp(1.0, 0.28, saturate(o.axisY.z)) : 1.0;
+    const float canopyShelter = (isGroundHerb || kind == SHRUB) ? lerp(1.0, 0.28, saturate(DrawTreeCover(o.axisY.z))) : 1.0;
     const float force = wf.force * canopyShelter * visible;
     if (force <= 1e-4) return;
 

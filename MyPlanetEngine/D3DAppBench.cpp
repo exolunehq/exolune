@@ -1,6 +1,7 @@
 // D3DAppBench.cpp - D3DApp's benches (D3DApp.h, tools/banc_*.py): the batch's jobs and their camera, the measures, the
 // captures and the files written beside them.
 #include "D3DApp.h"
+#include "PlanetYear.h"
 #include "GpuHelpers.h"
 #include <algorithm>
 #include <cstdio>
@@ -58,6 +59,8 @@ void D3DApp::ReadBatch() {
                         job.sunLatitude = extra1;
                         job.sunLongitude = extra2;
                         job.sun = true;
+                        int month;
+                        if (fields >> month && month >= 1 && month <= 12) job.month = month;
                     }
                     else {
                         job.sunLatitude = extra0;
@@ -98,8 +101,14 @@ bool D3DApp::BeginBatchFrame() {
             mPlanetPlantPlacement.Reset(); // a new place: the plants' kept ground starts again
             mPlanetFoliageSamples.clear();
             mDiagnosticView = job.view;
+            const TestView* routeView = mSettings.firstTest > 0 && mSettings.firstTest <= mTests.size()
+                                      ? &mTests[mSettings.firstTest-1] : nullptr;
+            const int month = job.month ? job.month : (routeView ? routeView->month : 0);
+            mYearDay = month ? PlanetYear::MidMonth(month) : mStartYearDay;
             mFaceFactor = job.faceFactor;
-            mSunDir = job.sun ? LatLonToDir(job.sunLatitude, job.sunLongitude) : mStartSunDir;
+            mSunDir = job.sun ? LatLonToDir(job.sunLatitude, job.sunLongitude)
+                    : routeView && routeView->sun ? LatLonToDir(routeView->sunLatitude, routeView->sunLongitude) : mStartSunDir;
+            if (!job.sun && mOrbitalSun) UpdateSeasonSun();
             mTaa = mSettings.taa;
         }
         if (mBatchFrame < BatchSettle)
@@ -224,6 +233,16 @@ void D3DApp::SaveCapture(bool batchCapture, UINT trembleIndex) {
             FILE* f = nullptr;
             if (length > 0 && _wfopen_s(&f, (path + L".txt").c_str(), L"wb") == 0 && f) {
                 fwrite(utf8, 1, length - 1, f);
+                if (mShoreReview != ShoreReview::Off) {
+                    FaceVertex* nadir = nullptr;
+                    CD3DX12_RANGE range(0, sizeof(FaceVertex));
+                    if (SUCCEEDED(mReadbackBuffer->Map(0, &range, reinterpret_cast<void**>(&nadir)))) {
+                        fprintf(f, "\r\nshore_nadir bed_m=%.3f stage_m=%.3f wet=%.3f edge_m=%.3f mobile=%.3f",
+                                nadir->elevation, nadir->water.w, nadir->waterCoverage, nadir->waterDistance, nadir->barMobility);
+                        CD3DX12_RANGE noWrite(0, 0);
+                        mReadbackBuffer->Unmap(0, &noWrite);
+                    }
+                }
                 fclose(f);
             }
             // Each pass's mean time over the job's samples, ms, at <capture>.perf (tools/banc_perf.py).
@@ -303,8 +322,24 @@ void D3DApp::SaveCapture(bool batchCapture, UINT trembleIndex) {
                         fwrite(counts, sizeof(UINT), 2, f);
                         fwrite(&planetOffset, sizeof(planetOffset), 1, f);
                         fwrite(&projection, sizeof(projection), 1, f);
-                        for (UINT group = 0; group < 2; ++group) for (UINT i = 0; i < counts[group]; ++i)
-                            fwrite(&objects[(2 + group) * ObjectClassCapacity + i], sizeof(ObjectInstance), 1, f);
+                        for (UINT group = 0; group < 2; ++group) for (UINT i = 0; i < counts[group]; ++i) {
+                            ObjectInstance plant = objects[(2 + group) * ObjectClassCapacity + i];
+                            if (plant.axisX.x >= 2.0f) {
+                                // Classification restores this world tangent before rendering a transported plant.
+                                UINT yaw;
+                                memcpy(&yaw, &plant.axisX.x, sizeof(yaw));
+                                const float angle = XM_2PI * float(yaw & 0x00ffffffu) / 16777216.0f;
+                                const XMVECTOR up = XMVector3Normalize(XMVectorAdd(XMLoadFloat3(&plant.pos), XMLoadFloat4(&planetOffset)));
+                                const XMVECTOR basis = std::abs(XMVectorGetZ(up)) < 0.9f
+                                    ? XMVectorSet(0, 0, 1, 0) : XMVectorSet(1, 0, 0, 0);
+                                const XMVECTOR side = XMVector3Normalize(XMVector3Cross(up, basis));
+                                float sine, cosine;
+                                XMScalarSinCos(&sine, &cosine, angle);
+                                XMStoreFloat3(&plant.axisX, XMVectorAdd(XMVectorScale(side, cosine),
+                                    XMVectorScale(XMVector3Cross(up, side), sine)));
+                            }
+                            fwrite(&plant, sizeof(plant), 1, f);
+                        }
                         fclose(f);
                     }
                 }

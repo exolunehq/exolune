@@ -2,6 +2,7 @@
 // input. The benches, the test views and the ship are in D3DAppBench.cpp, D3DAppTests.cpp and D3DAppShip.cpp.
 #include "D3DApp.h"
 #include "ObserverExposure.hlsli"
+#include "PlanetYear.h"
 #include "CelestialSystem.h"
 #include <d3d12sdklayers.h>
 #include "Ocean.h"
@@ -41,6 +42,7 @@ namespace
     // Sentinel -10 tells ToneMap.hlsl to keep analytical reprojection for untouched static pixels.
     const float kVelocityClear[4] = { -10.0f, -10.0f, 0.0f, 0.0f };
 
+    constexpr D3D12_RESOURCE_STATES ForestColumnRead=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     // The shader visible descriptor heap.
     // Materials: their two arrays (SRVs), then for each mip the two arrays' UAVs.
     // The terrain's sunlit part (t17) and the clouds' four textures (t24..t27), then the planetary map, ocean and foliage
@@ -52,7 +54,7 @@ namespace
                              FoliageHiZSrv = PlanetImpostorSrv + PlanetFoliage::DescriptorCount,
                              CloudTemporalSrv = FoliageHiZSrv + 32, // per history read: fresh, history's, drifted's
                              ShipSrv = CloudTemporalSrv + 14, TectonicSrv = ShipSrv + Ship::DescriptorCount, // its views, the climate,
-                             ContactSrv = TectonicSrv + 7, ContactUav = ContactSrv + 1, // after the volcanoes, their index, erosion and its courses
+                             CanopyOpticsSrv = TectonicSrv + 7, ContactSrv = CanopyOpticsSrv + 1, ContactUav = ContactSrv + 1, // after the volcanoes, their index, erosion and its courses
                              ContactHdrUav = ContactSrv + 2, ContactSunUav = ContactSrv + 3,
                              SkyTransportSrv = ContactSrv + 4, CelestialSrv = SkyTransportSrv + 1,
                              AirlessMaterialSrv = CelestialSrv + 1,
@@ -65,7 +67,7 @@ namespace
                              WaterSsrSrv = CharactersSrv + Characters::DescriptorCount,
                              WaterSsrUav = WaterSsrSrv + 2,
                              FoliageShadowSrv = WaterSsrUav + 2,
-                             WaterGuardSrv = FoliageShadowSrv + 1,
+                             ForestColumnSrv = FoliageShadowSrv + 1, WaterGuardSrv = ForestColumnSrv + 1,
                              FoldSrv = WaterGuardSrv + 1, FoldCbv = FoldSrv + 1,
                              DescriptorCount = FoldCbv + 1 };
     // Render target views: the back buffers, then the HDR image, the composite image, the two histories and the terrain's
@@ -456,6 +458,59 @@ void D3DApp::BuildTufts(std::vector<ShapeVertex>& vertices, std::vector<UINT>& i
     if (vertices.size() != TuftVariants * TuftVertices) throw std::runtime_error("Tuft shape: unexpected vertex count.");
 }
 
+// In the surface review, three of every four shoots carry two leaves. The same seven indexed triangles form
+// a three-triangle leaf on each side of a basal sheath. The fourth shoot keeps its curved four-segment blade.
+void D3DApp::BuildMeadowShoots(std::vector<ShapeVertex>& vertices) {
+    static_assert(TUFT_BLADE_VERTS == 9 && MEADOW_GROUP_BLADES == 4);
+    vertices.reserve(vertices.size() + MEADOW_SHAPES * TuftVertices);
+    for (UINT variant = 0; variant < MEADOW_SHAPES; ++variant) {
+        for (UINT shoot = 0; shoot < TuftBlades; ++shoot) {
+            const UINT first = variant * TuftVertices + shoot * TUFT_BLADE_VERTS;
+            const UINT second = variant * TuftVertices + ((shoot + 23u) % TuftBlades) * TUFT_BLADE_VERTS;
+            const float rootX = (shoot & 1u ? 0.13f : -0.13f) + 0.09f * vertices[first].pos.x;
+            const float rootZ = (shoot & 2u ? 0.13f : -0.13f) + 0.09f * vertices[first].pos.z;
+            auto leafVertex = [&](UINT blade, UINT edge, float length, float width, float x, float z) {
+                ShapeVertex v = vertices[blade + edge];
+                const auto& mate = vertices[blade + (edge == 8 ? edge : (edge ^ 1u))].pos;
+                const auto& left = vertices[blade].pos;
+                const auto& right = vertices[blade + 1].pos;
+                const float halfWidth = 0.5f * (width - length);
+                v.pos = {x + length * (v.pos.x - 0.5f * (left.x + right.x)) + halfWidth * (v.pos.x - mate.x),
+                         length * v.pos.y + halfWidth * (v.pos.y - mate.y),
+                         z + length * (v.pos.z - 0.5f * (left.z + right.z)) + halfWidth * (v.pos.z - mate.z)};
+                return v;
+            };
+            if ((shoot & 3u) == 0u) {
+                for (UINT edge = 0; edge < TUFT_BLADE_VERTS; ++edge)
+                    vertices.push_back(leafVertex(first, edge, 1.0f, 1.18f, rootX, rootZ));
+                continue;
+            }
+            ShapeVertex leaves[TUFT_BLADE_VERTS];
+            const UINT descending[5] = {8, 4, 5, 0, 1};
+            for (UINT i = 0; i < 5; ++i)
+                leaves[i] = leafVertex(first, descending[i], 0.94f, 1.42f, rootX, rootZ);
+            const auto toe = leafVertex(second, 0, 0.80f, 1.54f, 0.0f, 0.0f).pos;
+            const UINT ascending[4] = {1, 4, 5, 8};
+            for (UINT i = 0; i < 4; ++i)
+                leaves[5 + i] = leafVertex(second, ascending[i], 0.80f, 1.54f,
+                    leaves[4].pos.x - toe.x, leaves[4].pos.z - toe.z);
+            const float height = std::max(leaves[0].pos.y, leaves[8].pos.y);
+            for (auto& vertex : leaves) {
+                vertex.height = height;
+                vertices.push_back(vertex);
+            }
+        }
+    }
+}
+
+void D3DApp::UpdateSeasonSun() {
+    const double declination = PlanetYear::Declination(mYearDay);
+    // Keep an authored hour and avoid invalidating cached horizons for imperceptible solar motion.
+    if (std::abs(std::sin(declination * PlanetYear::Radians) - mSunDir.y) < 0.00005) return;
+    const double longitude = std::atan2(mSunDir.z, mSunDir.x) / PlanetYear::Radians;
+    mSunDir = LatLonToDir(declination, longitude);
+}
+
 D3DApp::D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, double longitude, double pitchDown, double heading)
     : mhAppInst(hInstance), mSettings(ReadSettings())
 {
@@ -478,6 +533,8 @@ D3DApp::D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, doubl
     ReadCine();
     mFaceFactor = mSettings.faceFactor;
     mSunDir = mStartSunDir = LatLonToDir(mSettings.sunLatitude, mSettings.sunLongitude);
+    mYearDay = mStartYearDay = PlanetYear::InitialDay(mSettings.sunLatitude);
+    mOrbitalSun = std::abs(mSettings.sunLatitude) <= PlanetYear::Tilt;
     mSeaTime = mSettings.seaTime;
     mSeaTimeRate = mSettings.seaTimeRate;
     mOceanSpeed = mSettings.oceanSpeed;
@@ -932,6 +989,16 @@ bool D3DApp::InitDirect3D() {
         shadowSrv.Texture2DArray.MipLevels = 1;
         shadowSrv.Texture2DArray.ArraySize = 2;
         md3dDevice->CreateShaderResourceView(mFoliageShadowMap.Get(), &shadowSrv, cpuDescriptor(FoliageShadowSrv));
+        constexpr UINT columns=FOREST_GRID_SIDE*FOREST_GRID_SIDE;
+        mForestColumns=CreateBuffer(md3dDevice.Get(),UINT64(columns)*16,D3D12_HEAP_TYPE_DEFAULT,
+            ForestColumnRead,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        D3D12_SHADER_RESOURCE_VIEW_DESC columnSrv={};
+        columnSrv.ViewDimension=D3D12_SRV_DIMENSION_BUFFER;
+        columnSrv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        columnSrv.Buffer.StructureByteStride=16;
+        columnSrv.Buffer.NumElements=columns;
+        md3dDevice->CreateShaderResourceView(mForestColumns.Get(),&columnSrv,cpuDescriptor(ForestColumnSrv));
+        mForestCache.Reset();
     }
     // The clouds' textures (assets/clouds), t24..t27: three noise volumes, then the planet's weather map.
     auto createCloudVolume = [&](ComPtr<ID3D12Resource>& texture, UINT side, UINT mips, UINT descriptor) {
@@ -1032,23 +1099,23 @@ bool D3DApp::InitDirect3D() {
     // (Volcanoes.hlsli), and the erosion map (Erosion.hlsli): t18..t23.
     // The courses built at startup follow them in the same table (Erosion.hlsli, ErosionCourseRecord): t60.
     const CD3DX12_DESCRIPTOR_RANGE tectonicRanges[2] = { CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 6, 18),
-                                                         CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 60) };
+                                                         CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 60) };
     CD3DX12_DESCRIPTOR_RANGE citySunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,53);
     CD3DX12_DESCRIPTOR_RANGE charSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,54);
-    CD3DX12_DESCRIPTOR_RANGE foliageSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,55);
+    CD3DX12_DESCRIPTOR_RANGE foliageSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,2,55);
     CD3DX12_ROOT_PARAMETER params[19];
     params[0].InitAsConstantBufferView(0);
     params[1].InitAsShaderResourceView(0, 0, D3D12_SHADER_VISIBILITY_VERTEX);
     params[2].InitAsDescriptorTable(1, &lutRange, D3D12_SHADER_VISIBILITY_PIXEL);
     params[3].InitAsShaderResourceView(4, 0, D3D12_SHADER_VISIBILITY_PIXEL);
-    params[4].InitAsDescriptorTable(1, &materialRange, D3D12_SHADER_VISIBILITY_PIXEL);
+    params[4].InitAsDescriptorTable(1, &materialRange); // terrain height and surface shading
     params[5].InitAsShaderResourceView(7, 0, D3D12_SHADER_VISIBILITY_PIXEL); // the fine grid's normals
     params[6].InitAsShaderResourceView(8, 0, D3D12_SHADER_VISIBILITY_VERTEX); // the objects' shapes
-    params[7].InitAsDescriptorTable(1, &planetMapRange, D3D12_SHADER_VISIBILITY_PIXEL);
+    params[7].InitAsDescriptorTable(1, &planetMapRange);
     params[8].InitAsConstantBufferView(1);
     params[9].InitAsDescriptorTable(1,&oceanRange);
     params[10].InitAsDescriptorTable(1, &shipSunRange, D3D12_SHADER_VISIBILITY_PIXEL);
-    params[11].InitAsDescriptorTable(2, tectonicRanges, D3D12_SHADER_VISIBILITY_PIXEL);
+    params[11].InitAsDescriptorTable(2, tectonicRanges);
     params[12].InitAsShaderResourceView(52, 0, D3D12_SHADER_VISIBILITY_PIXEL); // the screen relief
     params[13].InitAsDescriptorTable(1,&citySunRange,D3D12_SHADER_VISIBILITY_PIXEL);
     params[14].InitAsDescriptorTable(1,&charSunRange,D3D12_SHADER_VISIBILITY_PIXEL);
@@ -1598,6 +1665,7 @@ bool D3DApp::InitDirect3D() {
     surfaceProgram(L"AirlessScreen.cso",mScreenRootSignature.Get(),mAirlessScreenPSO);
     surfaceProgram(L"AirlessObjectCandidates.cso",mObjectRootSignature.Get(),mAirlessObjectCandidatesPSO);
     surfaceProgram(L"AirlessObjectPlacement.cso",mObjectRootSignature.Get(),mAirlessObjectPlacementPSO);
+    surfaceProgram(L"ForestTileBuild.cso",mObjectRootSignature.Get(),mForestBuildPSO);
 
     // One indirect draw of the objects: its instance count written by the placement.
     D3D12_INDIRECT_ARGUMENT_DESC drawArgument = {};
@@ -1719,7 +1787,10 @@ bool D3DApp::InitDirect3D() {
 
     // Objects: their instances, the draw's arguments and the measures, the candidates and the second pass's dispatch,
     // reset every frame from an upload copy; the shapes, uploaded below.
-    mObjectInstances = CreateBuffer(md3dDevice.Get(), sizeof(ObjectInstance) * ObjectCapacity, D3D12_HEAP_TYPE_DEFAULT,
+    // Review-only tail. One offset per four blades, written at placement and shared by all their vertices.
+    static_assert(ObjectCapacity == MEADOW_SUPPORT_BASE && sizeof(ObjectInstance) == MEADOW_GROUPS * sizeof(UINT));
+    const UINT instanceSlots = ObjectCapacity + (mGrassReviewRoute ? ObjectClassCapacity : 0u);
+    mObjectInstances = CreateBuffer(md3dDevice.Get(), sizeof(ObjectInstance) * instanceSlots, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mObjectCounters = CreateBuffer(md3dDevice.Get(), ObjectCounters * sizeof(UINT), D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
@@ -1739,6 +1810,37 @@ bool D3DApp::InitDirect3D() {
     std::vector<UINT> shapeIndices, tuftIndices, woodIndices, outcropIndices;
     BuildRocks(shapeVertices, shapeIndices);
     BuildTufts(tuftVertices, tuftIndices);
+    float projected[2][4]={};
+    unsigned variants[4]={};
+    for (unsigned v=0;v<TuftVariants;++v) {
+        const unsigned group=(v<4 || v==12 || v==13)?0:v<6?1:v<8?2:3;
+        ++variants[group];
+        for (size_t j=0;j<tuftIndices.size();j+=3) {
+            const size_t base=v*TuftVertices;
+            const auto a=XMLoadFloat3(&tuftVertices[base+tuftIndices[j]].pos);
+            const auto b=XMLoadFloat3(&tuftVertices[base+tuftIndices[j+1]].pos);
+            const auto c=XMLoadFloat3(&tuftVertices[base+tuftIndices[j+2]].pos);
+            XMFLOAT3 area;
+            XMStoreFloat3(&area,XMVector3Cross(b-a,c-a));
+            projected[0][group]+=0.5f*std::abs(area.y);
+            projected[1][group]+=std::sqrt(area.x*area.x+area.z*area.z)/XM_PI;
+        }
+    }
+    for (unsigned k=0;k<2;++k)
+        mTuftProjection[k]={projected[k][0]/variants[0],projected[k][1]/variants[1],
+                            projected[k][2]/variants[2],projected[k][3]/variants[3]};
+    if (mGrassReviewRoute) {
+        // Keep the four wet-meadow ribbons and their index buffer. Gather four blade bases around each new root.
+        // Only vertices change here. Placement supplies the actual centre on the rendered terrain.
+        for (UINT i = 0; i < MEADOW_SHAPES * TuftVertices; ++i) {
+            const UINT base = i - i % TUFT_BLADE_VERTS;
+            ShapeVertex v = tuftVertices[i];
+            v.pos.x -= 0.88f * (tuftVertices[base].pos.x + tuftVertices[base + 1].pos.x) * 0.5f;
+            v.pos.z -= 0.88f * (tuftVertices[base].pos.z + tuftVertices[base + 1].pos.z) * 0.5f;
+            tuftVertices.push_back(v);
+        }
+    }
+    if (mGrassSurfaceRoute) BuildMeadowShoots(tuftVertices);
     BuildDeadwood(woodVertices, woodIndices);
     BuildOutcrops(outcropVertices, outcropIndices);
     const UINT rockIndexCount = UINT(shapeIndices.size());
@@ -1882,13 +1984,14 @@ bool D3DApp::InitDirect3D() {
     // Downloaded banks (tools/banques.ps1) live in assets\banks; an explicit path or a shared folder above still wins.
     const std::wstring cityFolder = resolveOptionalBank(mSettings.cityAssets, L"assets\\banks\\ville\\scene.bin", L"ville\\scene.bin", wcslen(L"\\scene.bin"));
     const std::wstring charFolder = resolveOptionalBank(mSettings.characterAssets, L"assets\\banks\\personnages\\characters.bin", L"personnages\\characters.bin", wcslen(L"\\characters.bin"));
-    mCity.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CitySrv, cityFolder, mSettings.seed, HdrFormat, SunFormat);
+    mCity.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CitySrv, cityFolder, mSettings.seed, HdrFormat, SunFormat,
+                     float(PlanetRadius), mSettings.cityAssets.empty());
     mCharacters.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CharactersSrv, charFolder, HdrFormat, SunFormat, VelocityFormat);
     // The bank on moon 1: its scene carries that moon's seed and its anchor in the moon's frame.
     const auto& moonBody=Celestial::Moons[MoonCityBody];
     mMoonCity.Initialize(md3dDevice.Get(),mCommandList.Get(),mSrvHeap.Get(),MoonCitySrv,
                          resolveOptionalBank(mSettings.cityMoonAssets,L"assets\\banks\\spatioport\\scene.bin",L"ville-lune\\scene.bin",wcslen(L"\\scene.bin")),moonBody.seed,
-                         HdrFormat,SunFormat,float(moonBody.radius));
+                         HdrFormat,SunFormat,float(moonBody.radius),mSettings.cityMoonAssets.empty());
     GradeMoonSurface();
     if (!mShip.Ready()) mView = View::Free;
     // The installer writes the bank marker after verifying and extracting all plant streams.
@@ -1918,11 +2021,17 @@ bool D3DApp::InitDirect3D() {
                                    : FindAbove(L"plantes\\climate_shrubs_v2");
     }
     if (catalogue.empty()) catalogue = L"assets\\foliage\\climate_shrubs_v2";
+    const auto opticsCpu=CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(),CanopyOpticsSrv,
+        md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
+    D3D12_SHADER_RESOURCE_VIEW_DESC emptyOptics={};
+    emptyOptics.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;emptyOptics.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE3D;
+    emptyOptics.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;emptyOptics.Texture3D.MipLevels=1;
+    md3dDevice->CreateShaderResourceView(nullptr,&emptyOptics,opticsCpu);
     try {
-        mPlanetFoliage.Initialize(md3dDevice.Get(), mCommandList.Get(), catalogue, HdrFormat, SunFormat, DXGI_FORMAT_D32_FLOAT,
+        mPlanetFoliage.Initialize(md3dDevice.Get(), mCommandList.Get(), mObjectDispatchSignature.Get(), catalogue, HdrFormat, SunFormat, DXGI_FORMAT_D32_FLOAT,
             CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), PlanetImpostorSrv,
                 md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)),
-            GpuDescriptor(PlanetImpostorSrv),mSettings.foliageTestLod);
+            GpuDescriptor(PlanetImpostorSrv),opticsCpu,mSettings.foliageTestLod);
     } catch (const std::exception& e) {
         wchar_t reason[512] = {};
         MultiByteToWideChar(CP_UTF8, 0, e.what(), -1, reason, _countof(reason));
@@ -2660,8 +2769,10 @@ void D3DApp::DrawWaterGuard(UINT ringCount)
     mCommandList->SetGraphicsRootConstantBufferView(0, frame);
     mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
     mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(LutSrv));
+    mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(MaterialSrv));
     mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(PlanetMapSrv));
     mCommandList->SetGraphicsRootDescriptorTable(11, GpuDescriptor(TectonicSrv));
+    mCommandList->SetGraphicsRootDescriptorTable(15, GpuDescriptor(FoliageShadowSrv));
     mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     mCommandList->IASetIndexBuffer(&mWaterGuardIndexView);
     const double span = WaterGuardReach + Length(mMeshOffset) + std::hypot(mConstants->camPlane.x, mConstants->camPlane.y);
@@ -2789,6 +2900,11 @@ void D3DApp::Draw() {
         mWindTime += stepElapsed * mWeatherRate;
         if (!mWeatherPaused || !mSettings.flightAudio.empty()) mWeatherTime += stepElapsed * mWeatherRate;
     }
+    // The calendar advances in simulation seconds. Authored dates and captures are reproducible.
+    if (!mSettings.Automated() && !mFixedDate && mCine.empty() && !mFlightTake.Connected() && mSettings.flightAudio.empty())
+        mYearDay = PlanetYear::Wrap(mYearDay + stepElapsed * mWeatherRate / 86400.0);
+    if (mOrbitalSun && !mSettings.Automated() && mCine.empty() && !mFlightTake.Connected() && mSettings.flightAudio.empty())
+        UpdateSeasonSun();
     // Sun input also moves the outer planets. Resolve their positions before moving an attached camera.
     if (mView == View::Free && GetForegroundWindow() == mhMainWnd) {
         const int turn = int(GetAsyncKeyState('P') < 0) - int(GetAsyncKeyState('O') < 0);
@@ -2940,7 +3056,26 @@ void D3DApp::Draw() {
     // Pixels work from it in float, with exact lattice indices at the planet's scale.
     const double ax = std::round(bodyCamera.x / kDetailUnit), ay = std::round(bodyCamera.y / kDetailUnit),
         az = std::round(bodyCamera.z / kDetailUnit);
-    mConstants->detailAnchor = { (int32_t)ax, (int32_t)ay, (int32_t)az, 0 };
+    const bool gameBiomes = mHabitatTrial == HabitatTrial::Off && mGrassReview == GrassReview::Off
+                         && mBiomeReview == BiomeReview::Off && mShoreReview == ShoreReview::Off;
+    const bool formations = mHabitatTrial == HabitatTrial::Formations;
+    const bool seasons = mHabitatTrial == HabitatTrial::AnnualCycle;
+    const bool treesInSeason = mHabitatTrial == HabitatTrial::TreeCycle;
+    const bool handoffReview=mHabitatTrial==HabitatTrial::CanopyHandoff;
+    const bool handoff=!handoffReview || mHabitatAfter;
+    const bool diverse = gameBiomes || handoffReview || seasons || treesInSeason || (formations && mHabitatAfter);
+    const bool woodland = diverse || formations || (mHabitatTrial == HabitatTrial::WoodlandLayout && mHabitatAfter);
+    const uint32_t surfaceFlags = (mHabitatTrial != HabitatTrial::ShingleRelief || mHabitatAfter ? SHINGLE_RELIEF_FLAG : 0u)
+                                | (handoff ? CANOPY_HANDOFF_FLAG : 0u)
+                                | (woodland ? WOODLAND_LAYOUT_FLAG : 0u)
+                                | (diverse ? BIOME_DIVERSITY_FLAG : 0u)
+                                | (mHabitatTrial != HabitatTrial::ShingleSorting || mHabitatAfter ? SHINGLE_SORTING_FLAG : 0u);
+    std::copy(mTuftProjection,mTuftProjection+2,mConstants->tuftProjection);
+    mConstants->planetSeason = {float(PlanetYear::NorthWave(mYearDay - 18.0)), float(PlanetYear::NorthWave(mYearDay - 21.0)),
+                                (gameBiomes || handoffReview || (treesInSeason && mHabitatAfter)) ? 1.0f : 0.0f,
+                                (gameBiomes || handoffReview || treesInSeason || (seasons && mHabitatAfter))
+                                    ? 2.0f + float(PlanetYear::NorthWave(mYearDay + PlanetYear::Days * 0.25 - 55.0)) : 0.0f};
+    mConstants->detailAnchor = { (int32_t)ax, (int32_t)ay, (int32_t)az, (int32_t)surfaceFlags };
     mConstants->detailOrigin = { (float)(bodyCamera.x - ax * kDetailUnit), (float)(bodyCamera.y - ay * kDetailUnit),
         (float)(bodyCamera.z - az * kDetailUnit), (float)kDetailUnit };
 
@@ -3055,6 +3190,14 @@ void D3DApp::Draw() {
     }
     if (mShip.Ready()) UpdateShipFrame(dt, faceX, faceY, faceZ);
     UpdateCityFrame(faceX,faceY,faceZ,view*proj);
+    const bool forestCityActive=mConstants->cityLandGrid.w>0.5f;
+    if (mForestErosionMode!=mErosionMode || forestCityActive!=mForestCityActive) {
+        mForestCache.Reset();
+        mForestErosionMode=mErosionMode;
+        mForestCityActive=forestCityActive;
+    }
+    mConstants->forest=mForestCache.Update(up,bodyRadius,
+        earthDetailed && mPlanetFoliage.Enabled() && !mSettings.noPlants && clearance<1800.0);
     UpdateShuttleTwin(dt, faceX, faceY, faceZ);
     // The lunar pads' domes (Dome.h). A dome holds its air once the player's shuttle, parked under it, has opened its
     // hatch; it comes down when that hatch is sealed again and stays down behind the shuttle. For the second shuttle it
@@ -3184,7 +3327,14 @@ void D3DApp::Draw() {
                             + (mPlanetFoliage.Enabled() ? 0.0f : 4.0f) + 8.0f * float(mFoliageFadeFrame++ & 63u)
                             + (mPlanetFoliage.Diverse() ? 512.0f : 0.0f) + (mPlanetFoliage.ArtDirected() ? 1024.0f : 0.0f)
                             + (mPlanetFoliage.GeneratedBank() ? 2048.0f : 0.0f) + (TemporalAA() ? 4096.0f : 0.0f)
-                            + (mSettings.foliageWhiteNoise ? 8192.0f : 0.0f),
+                            + (mSettings.foliageWhiteNoise ? 8192.0f : 0.0f)
+                            + float(ShoreFlags(mShoreReview))
+                            + (mHabitatTrial != HabitatTrial::Crowns || mHabitatAfter ? float(BIOME_CROWN_FLAG) : 0.0f)
+                            + (mHabitatTrial != HabitatTrial::BankFilter || mHabitatAfter ? float(SHORE_FILTER_FLAG) : 0.0f)
+                            + (mHabitatTrial != HabitatTrial::BeachMaterial || mHabitatAfter ? float(BEACH_MATERIAL_FLAG) : 0.0f)
+                            + (mBiomeReview == BiomeReview::Season ? float(BIOME_SEASON_FLAG) : 0.0f)
+                            + (mGrassReview == GrassReview::Surface
+                               ? float(MEADOW_SURFACE_FLAG | (UINT(mGrassPalette) << MEADOW_PALETTE_SHIFT)) : 0.0f),
                         2.0f * std::tan(fovY * 0.5f) / float(mClientHeight) };
     // The clouds' frame (Clouds.hlsli, b1). Their diagnostic views of the weather map and of their shadow take the single
     // pass, whatever MYPLANETENGINE_CLOUD_FULL.
@@ -3612,7 +3762,8 @@ void D3DApp::Draw() {
         placement.foot[i] = (&foot.x)[i];
     }
     placement.pixelAngle = 2.0f * std::tan(fovY * 0.5f) / float(mClientHeight);
-    placement.flags = (mSettings.objectPop ? 1u : 0u) | (mSettings.objectCensus && mSettings.batch ? 2u : 0u);
+    placement.flags = (mSettings.objectPop ? 1u : 0u) | (mSettings.objectCensus && mSettings.batch ? 2u : 0u)
+                    | (mGrassReview == GrassReview::Meadow || mGrassReview == GrassReview::Surface ? 4u : 0u);
     const double plantReach = 0.5 * PlanetPlantWindow * 32.0; // the plants' windows' half width (m): tiles of 32 m
     const double reach = 2.0 * plantReach / bodyRadius;
     for (int axis = 0; axis < 3; ++axis) {
@@ -3644,6 +3795,9 @@ void D3DApp::Draw() {
     mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
     mCommandList->SetComputeRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
     mCommandList->SetComputeRootUnorderedAccessView(2, mObjectInstances->GetGPUVirtualAddress());
+    // u4 is owned by plant scratch during the later, separate plant dispatch.
+    mCommandList->SetComputeRootUnorderedAccessView(11, mObjectInstances->GetGPUVirtualAddress()
+        + (mGrassReviewRoute ? sizeof(ObjectInstance) * ObjectCapacity : 0));
     mCommandList->SetComputeRootUnorderedAccessView(3, mObjectCounters->GetGPUVirtualAddress());
     mCommandList->SetComputeRootDescriptorTable(4, GpuDescriptor(MaterialSrv));
     mCommandList->SetComputeRoot32BitConstants(5, sizeof(PlacementConstants) / 4, &placement, 0);
@@ -3656,6 +3810,20 @@ void D3DApp::Draw() {
 #if TERRAIN_FOLD_REVIEW
     mCommandList->SetComputeRootDescriptorTable(19, GpuDescriptor(FoldSrv));
 #endif
+    const UINT forestPages=mConstants->forest.clock[2];
+    if (forestPages) {
+        const auto write=CD3DX12_RESOURCE_BARRIER::Transition(mForestColumns.Get(),
+            ForestColumnRead,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        mCommandList->ResourceBarrier(1,&write);
+        mCommandList->SetComputeRootUnorderedAccessView(6,mForestColumns->GetGPUVirtualAddress());
+        mCommandList->SetPipelineState(mForestBuildPSO.Get());
+        mCommandList->Dispatch(forestPages,1,1);
+        const auto read=CD3DX12_RESOURCE_BARRIER::Transition(mForestColumns.Get(),
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,ForestColumnRead);
+        mCommandList->ResourceBarrier(1,&read);
+        mCommandList->SetComputeRootUnorderedAccessView(6,mObjectCandidates->GetGPUVirtualAddress());
+        mCommandList->SetPipelineState(mObjectCandidatesPSO.Get());
+    }
     const double faceCell = 2.0 * halfWidth / double(FaceCells);
     const auto placeClass = [&](UINT firstSlice, UINT count, int firstOctave, UINT window, double maxCells) {
         UINT skip = 0;
@@ -3718,7 +3886,8 @@ void D3DApp::Draw() {
     if (mObjectInstancesReadback)
         mCommandList->CopyBufferRegion(mObjectInstancesReadback.Get(), 0, mObjectInstances.Get(), 0, sizeof(ObjectInstance) * ObjectCapacity);
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 8);
-    if(earthDetailed)mPlanetFoliage.Classify(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), mObjectInstances.Get(), mObjectCounters.Get());
+    if(earthDetailed)mPlanetFoliage.Classify(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+        mObjectInstances.Get(), mObjectCounters.Get(), mForestColumns->GetGPUVirtualAddress(), GpuDescriptor(TectonicSrv + 2));
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 9);
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 3);
 
@@ -4290,6 +4459,16 @@ void D3DApp::Draw() {
         mTimestampBuffer.Get(), 23 * sizeof(UINT64));
     mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 35, 4,
         mTimestampBuffer.Get(), 35 * sizeof(UINT64));
+    ComPtr<ID3D12Resource> forestCapture;
+    constexpr UINT forestBytes=FOREST_GRID_SIDE*FOREST_GRID_SIDE*16u;
+    if (capture && !mSettings.capturePath.empty() && mDiagnosticView==48.0f && mConstants->forest.chart[1]) {
+        forestCapture=CreateBuffer(md3dDevice.Get(),forestBytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+        auto copy=CD3DX12_RESOURCE_BARRIER::Transition(mForestColumns.Get(),ForestColumnRead,D3D12_RESOURCE_STATE_COPY_SOURCE);
+        mCommandList->ResourceBarrier(1,&copy);
+        mCommandList->CopyBufferRegion(forestCapture.Get(),0,mForestColumns.Get(),0,forestBytes);
+        auto read=CD3DX12_RESOURCE_BARRIER::Transition(mForestColumns.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,ForestColumnRead);
+        mCommandList->ResourceBarrier(1,&read);
+    }
     if (capture && mScreenCaptureBuffer && mConstants->screenRelief.z > 0.0f) {
         auto screenToCopy = CD3DX12_RESOURCE_BARRIER::Transition(mScreenPositions.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
             D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -4334,6 +4513,19 @@ void D3DApp::Draw() {
     WaitForPreviousFrame();
     QueryPerformanceCounter(&cpuMarks[4]);
 
+    if (forestCapture) {
+        void* columns=nullptr;
+        const CD3DX12_RANGE range(0,forestBytes);
+        Check(forestCapture->Map(0,&range,&columns),"Forest column readback failed.");
+        FILE* file=nullptr;
+        if (!_wfopen_s(&file,(mSettings.capturePath+L".forest-columns.bin").c_str(),L"wb") && file) {
+            fwrite(&mConstants->forest,sizeof(mConstants->forest),1,file);
+            fwrite(columns,1,forestBytes,file);
+            fclose(file);
+        }
+        const CD3DX12_RANGE noWrites(0,0);
+        forestCapture->Unmap(0,&noWrites);
+    }
     ReadGpuTimes();
     mPlanetFoliage.ReadStats();
     SumBatchTimes(cpuMarks, usePlantHiZ);
@@ -4400,10 +4592,55 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
     if (mTitleTimer < 0.25f && !captureFrame) return;
 
     const std::wstring cameraSpeed = mView == View::Free ? L" | vitesse " + FormatDistance(mCameraSpeed) + L"/s" : L"";
+    wchar_t grassMode[80] = {};
+    if (mHabitatTrial == HabitatTrial::CanopyHandoff) {
+        swprintf_s(grassMode,L" | raccord %s (%s) | %02d/%02d | graine %u",mHabitatAfter ? L"B BANQUE" : L"A INITIAL",
+            mTests.size()<12 ? L"F12" : L"Ctrl+F12",PlanetYear::DayOfMonth(mYearDay),PlanetYear::Month(mYearDay),mSettings.seed);
+    } else if (mHabitatTrial == HabitatTrial::TreeCycle) {
+        swprintf_s(grassMode, L" | feuillage %s (%s) | %02d/%02d | graine %u", mHabitatAfter ? L"B SAISON" : L"A ANNUEL",
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12", PlanetYear::DayOfMonth(mYearDay), PlanetYear::Month(mYearDay), mSettings.seed);
+    } else if (mHabitatTrial == HabitatTrial::Formations || mHabitatTrial == HabitatTrial::AnnualCycle) {
+        const bool calendar = mHabitatTrial == HabitatTrial::AnnualCycle;
+        swprintf_s(grassMode, L" | %s %s (%s) | %02d/%02d | graine %u",
+                   calendar ? L"saisons" : L"biomes", mHabitatAfter ? (calendar ? L"B CYCLE" : L"B FORMATIONS") : L"A AVANT",
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12", PlanetYear::DayOfMonth(mYearDay), PlanetYear::Month(mYearDay), mSettings.seed);
+    } else if (mHabitatTrial == HabitatTrial::WoodlandLayout) {
+        swprintf_s(grassMode, L" | bosquets %s (%s) | graine %u", mHabitatAfter ? L"B TROUEES" : L"A ACTUEL",
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12", mSettings.seed);
+    } else if (mHabitatTrial == HabitatTrial::ShingleSorting) {
+        swprintf_s(grassMode, L" | galets %s (%s)", mHabitatAfter ? L"B TRIES" : L"A RELIEF INITIAL",
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12");
+    } else if (mHabitatTrial != HabitatTrial::Off) {
+        const wchar_t* subject = mHabitatTrial == HabitatTrial::Crowns ? L"couronnes" :
+                                 mHabitatTrial == HabitatTrial::BankFilter ? L"berges" :
+                                 mHabitatTrial == HabitatTrial::ShingleRelief ? L"galets" : L"plages";
+        const wchar_t* after = mHabitatTrial == HabitatTrial::Crowns ? L"B CLIMAT" :
+                               mHabitatTrial == HabitatTrial::BankFilter ? L"B FILTRE" :
+                               mHabitatTrial == HabitatTrial::ShingleRelief ? L"B RELIEF" : L"B SEDIMENTS";
+        swprintf_s(grassMode, L" | %s %s (%s)", subject, mHabitatAfter ? after :
+                   (mHabitatTrial == HabitatTrial::ShingleRelief ? L"A PLATS" : L"A AVANT"),
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12");
+    } else if (mBiomeReview != BiomeReview::Off) {
+        swprintf_s(grassMode, L" | biomes %s (%s)", mBiomeReview == BiomeReview::Season ? L"B SAISONS" : L"A AVANT",
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12");
+    } else if (mShoreReview != ShoreReview::Off) {
+        const wchar_t* name = mShoreReview == ShoreReview::ActiveBeach ? L"B PLAGE" :
+                              mShoreReview == ShoreReview::PreviousBeach ? L"A HABITATS" :
+                              mShoreReview == ShoreReview::Habitat ? L"B HABITATS" : L"A AVANT";
+        swprintf_s(grassMode, L" | rives %s (%s)", name,
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12");
+    } else if (mGrassPalette != MeadowPalette::Off) {
+        const wchar_t* name = mGrassPalette == MeadowPalette::Original ? L"A ORIGINE"
+                            : mGrassPalette == MeadowPalette::Pigment ? L"B PIGMENT" : L"C FEUILLE";
+        swprintf_s(grassMode, L" | herbe %s (%s)", name, mTests.size() < 12 ? L"F12" : L"Ctrl+F12");
+    } else if (mGrassReview != GrassReview::Off)
+        swprintf_s(grassMode, L" | herbe %s (%s)", mGrassReview == GrassReview::Surface ? L"TAPIS"
+                   : mGrassReview == GrassReview::Meadow ? (mGrassSurfaceRoute ? L"AVANT" : L"PRAIRIE") : L"TOUFFES",
+                   mTests.size() < 12 ? L"F12" : L"Ctrl+F12");
     wchar_t title[2048];
-    swprintf_s(title, L"MyPlanetEngine | hauteur %s | sol %s | face \u00B1%s (k=%g) | %u anneaux%s"
+    swprintf_s(title, L"MyPlanetEngine%s | hauteur %s | sol %s | face \u00B1%s (k=%g) | %u anneaux%s"
         L" | GPU calcul %.1f ms (FFT %.2f, ecran %.1f), rendu %.2f ms (min %.2f), objets %.2f + %.2f ms | %.0f fps%s",
-        FormatDistance(clearance).c_str(), FormatDistance(mGroundHeight).c_str(), FormatDistance(halfWidth).c_str(),
+        grassMode, FormatDistance(clearance).c_str(), FormatDistance(mGroundHeight).c_str(), FormatDistance(halfWidth).c_str(),
         mFaceFactor, ringCount, cameraSpeed.c_str(), mComputeMs / mTitleFrames, mOceanMs / mTitleFrames, mScreenReliefMs / mTitleFrames, mDrawMs / mTitleFrames, mDrawMinMs, mObjectMs / mTitleFrames,
         mObjectDrawMs / mTitleFrames,
         mTitleTimer > 0.0f ? mTitleFrames / mTitleTimer : 0.0f, mWireframe ? L" | fil de fer" : L"");
@@ -4471,8 +4708,8 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
         mErosionMode == 2 ? L"compl\u00E8te" : mErosionMode == 1 ? L"ravines" : L"sans");
     wcscat_s(title, clouds);
     if (!mLabel.empty()) { wcscat_s(title, L" | "); wcscat_s(title, mLabel.c_str()); }
-    wchar_t weather[64];
-    swprintf_s(weather, L" | meteo %.1f s %s x%.0f", mWeatherTime, mWeatherPaused ? L"pause" : L"", mWeatherRate);
+    wchar_t weather[96];
+    swprintf_s(weather, L" | date %02d/%02d | meteo %.1f s %s x%.0f", PlanetYear::DayOfMonth(mYearDay), PlanetYear::Month(mYearDay), mWeatherTime, mWeatherPaused ? L"pause" : L"", mWeatherRate);
     wcscat_s(title, weather);
     if (!mTestLabel.empty()) { wcscat_s(title, L" | test : "); wcscat_s(title, mTestLabel.c_str()); }
     wchar_t display[128];
@@ -4524,6 +4761,14 @@ std::wstring D3DApp::ObjectStatsText() const {
         L" | plantes %u + %u lointaines, %u flottent, de %.2f px au plus | bois mort %u",
         s[DrawInstances], s[TuftInstances], s[Evaluated], s[Measured] ? 0.01 * s[GapSum] / s[Measured] : 0.0, 0.01 * s[GapBelow], 0.1 * s[FloatRatio],
         s[Floating], 0.01 * s[GapAbove], 0.1 * s[SinkRatio], 0.01 * s[GapPixels], s[PlantsPlaced], s[PlantsCoarse], s[PlantFloating], 0.01 * s[PlantGap], s[DeadwoodArguments + 1]);
+    if (mGrassReview != GrassReview::Off) {
+        wchar_t grass[128];
+        const UINT blades = TUFT_BLADES * s[TuftInstances] + (mGrassReview == GrassReview::Surface
+                            ? (MEADOW_GROUP_BLADES - 1u) * s[MEADOW_GROUPS_DRAWN] : 0u);
+        swprintf_s(grass, L" | herbe %u triangles, %u/%u groupes repartis, %u brins",
+            (s[TuftArguments] / 3u) * s[TuftInstances], s[MEADOW_GROUPS_DRAWN], MEADOW_GROUPS * s[TuftInstances], blades);
+        return std::wstring(text) + grass;
+    }
     return text;
 }
 
@@ -4644,6 +4889,45 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_KEYDOWN: {
         if (lParam & (1 << 30)) break; // ignore auto-repeat
+        if ((wParam == VK_F5 || wParam == VK_F6) && (GetKeyState(VK_SHIFT) & 0x8000)) {
+            mYearDay = PlanetYear::StepMonth(mYearDay, wParam == VK_F6 ? 1 : -1);
+            mOrbitalSun = true;
+            UpdateSeasonSun();
+            mHistoryValid = mCloudHistoryValid = false;
+            return 0;
+        }
+        if (wParam == VK_F12 && mGrassReview != GrassReview::Off
+            && (mTests.size() < 12 || (GetKeyState(VK_CONTROL) & 0x8000))) {
+            if (mHabitatTrial != HabitatTrial::Off) {
+                mHabitatAfter = !mHabitatAfter;
+                if (mHabitatTrial == HabitatTrial::BankFilter)
+                    mTerrainKept = mScreenKept = false;
+                if (mHabitatTrial == HabitatTrial::CanopyHandoff)
+                    mPlanetPlantPlacement.Reset();
+                if (mHabitatTrial == HabitatTrial::Crowns || mHabitatTrial == HabitatTrial::WoodlandLayout || mHabitatTrial == HabitatTrial::Formations) {
+                    mPlanetPlantPlacement.Reset();
+                    mForestCache.Reset();
+                }
+            } else if (mBiomeReview != BiomeReview::Off) {
+                mBiomeReview = mBiomeReview == BiomeReview::Season ? BiomeReview::Original : BiomeReview::Season;
+            } else if (mShoreReview != ShoreReview::Off) {
+                if (mShoreReview == ShoreReview::ActiveBeach || mShoreReview == ShoreReview::PreviousBeach)
+                    mShoreReview = mShoreReview == ShoreReview::ActiveBeach ? ShoreReview::PreviousBeach : ShoreReview::ActiveBeach;
+                else
+                    mShoreReview = mShoreReview == ShoreReview::Habitat ? ShoreReview::Original : ShoreReview::Habitat;
+                mPlanetPlantPlacement.Reset();
+                mForestCache.Reset();
+            } else if (mGrassPalette != MeadowPalette::Off) {
+                mGrassPalette = mGrassPalette == MeadowPalette::Original ? MeadowPalette::Pigment
+                              : mGrassPalette == MeadowPalette::Pigment ? MeadowPalette::Light : MeadowPalette::Original;
+            } else {
+                const auto before = mGrassSurfaceRoute ? GrassReview::Meadow : GrassReview::Tufts;
+                const auto after = mGrassSurfaceRoute ? GrassReview::Surface : GrassReview::Meadow;
+                mGrassReview = mGrassReview == after ? before : after;
+            }
+            mHistoryValid = false;
+            return 0;
+        }
         // A quick throttle tap can begin and end between two rendered frames.
         if (TransportInView() && (wParam == VK_UP || wParam == VK_DOWN || wParam == 'X'))
             FlightDynamics::SelectTransportPower(mTransport, FlightDynamics::DensityAtAltitude(Length(mShipPos) - PlanetRadius),

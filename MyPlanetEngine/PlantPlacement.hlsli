@@ -34,7 +34,7 @@ float PlantChance(Candidate k, float3 footprints, float spread, out uint species
     const float total = footprints.x + footprints.y + footprints.z;
     const float pick = (float(k.looks.x & 0xFFu) + 0.5) / 256.0 * total;
     species = pick < footprints.x ? CONIFER : pick < footprints.x + footprints.y ? BROADLEAF : SHRUB;
-    return total * 1.47 * k.chance / CrownArea(species, spread);
+    return total * OPTICS_STEM_DENSITY * k.chance / CrownArea(species, spread);
 }
 
 // The placement bound with every habitat present on the exact tile and the narrowest crown.
@@ -48,7 +48,7 @@ float PlantBound(Candidate k, Vegetation v)
             -log(max(1.0-HerbCeiling()*v.herbs*v.able,1e-4))*OctaveShare(k.octave,0.65);
     }
     const float area = f.x > 0.0 ? CrownArea(CONIFER, 1.0) : f.y > 0.0 ? CrownArea(BROADLEAF, v.spread) : CrownArea(SHRUB, 1.0);
-    return (f.x + f.y + f.z) * 1.47 * k.chance / area;
+    return (f.x + f.y + f.z) * OPTICS_STEM_DENSITY * k.chance / area;
 }
 
 // The tile's cell i, 0 to 15.
@@ -157,7 +157,7 @@ bool KnownEmptyPlantTile(uint3 key)
     return false;
 }
 
-bool GroundCached(uint3 key, out float3 e)
+bool GroundCached(uint3 key, out float4 e)
 {
     e = 0.0;
     const uint bucket = Hash(key).x & (GROUND_BUCKETS - 1u);
@@ -167,13 +167,13 @@ bool GroundCached(uint3 key, out float3 e)
         const uint4 a = groundRead[2u * slot];
         if (all(a.xyz == key))
         {
-            e = float3(asfloat(a.w), asfloat(groundRead[2u * slot + 1u].xy));
+            e = float4(asfloat(a.w), asfloat(groundRead[2u * slot + 1u].xyw));
             return true;
         }
     }
     return false;
 }
-uint KeepGround(uint3 key, float3 e)
+uint KeepGround(uint3 key, float4 e)
 {
     const uint bucket = Hash(key).x & (GROUND_BUCKETS - 1u);
     [loop] for (uint s = 0; s < 4; ++s)
@@ -184,7 +184,7 @@ uint KeepGround(uint3 key, float3 e)
         if (taken == 0u)
         {
             groundWrite[2u * slot] = uint4(key, asuint(e.x));
-            groundWrite[2u * slot + 1u] = uint4(asuint(e.yz), 0u, 0u);
+            groundWrite[2u * slot + 1u] = uint4(asuint(e.yz), 0u, asuint(e.w));
             return slot;
         }
     }
@@ -197,7 +197,7 @@ void MarkEmptyPlantTile(uint slot)
         groundWrite[2u * slot + 1u].z = 1u;
 }
 // This frame's, kept by PlanetPlantGround before the heavy pass: no thread of the heavy pass writes its key.
-bool GroundKept(uint3 key, out float3 e)
+bool GroundKept(uint3 key, out float4 e)
 {
     e = 0.0;
     const uint bucket = Hash(key).x & (GROUND_BUCKETS - 1u);
@@ -207,7 +207,7 @@ bool GroundKept(uint3 key, out float3 e)
         const uint4 a = groundWrite[2u * slot];
         if (all(a.xyz == key))
         {
-            e = float3(asfloat(a.w), asfloat(groundWrite[2u * slot + 1u].xy));
+            e = float4(asfloat(a.w), asfloat(groundWrite[2u * slot + 1u].xyw));
             return true;
         }
     }
@@ -219,17 +219,25 @@ uint3 TileGroundKey(uint slice, uint plane, int2 tile, uint first)
 {
     return uint3((uint)tile.x, (uint)tile.y, 0x80000000u | ((slice - PLANT_SLICE) & 0xFu) | first << 4 | (uint)planes[plane].x << 8 | (planes[plane].y > 0 ? 1u << 10 : 0u));
 }
-float3 TileGround(Candidate k)
+float4 TileGround(Candidate k)
 {
     const float3 up = k.up, t1 = normalize(Axis(k.b) - up * dot(up, Axis(k.b))), t2 = cross(up, t1);
     const double3 u = k.p * INV_R;
     const double step = (double)(0.5 * k.d) * INV_R;
     const double3 offsets[3] = { double3(0.0L, 0.0L, 0.0L), (double3)t1 * step, (double3)t2 * step };
-    float e[3];
+    float e[3], nearestChannel = 1e9;
     [loop]
     for (uint s = 0u; s < 3u; ++s)
+    {
         e[s] = ExactElevation(u + offsets[s]);
-    return float3(e[0], e[1], e[2]);
+        nearestChannel = min(nearestChannel, gChannelDistance);
+    }
+    const float high = max(e[0], max(e[1], e[2])), low = min(e[0], min(e[1], e[2]));
+    const float slope = length(float2(e[1] - e[0], e[2] - e[0])) / (0.5 * k.d);
+    float sea = 0.0;
+    [branch] if (ShoreVegetationEnabled() && k.d >= 1.0 && high > 0.0 && low < 6.1 + k.d * slope && slope < BEACH_SLOPE.y)
+        sea = BeachSeaAccess(u, t1, t2);
+    return float4(e[0], e[1], e[2], (nearestChannel < 40.0 + 2.0 * k.d ? 2.0 : 0.0) + sea);
 }
 
 // The light pass's survivors whose ground the last frame did not keep, for PlanetPlantGround: their rivers computed by
@@ -237,7 +245,7 @@ float3 TileGround(Candidate k)
 void ListGroundMiss(uint4 record)
 {
     const uint slice = (record.x & 0xFFu) / 4, plane = record.x % 4, first = (record.x >> 8) & 0xFFu;
-    float3 e;
+    float4 e;
     if (GroundCached(TileGroundKey(slice, plane, int2(record.yz), first), e))
         return;
     uint slot;
@@ -256,6 +264,32 @@ void PlantTileGround(uint4 record)
     Candidate k;
     MakeCandidate(slice, plane, TileCell(int2(record.yz), first), k);
     KeepGround(TileGroundKey(slice, plane, int2(record.yz), first), TileGround(k));
+}
+
+#include "WoodlandPlantSupport.hlsli"
+
+// Keep the admitted root's model, projected LOD extents and azimuth. Meshes, proxies
+// and shadows then draw the same reshaped tree. The four original ground probes define
+// the quadratic surface at the smaller root collar as well.
+void ShapeTropicalCrown(Candidate k, float2 formation, float canopyHeight, inout ObjectInstance o)
+{
+    const float width=TropicalCrownWidth(formation);
+    const float height=TropicalTreeHeight(formation,o.size/max(canopyHeight,0.01));
+    if (width==1.0 && height==1.0) return;
+    if (o.axisX.x<2.0) {
+        const float pixels=PlanetFoliagePixels(o,BROADLEAF), geometry=PlanetFoliageGeometryPixels(o,BROADLEAF);
+        o.axisX=float3(asfloat(0x40000000u|(k.looks.y>>8u)),pixels,geometry);
+    }
+    if (width<1.0 && GameVegetation()) {
+        const float oldRadius=PlantRootRadius(o.size,o.axisY.y,o.seed);
+        const float newRadius=PlantRootRadius(o.size,width*o.axisY.y,o.seed);
+        const uint bits=asuint(o.albedo.z);
+        o.albedo.z=asfloat(PackRootContacts(
+            RootContactHeight(bits,newRadius,0.0,oldRadius),RootContactHeight(bits,-newRadius,0.0,oldRadius),
+            RootContactHeight(bits,0.0,newRadius,oldRadius),RootContactHeight(bits,0.0,-newRadius,oldRadius),newRadius));
+    }
+    o.size *= height;
+    o.axisY.y *= width/height;
 }
 
 // The heavy pass for a tile: the exact ground, its slope and materials at its first cell; the climate there; then each
@@ -280,7 +314,7 @@ void PlacePlantTile(uint4 record, uint tileIndex)
     // A function of the tile alone, kept from frame to frame (GroundCached); else computed by PlanetPlantGround this frame
     // (GroundKept); else here, past its list's capacity.
     const uint3 groundKey = TileGroundKey(slice, plane, tile, first);
-    float3 e;
+    float4 e;
     uint ownedSlot = NO_GROUND_SLOT;
     if (GroundCached(groundKey, e))
         ownedSlot = KeepGround(groundKey, e);
@@ -312,10 +346,25 @@ void PlacePlantTile(uint4 record, uint tileIndex)
                                         t1 * k.d, t2 * k.d, 0.0, 0.0, 0.0);
     Vegetation tileV = VegetationAt(m.temperature, m.humidity, m.coldSigma, m.amplitude, Exposure(up, e0));
     tileV.able = PlantGround(m);
+    const float2 tropicalClimate=TropicalFormationClimate(m,tileV);
     tileV.herbs *= (GameVegetation()?0.3+0.7*m.grassAmount:m.grassAmount)*(1.0-m.snow);
+    const bool seasonalCrowns = GeneratedVegetationBank() && SeasonalCrownsEnabled();
+    const bool regionalForests = RegionalForestsEnabled();
+    const bool layout = GeneratedVegetationBank() && ((uint)detailAnchor.w & WOODLAND_LAYOUT_FLAG) != 0u;
+    const float2 crownHabitat = seasonalCrowns || layout ? DrylandCrownHabitat(m, tileV) : 0.0;
+    const float layoutStrength = layout ? WoodlandLayoutStrength(crownHabitat,m,tileV,length(slope)) : 0.0;
     const float2 community=DiverseVegetation() ? Fbm3(q0,log2(2048.0),log2(512.0),log2(k.d),0.6,83u).xy : 0.0;
     const float flowerPatches=DiverseVegetation() && k.d<4.0 && tileV.herbs*tileV.able>0.0
         ? Fbm3(q0,4.0,2.0,log2(k.d),0.53,619u).x : 0.0;
+    // The spare cache word holds river proximity and the tile's local sea access.
+    const bool nearChannel = e.w >= 2.0;
+    Materials rootSite = m;
+    const float localSea = e.w - (nearChannel ? 2.0 : 0.0);
+    rootSite.sandyShore = WoodyShoreSupport(m, localSea, length(slope));
+    const float low = min(e0, min(e1, e2)) - 2.0 * k.d * max(0.20, length(slope));
+    const bool beachTile = ActiveBeachEnabled() && low < BEACH_ROOT_LIMIT;
+    const bool shoreTile = ShoreVegetationEnabled() && (nearChannel || beachTile ||
+        (rootSite.sandyShore.z > 0.0 && low < 2.7 * rootSite.sandyShore.y));
     const float bound = PlantBound(k, tileV) * 1.0001;
     const float sunShare = SunAboveHorizon(dot(upLocal, lightDir.xyz), horizon, 0.0);
 
@@ -360,15 +409,40 @@ void PlacePlantTile(uint4 record, uint tileIndex)
         float3 pos = FaceLocal((float3)(k.p + (double3)(k.up * e) - cam));
         if(CityOccupied(pos)||(k.size>3.0&&CityCorridor(pos)))continue; // the guideway's corridor: trees and tall shrubs only
         float span = k.size / (length(pos) * pixelAngle);
-        if (span > PLANT_LOD_PIXELS.y)
+        if (span > PLANT_LOD_PIXELS.y || shoreTile)
         {
             // Its exact ground, kept as the tile's: its cell's key.
             const uint3 plantKey = groundKey | uint3(0u, 0u, 1u << 11 | i << 12);
-            float3 exact;
+            float4 exact;
             if (!GroundCached(plantKey, exact))
             {
                 const float height = ExactElevation(k.p * INV_R);
-                exact = float3(height, gWaterLevel, 0.0); // y: the same water decision as the ground query; z: root contacts
+                exact = float4(height, gWaterLevel, 0.0, gBarMobility);
+                [branch] if (beachTile && height < BEACH_ROOT_LIMIT)
+                {
+                    // A large tile can straddle the waterline. Evaluate the sediment bands at this root's
+                    // height and position, then retain its cover with the existing ground-cache entry.
+                    const float3 rootQ = (float3)(k.p + (double3)k.up * (double)height - (double3)detailAnchor.xyz * (double)detailOrigin.w);
+                    Materials root = GroundMaterials(rootQ, height, FaceLocal(k.up), normalLocal, normalLocal, k.up.y,
+                        poleward, log2(k.d), t1 * k.d, t2 * k.d, 0.0, 0.0, 0.0);
+                    root.sandyShore = WoodyShoreSupport(root, localSea, length(slope));
+                    float rootCover = EstablishedShoreCover(ShoreAt(root, height, length(slope), exact.w, k.up));
+                    [branch] if (rootCover > 0.0)
+                    {
+                        if (OnActiveBeachScarp(root, height, exact.y, k.p * INV_R, rootEast, rootNorth))
+                            rootCover = 0.0;
+                    }
+                    exact.w = -1.0 - rootCover;
+                }
+            }
+            float cover = 1.0;
+            [branch] if (shoreTile)
+                cover = exact.w < 0.0 ? -1.0 - exact.w
+                    : EstablishedShoreCover(ShoreAt(rootSite, exact.x, length(slope), exact.w, k.up));
+            if (shoreTile && k.accept >= chance * cover)
+            {
+                KeepGround(plantKey, exact);
+                continue;
             }
             if (rooted && span>192.0) {
                 if (exact.z==0.0) {
@@ -416,9 +490,12 @@ void PlacePlantTile(uint4 record, uint tileIndex)
         const float undeformedE = e;
 #endif
         const float meshCell = MeshCell(xy);
-        const float2 pixels = PlantPixelRange();
+        const float distance = length(pos);
+        const float pixelScale = species < SHRUB ? ForestPixelScale(TreesHere(v), distance,
+                                                -dot(pos,upLocal)/max(distance,1e-4)) : 1.0;
+        const float2 pixels = PlantPixelRange() * pixelScale;
         const float fade = flags & 1u ? step(lerp(pixels.x, pixels.y, 0.5), span) * step(meshCell / k.size, lerp(OBJECT_CELLS.x, OBJECT_CELLS.y, 0.5))
-                                      : PlantFade(k.size, length(pos), pixelAngle, meshCell);
+                                      : PlantFade(k.size, distance, pixelAngle * pixelScale, meshCell);
         // Drawn whole or not at all, never growing: from its own threshold of the fade, so that the plants drawn are the
         // fade's share of them, as the ground's canopy counts them (PlantsDrawn), the rest standing in it at their height.
         const float3 plantShadowSweep = (foliageShadowInfo.x > 0.5 && k.size >= 1.0 && length(pos) < 180.0)
@@ -430,10 +507,7 @@ void PlacePlantTile(uint4 record, uint tileIndex)
         // fade (PlanetFoliageMeshVertex.hlsl), and to a quarter of the mesh's cell there: deeper than the gap to the ground the mesh
         // draws, which grows with its cells (measured: none floats by half a pixel, tools/banc_vegetation.py tests).
         const float burial = max(0.15 * k.size, 0.25 * meshCell);
-        const float gap = (undeformedE - drawn - burial - 0.03 * k.size) / (length(pos) * pixelAngle); // px, > 0: floating
-        counters.InterlockedMax(PLANT_GAP * 4, (uint)(max(gap, 0.0) * 100.0));
-        if (gap > 0.5)
-            counters.InterlockedAdd(PLANT_FLOATING * 4, 1u);
+        float gap = (undeformedE - drawn - burial - 0.03 * k.size) / (length(pos) * pixelAngle); // px, > 0: floating
         // Fine near the camera, coarse far away.
         const bool coarse = span < PLANT_LOD_PIXELS.y;
         const float turn = 6.2831853 * float(k.looks.y >> 8) / 16777216.0;
@@ -453,15 +527,30 @@ void PlacePlantTile(uint4 record, uint tileIndex)
             const float herbFootprint=HerbFootprint(v,k.octave);
             const float totalFootprint=PlantFootprints(v,k.octave).z;
             const bool herb=species==SHRUB && CommunityRandom(o.seed,0x94da6f71u)*totalFootprint<herbFootprint;
-            const uint model=CommunityModel(v,species,family,o.seed,community,flowerPatches,herb);
-            o.albedo=float3(model+1u,herb ? ((model==27u || model==28u)?0.7:1.0) : species==SHRUB?ShrubHeight(family):1.0,1.0);
+            const uint annualModel=CommunityModel(v,species,family,o.seed,community,flowerPatches,herb);
+            const uint seasonalModel = seasonalCrowns && species == BROADLEAF
+                ? DrylandCrownModel(annualModel, o.seed, crownHabitat, m.regional.xy, community) : annualModel;
+            const uint model = regionalForests ? RegionalForestModel(seasonalModel, o.seed, v, m.regional.z, community.x) : seasonalModel;
+            o.albedo=float3(StoreCrownModel(model, annualModel),herb ? ((model==27u || model==28u)?0.7:1.0) : species==SHRUB?ShrubHeight(family):1.0,1.0);
             if (GameVegetation()) {
+                ApplyTropicalTreeLight(tropicalClimate,v);
+                o.axisY.z=TreeLightCover(v);
                 if (species<SHRUB) {
                     o.albedo.y=asfloat(PackPlantGroundColour(VegetatedGroundColor(m,v),MossClimate(v.aridity,v.season)));
                     o.albedo.z=asfloat(rootContacts);
                 } else o.albedo.z=1.0-smoothstep(0.30,0.95,v.aridity);
             }
         }
+        [branch] if (abs(layoutStrength) >= 0.002 && !GroundPlant(o)) {
+            const uint3 sourceKey = groundKey | uint3(0u,0u,(1u<<11u) | (i<<12u));
+            TransportWoodlandPlant(k,species,layoutStrength,k.accept/max(chance,1e-10),sourceKey,t1,t2,o,gap);
+        }
+        [branch] if (species==BROADLEAF && any(v.tropical>0.0))
+            ShapeTropicalCrown(k,v.tropical,v.height,o);
+        counters.InterlockedMax(PLANT_GAP * 4, (uint)(max(gap,0.0)*100.0));
+        if (gap>0.5) counters.InterlockedAdd(PLANT_FLOATING * 4,1u);
+        if (CanopyHandoffEnabled() && fade<1.0)
+            o.albedo.x=StoreCrownAdmission(o.albedo.x,CrownAdmission(fade,(float(k.looks.y&255u)+0.5)/256.0));
         stablePlantScratch[tileIndex * 16u + i] = o;
         if (coarse) coarseMask |= 1u << i; else fineMask |= 1u << i;
     }

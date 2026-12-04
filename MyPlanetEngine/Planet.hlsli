@@ -21,7 +21,7 @@ cbuffer Frame : register(b0)
     float4   camPlane;   // xy: camera projected on the face axes (m); z: 1 when the
                          // mesh is the previous frame's, its computed vertices kept (TerrainCompute.hlsl)
     float4   detailOrigin; // xyz: camera minus the detail anchor, planet frame (m); w: anchor unit (m)
-    int4     detailAnchor; // xyz: the detail anchor, the multiple of the anchor unit closest to the camera
+    int4     detailAnchor; // xyz: the detail anchor, the multiple of the anchor unit closest to the camera; w: integer surface review flags (HabitatReview.hlsli)
     float4   camVertical;  // xyz: the camera's vertical, face-local; w: camera altitude above sea level (km)
     float4x4 reproject;    // face-local point (w 1) or direction (w 0) -> the previous frame's clip space
     float4   taa;          // x: temporal weight; y: diagnostic view; z: vegetation flags; w: pixel angle (rad)
@@ -67,6 +67,11 @@ cbuffer Frame : register(b0)
     float4x4 foliageSunShadow[2];  // face-local point -> cascade 0 / 1 local foliage & rock shadow map
     float4 foliageShadowInfo;      // x: enabled (0 or 1), y: 1 / shadowSize, z: fadeStart (m), w: fadeEnd (m)
     float4 foliageShadowBias;      // x: c0 texel (m), y: c1 texel (m), z: c0 span (m), w: c1 span (m)
+    int4 forestChart;
+    uint4 forestClock;
+    int4 forestBuildPages[2];      // ForestTiles::Frame, two packed page origins per vector
+    float4 tuftProjection[2];       // mean overhead/side blade area for open, reed, tussock and woodland tufts
+    float4 planetSeason;          // x,y: northern temperature and rain-response phases; w: zero for annual ground flora, otherwise 2 + northern late-spring wave
 };
 
 struct FaceVertex
@@ -84,6 +89,7 @@ struct FaceVertex
     float waterDepth, waterCoverage; // mean depth and physical wet fraction of the footprint
     uint corniceSite;     // unsigned half2: rock weight and slope; bits 15/31 mark a tested/displaced vertex
     float corniceOffset;  // physical displacement already present in elevation (m)
+    float barMobility;    // dry or submerged mobile river sediment
 };
 
 // One shared sample layout for the fine terrain and its normals. Water quantities are premultiplied by wet presence:
@@ -93,6 +99,7 @@ struct FineSample
     float4 terrain; // xyz: position or normal; w: raw bed elevation
     float4 inland;  // wet presence, presence * stage/depth, candidate distance
     float4 flow;    // xyz: wet presence * velocity; decoded only after reconstruction
+    float barMobility; // resolved mobile alluvium at the fine terrain sample
 };
 
 // The screen relief's texel (ScreenRelief.hlsl): the fine grid's sample, and the ground's own fields there, which the
@@ -103,7 +110,7 @@ struct ScreenSample
     float4 terrain;
     float4 inland;
     float4 flow;
-    float4 ground; // x: roughness (gRoughness), sets the slopes hidden below the texel (SlopeSpread); y: fresh volcanic
+    float4 ground; // x: roughness (gRoughness), sets the slopes hidden below the texel (SlopeSpread); z: river bar mobility; y: fresh volcanic
                    // ground (gVolcanic)
 };
 
@@ -129,9 +136,10 @@ struct PSInput
     float  slopeSpread : TEXCOORD6; // how the slope spreads within the cell (Materials.hlsli, SlopeSpread)
     float3 decision  : TEXCOORD7; // the materials' normal, across DECISION_BASELINE at least (VertexShader.hlsl)
     float3 shore     : TEXCOORD8; // the beach's normal, across SHORE_BASELINE at least (VertexShader.hlsl)
+    float shingleHeight : TEXCOORD17; // signed displacement above the supporting coastal terrain (m)
     float2 seaParam : TEXCOORD12;
     float seaHeight : TEXCOORD13;
-    float4 water : TEXCOORD14; // drainage stage and downstream velocity, shared with terrain
+    float4 water : TEXCOORD14; // xyz: downstream velocity times coverage; w: mobile river sediment
     float4 inland : TEXCOORD15; // premultiplied stage/depth and candidate distance, at shading resolution
     float2 horizon   : TEXCOORD11; // x: sun horizon (rad), y: relief sky visibility [0..1] (Shadows.hlsli)
     float4 cornice   : TEXCOORD9;  // weight, parent slope, offset in the mesh, extra offset after subdivision (m)

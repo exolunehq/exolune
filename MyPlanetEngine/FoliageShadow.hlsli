@@ -102,9 +102,9 @@ float ComposeCanopyDirect(float canopyDirect, float shadowT, float shadowWeight,
     const float d = clamp(canopyDirect, 1e-4, 1.0);
     const float s = saturate(drawnShare);
     const float w = saturate(shadowWeight);
-    const float tUndrawn = pow(d, 1.0 - s);
-    const float tDrawnStat = pow(d, s);
-    return tUndrawn * lerp(tDrawnStat, shadowT, w);
+    if (w<=0.0) return d;
+    const float tUndrawn = s>=1.0 ? 1.0 : pow(d,1.0-s);
+    return lerp(d,tUndrawn*shadowT,w);
 }
 
 #endif // FOLIAGE_SHADOW_HLSLI

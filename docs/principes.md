@@ -2,6 +2,13 @@
 
 Status: reference, since 2026-10-22. Any fix and any new function complies with it; the specs detail, this file is authoritative.
 
+**Vegetation across viewing scales**
+
+- Use the covered texels of the loaded plant bank and the projected area of procedural blades to derive the distant material.
+- Integrate linear reflectance, lighting response and coverage before combining vegetation with exposed ground.
+- Give the terrain the expected part of each layer that the explicit geometry has yet to draw.
+- Check seasonal changes and replacement assets at identical camera poses across the handoff. [Vegetation rendering](spec-rendu-vegetation.md)
+
 ## The principle
 
 **We generate a whole planet, on a real scale, with an infinity of places and shapes. A correction that only applies to the view is almost useless, and often breaks something else.**
@@ -23,6 +30,31 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - **Publish only explicitly selected, verified refs.** Do not use `--all`, `--tags` or `--mirror` while legacy refs are present.
 
 ## The established rules
+
+**The same deposit supports each viewing distance.**
+
+- Derive dry-bank coverage from each channel's physical cross-section. Integrate both margins over the projected footprint and preserve the separate water interval.
+- Derive beach sediment from mineral supply and exposure. Use the same regional mixture for the dry shore, reflections and the visible shallow bottom. [Shore habitats](recherche-biomes-et-rives.md#shore-habitats-in-flight)
+
+**Seasonal tree substitutions inherit a per-root budget.**
+
+- Use climate and stand structure to diversify crown families at existing roots. Compare the submitted mesh levels, both sides of each fade and the species' own impostor to the original root's triangle allowance. [Seasonal crowns](recherche-biomes-et-rives.md#tree-silhouettes-in-seasonal-drylands)
+
+- Derive woodland openings and groves from continuous changes in stem density across several spatial scales. Check for aligned marks over several kilometres as well as root spacing at low altitude. [Stand distribution](recherche-biomes-et-rives.md#woody-openings-and-groves)
+- For a fixed-inventory stand trial, move admitted woody roots on the planet. Recheck support at each destination and retain its original root on failure. Share the distribution with distant canopy cover. Compare root identities, model roles and submitted triangles at identical poses. [Seasonal stand layout](recherche-biomes-et-rives.md#woody-openings-and-groves)
+
+**Water disturbance governs plant establishment.**
+
+- Use local wave exposure, beach slope and height above wash for sandy shores. On low flat sand, resolve offshore access independently of small dune slopes. Use the channel's own width, water level and bank relief for mobile river deposits.
+- Keep the active beach bare across wet and dry sand. Admit pioneers only beyond the mobile upper beach. Resolve short scarps with the shoreline-scale terrain profile and saltwater access. Review the projected root positions on each exposed side and the dune behind it from the same camera.
+- Apply these limits to roots, ground cover, distant stands and reflections. A crown can extend over open water from a supported root on a stable bank. [Shore habitats](recherche-biomes-et-rives.md#shore-habitats-in-flight)
+
+**A forest hands the same crown cover from individual plants to distant stands.**
+
+- Use the local habitat, apparent tree size and viewing angle for the handover. Retain individual silhouettes along grazing sightlines and in sparse stands.
+- Anchor stand density to planetary terrain. Tag cached cells by chart and location, and use the analytic canopy wherever data is missing.
+- When a transported root retains its original detail budget, use its source footprint for the handover. Apply unresolved canopy density at its physical location. Limit diffuse soil darkening to the unresolved share so that a clearing is legible through the actual vegetation.
+- Light leaf transmission with the visible sun. Attenuate direct sunlight only once where stand and individual shadows overlap. [Forest rendering](spec-rendu-vegetation.md#forest-edges-and-distant-stands)
 
 **Flight effects read the forces acting on the ship.** [Flight, canopy and suit](spec-vol-immersion.md)
 
@@ -356,6 +388,7 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 **Geometry comes from the Exolune relief,** `Relief.hlsli` (`geometrie.md`).
 - **Rendering does not change the shape:** the appearance of materials is worked in colors, textures, pixel normals, parallax and shadows.
 - **Any geometry modification is a documented overlay:** filtering, detailing under 13,5 m, or replacement.
+- **Loose surface sediment** uses the measured height and colour of the same stones. Grade the stones within each deposit in world metres. Use the same calibre and exposed height for the visible stone and its relief. Integrate unresolved stones into the local gravel colour at the pixel footprint. Filter height to the local terrain cell before moving its vertices. Evaluate the deposit on its supporting terrain. [Coastal shingle](geometrie.md#coastal-shingle-2026-12-04)
 - **A replacement is a separate subject,** on a experiment tagged, until explicit decision.
 
 **What a point cannot know alone is read on a map of the planet** (`PlanetMap.hlsli`, `Tectonics.hlsli`, `recherche-rivieres.md`, `spec-relief-tectonique.md`).
@@ -628,8 +661,15 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - **The diversity of appearance takes over the fields of the population:** cold, aridity and exposure decide the families, with continuous mixtures at the borders. The seed chooses the shape; changing the pattern does not move the plant and create a new one (`arbustes-climatiques.md`).
 - **A simplified representation is judged against its own detailed model,** with the same trees, poses, sizes and light (`log/prototype-vegetation-volumique.md`). Cover and holes count as much as silhouettes; opacity thresholds common to all trees should not correlate their holes.
 - **One source for what grows,** `Vegetation.hlsli`: nearby plants and the distant canopy read it both.
+- **Bind woody phenology to the source species and its root climate.** Temperature drives cold-deciduous trees and shrubs. Seasonal water supply drives drought-deciduous trees. Each vegetation layer carries its own seasonal leaf area into meshes, shadows, reflections and distant cover, including shrubland above the tree line. Preserve the branches, standing roots and their model budgets through the year. [Tree phenology](spec-climat.md#seasonal-tree-foliage)
+- **Bind flowering to the reproductive organs of the plant.** Use the season and temperature at each root to select which established plants flower. Preserve their basal leaves and stem bases in both the close mesh and the distant silhouette. [Woodland violets](spec-climat.md#woodland-violet-flowering)
+- **Use a shared orbital date and local growing conditions.** Solar declination sets the seasons in both hemispheres. Seasonal leaf reflectance follows local water and warmth. Keep recruitment and model budgets independent of the current month. [Annual cycle](spec-climat.md#annual-sunlight-and-grass-growth)
+- **Compare regional forests by their actual source meshes.** A region can favour a dominant species and retain companions. A replacement must fit the original instance's projected LOD triangle allowance. Carry the regional mixture into the unresolved crown layer. [Vegetation formations](recherche-biomes-et-rives.md#formation-and-region-flight-review)
 - **Climate admits species pools; space composes local communities.** Stable regional fields choose a few dominant forms and compatible companions, never camera distance or weather time (`spec-diversite-vegetale.md`).
 - **Ground herbs need suitable ground, light and climate.** Snow, submerged roots and bare substrates cannot become a meadow; local detail stays inside bounded queues (`spec-diversite-vegetale.md`).
+- **Grass spacing follows habitat.** Hold accepted blades and triangles fixed when comparing spacing alone. Spread meadow shoots over supported soil. Keep distinct tussocks and understory forms where the habitat selects them. [Meadow rules](recherche-prairies.md#in-engine-comparison)
+- **Grass retains its material as leaves become unresolved.** Use the same habitat and leaf reflectance for near shoots and distant turf. Transfer cover over the actual screen, mesh and range fades. Compare projected coverage and triangle counts at several heights. [Altitude review](recherche-prairies.md#in-engine-comparison)
+- **Visible grass has its own reflectance at every spacing.** Biome colours average foliage and exposed ground. Apply leaf pigment before terrain shadow, canopy transmission and sky irradiance. Compare grass and crowns in the same photograph and vary the sun at a fixed camera. [Colour review](recherche-prairies.md#in-engine-comparison)
 - **Wind moves foliage around fixed roots.** Depth and colour share deformation; motion reaches zero before a static proxy relay, and culling uses the drawn instance dimensions. Interactive play drives vegetation sway continuously from a live wind clock with quadratic aerodynamic drag and canopy shelter, while automated captures remain bound to weather time (`spec-diversite-vegetale.md`).
 - **Double-sided foliage shades as a crown volume, not camera-flipped cards.** Orient leaf geometric and normal-map frames into the outward crown hemisphere shared with impostors rather than flipping toward the eye; keep woody surfaces single-sided (`spec-rendu-vegetation.md`).
 - **Close vegetation is directed as a game asset.** Mature silhouettes, coherent foliage masses and volumetric ground connection follow the biome boards; photographic detail alone does not establish quality (`direction-artistique-vegetation.md`).

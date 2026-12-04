@@ -1,4 +1,5 @@
 #include "PlanetFoliageCommon.hlsli"
+#include "GroundFlower.hlsli"
 #include "PlanetFoliageVisibility.hlsli"
 #include "PlanetFoliageDepth.hlsli"
 #include "WaterGuardProjection.h"
@@ -106,6 +107,8 @@ VOut VSMain(uint vertex:SV_VertexID,uint id:SV_InstanceID) {
     else if (!ImpostorDepthBound(o,model,nearestDepth,boundLo,boundHi)) nearestDepth=1.0;
     VOut result; result.position=float4(ndc,nearestDepth,1);
     result.ray=camForward.xyz+ndc.x*camRight.w*camRight.xyz+ndc.y*camUp.w*camUp.xyz;
-    result.azTrig=azTrig; result.elTrig=elTrig; result.viewIndex=viewIndex; result.viewBlend=viewBlend;
+    result.azTrig=azTrig; result.elTrig=elTrig; // Both states share the same camera directions and draw command. Only the atlas slice changes.
+    if ((flags&GROUND_FLOWER_FLAG)!=0u && FlowerClosed(o.axisY.y)) viewIndex.zw+=viewsY;
+    result.viewIndex=viewIndex; result.viewBlend=viewBlend;
     result.instance=id; return result;
 }

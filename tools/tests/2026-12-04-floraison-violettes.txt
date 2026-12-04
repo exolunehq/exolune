@@ -1,0 +1,14 @@
+# seed=1
+# June and December share each camera, root population and solar direction. Heights are metres above sea level.
+Violettes du bois nord · décembre | 474.237 34.225514386 78.840794239 27.37 19.546 sol-fixe mois=12 | 28.230 113.840
+Violettes du bois nord · juin | 474.237 34.225514386 78.840794239 27.37 19.546 sol-fixe mois=6 | 28.230 113.840
+Violettes du bois austral · juin | 205.757 -36.998175635 -145.733466575 27.37 72.520 sol-fixe mois=6 | -22.000 -131.720
+Violettes du bois austral · décembre | 205.757 -36.998175635 -145.733466575 27.37 72.520 sol-fixe mois=12 | -22.000 -131.720
+Approche du bois nord · décembre | 477.320 34.225461052 78.840771339 27.31 19.546 sol-fixe mois=12 | 28.230 113.840
+Approche du bois nord · juin | 477.320 34.225461052 78.840771339 27.31 19.546 sol-fixe mois=6 | 28.230 113.840
+Approche du bois austral · juin | 208.947 -36.998192635 -145.733534166 27.31 72.520 sol-fixe mois=6 | -22.000 -131.720
+Approche du bois austral · décembre | 208.947 -36.998192635 -145.733534166 27.31 72.520 sol-fixe mois=12 | -22.000 -131.720
+Sous les cornouillers · décembre | 378.791 33.362146039 -36.798171044 27.37 25.561 sol-fixe mois=12 | 27.360 -1.800
+Sous les cornouillers · juin | 378.791 33.362146039 -36.798171044 27.37 25.561 sol-fixe mois=6 | 27.360 -1.800
+Survol de la clairière nord · décembre | 597.946 34.225501911 78.840788883 32.00 -160.000 sol-fixe mois=12 | 28.230 113.840
+Survol de la clairière nord · juin | 597.946 34.225501911 78.840788883 32.00 -160.000 sol-fixe mois=6 | 28.230 113.840

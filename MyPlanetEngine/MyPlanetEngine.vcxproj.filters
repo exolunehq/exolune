@@ -114,6 +114,9 @@
     <ClInclude Include="Tectonics.h">
       <Filter>Fichiers sources</Filter>
     </ClInclude>
+    <ClInclude Include="PlanetYear.h">
+      <Filter>Fichiers sources</Filter>
+    </ClInclude>
     <ClInclude Include="Climate.h">
       <Filter>Fichiers sources</Filter>
     </ClInclude>
@@ -147,6 +150,9 @@
     <FxCompile Include="ErosionCourseBuild.hlsl" />
     <FxCompile Include="ErosionCourseWet.hlsl" />
     <FxCompile Include="PlanetPlantGround.hlsl" />
+    <FxCompile Include="ForestTileBuild.hlsl" />
+    <ClInclude Include="ForestTiles.h" />
+    <None Include="ForestColumns.hlsli" />
     <FxCompile Include="ErosionActivityTiles.hlsl" />
     <FxCompile Include="ErosionRiverMap.hlsl" />
     <FxCompile Include="ScreenRiverArgs.hlsl" />
@@ -231,6 +237,29 @@
     <None Include="AirlessMaterial.hlsli" />
     <None Include="AirlessPhotometry.hlsli" />
     <None Include="SurfaceStack.hlsli" />
+    <None Include="Meadow.hlsli" />
+    <None Include="WoodlandLayout.hlsli" />
+    <None Include="TropicalFormation.hlsli" />
+    <None Include="ForestRegion.hlsli" />
+    <None Include="CanopyOpticsLayout.hlsli" />
+    <None Include="CrownAdmission.hlsli" />
+    <None Include="FilteredVegetation.hlsli" />
+    <None Include="ForestAssociation.hlsli" />
+    <None Include="TreeSeasonKernels.hlsli" />
+    <ClCompile Include="CanopyOptics.cpp"><Filter>Fichiers sources</Filter></ClCompile>
+    <ClCompile Include="FlowerRosette.cpp"><Filter>Fichiers sources</Filter></ClCompile>
+    <ClInclude Include="CanopyOptics.h"><Filter>Fichiers d%27en-tête</Filter></ClInclude>
+    <ClInclude Include="FlowerRosette.h"><Filter>Fichiers d%27en-tête</Filter></ClInclude>
+    <None Include="TreeLeafSeason.hlsli" />
+    <None Include="GroundFlower.hlsli" />
+    <None Include="TreeCanopySeason.hlsli" />
+    <None Include="WoodlandPlantSupport.hlsli" />
+    <None Include="WoodlandTerrainHandoff.hlsli" />
+    <None Include="ShoreVegetation.hlsli" />
+    <None Include="HabitatReview.hlsli" />
+    <None Include="RiverBank.hlsli" />
+    <None Include="BeachSediment.hlsli" />
+    <None Include="DrylandCrowns.hlsli" />
     <None Include="TerrainNormals.hlsli" />
     <None Include="TerrainRay.hlsli" />
     <None Include="TerrainShipShadow.hlsli" />

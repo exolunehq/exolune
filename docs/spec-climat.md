@@ -2,6 +2,31 @@
 
 Status: spec live, since the 2026-10-31, branch `claude/climat-0e9eb5`, tag `piste/climat`. **This is the climate of the game,** without variable: humidity noise, its dry band at 24° and the regional temperature noise are removed. To be judged in flight: `tools/tests/2026-10-31-climat.txt`. The code: `Climate.cpp`, `Climate.h`, `Climate.hlsli`; the port: `climate(p)` in `tools/hydro/cp.py`.
 
+## **Seasonal tree foliage**
+
+- Use the monthly temperature at the root elevation for silver birch and oak. Cool winters thin their crowns and warm the colour of the remaining leaves. The warm season restores their full foliage. Regional climate and elevation determine how far each stand enters dormancy. [Harvard Forest observations of tagged trees](https://harvardforest1.fas.harvard.edu/exist/apps/datasets/showData.html?id=HF003)
+- Warm savannas use annual rainfall and its share in the local warm half-year. Stored water buffers brief dry spells. Acacias retain more foliage through drought than combretums. Kapok follows the dry-season rule in tropical forest. These thresholds describe the installed game models. [Acacia and Combretum field observations](https://onlinelibrary.wiley.com/doi/abs/10.1111/j.1654-1103.2007.tb02572.x)
+- Read leaf habit from the selected source. Pine, spruce, olive and palm keep their green pigment and leaf area through the year. A stable pattern selects groups of leaves on each deciduous crown. Bark keeps its own material. The same date drives visible leaves, their cast shadows, distant tree images and the canopy in terrain and water reflections. [June and December flight](../tools/tests/2026-12-04-feuillage-juin-decembre.txt)
+
+**Winter understory**
+
+- Hazel, dogwood, dwarf birch, bilberry, montane willow and steppe caragana follow cold dormancy at their root elevation. The same source rule covers regional variants.
+- Evergreen juniper and sagebrush keep their foliage alongside deciduous shrubs. The regional mixture carries each source's remaining leaf area and branches into the distant ground colour.
+- The flight pairs June and December at matching camera and sun positions. [Shrub flight](../tools/tests/2026-12-04-arbustes-hiver.txt)
+
+## **Woodland violet flowering**
+
+- Woodland violets flower around local late spring and early summer. The game places the centre of their seasonal window 55 days after the spring equinox of each hemisphere. [Common dog violet flowering season](https://www.woodlandtrust.org.uk/trees-woods-and-wildlife/plants/wild-flowers/common-dog-violet/)
+- The temperature at root elevation limits flowering below 10 °C and above 24 °C. Weak annual temperature swings and equatorial latitudes soften the seasonal cycle. Each colony has a stable flowering threshold, so neighbouring colonies open progressively.
+- Petals, flower centres and the upper flower stalk recede together in the mesh, its cast shadow and its distant views. The basal leaf rosette persists through the year. [June and December flight](../tools/tests/2026-12-04-floraison-violettes.txt)
+
+## **Annual sunlight and grass growth**
+
+- One date serves the entire planet. The 365-day year has an axial tilt of 23.44° and a March equinox at day 79 (January 1 is day zero). Solar declination changes the height of the sun at every latitude while preserving the selected solar longitude. The southern and northern summers occur six months apart. [NASA seasonal views](https://science.nasa.gov/earth/earth-observatory/an-epic-view-of-the-seasons/)
+- Grass uses the annual water balance, the fraction of rain in the local warm half-year and the seasonal temperature amplitude already on the climate map. A continuous rain envelope integrates to the existing annual total. Rain concentrated in the cool half-year reverses the response. The hemispheric signal fades near the equator, where two half-year totals cannot resolve a local double rainy season.
+- The model delays the thermal response by 18 days and the grass response to rain by 21 days. These are rendering parameters. The leaf and turf material responds to growing conditions before lighting. The range goes from live green foliage to cured straw. Compare the same camera and light across dates when judging pigment. [USGS photographs of the same Senegal savanna in the wet and dry seasons](https://www.usgs.gov/media/images/dry-versus-wet-season-a-tree-savanna-area-north-central-senegal) [Kruger savanna observations](https://bg.copernicus.org/articles/5/1797/2008/)
+- Plant recruitment, river discharge and permanent snow still use the existing climatology. Interactive time advances the calendar at the selected weather time scale. Authored review months hold their date. [Seasonal flight route](../tools/tests/2026-12-04-formations-et-saisons.txt)
+
 ## The objective
 
 **The climate is calculated at startup on the geography of the planet, no longer on a noise.**
@@ -11,7 +36,7 @@ Status: spec live, since the 2026-10-31, branch `claude/climat-0e9eb5`, tag `pis
 
 ## The constraints
 
-- **All at start, nothing on the way,** like the tectonic map (`principes.md`): less than 0,3 s and 10 MB per planet.
+- **Build the annual climate map at startup.** Its budget is 0.3 s and 10 MB per planet. Advancing the calendar reuses these fields. [Planet rules](principes.md)
 - **Deterministic seed calculation:** each pass calculates each cell from the previous pass alone; the same bit-wise file, regardless of the number of threads.
 - **Climate reads the form before erosion,** the large shapes of the tectonic map, never eroded relief: the level 0 reads rain without loop.
 - **From the original code,** written since the published laws cited here.

@@ -1,0 +1,13 @@
+# Seed 0. F12 switches between the previous distributed grass and the new surface without moving.
+# F2 repeats the reported heading and pitch. F7, F10 and F11 keep that heading as the camera rises.
+Clairière F1 au sol | 450 41.75 -22.25 8 86 marche sol-fixe herbe-tapis | 8 65
+Prairie humide · capture à 3,5 m | 46.7 -43.0502 -77.4475 8.23 59.95 sol-fixe herbe-tapis | -25 -32
+Steppe · vol bas | 60.0 -41.7130 -76.1746 12 90 sol-fixe herbe-tapis | -25 -30
+Clairière F1 · version précédente | 450 41.75 -22.25 8 86 marche sol-fixe herbe-prairie | 8 65
+Prairie humide · version précédente | 46.7 -43.0502 -77.4475 8.23 59.95 sol-fixe herbe-prairie | -25 -32
+Steppe · version précédente | 60.0 -41.7130 -76.1746 12 90 sol-fixe herbe-prairie | -25 -30
+Prairie humide · 9 m | 52.2 -43.0502 -77.4475 16 59.95 sol-fixe herbe-tapis | -25 -32
+Steppe · 9 m | 65.5 -41.7130 -76.1746 32 90 sol-fixe herbe-tapis | -25 -30
+Clairière F1 · 9 m | 442.6 41.75 -22.25 30 86 sol-fixe herbe-tapis | 8 65
+Prairie humide · 35 m | 78.2 -43.0502 -77.4475 23 59.95 sol-fixe herbe-tapis | -25 -32
+Prairie humide · 120 m | 163.2 -43.0502 -77.4475 28 59.95 sol-fixe herbe-tapis | -25 -32

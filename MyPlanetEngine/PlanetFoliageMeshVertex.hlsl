@@ -18,7 +18,7 @@ VOut VSMain(uint vertex:SV_VertexID, uint id:SV_InstanceID) {
     const bool rooted=species<SHRUB && (flags&32u)!=0u;
     // Authored roots and their trunk share one contact surface. The legacy
     // trunk extrusion otherwise pulls adjacent base vertices metres apart.
-    const float burial = trunk && !rooted ? o.burial * (1.0 - smoothstep(0.0, 0.03, v.pos.y)) : 0.0;
+    const float burial = trunk && !rooted ? CrownBurial(o.burial) * (1.0 - smoothstep(0.0, 0.03, v.pos.y)) : 0.0;
     r.pos=ToWorld(v.pos,o)-PlantUp(o)*burial; r.normal=DirectionWorld(v.normal,o); r.rootBlend=0.0;
     float contactWeight=0.0;
     if (rooted && trunk) {
@@ -58,6 +58,10 @@ VOut VSMain(uint vertex:SV_VertexID, uint id:SV_InstanceID) {
     r.barkPosition=v.pos*Scale(o); // rest position in metres; wind never slides the detail
     r.position=mul(float4(r.pos,1),viewProj);
     r.uv=v.uv; r.material=v.material; r.instance=instance; r.tint=(flags&64u)!=0u?vertexExtra[vertex].colour:float4(1,1,1,1); r.lodCoverage=(order&(1u<<28u))!=0u?float2(0,levelBlend):float2(levelBlend,1); r.localHeight=v.pos.y;
+    if (!trunk && o.axisY.z<0.0) {
+        const float3 relative=(v.pos-boundsMin)/max(boundsMax-boundsMin,0.001);
+        r.tint.a*=TreeLeafKeep(relative,o.seed,TreeLeafLoss(DrawTreeSeason(o.axisY.z)));
+    }
     r.visibility0=1; r.visibility1=float4(1,1,1,0);
     if ((flags&8u)!=0 && volumeParams.x>0) { r.visibility0=vertexVisibility[vertex*2]; r.visibility1=vertexVisibility[vertex*2+1]; }
     return r;

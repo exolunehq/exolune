@@ -1,0 +1,12 @@
+# Seed 0. Review the same forest in both light directions, then fly along the forest edge.
+Prairie boreale - soleil rasant dans les brins | 450 41.75 -22.25 8 86 marche | 8 65
+Prairie boreale - dos au meme soleil | 450 41.75 -22.25 8 266 marche | 8 65
+Futaie et litiere - sous les couronnes | 525 34.754563 50.750706 6 86 marche | 7 132
+Lisiere temperee - ombres en approche | 628 34.75 50.75 13 65 | 7 132
+Canopee boreale - relais en survol | 810 41.75 -22.25 24 0 | 30 -5
+Crete boreale - silhouettes au couchant | 1200 42.002542495 65.003025314 5 88 | 8 152
+Savane ouverte - arbres isoles | 150 -11.039991 49.783625 18 105 | -20 110
+Steppe subtropicale - arbres et arbustes epars | 195 -19.63100 0.52780 22 230 | -15 5
+Futaie temperee - survol diurne du massif dense | 870 34.75 50.75 42 65 | 17 95
+Diagnostic - couvert du massif dense | 870 34.75 50.75 42 65 foresttiles | 17 95
+Diagnostic - ombre de la lisiere temperee | 628 34.75 50.75 13 65 foresttiles | 7 132

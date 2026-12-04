@@ -1,0 +1,12 @@
+# Seed 0. Absolute camera heights in metres. F12 switches between the previous and current habitat at the same pose.
+Pointe signalée · plage entre deux eaux | 18.5 -23.203601 157.802911 38.86 -66.01 sol-fixe plage-active-b | -20 125
+Pointe signalée · vue haute à 62 m | 62.0 -23.203601 157.802911 60 -66.01 sol-fixe plage-active-b | -20 125
+Dune · de la mer vers l’arrière-plage | 19.0 -23.19112 157.85079 16 43 sol-fixe plage-active-b | -20 125
+Cordon littoral · seconde plage très plate | 10.5 -27.23120 -152.30160 12 25 sol-fixe plage-active-b | -24 -116
+Banc de graviers · pointe entre deux chenaux | 1557.5 -6.24930 125.34747 13 3 sol-fixe plage-active-b | 3 155
+Berge boisée · lisière au bord de l’eau | 1520.2 -6.29694 125.33603 18 53 sol-fixe plage-active-b | 3 155
+Été sec · herbes en vol bas | 11.5 28.25 -42.25 12 0 sol-fixe biomes-b | 20 0
+Mousson · herbes en vol bas | 283.0 19.75 99.75 12 0 sol-fixe biomes-b | 12 140
+Été sec · mosaïque à 100 m | 107.5 28.25 -42.25 28 0 sol-fixe biomes-b | 20 0
+Mousson · savane à 100 m | 379.0 19.75 99.75 28 0 sol-fixe biomes-b | 12 140
+Forêt équatoriale · canopée à 100 m | 147.9 -7.75 -37.25 28 0 sol-fixe biomes-b | -12 3

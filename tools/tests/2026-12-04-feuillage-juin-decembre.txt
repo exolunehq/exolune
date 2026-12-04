@@ -1,0 +1,12 @@
+# seed=1
+# Heights above mean sea level in metres. F12 isolates tree foliage at the selected date.
+Savane nord · combretum · juin | 142.846 19.793320910 -145.720068387 16.32 74.67 sol-fixe feuilles-b mois=6 soleil-orbital | 13.79 -109.72
+Savane nord · combretum · décembre | 142.846 19.793320910 -145.720068387 16.32 74.67 sol-fixe feuilles-b mois=12 soleil-orbital | 13.79 -109.72
+Forêt tempérée · bouleaux et chênes · juin | 482.945 34.225501911 78.840788883 -6.22 41.33 sol-fixe feuilles-b mois=6 soleil-orbital | 28.23 113.84
+Forêt tempérée · bouleaux et chênes · décembre | 482.945 34.225501911 78.840788883 -6.22 41.33 sol-fixe feuilles-b mois=12 soleil-orbital | 28.23 113.84
+Savane sud · acacia · juin | 473.018 -19.875749413 -135.168351463 -7.70 -81.52 sol-fixe feuilles-b mois=6 soleil-orbital | -25.88 -99.17
+Savane sud · acacia · décembre | 473.018 -19.875749413 -135.168351463 -7.70 -81.52 sol-fixe feuilles-b mois=12 soleil-orbital | -25.88 -99.17
+Maquis · oliviers persistants · juin | 289.269 -24.007855267 84.755125798 3.27 27.50 sol-fixe feuilles-b mois=6 soleil-orbital | -19.01 102.76
+Maquis · oliviers persistants · décembre | 289.269 -24.007855267 84.755125798 3.27 27.50 sol-fixe feuilles-b mois=12 soleil-orbital | -19.01 102.76
+Forêt tempérée · survol à 210 m · juin | 682.945 34.225501911 78.840788883 34.00 -160.00 sol-fixe feuilles-b mois=6 soleil-orbital | 28.23 62.84
+Forêt tempérée · survol à 210 m · décembre | 682.945 34.225501911 78.840788883 34.00 -160.00 sol-fixe feuilles-b mois=12 soleil-orbital | 28.23 62.84

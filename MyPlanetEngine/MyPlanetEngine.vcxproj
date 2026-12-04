@@ -101,6 +101,8 @@
     <ClCompile Include="Scans.cpp" />
     <ClCompile Include="Settings.cpp" />
     <ClCompile Include="PlanetFoliage.cpp" />
+    <ClCompile Include="CanopyOptics.cpp" />
+    <ClCompile Include="FlowerRosette.cpp" />
     <ClCompile Include="FoliageHiZ.cpp" />
     <ClCompile Include="PlanetPlantPlacement.cpp" />
     <ClCompile Include="Ocean.cpp" />
@@ -186,14 +188,19 @@
     <ClInclude Include="GroundMaterialPalette.h" />
     <ClInclude Include="TerrainCorniceRange.h" />
     <ClInclude Include="GroundObjectLayout.h" />
+    <ClInclude Include="ForestTiles.h" />
+    <None Include="ForestColumns.hlsli" />
     <ClInclude Include="CineVideo.h" />
     <ClInclude Include="Settings.h" />
     <ClInclude Include="PlanetFoliage.h" />
+    <ClInclude Include="CanopyOptics.h" />
+    <ClInclude Include="FlowerRosette.h" />
     <ClInclude Include="FoliageHiZ.h" />
     <ClInclude Include="PlanetPlantPlacement.h" />
     <ClInclude Include="PlanetMap.h" />
     <ClInclude Include="Tectonics.h" />
     <ClInclude Include="Climate.h" />
+    <ClInclude Include="PlanetYear.h" />
     <ClInclude Include="Erosion.h" />
     <ClInclude Include="Ocean.h" />
     <ClInclude Include="Ship.h" />
@@ -215,6 +222,26 @@
     <None Include="FoliageCatalog.hlsli" />
     <None Include="PlantCommunity.hlsli" />
     <None Include="Moss.hlsli" />
+    <None Include="Meadow.hlsli" />
+    <None Include="WoodlandLayout.hlsli" />
+    <None Include="TropicalFormation.hlsli" />
+    <None Include="ForestRegion.hlsli" />
+    <None Include="CanopyOpticsLayout.hlsli" />
+    <None Include="CrownAdmission.hlsli" />
+    <None Include="FilteredVegetation.hlsli" />
+    <None Include="ForestAssociation.hlsli" />
+    <None Include="TreeSeasonKernels.hlsli" />
+    <None Include="TreeLeafSeason.hlsli" />
+    <None Include="GroundFlower.hlsli" />
+    <None Include="TreeCanopySeason.hlsli" />
+    <None Include="WoodlandPlantSupport.hlsli" />
+    <None Include="WoodlandTerrainHandoff.hlsli" />
+    <None Include="ShoreVegetation.hlsli" />
+    <None Include="HabitatReview.hlsli" />
+    <None Include="DrylandCrowns.hlsli" />
+    <None Include="BeachSediment.hlsli" />
+    <None Include="ShingleRelief.hlsli" />
+    <None Include="RiverBank.hlsli" />
     <None Include="FoliageWind.hlsli" />
     <None Include="CanopyLighting.hlsli" />
     <None Include="RootContact.hlsli" />
@@ -296,10 +323,12 @@
       <EntryPointName>main</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="LocalContacts.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="LocalContactsResolve.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
@@ -315,13 +344,14 @@
       <ShaderType>Vertex</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>WaterGuardTerrain.hlsli;Planet.hlsli;PlanetSettings.hlsli;Mesh.hlsli;Materials.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;ShoreVegetation.hlsli;WaterGuardTerrain.hlsli;Planet.hlsli;PlanetSettings.hlsli;Mesh.hlsli;Materials.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="WaterGuardTerrainPS.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>WaterGuardTerrain.hlsli;Planet.hlsli;Materials.hlsli;SurfaceLighting.hlsli;Atmosphere.hlsli;Shadows.hlsli;Vegetation.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ForestRegion.hlsli;TropicalFormation.hlsli;RiverBank.hlsli;WaterGuardTerrain.hlsli;Planet.hlsli;Materials.hlsli;SurfaceLighting.hlsli;Atmosphere.hlsli;Shadows.hlsli;Vegetation.hlsli;ShoreVegetation.hlsli;HabitatReview.hlsli;BeachSediment.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="WaterSsrResolve.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
@@ -331,12 +361,12 @@
     <FxCompile Include="PlanetFoliageShadowVS.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>VSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;DrylandCrowns.hlsli;PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="PlanetFoliageShadowPS.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;DrylandCrowns.hlsli;PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="ObjectShadow.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>
@@ -345,7 +375,7 @@
     </FxCompile>
     <FxCompile Include="DeadwoodVertex.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
-      <AdditionalInputs>ObjectVertex.hlsl;Objects.hlsli;GroundObjectLayout.h;Planet.hlsli;CanopyLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Meadow.hlsli;ObjectVertex.hlsl;Objects.hlsli;GroundObjectLayout.h;Planet.hlsli;CanopyLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="DeadwoodPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
@@ -392,30 +422,41 @@
       <EntryPointName>main</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageHiZClear.hlsl">
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>Clear</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageHiZCull.hlsl">
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>Cull</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageHiZCount.hlsl">
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>CountMasked</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantCandidates.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CullMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantGround.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>GroundMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
+    <FxCompile Include="ForestTileBuild.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>BuildForestPage</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
     <FxCompile Include="PlanetPlantPlacement.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;WoodlandPlantSupport.hlsli;RiverBank.hlsli;HabitatReview.hlsli;DrylandCrowns.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -434,69 +475,80 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantCompact.hlsl">
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>CompactTiles</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantClear.hlsl">
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>ClearPlants</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantScatter.hlsl">
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>ScatterPlants</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageClassify.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;DrylandCrowns.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageScatter.hlsl">
+      <AdditionalInputs>PlanetFoliageClassify.hlsl;GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageFinalize.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageMeshVertex.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;PlanetFoliageCommon.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>VSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageProxyVertex.hlsl">
+      <AdditionalInputs>GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;PlanetFoliageCommon.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>VSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageMeshDepthPixel.hlsl">
+      <AdditionalInputs>PlanetFoliageMeshPixel.hlsl;GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;PlanetFoliageCommon.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>PSDepthOnly</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageMeshHardwarePixel.hlsl">
+      <AdditionalInputs>PlanetFoliageMeshPixel.hlsl;GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;PlanetFoliageCommon.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>PSNoDepth</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageImpostorPixel.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;PlanetFoliageCommon.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>PSConservative</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShader.hlsl">
-      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -505,7 +557,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderScreen.hlsl">
-      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -514,7 +566,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderNear.hlsl">
-      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -523,7 +575,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderScreenNear.hlsl">
-      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -532,6 +584,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TerrainContourCells.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;Planet.hlsli;HabitatReview.hlsli;RiverBank.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -544,6 +597,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="FineTerrain.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -580,24 +634,28 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="FineNormals.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ScreenRelief.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;Planet.hlsli;RiverBank.hlsli;HabitatReview.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ScreenRivers.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;Planet.hlsli;RiverBank.hlsli;HabitatReview.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ScreenRiverTexel.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -634,55 +692,63 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ScreenRiverArgs.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="Horizon.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ObjectPlacement.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;RiverBank.hlsli;HabitatReview.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ObjectCandidates.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CullMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ObjectVertex.hlsl">
+      <AdditionalInputs>Meadow.hlsli;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>VSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ObjectPixel.hlsl">
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TuftVertex.hlsl">
+      <AdditionalInputs>Meadow.hlsli;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>VSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TuftPixel.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TerrainCompute.hlsl">
-      <AdditionalInputs>TerrainBedProfile.hlsli;TerrainCornice.hlsli;Relief.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Planet.hlsli;RiverBank.hlsli;HabitatReview.hlsli;TerrainBedProfile.hlsli;TerrainCornice.hlsli;Relief.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -725,12 +791,13 @@
       <AdditionalInputs>FlightProbe.hlsli;FlightSweep.hlsli;FlightColumn.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="WorldSound.hlsl">
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;Vegetation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>Celestial.hlsli;SurfaceProbe.hlsli;SurfaceWeights.hlsli;WorldWeather.hlsli;Materials.hlsli;Vegetation.hlsli;Planet.hlsli;Atmosphere.hlsli;Clouds.hlsli;Relief.hlsli;CityGrade.hlsli;Terrain.hlsli;Mesh.hlsli;Shadows.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ForestRegion.hlsli;TropicalFormation.hlsli;Celestial.hlsli;SurfaceProbe.hlsli;SurfaceWeights.hlsli;WorldWeather.hlsli;Materials.hlsli;Vegetation.hlsli;Planet.hlsli;Atmosphere.hlsli;Clouds.hlsli;Relief.hlsli;CityGrade.hlsli;Terrain.hlsli;Mesh.hlsli;Shadows.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="TerrainComputePairs.hlsl">
-      <AdditionalInputs>TerrainBedProfile.hlsli;TerrainCornice.hlsli;TerrainCompute.hlsl;Relief.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Planet.hlsli;TerrainBedProfile.hlsli;TerrainCornice.hlsli;TerrainCompute.hlsl;Relief.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -739,18 +806,21 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="AtmosphereTransmittance.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="AtmosphereMultiScattering.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="AtmosphereSkyIrradiance.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -954,7 +1024,7 @@
     <FxCompile Include="AirlessVertex.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
@@ -977,6 +1047,7 @@
       <AdditionalInputs>Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AdaptSeed.hlsl">
+      <AdditionalInputs>Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
@@ -1003,7 +1074,7 @@
       <AdditionalInputs>TerrainFoldSettings.h;TerrainFoldGrid.h;TerrainFoldAtlas.hlsli;Planet.hlsli;Noise.hlsli;PlanetSettings.hlsli;TerrainBedProfile.hlsli;TerrainCornice.hlsli;TerrainCorniceTess.hlsli;TerrainCorniceRange.h;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="VertexShader.hlsl">
-      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;Mesh.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;ShoreVegetation.hlsli;Materials.hlsli;TerrainFoldSettings.h;Planet.hlsli;Mesh.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -1114,42 +1185,42 @@
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Planet.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessFine.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Planet.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessHorizon.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Planet.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessScreen.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Planet.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessObjectCandidates.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CullMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessObjectPlacement.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessObjectPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Objects.hlsli;Planet.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
   </ItemGroup>
 </Project>

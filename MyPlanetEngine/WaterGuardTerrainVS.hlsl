@@ -1,7 +1,7 @@
 #include "WaterGuardTerrain.hlsli"
 #include "PlanetSettings.hlsli"
 #include "Mesh.hlsli"
-#include "Materials.hlsli"
+#include "ShingleRelief.hlsli"
 
 StructuredBuffer<FaceVertex> guardTerrain : register(t0);
 
@@ -26,7 +26,7 @@ WaterGuardVertex VSMain(uint id : SV_VertexID)
     float cellSize;
     const uint4 neighbours = MeshNeighbours(id, cellSize);
     const float guardCell = WaterGuardStride * cellSize;
-    output.meshScale = float2(guardCell, SlopeSpread(v.roughness, guardCell));
+    output.meshScale = float3(guardCell, SlopeSpread(v.roughness, guardCell), v.barMobility);
     // Leave attributes available on both ends of triangles crossing the far plane or shoreline.
     if (!(output.clipRange >= -guardCell) || v.elevation < -guardCell)
         return output;
@@ -41,5 +41,10 @@ WaterGuardVertex VSMain(uint id : SV_VertexID)
     const float3 q = detailOrigin.xyz + v.pos.x * faceX.xyz + v.pos.y * faceY.xyz + v.pos.z * faceZ.xyz;
     output.geology = Geology(q, max(guardCell, 1.0));
     output.geology.x = lerp(output.geology.x, -0.6, v.volcanic);
+    const float lift = ShingleMeshHeight(q, v.elevation, v.dir, output.normal, output.normal,
+                                         float2(output.geology.x, v.volcanic), output.inland.x, guardCell);
+    output.relativePosition += v.dir * lift;
+    output.position = mul(float4(output.relativePosition, 1.0), viewProj);
+    output.clipRange = WaterGuardReach - output.position.w;
     return output;
 }

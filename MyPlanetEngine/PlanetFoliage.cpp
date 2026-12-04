@@ -1,5 +1,10 @@
 #include "PlanetFoliage.h"
 #include "GpuHelpers.h"
+#include "GroundObjectLayout.h"
+#include "TreeLeafSeason.hlsli"
+#include "CanopyOptics.h"
+#include "GroundFlower.hlsli"
+#include "FlowerRosette.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -140,20 +145,10 @@ struct ImpostorLevel {
     UINT width, height;
     std::vector<float> pixels; // eight floats per texel, view-major
 };
-std::vector<ImpostorLevel> ImpostorPyramid(const unsigned char* source, UINT viewCount, UINT width, UINT height) {
-    const size_t basePixels = size_t(viewCount) * width * height;
+std::vector<ImpostorLevel> FilterImpostorViews(ImpostorLevel base, UINT viewCount) {
+    UINT width=base.width,height=base.height;
     std::vector<ImpostorLevel> levels;
-    levels.push_back({ width, height, std::vector<float>(basePixels * 8) });
-    const auto linear = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
-    for (size_t i = 0; i < basePixels; ++i) {
-        const unsigned char* c = source + i * 4;
-        float* dst = levels[0].pixels.data() + i * 8;
-        const float alpha = c[3] / 255.0f;
-        for (int k = 0; k < 3; ++k) dst[k] = linear(c[k] / 255.0f) * alpha;
-        dst[3] = alpha;
-        float nd[4]; memcpy(nd, source + basePixels * 4 + i * 16, sizeof(nd));
-        for (int k = 0; k < 4; ++k) dst[4 + k] = nd[k] * alpha;
-    }
+    levels.push_back(std::move(base));
     while (width > 1 || height > 1) {
         const UINT nextWidth = std::max(width / 2, 1u), nextHeight = std::max(height / 2, 1u);
         ImpostorLevel next{ nextWidth, nextHeight, std::vector<float>(size_t(viewCount) * nextWidth * nextHeight * 8) };
@@ -170,39 +165,48 @@ std::vector<ImpostorLevel> ImpostorPyramid(const unsigned char* source, UINT vie
     }
     return levels;
 }
+std::vector<ImpostorLevel> ImpostorPyramid(const unsigned char* source, UINT viewCount, UINT width, UINT height, const std::vector<float>& rosette) {
+    const size_t basePixels = size_t(viewCount) * width * height;
+    ImpostorLevel base{width,height,std::vector<float>(basePixels*8+rosette.size())};
+    const auto linear = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    for (size_t i = 0; i < basePixels; ++i) {
+        const unsigned char* c = source + i * 4;
+        float* dst = base.pixels.data() + i * 8;
+        const float alpha = c[3] / 255.0f;
+        for (int k = 0; k < 3; ++k) dst[k] = linear(c[k] / 255.0f) * alpha;
+        dst[3] = alpha;
+        float nd[4]; memcpy(nd, source + basePixels * 4 + i * 16, sizeof(nd));
+        for (int k = 0; k < 4; ++k) dst[4 + k] = nd[k] * alpha;
+    }
+    if (!rosette.empty()) {
+        std::copy(rosette.begin(),rosette.end(),base.pixels.begin()+basePixels*8);
+        viewCount*=2;
+    }
+    return FilterImpostorViews(std::move(base),viewCount);
+}
 // Both input planes are view-major, unassociated RGBA8. Filter with the exact
 // impostor alpha, and adjust coverage only while uploading, just like colour/ND.
 std::vector<ImpostorLevel> ImpostorLightPyramid(const unsigned char* source, const unsigned char* colour,
-                                                 UINT views, UINT width, UINT height) {
+                                                 UINT views, UINT width, UINT height, const std::vector<float>& rosette) {
     const size_t count=size_t(views)*width*height;
-    std::vector<ImpostorLevel> levels;
-    levels.push_back({width,height,std::vector<float>(count*8)});
+    ImpostorLevel base{width,height,std::vector<float>(count*8+rosette.size())};
     for (size_t i=0;i<count;++i) {
         const float alpha=colour[i*4+3]/255.0f;
         for (UINT channel=0;channel<2;++channel) for (UINT k=0;k<4;++k)
-            levels[0].pixels[i*8+channel*4+k]=source[channel*count*4+i*4+k]*(alpha/255.0f);
+            base.pixels[i*8+channel*4+k]=source[channel*count*4+i*4+k]*(alpha/255.0f);
     }
-    while (width>1 || height>1) {
-        const UINT nw=std::max(width/2,1u),nh=std::max(height/2,1u);
-        ImpostorLevel next{nw,nh,std::vector<float>(size_t(views)*nw*nh*8)};
-        const auto& previous=levels.back().pixels;
-        for (UINT view=0;view<views;++view) for (UINT y=0;y<nh;++y) for (UINT x=0;x<nw;++x)
-            for (UINT dy=0;dy<2;++dy) for (UINT dx=0;dx<2;++dx) {
-                const UINT sx=std::min(2*x+dx,width-1),sy=std::min(2*y+dy,height-1);
-                const float* a=previous.data()+((size_t(view)*height+sy)*width+sx)*8;
-                float* b=next.pixels.data()+((size_t(view)*nh+y)*nw+x)*8;
-                for (UINT k=0;k<8;++k) b[k]+=0.25f*a[k];
-            }
-        levels.push_back(std::move(next)); width=nw; height=nh;
+    if (!rosette.empty()) {
+        std::copy(rosette.begin(),rosette.end(),base.pixels.begin()+count*8);
+        views*=2;
     }
-    return levels;
+    return FilterImpostorViews(std::move(base),views);
 }
 }
 
 
-void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, const std::wstring& root, DXGI_FORMAT hdr,
+void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12CommandSignature* dispatch, const std::wstring& root, DXGI_FORMAT hdr,
                                DXGI_FORMAT sun, DXGI_FORMAT depth, D3D12_CPU_DESCRIPTOR_HANDLE impostorCpu,
-                               D3D12_GPU_DESCRIPTOR_HANDLE impostorGpu,int testLod) {
+                               D3D12_GPU_DESCRIPTOR_HANDLE impostorGpu,D3D12_CPU_DESCRIPTOR_HANDLE opticsCpu,int testLod) {
     // The models' folders: the two trees, then the shrubs in the catalogue's order, two per climate.
     std::wstring folders[MaxModels] = { L"game_fir", L"game_broadleaf" };
     std::vector<UINT> leafMasks(MaxModels,2u); leafMasks[1]=1u;
@@ -277,6 +281,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     // Reading each bank model and building its texture pyramid is pure CPU work: it runs ahead on worker threads,
     // a bounded window of models at a time, while this loop creates the GPU resources in order.
     struct Prepared { std::vector<unsigned char> mesh, material; std::vector<MeshLevel> levels; };
+    std::vector<CanopyOptics::Source> opticalSources(mModelCount);
     auto sharedWith=[&](UINT modelId) {
         for (UINT previous=0;previous<modelId;++previous)
             if (folders[previous]==folders[modelId] && leafMasks[previous]==leafMasks[modelId] &&
@@ -330,6 +335,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         const UINT shared=sharedWith(modelId);
         if (shared<modelId) {
             model=mModel[shared];model.meshBytes=0;model.proxyBytes=0;
+            opticalSources[modelId]=opticalSources[shared];
             const float heights[6]={.65f,.85f,.60f,.30f,1.0f,1.15f};
             model.meshSettings.volumeParams[2]=model.proxySettings.volumeParams[2]=species==2 && modelId<14?heights[(modelId-2)/2]:1.0f;
             for (UINT level=0;level<FOLIAGE_MESH_LODS;++level) {
@@ -371,6 +377,11 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         ms.volumeParams[0]=VolumeStrength; ms.volumeParams[1]=0.06f;
         ms.volumeParams[2]=species==2 && modelId<14 ? shrubHeights[(modelId-2)/2] : 1.0f;
         ms.flags = material.empty() ? 0u : 1u;
+        // This generator's single material stores vegetative and floral organs in separate UV bands.
+        const std::wstring violet=L"flower_wood_violet";
+        const bool seasonalFlower=folders[modelId]==violet || folders[modelId].compare(0,violet.size()+1,violet+L"_")==0;
+        if (seasonalFlower) ms.flags|=GROUND_FLOWER_FLAG;
+        std::vector<unsigned char> flowerLighting;
         const std::wstring formPath=folder+L"form.bin";
         if (GetFileAttributesW(formPath.c_str())!=INVALID_FILE_ATTRIBUTES) {
             const auto form=Read(formPath);
@@ -400,6 +411,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
                     Field<UINT>(light,8)!=vertices || Field<UINT>(light,12)!=8)
                     throw std::runtime_error("Invalid foliage vertex lighting data.");
                 upload(model.meshLighting,light.data()+16,light.size()-16);
+                if (seasonalFlower) flowerLighting.assign(light.begin()+16,light.end());
                 model.meshBytes+=light.size()-16; ms.flags|=8u;
             } else if (GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND)
                 throw std::runtime_error("Cannot inspect foliage vertex lighting file.");
@@ -506,8 +518,15 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
                 throw std::runtime_error("Planetary foliage impostor dimensions exceed texture limits.");
             const size_t pixels = size_t(viewCount) * ps.width * ps.height;
             if (pixels>(proxy.size()-52)/20) throw std::runtime_error("Truncated planetary foliage impostor.");
-            const UINT views = UINT(viewCount);
-            const auto pyramid=ImpostorPyramid(proxy.data()+52,views,ps.width,ps.height);
+            const UINT views=UINT(viewCount)*(seasonalFlower?2u:1u);
+            if (views>D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION) throw std::runtime_error("Flower impostor view limit exceeded.");
+            FlowerRosette rosette;
+            if (seasonalFlower)
+                rosette=BakeFlowerRosette(mesh.data()+52,vertices,mesh.data()+52+vertexBytes,indices,
+                    mesh.data()+atlasOffset,texWidth,texHeight,materials,flowerLighting.empty()?nullptr:flowerLighting.data(),
+                    ps.viewsX,ps.viewsY,ps.width,ps.height,ps.radius);
+            const auto pyramid=ImpostorPyramid(proxy.data()+52,UINT(viewCount),ps.width,ps.height,rosette.surface);
+            std::vector<float>().swap(rosette.surface);
             const UINT mipCount = UINT(pyramid.size());
             // Each view's coverage at the alpha test kept at every mip, as the meshes' (MeshPyramid).
             std::vector<float> coverageScales(size_t(views)*mipCount,1.0f);
@@ -589,6 +608,8 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
                 model.depthValid=std::isfinite(model.depthMin) && std::isfinite(model.depthMax) && std::isfinite(model.depthError);
                 if (model.depthValid) { ps.depthBounds[0]=model.depthMin; ps.depthBounds[1]=model.depthMax; ps.depthBounds[2]=1.0f; ps.depthBounds[3]=model.depthError; }
             }
+            const float crownWidth=ms.rootForm[3]>0.0f ? ms.rootForm[3] : std::max(ps.boundsMax[0]-ps.boundsMin[0],ps.boundsMax[2]-ps.boundsMin[2]);
+            const unsigned habit=TreeKernel::WoodyLeafHabit(folders[modelId]);
             const std::wstring lightPath=folder+L"impostor_light.bin";
             const DWORD lightAttr=GetFileAttributesW(lightPath.c_str());
             if (lightAttr!=INVALID_FILE_ATTRIBUTES) {
@@ -598,7 +619,15 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
                     Field<UINT>(light,8)!=ps.viewsX || Field<UINT>(light,12)!=ps.viewsY ||
                     Field<UINT>(light,16)!=ps.width || Field<UINT>(light,20)!=ps.height)
                     throw std::runtime_error("Invalid foliage impostor lighting data.");
-                const auto lightLevels=ImpostorLightPyramid(light.data()+24,proxy.data()+52,views,ps.width,ps.height);
+                // Some compatible catalogues have proxy light but no per-vertex light. Use neutral leaf light for the rosette.
+                if (seasonalFlower && rosette.light.empty()) {
+                    rosette.light.resize(pixels*8);
+                    for (size_t i=0;i<pixels;++i) std::fill_n(rosette.light.data()+8*i,8,pyramid[0].pixels[8*(pixels+i)+3]);
+                }
+                const auto lightLevels=ImpostorLightPyramid(light.data()+24,proxy.data()+52,UINT(viewCount),ps.width,ps.height,rosette.light);
+                std::vector<float>().swap(rosette.light);
+                opticalSources[modelId]=CanopyOptics::Measure(pyramid[0].pixels.data(),lightLevels[0].pixels.data(),
+                    ps.viewsX,ps.viewsY,ps.width,ps.height,ps.radius,crownWidth,VolumeStrength,habit);
                 const auto lightDesc=CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R8G8B8A8_UNORM,
                     ps.width,ps.height,UINT16(views),UINT16(mipCount));
                 std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> lightFootprints(subresources); UINT64 lightBytes=0;
@@ -637,6 +666,9 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
                 ps.flags|=8u;
             } else if (GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND)
                 throw std::runtime_error("Cannot inspect foliage impostor lighting file.");
+            if ((ps.flags&8u)==0)
+                opticalSources[modelId]=CanopyOptics::Measure(pyramid[0].pixels.data(),nullptr,
+                    ps.viewsX,ps.viewsY,ps.width,ps.height,ps.radius,crownWidth,0.0f,habit);
             for (const auto& level : pyramid) model.proxyBytes += UINT64(views) * level.width * level.height * 16;
         }
         for (UINT level=1;level<FOLIAGE_MESH_LODS;++level) {
@@ -648,13 +680,52 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
             }
         }
     }
+    {
+        const auto table=CanopyOptics::Build(opticalSources,mGeneratedBank);
+        const auto desc=CD3DX12_RESOURCE_DESC::Tex3D(DXGI_FORMAT_R32G32B32A32_FLOAT,OPTICS_PHASES,3,OPTICS_DEPTH,1);
+        const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);
+        Check(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,
+            IID_PPV_ARGS(&mCanopyOptics)),"Canopy optics texture allocation failed.");
+        Resource staging=CreateBuffer(device,GetRequiredIntermediateSize(mCanopyOptics.Get(),0,1),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+        D3D12_SUBRESOURCE_DATA data={table.data(),OPTICS_PHASES*sizeof(CanopyOptics::Texel),3*OPTICS_PHASES*sizeof(CanopyOptics::Texel)};
+        UpdateSubresources<1>(list,mCanopyOptics.Get(),staging.Get(),0,0,1,&data);
+        auto ready=CD3DX12_RESOURCE_BARRIER::Transition(mCanopyOptics.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        list->ResourceBarrier(1,&ready);mUploads.push_back(staging);
+        device->CreateShaderResourceView(mCanopyOptics.Get(),nullptr,opticsCpu);
+    }
     const UINT quadIndices[6]={0,1,2,2,1,3};
     upload(mQuadIndices,quadIndices,sizeof(quadIndices));
     mQuadView={mQuadIndices->GetGPUVirtualAddress(),sizeof(quadIndices),DXGI_FORMAT_R32_UINT};
     mQueues=CreateBuffer(device,UINT64(Queues)*QueueCapacity*64,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mMeshOrder=CreateBuffer(device,UINT64(3)*2*QueueCapacity*4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    UINT levelCounts[MaxModels];for (UINT m=0;m<MaxModels;++m) levelCounts[m]=std::max(1u,UINT(mModel[m].meshSettings.lodForm[1]));
-    upload(mLevelCounts,levelCounts,sizeof(levelCounts));
+    const auto indexCount = [&](UINT model, UINT level) -> UINT {
+        if (level == 0) return mModel[model].meshIndexCount;
+        return level < mModel[model].levelCount ? mModel[model].details[level - 1u].indexCount : 0u;
+    };
+    std::vector<UINT> levelData(MaxModels);
+    for (UINT model = 0; model < MaxModels; ++model)
+        levelData[model] = std::max(1u, UINT(mModel[model].meshSettings.lodForm[1])) | (TreeKernel::WoodyLeafHabit(folders[model]) << 16u)
+                         | ((mModel[model].meshSettings.flags&GROUND_FLOWER_FLAG) ? GROUND_FLOWER_LEVEL_BIT : 0u);
+    if (mGeneratedBank) {
+        // Seven three-bit destinations fit in one word. Build the map from the actual
+        // loaded meshes; the last possible representation is the same crown's impostor.
+        static_assert(FOLIAGE_MESH_LODS == 7, "Packed crown level mapping.");
+        levelData.resize(MaxModels + MaxModels * MaxModels);
+        for (UINT source = 0; source < mModelCount; ++source) {
+            for (UINT target = 0; target < mModelCount; ++target) {
+                UINT mapped = 0, packed = 0;
+                for (UINT level = 0; level < mModel[source].levelCount; ++level) {
+                    const UINT count = mModel[target].levelCount;
+                    mapped = std::max(mapped, std::min(level, count - 1u));
+                    while (mapped < count && indexCount(target, mapped) > indexCount(source, level)) ++mapped;
+                    const UINT representation = mapped < count ? mapped : FOLIAGE_MESH_LODS;
+                    packed |= representation << (3u * level);
+                }
+                levelData[MaxModels + source * MaxModels + target] = packed;
+            }
+        }
+    }
+    upload(mLevelCounts, levelData.data(), levelData.size() * sizeof(UINT));
     mArguments=CreateBuffer(device,CounterBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mReset=CreateBuffer(device,CounterBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     mReadback=CreateBuffer(device,CounterBytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
@@ -662,15 +733,20 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     std::fill(reset,reset+CounterBytes/sizeof(UINT),0u);
     for (UINT m=0;m<MaxModels;++m) {
         for (UINT level=0;level<FOLIAGE_MESH_LODS;++level)
-            reset[(m*FOLIAGE_REPRESENTATIONS+level)*7+2]=level==0?mModel[m].meshIndexCount:level<mModel[m].levelCount?mModel[m].details[level-1].indexCount:0;
+            reset[(m*FOLIAGE_REPRESENTATIONS+level)*7+2]=indexCount(m,level);
         reset[(m*FOLIAGE_REPRESENTATIONS+FOLIAGE_MESH_LODS)*7+2]=6;
     }
     mReset->Unmap(0,nullptr);
 
-    CD3DX12_ROOT_PARAMETER cp[9]; cp[0].InitAsConstantBufferView(0); cp[1].InitAsShaderResourceView(0);
+    CD3DX12_ROOT_PARAMETER cp[11]; cp[0].InitAsConstantBufferView(0); cp[1].InitAsShaderResourceView(0);
     cp[2].InitAsShaderResourceView(1); cp[3].InitAsShaderResourceView(2); cp[4].InitAsUnorderedAccessView(0);
     cp[5].InitAsUnorderedAccessView(1); cp[6].InitAsConstants(4,1);cp[7].InitAsShaderResourceView(3);cp[8].InitAsUnorderedAccessView(2);
-    mClassifyRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(9,cp));
+    cp[9].InitAsShaderResourceView(56);
+    CD3DX12_DESCRIPTOR_RANGE climateRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,20);
+    cp[10].InitAsDescriptorTable(1,&climateRange);
+    const CD3DX12_STATIC_SAMPLER_DESC climateSampler(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+        D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+    mClassifyRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(11,cp,1,&climateSampler));
     auto classify=LoadShader(L"PlanetFoliageClassify.cso"), finalize=LoadShader(L"PlanetFoliageFinalize.cso"), scatter=LoadShader(L"PlanetFoliageScatter.cso");
     D3D12_COMPUTE_PIPELINE_STATE_DESC c={}; c.pRootSignature=mClassifyRoot.Get(); c.CS=CD3DX12_SHADER_BYTECODE(classify.Get());
     Check(device->CreateComputePipelineState(&c,IID_PPV_ARGS(&mClassifyPso)),"Planetary foliage classifier failed.");
@@ -772,11 +848,12 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     sig.ByteStride=FOLIAGE_REFLECTION_STRIDE;
     Check(device->CreateCommandSignature(&sig,mDrawRoot.Get(),IID_PPV_ARGS(&mReflectionIndirect)),
           "Foliage water reflection signature failed.");
+    mDispatch=dispatch;
     mReady=true;
 }
 
 void PlanetFoliage::Classify(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS frame,
-                              ID3D12Resource* instances, ID3D12Resource* sourceCounters) {
+                              ID3D12Resource* instances, ID3D12Resource* sourceCounters, D3D12_GPU_VIRTUAL_ADDRESS forestColumns, D3D12_GPU_DESCRIPTOR_HANDLE climate) {
     if (!Enabled()) return;
     mHiZFrame=false;
     constexpr D3D12_RESOURCE_STATES inputCount = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -797,11 +874,15 @@ void PlanetFoliage::Classify(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_
     const UINT classifyConstants[4]={UINT(address),UINT(address>>32),UINT(order),UINT(order>>32)};
     list->SetComputeRootShaderResourceView(7,mLevelCounts->GetGPUVirtualAddress());
     list->SetComputeRootUnorderedAccessView(8,mMeshOrder->GetGPUVirtualAddress());
-    list->SetComputeRoot32BitConstants(6,4,classifyConstants,0); list->Dispatch((2*SourceCapacity+63)/64,1,1);
+    list->SetComputeRootShaderResourceView(9,forestColumns);
+    list->SetComputeRootDescriptorTable(10,climate);
+    list->SetComputeRoot32BitConstants(6,4,classifyConstants,0);
+    list->ExecuteIndirect(mDispatch.Get(),1,sourceCounters,PLANT_CLASSIFY_DISPATCH*4,nullptr,0);
     auto barrier=CD3DX12_RESOURCE_BARRIER::UAV(mArguments.Get()); list->ResourceBarrier(1,&barrier);
     list->SetPipelineState(mFinalizePso.Get()); list->Dispatch(1,1,1);
     list->ResourceBarrier(1,&barrier);
-    list->SetPipelineState(mScatterPso.Get()); list->Dispatch((2*SourceCapacity+63)/64,1,1);
+    list->SetPipelineState(mScatterPso.Get());
+    list->ExecuteIndirect(mDispatch.Get(),1,sourceCounters,PLANT_CLASSIFY_DISPATCH*4,nullptr,0);
     const D3D12_RESOURCE_BARRIER after[4]={
         CD3DX12_RESOURCE_BARRIER::Transition(mMeshOrder.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(mArguments.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,inputCount),
@@ -941,10 +1022,12 @@ void PlanetFoliage::CullOccluded(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTU
     list->SetPipelineState(mCullClearPso.Get()); list->Dispatch(512,1,1);
     const D3D12_RESOURCE_BARRIER cleared[2]={CD3DX12_RESOURCE_BARRIER::UAV(mVisibility.Get()),CD3DX12_RESOURCE_BARRIER::UAV(mCullStats.Get())};
     list->ResourceBarrier(2,cleared);
-    list->SetPipelineState(mCullPso.Get()); list->Dispatch(QueueCapacity/64,3,1);
+    list->SetPipelineState(mCullPso.Get());
+    list->ExecuteIndirect(mDispatch.Get(),1,mArguments.Get(),FOLIAGE_HIZ_DISPATCH,nullptr,0);
     const D3D12_RESOURCE_BARRIER masked[2]={CD3DX12_RESOURCE_BARRIER::UAV(mVisibility.Get()),CD3DX12_RESOURCE_BARRIER::UAV(mCullStats.Get())};
     list->ResourceBarrier(2,masked);
-    list->SetPipelineState(mCullCountPso.Get()); list->Dispatch(QueueCapacity/64,3,1);
+    list->SetPipelineState(mCullCountPso.Get());
+    list->ExecuteIndirect(mDispatch.Get(),1,mArguments.Get(),FOLIAGE_HIZ_DISPATCH,nullptr,0);
     const D3D12_RESOURCE_BARRIER after[3]={
         CD3DX12_RESOURCE_BARRIER::Transition(mVisibility.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(mArguments.Get(),indirectRead | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,indirectRead),

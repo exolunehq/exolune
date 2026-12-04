@@ -31,6 +31,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             screenWork[id].ground.channelCut = river.cut;
             screenWork[id].ground.channelCoverage = river.coverage;
             screenWork[id].ground.channelBank = river.bank;
+            screenWork[id].ground.barMobility = river.barMobility;
             screenWork[id].ground.waterFlow = river.flow;
             ScreenFinishTexel(id);
         }

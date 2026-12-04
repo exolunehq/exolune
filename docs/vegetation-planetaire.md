@@ -104,7 +104,7 @@
 - The preservation of cover and light at approach remains to be judged.
 - Near-ground wind uses the shared climate and weather clock; its limits are in `spec-diversite-vegetale.md`.
 - Near shading uses leaf-volume normals, two-sided transmission and GGX; `spec-rendu-vegetation.md` defines the current contract.
-- Local depth supplies bounded contact occlusion and short sun shadows; complete tree cast shadows remain absent.
+- Local depth supplies contact occlusion. Animated maps cast nearby tree shadows and the terrain-relative stand volume extends low-sun shadows to forest edges. [Forest rendering](spec-rendu-vegetation.md#forest-edges-and-distant-stands)
 
 **The volume of foliage:**
 - The derived variants are rebuilt by `tools/foliage/volume_assets.py`, then its option `--normals`.

@@ -24,11 +24,11 @@ public:
     bool GeneratedBank() const { return mGeneratedBank; }
     // Throws when the catalogue at `root` is missing or invalid; the plants then stay off.
     // hdr, sun: the scene's two render targets, its light and the surface's sunlit part (D3DApp::SunFormat).
-    void Initialize(ID3D12Device*, ID3D12GraphicsCommandList*, const std::wstring& root, DXGI_FORMAT hdr, DXGI_FORMAT sun,
-                    DXGI_FORMAT depth, D3D12_CPU_DESCRIPTOR_HANDLE impostorCpu, D3D12_GPU_DESCRIPTOR_HANDLE impostorGpu, int testLod=-1);
+    void Initialize(ID3D12Device*, ID3D12GraphicsCommandList*, ID3D12CommandSignature* dispatch, const std::wstring& root, DXGI_FORMAT hdr, DXGI_FORMAT sun,
+                    DXGI_FORMAT depth, D3D12_CPU_DESCRIPTOR_HANDLE impostorCpu, D3D12_GPU_DESCRIPTOR_HANDLE impostorGpu, D3D12_CPU_DESCRIPTOR_HANDLE opticsCpu, int testLod=-1);
     void ReleaseUploads() { mUploads.clear(); }
     void Classify(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
-                  ID3D12Resource* sourceInstances, ID3D12Resource* sourceCounters);
+                  ID3D12Resource* sourceInstances, ID3D12Resource* sourceCounters, D3D12_GPU_VIRTUAL_ADDRESS forestColumns, D3D12_GPU_DESCRIPTOR_HANDLE climate);
     void DrawShadows(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame, UINT cascade);
     void DrawWaterReflection(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS guardFrame,
                              D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
@@ -51,6 +51,7 @@ public:
                    const std::vector<Sample>& samples) const;
 private:
     using Resource = Microsoft::WRL::ComPtr<ID3D12Resource>;
+    Resource mCanopyOptics;
     // Must match PlanetFoliageCommon.hlsli (cbuffer PlanetFoliageSettings) and PlanetFoliageDepth.hlsli (CullModel).
     struct Settings {
         UINT width, height, viewsX, viewsY;
@@ -82,7 +83,7 @@ private:
         UINT levelCount=1;
     };
     static const UINT SourceCapacity = 262144, QueueCapacity = 2 * SourceCapacity, Queues = 6,
-        MaxModels = FOLIAGE_MAX_MODELS, ArgStride = 28, CounterBytes = FOLIAGE_REFLECTION_BYTES;
+        MaxModels = FOLIAGE_MAX_MODELS, ArgStride = 28, CounterBytes = FOLIAGE_ARGUMENT_BYTES;
     bool mReady = false;
     bool mDiverse = false;
     bool mArtDirected = false;
@@ -100,7 +101,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mClassifyPso, mFinalizePso, mScatterPso, mProxyPso;
     // Les maillages en profondeur matérielle : leur profondeur seule, puis leur couleur en profondeur égale.
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mMeshDepthPso, mMeshShadePso, mMeshShadowPso;
-    Microsoft::WRL::ComPtr<ID3D12CommandSignature> mIndirect;
+    Microsoft::WRL::ComPtr<ID3D12CommandSignature> mIndirect, mDispatch;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> mMeshIndirect, mReflectionIndirect;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mCullRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mCullClearPso, mCullPso, mCullCountPso;

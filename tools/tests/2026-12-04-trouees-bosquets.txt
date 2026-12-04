@@ -1,0 +1,10 @@
+# seed=1
+# Altitudes above mean sea level in metres. F12 switches between A and B at the current pose.
+Maquis · trouées à 100 m | 382.269 -24.007855267 84.755125798 32 0 sol-fixe peuplements-b | -19.01 102.76
+Savane de mousson · bosquets à 100 m | 234.836 19.793320910 -145.720068387 32 0 sol-fixe peuplements-b | 13.79 -109.72
+Maquis · lisière à 10 m | 292.269 -24.007855267 84.755125798 10 0 sol-fixe peuplements-b | -19.01 102.76
+Savane de mousson · sous les couronnes à 10 m | 144.836 19.793320910 -145.720068387 10 0 sol-fixe peuplements-b | 13.79 -109.72
+Deuxième maquis · versant à 100 m | 349.912 -20.313922688 67.602981800 32 0 sol-fixe peuplements-b | -15.31 85.60
+Deuxième savane · plateau à 100 m | 564.022 -19.875749413 -135.168351463 32 0 sol-fixe peuplements-b | -25.88 -99.17
+Maquis · trouées à 350 m | 632.269 -24.007855267 84.755125798 44 0 sol-fixe peuplements-b | -19.01 102.76
+Savane de mousson · bosquets à 350 m | 484.836 19.793320910 -145.720068387 44 0 sol-fixe peuplements-b | 13.79 -109.72

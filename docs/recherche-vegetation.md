@@ -6,8 +6,8 @@ Status: search and step 1 do the 2026-10-25, tag `piste/vegetation`; v2 and v3 o
 - **Planetary test of 2026-10-27:** play trees and shrubs, near mesh and distant impostors on the same instances; leaf bouquets, local normals and pre-calculated visibility compared off-screen. The first flights and rejected models are in the log of `vegetation-planetaire.md`.
 - **Prototype compared the 2026-10-26 and 27:** free detailed models, volumetric aggregates inspired by Nanite Foliage and impostors multiviews; silhouettes enhanced by volumes, cost GPU measured, light and planetary relay to be pursued; see `log/prototype-vegetation-volumique.md`.
 - **One plant population, two representations, one source:** `Vegetation.hlsli` says where grows what, how much, what size.
-  - **Near:** objects on the planet grid, drawn by the game models, meshes near and impostors far (`vegetation-planetaire.md`); each whole as soon as it is drawn, from 8 to 5 pixels high.
-  - **Far away:** the canopy in the matter of the ground, at the height of its trees: its share, its color, the relief of its crowns, the shadow it casts on the ground.
+  - Nearby, meshes and impostors draw the roots admitted by projected size and terrain support. Each root gains visible area progressively within its admission band.
+  - At distance, terrain layers integrate the remaining tree, shrub and ground-flora cover using measured plant colours and seasonal light transfer. [Vegetation rendering](spec-rendu-vegetation.md)
   - **The connection:** the canopy on the ground removes what the objects draw, like a boolean layer. A forest keeps its share of each pixel from 20 km to 50 m.
 - **Where grows what, by laws published:**
   - the cold limit by growing season (Körner and Paulsen);

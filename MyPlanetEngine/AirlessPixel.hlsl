@@ -12,8 +12,8 @@ float4 PSMain(PSInput input,out float4 solar:SV_TARGET1):SV_TARGET0 {
     const float3 up=normalize(input.dir),dx=ddx(input.pos),dy=ddy(input.pos);
     float3 splinePosition;float splineHeight,splineWeight;
     const float3 spline=SplineNormal(input.chart,input.corner,up,splinePosition,splineHeight,splineWeight);
-    float fineWeight,fineHeight,uncertainty;float4 inland;float3 flow;uint4 near;
-    const float3 fine=FineNormal(up,fineWeight,fineHeight,inland,flow,uncertainty,near);
+    float fineWeight,fineHeight,uncertainty,unusedBar;float4 inland;float3 flow;uint4 near;
+    const float3 fine=FineNormal(up,fineWeight,fineHeight,inland,flow,uncertainty,near,unusedBar);
     const float lightWeight=fineWeight*smoothstep(FINE_LIGHT_MIN_CELL,2*FINE_LIGHT_MIN_CELL,2*faceParams.x/faceParams.w);
     float screenWeight,screenHeight;float4 screenInland,screenGround;float3 screenPosition,screenFlow;
     const float3 screen=ScreenNormal(input.position.xy,up,screenWeight,screenHeight,screenInland,screenPosition,screenGround,screenFlow);

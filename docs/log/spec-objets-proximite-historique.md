@@ -2,6 +2,55 @@
 
 The October 2026 trials below record the original plans, photo references, counts and timings for `jalon/19-detail-sol`. See the [current placement and visibility rules](../spec-objets-proximite.md).
 
+## **Grass colour in sunlight and on a sparse slope**
+
+- 3 December 2026. Eleven native 1280 × 720 poses used seed 0, fixed weather, 12 settling frames and 63 further frames. A preserves the preceding surface. B changes pigment alone. C also changes grass lighting. [Colour route](../../tools/tests/2026-12-03-prairies-couleur.txt)
+- At the reported slope (−41.865460°, −75.419501°), a separate native pass encoded blade luminance before illumination. Across 62,157 foreground blade pixels, the median rose from 0.0060 to 0.1274 in linear RGB. The sparse groups had inherited the aggregate biome colour. The earlier meadow pigment blended out with the slope and habitat.
+- A second native pass suppressed the grass fragments to expose the substrate behind those same pixels. Median blade lightness was 0.3 in A, 11.3 in B and 14.3 in C on the 0–100 CIELAB scale. Ground lightness was 16.6–16.7. The three beauty frames each submitted 9,759,680 grass triangles on this slope.
+
+| Solar elevation at the wet meadow | A · L* / C* | B · L* / C* | C · L* / C* |
+|---|---:|---:|---:|
+| 16.1° | 38.0 / 29.8 | 37.9 / 25.0 | 34.3 / 18.8 |
+| 48.9° | 45.3 / 31.7 | 45.0 / 25.2 | 43.5 / 20.5 |
+| 85.9° | 50.3 / 34.2 | 50.1 / 26.9 | 49.0 / 22.5 |
+
+- These are per-pixel medians from the same foreground rectangle in display sRGB, converted to CIELAB D65. The first C trial lowered grazing backlight to L* 32.7 at 16.1°. Retaining neutral forward-scattered light recovered L* 34.3 and preserved the overhead result.
+- Grass chroma in the daylight photo samples was 21.9 beside the Tuolumne River and 29.5 in the growing meadow. The lush Leidig sample reached 55.0. Morning shade at Cook’s Meadow gave 12.1. Each image also has a separately sampled crown region. Exposure, season and white balance vary across the photographs. [Tuolumne River](https://www.nps.gov/places/000/tuolumne-meadows.htm) · [Steven Loheide’s growing and drying meadow sequence](https://www.nps.gov/yose/learn/nature/meadow-series.htm) · [Leidig Meadow](https://www.nps.gov/yose/learn/nature/meadows.htm) · [Cook’s Meadow](https://www.nps.gov/yose/planyourvisit/cooksmeadowtrail.htm)
+- The native images, marked-pixel diagnostic, source fingerprints, sample rectangles and comparison viewer are in `E:/ExoluneAssets/prairies-couleur-2026-12-03/`.
+
+## **Meadow density and altitude**
+
+- 3 December 2026. Release x64, seed 0, 1280 × 720, frame 75. Each pair uses the same camera, sun and accepted grass batches. The control is the previous distributed prototype. [Altitude route](../../tools/tests/2026-12-03-prairies-altitude.txt)
+
+| Site | Grass triangles in each version | Previous leaves | New leaves |
+|---|---:|---:|---:|
+| Wet meadow at 3.5 m, reported heading | 11,980,864 | 1,711,552 | 2,995,216 |
+| Wet meadow at 35 m | 5,930,624 | 847,232 | 1,482,656 |
+| Wet meadow at 120 m | 0 | 0 | 0 |
+| Steppe at 3.5 m | 8,479,296 | 1,211,328 | 1,550,847 |
+| Boreal clearing at eye level | 1,929,536 | 275,648 | 275,648 |
+
+- In the vertical view from 6 m, each version submitted 648,704 triangles and zero stones. Grass covered 45.59% of the central 896 × 448 object-mask pixels with the previous blades and 68.17% with the new leaves. The number of all-ground 5 × 5 windows fell from 1,142 to 79.
+- At the reported pose, the median foreground pixel changed from RGB (39, 38, 33) to (94, 113, 63). In the 35 m view, median green-channel values in successive ten-metre distance bands from 65 to 95 m were 130, 129 and 129. The bands cross the 84 m grass draw limit.
+- With the camera pitched down 68° on the same heading, rising from 75 to 85 m took the grass draw from 1,330,560 triangles to zero. The median RGB of the central 280 × 220 pixels went from (111, 128, 89) to (112, 129, 90).
+- The steppe redistributed 113,173 of 302,832 groups. The clearing redistributed zero of 68,912 and its two eye-level frames matched pixel for pixel. Wind and daylight are fixed in the captures.
+- Native frames, paired measurements and the source and shader hashes are in `E:/ExoluneAssets/prairies-raccord-2026-12-03/apres/`. [Material and habitat](../recherche-prairies.md#in-engine-comparison)
+
+## **Matched meadow captures**
+
+- 3 December 2026, seed 0, Release x64, 1280 × 720, frame 82. The two captures at each stop use the same camera and sun. Counts come from the indirect grass draw. [Flight route](../../tools/tests/2026-12-03-prairies.txt)
+
+| Site | Triangles in each mode | Four-blade groups redistributed |
+|---|---:|---:|
+| Wet meadow at 3.5 m | 11,996,992 | 428,384 of 428,464 |
+| Steppe at 3.5 m | 8,479,296 | 113,173 of 302,832 |
+| Boreal clearing at eye level | 1,929,536 | 0 of 68,912 |
+
+- The clearing's RGB captures match pixel for pixel in the two grass modes, on its ordinary route, and in the pre-prototype executable.
+- A near-vertical view from 6 m over the wet meadow used 648,704 triangles in each mode. The native object diagnostic showed the grass in white. The draw reported zero stones.
+- Across the central 896 × 448 pixels, the share covered by blades rose from 44.96% to 45.59%. Of 401,408 overlapping five-by-five windows centred in the crop, 5,018 contained only ground with tufts and 1,142 with distributed roots.
+- Native frames, the paired colour crops and the source and binary hashes are in `E:/ExoluneAssets/prairies-2026-12-03/validation/`. [Current prototype](../recherche-prairies.md#in-engine-comparison)
+
 ## October 2026 snapshot
 
 Status: in place, `jalon/19-detail-sol`. experiment opened the 2026-10-24, tag `piste/objets-proximite`. Step 3 made the 2026-10-25: a field of stonyness decides where there are debris; smaller pebbles, less numerous.

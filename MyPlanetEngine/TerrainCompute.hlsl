@@ -131,6 +131,7 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     v.corniceSite = f32tof16(gCorniceSite.x) | (f32tof16(gCorniceSite.y) << 16);
     v.corniceOffset = gCorniceOffset;
 #endif
+    v.barMobility = gBarMobility;
     v.water = float4(gWaterFlow, gWaterLevel);
     v.waterDistance = gWaterDistance;
     v.waterDepth = gWaterDepth, v.waterCoverage = gWaterCoverage;

@@ -48,5 +48,9 @@ CANOPY_INLINE CanopyTransport CanopyLight(float cover,float relativeHeight,float
 #undef CANOPY_INLINE
 #ifndef __cplusplus
 #undef CanopyUint
+// A sheltered floor sees proportionally more blue skylight. Keep each channel bounded by the incident sky.
+float3 ForestSkyTransmission(CanopyTransport t) {
+    return t.sky * (1.0 - (1.0 - t.sky) * float3(0.28, 0.12, 0.0));
+}
 #endif
 #endif

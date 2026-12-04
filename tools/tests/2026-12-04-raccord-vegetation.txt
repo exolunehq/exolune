@@ -1,0 +1,13 @@
+# seed=1
+# F1-F4 follow the reported April approach. F12 switches material and coverage at a fixed camera and date.
+Massif témoin · 1 950 m | 2213.687 29.629022000 -36.650886000 38.1 13.01 sol-fixe raccord-b mois=4 | 24.63 -3.65
+Massif témoin · 1 334 m | 1594.924 29.635928000 -36.649030000 38.1 13.01 sol-fixe raccord-b mois=4 | 24.63 -3.65
+Massif témoin · 740 m | 998.855 29.642579000 -36.647262000 38.1 13.01 sol-fixe raccord-b mois=4 | 24.63 -3.65
+Massif témoin · 240 m | 496.406 29.648500000 -36.645700000 38.1 13.01 sol-fixe raccord-b mois=4 | 24.63 -3.65
+Forêt en décembre · 1 400 m | 1873.086 34.225501911 78.840788883 34 -160 sol-fixe raccord-b mois=12 | 28.23 62.84
+Forêt en décembre · 210 m | 682.944 34.225501911 78.840788883 34 -160 sol-fixe raccord-b mois=12 | 28.23 62.84
+Maquis · 720 m | 1002.449 -24.007855267 84.755125798 36 18 sol-fixe raccord-b mois=6 | -19.01 102.76
+Maquis · 80 m | 362.269 -24.007855267 84.755125798 36 18 sol-fixe raccord-b mois=6 | -19.01 102.76
+Clairière en juin · 100 m | 572.945 34.225501911 78.840788883 38 41.33 sol-fixe raccord-b mois=6 | 28.23 113.84
+Clairière en juin · 12 m | 484.945 34.225501911 78.840788883 31 41.33 sol-fixe raccord-b mois=6 | 28.23 113.84
+Savane sèche · 800 m | 934.004 19.793320910 -145.720068387 32 74.67 sol-fixe raccord-b mois=12 | 13.79 -109.72

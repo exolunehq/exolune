@@ -54,7 +54,7 @@ void CSMain(uint lane : SV_GroupIndex) {
     gStrataCell=sole; gStrataRaise=0.0;
     const Materials m = GroundMaterials(q,e[0],up,normal,shore,sinLat,pole,pixel,faceX.xyz*sole,faceY.xyz*sole,0,0,StrataShift(q,sole));
     Vegetation v = VegetationAt(m.temperature,m.humidity,m.coldSigma,m.amplitude,Exposure((float3)nadir.xyz,e[0]));
-    v.able = PlantGround(m); WoodsAt(q,-1.0,v);
+    v.able = PlantGround(m); PlacedWoodsAt(q,-1.0,m,e[0],SlopeOf(dot(normal,up)),v);
     const float cover = PlantCover(TreesHere(v),ShrubsHere(v));
     const SurfaceWeights w=GroundContactWeights(m.soilAmount,m.grassAmount,m.sandAmount,m.screeWeight,m.rock,m.beach,m.snow);
     habitat[0] = float4(w.grass,w.sand,w.rock+w.gravel,w.snow);

@@ -97,9 +97,10 @@ PSInput VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     output.pos         = renderPos;
     output.seaParam    = float2(dot(renderPos, waveAxisX.xyz), dot(renderPos, waveAxisY.xyz));
     output.seaHeight   = 0.0;
+    output.shingleHeight = 0.0;
     output.dir         = dir;
     output.elevation   = elevation;
-    output.water       = 0.0;
+    output.water       = float4(0, 0, 0, v00.barMobility * w00 + v10.barMobility * w10 + v01.barMobility * w01 + v11.barMobility * w11);
     output.inland      = float4(0.0, 0.0, 0.0, 1e6);
     output.normal      = litNormal;
     output.decision    = decision;

@@ -13,6 +13,6 @@ struct WaterGuardVertex
     float4 surface : TEXCOORD3; // bed elevation, volcanic cover, sun horizon, sky visibility
     float4 inland : TEXCOORD4;  // wet fraction, premultiplied stage, mean depth, bank distance
     float3 geology : TEXCOORD5;
-    float2 meshScale : TEXCOORD6; // physical cell size, unresolved terrain slope
+    float3 meshScale : TEXCOORD6; // cell size, unresolved slope, mobile river sediment
 };
 #endif

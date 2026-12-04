@@ -6,6 +6,8 @@
 #define VEGETATION_HLSLI
 #include "PlanetMap.hlsli"
 #include "CanopyLighting.hlsli"
+#include "CrownAdmission.hlsli"
+#include "ShoreVegetation.hlsli"
 
 struct Vegetation
 {
@@ -30,8 +32,13 @@ struct Vegetation
     float herbs;     // potential ground layer; the heavy placement further excludes snow and non-grassy material
     float lightTrees; // crown cover filtered over at least four metres, for continuous light only
     float lightShrubs;
+    float layoutDensity; // source stems per transported unit of land
+    float2 tropical; // open seasonal grassland and seasonal forest, weighted by the local stand
 };
+#include "TropicalFormation.hlsli"
 #include "ShrubClimate.hlsli"
+#include "WoodlandLayout.hlsli"
+#include "ForestRegion.hlsli"
 
 // The share of a normal law of mean m and deviation s below x: the universal rule's transition, its width 0 (SpreadStep).
 float NormalBelow(float x, float m, float s)
@@ -63,6 +70,8 @@ float Exposure(float3 planetUp, float elevation)
 Vegetation VegetationAt(float t, float humidity, float coldSigma, float amplitude, float exposure)
 {
     Vegetation v;
+    v.layoutDensity = 1.0;
+    v.tropical = 0.0;
     v.wood = v.stand = v.edge = v.shrub = 0.0;
     v.able = 1.0;
     v.lightTrees=v.lightShrubs=0.0;
@@ -234,6 +243,30 @@ void WoodsAt(float3 q, float pixel, inout Vegetation v)
     v.lightShrubs=v.shrubCold*v.able*shadeShrub*lerp(v.shrubs,min(v.shrubs,SHRUB_COVER.w),shadeStand*v.cold);
 }
 
+// Sample the inverse of the one-to-one root placement at the terrain footprint, including stand light.
+void ApplyTropicalTreeLight(float2 climate, inout Vegetation v)
+{
+    v.tropical = TropicalStand(climate,v.stand);
+    v.lightTrees = WoodlandCover(v.lightTrees,TropicalTreeArea(v));
+}
+
+void PlacedWoodsAt(float3 q, float pixel, Materials m, float height, float grade, inout Vegetation v)
+{
+    float density = 1.0;
+    [branch] if (((uint)detailAnchor.w & WOODLAND_LAYOUT_FLAG) != 0u && GeneratedVegetationBank()) {
+        const float strength = WoodlandLayoutStrength(DrylandCrownHabitat(m,v),m,v,grade);
+        [branch] if (abs(strength) >= 0.002) {
+            const float3 up = normalize((float3)detailAnchor.xyz * detailOrigin.w + q);
+            q += WoodlandTransport(q-up*height,up,strength,pixel,true,density);
+        }
+    }
+    WoodsAt(q,pixel,v);
+    v.layoutDensity = density;
+    v.tropical = TropicalStand(TropicalFormationClimate(m,v),v.stand);
+    v.lightTrees = WoodlandCover(v.lightTrees,density*TropicalTreeArea(v));
+    v.lightShrubs = WoodlandCover(v.lightShrubs,density);
+}
+
 float TreeLightCover(Vegetation v) { return VegetationAbsent()?0.0:v.lightTrees; }
 float GroundLightCover(Vegetation v) { return VegetationAbsent()?0.0:1.0-(1.0-saturate(v.lightTrees))*(1.0-saturate(v.lightShrubs)); }
 
@@ -243,12 +276,18 @@ float GroundLightCover(Vegetation v) { return VegetationAbsent()?0.0:1.0-(1.0-sa
 // that are not drawn: seen from under its crowns, it stood as a curtain at the edge of their range.
 float TreesHere(Vegetation v)
 {
-    return VegetationAbsent() ? 0.0 : v.cold * v.able * (STAND_COVER * v.stand + v.open * (v.wood - v.stand));
+    return VegetationAbsent() ? 0.0 : WoodlandCover(v.cold * v.able * (STAND_COVER * v.stand + v.open * (v.wood - v.stand)),v.layoutDensity*TropicalTreeArea(v));
 }
 
 float ShrubsHere(Vegetation v)
 {
-    return VegetationAbsent() ? 0.0 : v.shrubCold * v.able * v.shrub * lerp(v.shrubs, min(v.shrubs, SHRUB_COVER.w), v.stand * v.cold);
+    return VegetationAbsent() ? 0.0 : WoodlandCover(v.shrubCold * v.able * v.shrub * lerp(v.shrubs, min(v.shrubs, SHRUB_COVER.w), v.stand * v.cold),v.layoutDensity);
+}
+
+float HerbCeiling() { return GameVegetation()?0.32:0.18; }
+float HerbCover(Vegetation v) {
+    if (!DiverseVegetation()) return 0.0;
+    return HerbCeiling()*v.herbs*v.able*(1.0-(GameVegetation()?0.55:0.7)*TreesHere(v))*(0.35+0.65*v.shrub);
 }
 
 // Les empreintes des arbres et des arbustes peuvent se recouvrir.
@@ -281,6 +320,13 @@ float PlantFade(float size, float distance, float pixelAngle, float meshCell)
          * smoothstep(OBJECT_CELLS.y, OBJECT_CELLS.x, meshCell / size);
 }
 
+// Retain individual skyline and isolated crowns. Dense stands viewed from above hand off small trees to the terrain's layers.
+float ForestPixelScale(float cover, float distance, float downAngle)
+{
+    return 1.0 + 1.4 * smoothstep(0.45,0.82,cover) * smoothstep(320.0,520.0,distance)
+                     * smoothstep(0.05,0.23,downAngle);
+}
+
 // The share of the plants of canopy height `height` that the objects draw, seen from a distance with a pixel of angle
 // `pixelAngle`, four heights per octave. And where the crowns of those they leave to the ground's canopy are, each from
 // CROWN_BASE of its height to its top: three heights through them, from near the top of the tallest tenth of them down,
@@ -303,9 +349,10 @@ float PlantsDrawn(float height, float distance, float pixelAngle, float meshCell
             for (int i = 0; i < 4; ++i)
             {
                 const float f = PlantsDisabled() || w < 2.5e-4 ? 0.0 : PlantFade(exp2(k + (i + 0.5) / 4.0), distance, pixelAngle, meshCell); // none drawn: MYPLANETENGINE_NO_PLANTS
-                drawn += w * f;
-                rest[4 * (k - PLANT_OCTAVES.x) + i] = w * (1.0 - f);
-                left += w * (1.0 - f);
+                const float visible=CanopyHandoffEnabled() ? MeanCrownAdmission(f) : f;
+                drawn += w * visible;
+                rest[4 * (k - PLANT_OCTAVES.x) + i] = w * (1.0 - visible);
+                left += w * (1.0 - visible);
             }
         }
     }
@@ -369,13 +416,14 @@ float3 VegetatedGroundColor(Materials m, Vegetation v) {
     const float3 dry=lerp(float3(0.24,0.18,0.105),float3(0.20,0.145,0.09),v.conifer);
     const float moisture=lerp(1.0,0.78,smoothstep(0.55,0.95,m.humidity));
     const float3 organic=dry*moisture*(1.0+0.3*m.local.z)*(1.0+float3(0.2,0,-0.2)*m.regional.z);
-    return lerp(ClimateColor(m),organic,litter);
+    const float grass = m.grassAmount * (1.0 - m.snow) * (1.0 - m.beach) * (1.0 - m.rock);
+    return lerp(SeasonalGrassReflectance(ClimateColor(m), m.grassSeason * grass), organic, litter);
 }
 float3 CanopyColor(Materials m, float3 species, float aridity)
 {
     const float3 shrub = lerp(SHRUB_ALBEDO, CANOPY_ALBEDO, SpreadStep(SHRUB_ARIDITY.z, SHRUB_ARIDITY.w, aridity, 0.0));
     return (CANOPY_ALBEDO * (species.x * PLANT_TINT.x + species.y) + shrub * species.z) * (1.0 + 0.35 * m.local.z + 0.25 * m.regional.y)
-         * (1.0 + float3(0.25, 0.0, -0.25) * m.regional.z);
+         * (1.0 + float3(0.25, 0.0, -0.25) * m.regional.z) * ForestRegionCanopy(m, species, aridity);
 }
 
 #endif

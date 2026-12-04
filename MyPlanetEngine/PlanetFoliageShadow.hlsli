@@ -5,8 +5,12 @@
 
 #include "Planet.hlsli"
 #include "Objects.hlsli"
+#include "GroundFlower.hlsli"
 #include "PlanetFoliageLod.hlsli"
+#include "DrylandCrowns.hlsli"
 #include "RootContact.hlsli"
+#include "TreeLeafSeason.hlsli"
+#include "CrownAdmission.hlsli"
 
 StructuredBuffer<ObjectInstance> plants : register(t0);
 cbuffer PlanetFoliageSettings : register(b1) {
@@ -56,8 +60,10 @@ struct ShadowVOut {
     float4 position : SV_POSITION;
     float2 uv       : TEXCOORD0;
     nointerpolation uint material : TEXCOORD1;
-    nointerpolation uint isLeaf   : TEXCOORD2;
+    nointerpolation uint surfaceFlags : TEXCOORD2;
     nointerpolation float alphaTint : TEXCOORD3;
+    nointerpolation float meshShare : TEXCOORD4;
+    nointerpolation float presence : TEXCOORD5;
 };
 
 ShadowVOut VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
@@ -66,7 +72,7 @@ ShadowVOut VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
     const uint cascade = shadowCascade.x & 1u;
     const float3 scale = Scale(o);
     const float3 sourceCentre = 0.5 * (boundsMin + boundsMax);
-    const float radius = length(0.5 * (boundsMax - boundsMin) * scale) + 0.25 * o.size + abs(o.burial);
+    const float radius = length(0.5 * (boundsMax - boundsMin) * scale) + 0.25 * o.size + CrownBurial(o.burial);
     const float halfSpan = 0.5 * foliageShadowBias[cascade] / foliageShadowInfo.y;
     const float4 centre = mul(float4(ToWorld(sourceCentre, o), 1.0), foliageSunShadow[cascade]);
     const float depthRadius = radius / foliageShadowBias[2u + cascade];
@@ -79,7 +85,7 @@ ShadowVOut VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
     const bool leaf = (reserved & (1u << (uint)v.material)) != 0u;
     const bool trunk = !leaf;
     const bool rooted = species < SHRUB && (flags & 32u) != 0u;
-    const float burial = trunk && !rooted ? o.burial * (1.0 - smoothstep(0.0, 0.03, v.pos.y)) : 0.0;
+    const float burial = trunk && !rooted ? CrownBurial(o.burial) * (1.0 - smoothstep(0.0, 0.03, v.pos.y)) : 0.0;
     float3 pos = ToWorld(v.pos, o) - PlantUp(o) * burial;
     float3 normal = DirectionWorld(v.normal, o);
     float contactWeight = 0.0;
@@ -115,13 +121,28 @@ ShadowVOut VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
     r.position = mul(float4(pos, 1.0), foliageSunShadow[cascade]);
     r.uv = v.uv;
     r.material = min((uint)v.material, materialCount - 1u);
-    r.isLeaf = leaf ? 1u : 0u;
+    r.presence=CrownPresence(o.burial);
+    r.surfaceFlags = (leaf ? 1u : 0u) | (((flags&GROUND_FLOWER_FLAG)!=0u && FlowerClosed(o.axisY.y)) ? 2u : 0u);
+    const uint coverage = PlanetFoliageCoverageBits(o);
+    r.meshShare = (coverage & CROWN_SHADOW_COVERAGE_BIT) != 0u ? float(coverage & 255u) / 255.0 : 1.0;
     r.alphaTint = (flags & 64u) != 0u ? vertexExtra[vertex].colour.a : 1.0;
+    if (leaf && o.axisY.z<0.0) {
+        const float3 relative=(v.pos-boundsMin)/max(boundsMax-boundsMin,0.001);
+        r.alphaTint*=TreeLeafKeep(relative,o.seed,TreeLeafLoss(DrawTreeSeason(o.axisY.z)));
+    }
     return r;
 }
 
 void PSMain(ShadowVOut i) {
-    if (i.isLeaf != 0u) {
+    // A replacement may reach its own impostor sooner. Fade the near caster
+    // across the same interval on the shadow texel grid, including its wood.
+    if (i.meshShare < 1.0) {
+        const float pattern = frac(52.9829189 * frac(dot(floor(i.position.xy), float2(0.06711056, 0.00583715))));
+        if (pattern >= i.meshShare) discard;
+    }
+    if (i.presence<1.0) clip(i.presence-CrownScreenRank((uint2)i.position.xy,0u));
+    if ((i.surfaceFlags&2u)!=0u && FlowerOrganHidden(i.uv.x,i.uv.y)) discard;
+    if ((i.surfaceFlags&1u)!=0u) {
         const float alpha = meshColour.Sample(meshAnisotropicWrap, float3(i.uv, i.material)).a * i.alphaTint;
         if (alpha < 0.42)
             discard;

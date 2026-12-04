@@ -12,6 +12,21 @@ uint PlanetFoliageCoverageBits(ObjectInstance o) { return (uint)round(frac(o.alb
 float PlanetFoliageStoredMeshShare(ObjectInstance o) { return float(PlanetFoliageCoverageBits(o)&255u)/255.0; }
 float PlanetFoliageStoredWindShare(ObjectInstance o) { return float((PlanetFoliageCoverageBits(o)>>8u)&255u)/255.0; }
 
+// Scattered queues reuse their terrain-sun scalar for the two stand samples.
+// Fully lit instances keep the exact original horizon. A negative integer carries 10 + 7 + 7 bits.
+float PackFoliageSun(float terrainSun,float2 visibility) {
+    const uint2 shade=(uint2)round(127.0*saturate(1.0-visibility));
+    if ((shade.x|shade.y)==0u) return terrainSun;
+    const uint horizon=(uint)round(1023.0*saturate(terrainSun));
+    return -float(1u+((horizon<<14u)|(shade.y<<7u)|shade.x));
+}
+float2 FoliageSunAtHeight(float packed,float localHeight) {
+    if (packed>=0.0) return float2(packed,1.0);
+    const uint bits=(uint)(-packed)-1u;
+    const float2 shade=float2(bits&127u,(bits>>7u)&127u)/127.0;
+    return float2(float(bits>>14u)/1023.0,1.0-lerp(shade.x,shade.y,saturate((localHeight-0.2)/0.6)));
+}
+
 // Encombrement de la couronne approximée par un cylindre vertical, à sa profondeur proche.
 float PlanetFoliagePixels(ObjectInstance o, uint species) {
     float2 own=PlanetFoliageOwn(o);
@@ -54,7 +69,7 @@ float PlanetFoliageGeometryPixels(ObjectInstance o,uint species) {
     // A near-plane-crossing crown must not force every hidden tree to L0.
     return max(height,2*radius)/max(length(nearestAxis)*taa.w,1e-5);
 }
-void PlanetFoliageMeshLevels(ObjectInstance o,uint species,uint count,out uint a,out uint b,out float blend) {
+void PlanetFoliageMeshLevelsAtPixels(float geometryPixels,float threshold,uint count,out uint a,out uint b,out float blend) {
     a=0; b=0; blend=0;
     uint forced=count>>8u;count&=255u;
     if (forced>0u) { a=min(forced-1u,count-1u);b=a;return; }
@@ -62,10 +77,13 @@ void PlanetFoliageMeshLevels(ObjectInstance o,uint species,uint count,out uint a
     // Extra intermediate levels preserve the nearby master instead of pushing
     // its activation four times closer when a catalogue gains two levels.
     const float octave=count>5u ? 0.6322682 : 1.0; // log2(1.55)
-    float value=clamp((float)(count-1u)-log2(max(PlanetFoliageGeometryPixels(o,species),1e-5)/PlanetFoliageThreshold(o))/octave,0.0,(float)(count-1u));
+    float value=clamp((float)(count-1u)-log2(max(geometryPixels,1e-5)/threshold)/octave,0.0,(float)(count-1u));
     a=(uint)floor(value); b=min(a+1u,count-1u);
     blend=smoothstep(0.35,0.65,frac(value));
     if (!FoliageFadeEnabled()) { a=blend<0.5?a:b; b=a; blend=0; }
+}
+void PlanetFoliageMeshLevels(ObjectInstance o,uint species,uint count,out uint a,out uint b,out float blend) {
+    PlanetFoliageMeshLevelsAtPixels(PlanetFoliageGeometryPixels(o,species),PlanetFoliageThreshold(o),count,a,b,blend);
 }
 float2 PlanetFoliageLevelCoverage(ObjectInstance o,uint species,uint level,uint count) {
     uint a,b; float blend; PlanetFoliageMeshLevels(o,species,count,a,b,blend);

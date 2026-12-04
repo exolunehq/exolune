@@ -1,0 +1,11 @@
+# seed=0
+# Altitudes above mean sea level in metres. F12 compares the former relief with the locally sorted deposit.
+Crique de la capture · depuis le sentier | 18.015 -23.289482000 157.803401000 14.09 140.95 sol-fixe depot-b | -20 125
+Cordon de la crique · survol à 9 m | 11.649 -23.289357039 157.804343761 17 184.04 sol-fixe depot-b | -20 125
+Cordon de la crique · à pied | 4.149 -23.289357039 157.804343761 21 184.04 sol-fixe depot-b | -20 125
+Deuxième côte · survol à 19 m | 21.080 11.264318075 -51.581270788 27 341.026 sol-fixe depot-b | 14.2643 -96.5813
+Deuxième côte · au ras des galets | 3.080 11.264318075 -51.581270788 23 341.026 sol-fixe depot-b | 14.2643 -96.5813
+Crique · prise d’altitude à 65 m | 67.649 -23.289357039 157.804343761 32 184.04 sol-fixe depot-b | -20 125
+Témoin · sable clair | 3.250 -27.310727036 -152.267274568 18 99.378 sol-fixe depot-b | -24 -116
+Témoin · sable volcanique | 3.929 9.352902134 -50.179537700 18 6.82 sol-fixe depot-b | 12 -23
+Témoin · banc de graviers de rivière | 1552.981 -6.249300000 125.347470000 13 3 sol-fixe depot-b | 3 155

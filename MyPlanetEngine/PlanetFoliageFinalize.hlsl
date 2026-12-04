@@ -5,6 +5,7 @@ cbuffer ClassifySettings:register(b1) { uint queueBaseLow,queueBaseHigh,orderBas
 static const uint STRIDE=28,CAPACITY=524288,ORDER_CAPACITY=2*CAPACITY;
 [numthreads(1,1,1)]
 void CSMain(uint id:SV_DispatchThreadID) {
+    uint groups = 0;
     for (uint species=0;species<3;++species) {
         uint meshTotal=0,proxyTotal=0,uniqueTotal=0;
         for (uint model=0;model<FOLIAGE_MAX_MODELS;++model) {
@@ -25,6 +26,8 @@ void CSMain(uint id:SV_DispatchThreadID) {
         }
         arguments.Store(FOLIAGE_AGGREGATE_COUNTS+(species*2)*4,min(uniqueTotal,CAPACITY));
         arguments.Store(FOLIAGE_AGGREGATE_COUNTS+(species*2+1)*4,min(proxyTotal,CAPACITY));
+        groups += (min(proxyTotal,CAPACITY)+63u)/64u;
+        if (species<2) arguments.Store(FOLIAGE_HIZ_GROUP_ENDS+species*4u,groups);
         arguments.Store(FOLIAGE_OVERFLOW+(species*2)*4,meshTotal>ORDER_CAPACITY?meshTotal-ORDER_CAPACITY:0);
         arguments.Store(FOLIAGE_OVERFLOW+(species*2+1)*4,proxyTotal>CAPACITY?proxyTotal-CAPACITY:0);
         if (camForward.w>0.0) {
@@ -44,4 +47,5 @@ void CSMain(uint id:SV_DispatchThreadID) {
             }
         }
     }
+    arguments.Store3(FOLIAGE_HIZ_DISPATCH,uint3(groups,1,1));
 }

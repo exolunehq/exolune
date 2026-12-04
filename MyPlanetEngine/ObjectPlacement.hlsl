@@ -20,6 +20,7 @@
 #include "Materials.hlsli"
 #include "Objects.hlsli"
 #include "Vegetation.hlsli"
+#include "Meadow.hlsli"
 #include "Shadows.hlsli"
 #include "Moss.hlsli"
 #if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
@@ -83,10 +84,11 @@ float MeshCell(float2 xy)
 
 // The elevation the mesh draws at the face-plane point xy: the triangle over it, as the index buffer splits the cells
 // (D3DApp.cpp), interpolated; max(e, 0) as its vertices are placed. False off the mesh, or by a culled vertex.
-bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out float3 normal, out float waterLevel)
+bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out float3 normal, out float waterLevel, bool grassRoot)
 {
     elevation = 0.0;
     waterLevel = 0.0;
+    float stageWeight = 0.0;
     horizon = 0.0;
     normal = float3(0.0, 0.0, 1.0);
     xy = MeshChartPoint(xy);
@@ -148,19 +150,32 @@ bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out floa
         if ((asuint(v.pos.x) & 0x7fffffffu) > 0x7f800000u) // culled: NaN
             return false;
 #if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+        // A horizontally displaced rock face has no unique root on this radial line.
+        if (grassRoot && (v.corniceSite & 0x80000000u) != 0u && bary[k] > 0.0)
+            return false;
         // Reconstruct the undeformed substrate elevation; callers apply the 3D fold directly.
         const float vElev = (v.corniceSite >> 31) != 0u ? v.corniceOffset : v.elevation;
 #else
         const float vElev = v.elevation;
 #endif
         elevation += bary[k] * max(vElev, TERRAIN_MIN_HEIGHT);
-        waterLevel += bary[k] * v.water.w;
+        // Dry floodplain vertices can carry a nominal channel stage. Interpolate the stage over wet corners only.
+        const float waterWeight = grassRoot && v.waterCoverage <= 0.0 && v.waterDepth <= 0.0 ? 0.0 : bary[k];
+        waterLevel += waterWeight * v.water.w;
+        stageWeight += waterWeight;
         horizon += bary[k] * v.horizon;
         corners[k] = v.pos;
     }
+    if (grassRoot && stageWeight > 0.0)
+        waterLevel /= stageWeight;
     normal = normalize(cross(corners[1] - corners[0], corners[2] - corners[0]));
     normal *= normal.z < 0.0 ? -1.0 : 1.0; // up, roughly: the face's z
     return true;
+}
+
+bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out float3 normal, out float waterLevel)
+{
+    return MeshElevationAt(xy, elevation, horizon, normal, waterLevel, false);
 }
 
 bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out float3 normal)
@@ -182,6 +197,56 @@ float ExactElevation(double3 u)
 {
     return max(ExactRawElevation(u), TERRAIN_MIN_HEIGHT);
 }
+
+#ifndef AIRLESS_SURFACE
+// Fixed planetary transects use band-limited signed beds and distinguish salt water from a river stage.
+// A maximum land height also tests whether a low sandy profile can accommodate a short, steep scarp.
+float BeachSeaAccess(double3 u, float3 axis1, float3 axis2, float radius, float maxLand)
+{
+    const double3 x = (double3)axis1 * ((double)radius * INV_R);
+    const double3 y = (double3)axis2 * ((double)radius * INV_R);
+    const double3 offsets[4] = { x, -x, y, -y };
+    float sea = 0.0;
+    const float maxFrequency = gMaxFrequency, creaseFrequency = gCreaseMaxFrequency;
+    const bool exactLattice = gExactLattice;
+    gMaxFrequency = faceParams.y / 12.0;
+    gCreaseMaxFrequency = gMaxFrequency;
+    gExactLattice = true;
+    [loop] for (uint i = 0u; i < 4u; ++i)
+    {
+        const float bed = ReliefElevation(u + offsets[i]);
+        if (bed > maxLand) { sea = 0.0; break; }
+        if (gWaterLevel <= 0.0)
+            sea = max(sea, smoothstep(0.01, 0.22, -bed));
+        if (maxLand >= 1e8 && sea >= 1.0) break;
+    }
+    gMaxFrequency = maxFrequency;
+    gCreaseMaxFrequency = creaseFrequency;
+    gExactLattice = exactLattice;
+    return sea;
+}
+
+float BeachSeaAccess(double3 u, float3 axis1, float3 axis2)
+{
+    return BeachSeaAccess(u, axis1, axis2, BEACH.z, 1e9);
+}
+
+// Only a surviving low root needs this test. The dry side must stay low across the same
+// 60 m footprint used by the rendered beach, and an opposing transect must reach sea water.
+bool OnActiveBeachScarp(Materials m, float height, float stage, double3 u, float3 axis1, float3 axis2)
+{
+    [branch] if (ActiveBeachEnabled() && stage <= 0.0 && height >= 0.0 && height <= ActiveBeachTop(m)
+                 && m.temperature > 0.0)
+        return BeachSeaAccess(u, axis1, axis2, SHORE_BASELINE, height + SHORE_BASELINE * BEACH_SLOPE.y) >= 0.5;
+    return false;
+}
+
+float4 WoodyShoreSupport(Materials m, float localSea, float slope)
+{
+    const float warmSand = smoothstep(0.0, 3.0, m.temperature) * (1.0 - smoothstep(BEACH_SLOPE.x, BEACH_SLOPE.y, slope));
+    return max(m.sandyShore, float4(0.85 * localSea, 2.25 * localSea, warmSand * localSea, localSea));
+}
+#endif
 
 // The lattice's slices: one per class and octave, stones (OBJECT_OCTAVES), tufts (TUFT_OCTAVES), deadwood (DEADWOOD_OCTAVES),
 // geological outcrops (OUTCROP_OCTAVES), then plants (PLANT_OCTAVES).
@@ -219,6 +284,7 @@ struct Candidate
     uint kind;                // STONES or TUFTS
     int octave, axis, b, c;   // its octave; the plane's axis and the two others
     float d, cell, size;      // the octave's smallest object, its lattice cell, its own width (m)
+    float2 cellJitter;        // the accepted foot's coordinates inside its planet-fixed cell
     float accept;             // its draw, in [0, 1)
     uint3 looks;              // random bits for its turn, shape and colour
     double3 p;                // its point on the sphere of radius R, planet frame (m)
@@ -295,6 +361,7 @@ bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
     const uint3 h = Hash(uint3((uint)index.x, (uint)index.y, seed * 0x9E3779B9u));
     k.looks = Hash(h ^ 0x5BD1E995u);
     const float2 jitter = float2(h.xy >> 8) / 16777216.0;
+    k.cellJitter = jitter;
     k.accept = float(h.z >> 8) / 16777216.0;
     k.size = k.d * exp2(float(k.looks.x >> 8) / 16777216.0);
 
@@ -399,6 +466,50 @@ RWStructuredBuffer<uint4> groundRead : register(u8);   // the tiles' exact groun
 RWStructuredBuffer<uint4> groundWrite : register(u9);
 RWByteAddressBuffer groundClaims : register(u10);
 #include "PlantPlacement.hlsli"
+#elif !defined(AIRLESS_SURFACE)
+RWByteAddressBuffer meadowRoots : register(u4); // review-only tail of the object buffer
+
+// Each draw instance owns its original 64 blades. Place sixteen four-blade groups independently on the
+// actual terrain triangles. The lattice and jitter are planet-fixed even when the camera face changes.
+uint WriteMeadowRoots(Candidate k, float3 pos, float3 upLocal, float elevation, uint slot)
+{
+    const float3 a = Axis(k.axis), b = Axis(k.b), c = Axis(k.c);
+    const float3 radial = a / dot(k.up, a);
+    const float3 stepB = k.cell * FaceLocal(b - radial * dot(k.up, b));
+    const float3 stepC = k.cell * FaceLocal(c - radial * dot(k.up, c));
+    uint supported = 0u;
+    [loop] for (uint row = 0u; row < 4u; ++row)
+    {
+        uint4 offsets = 0u;
+        [unroll] for (uint column = 0u; column < 4u; ++column)
+        {
+            const uint group = 4u * row + column;
+            const uint3 h = Hash(k.looks ^ ((group + 1u) * 0x9e3779b9u));
+            const float2 jitter = 0.06 + 0.88 * float2(h.xy >> 8) / 16777216.0;
+            const float2 uv = (float2(column, row) + jitter) * 0.25;
+            const float2 delta = 0.5 - k.cellJitter + 1.50 * (uv - 0.5);
+            float3 offset = delta.x * stepB + delta.y * stepC;
+            const float3 centred = pos + offset + float3(camPlane.xy, faceParams.y + faceParams.z);
+            float height, horizon, water;
+            float3 normal;
+            if (MeshElevationAt(faceParams.y * centred.xy / centred.z, height, horizon, normal, water, true)
+                && height > max(0.0, water) + 0.025 && dot(normal, upLocal) > 0.84)
+            {
+                offset += upLocal * (height - elevation);
+                const float3 packed = offset / (4.0 * k.size);
+                if (all(abs(packed) <= 1.0) && !CityOccupied(pos + offset))
+                {
+                    // Three signed components, following the face frame. Zero means keep the original blade bases.
+                    const uint3 q = (uint3)(round(511.0 * packed) + 511.0);
+                    offsets[column] = (1u << 30) | q.x | (q.y << 10) | (q.z << 20);
+                    ++supported;
+                }
+            }
+        }
+        meadowRoots.Store4((slot * MEADOW_GROUPS + row * 4u) * 4u, offsets);
+    }
+    return supported;
+}
 #endif
 
 [numthreads(8, 8, 1)]
@@ -516,7 +627,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     const double3 u = k.p * INV_R;
     const float rawE0 = ExactRawElevation(u);
     const float e0 = outcrop ? rawE0 : max(rawE0, TERRAIN_MIN_HEIGHT);
-    const float waterLevel = gWaterLevel, riverBank = gRiverBank;
+    const float waterLevel = gWaterLevel, riverBank = gRiverBank, mobileBank = gBarMobility;
 #ifndef AIRLESS_SURFACE
     const float volcanic = gVolcanic;
 #endif
@@ -807,15 +918,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         // 0..3 interlocking meadow swards, 4..5 riverbank reeds, 6..7 alpine/dry tussock,
         // 8..11 lush woodland ferns & sedge, 12..13 wildflower-flecked warm clearings, 14..15 boreal mossy floor cover.
         const float octaveWeight = k.octave == -1 ? 0.92 : 1.0;
-        const float openGrass = TUFT_COVER.x * soils * m.grassAmount * (1.0 - 0.72 * treeCover);
         const float fernCluster = pow(saturate(0.32 + 0.68 * k.clumps * 0.72), 1.15);
-        const float forestUnder = TUFT_HABITAT_COVER.x * fernCluster * soils * treeCover * smoothstep(0.12, 0.44, m.humidity)
-            * (1.0 - smoothstep(0.48, 0.88, steepness));
-        const float alpineTussock = TUFT_HABITAT_COVER.y * (1.0 - m.snow) * (1.0 - m.beach) * smoothstep(0.25, 0.70, m.rock)
-            * smoothstep(0.12, 0.40, m.humidity) * (1.0 - smoothstep(0.50, 0.95, steepness));
-        const float bankCover = TUFT_HABITAT_COVER.z * loose * riverBank * (1.0 - 0.40 * treeCover)
-            * (1.0 - smoothstep(0.55, 1.0, steepness));
-        const float bareTufts = TUFT_COVER.y * bare * (1.0 - 0.7 * treeCover);
+        float bareTufts;
+        const float4 habitatShares=TuftHabitatShares(m,treeCover,steepness,riverBank,fernCluster,bareTufts);
+        const float openGrass=habitatShares.x, bankCover=habitatShares.y, alpineTussock=habitatShares.z, forestUnder=habitatShares.w;
         // Lush humid swards weave into continuous carpets (gentle clumps floor) while dry steppe/alpine stays naturally clumped.
         const float lushFloor = smoothstep(0.28, 0.62, m.humidity) * smoothstep(0.15, 0.55, m.grassAmount);
         const float tuftClump = lerp(k.clumps, lerp(0.72, 1.32, saturate(0.5 * k.clumps)), lushFloor);
@@ -839,6 +945,18 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         {
             const bool flowers = m.temperature > 6.0 && m.humidity > 0.35 && ((k.looks.z & 7u) == 0u);
             variantBits = flowers ? (12u + ((k.looks.z >> 3u) & 1u)) : (k.looks.z & 3u);
+        }
+        const ShoreHabitat shore = ShoreAt(m, rawE0, steepness, mobileBank, up);
+        share *= ShoreTuftShare(shore, k.patches);
+        [branch] if (share > 0.0 && (census || k.accept < share * k.chance))
+        {
+            if (OnActiveBeachScarp(m, rawE0, waterLevel, u, t1, t2))
+                share = 0.0;
+        }
+        if (shore.dune > 0.45 || shore.active > 0.0)
+        {
+            variantBits = 6u + (k.looks.z & 1u);
+            tuftHabitatWeight = 0.0;
         }
     }
 #endif
@@ -917,6 +1035,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     burial=max(.18,OBJECT_BURIAL.z/(.6*k.size));
     albedo=AirlessAlbedo(u,faceParams.y,uint(nadir.w))*(celestialSurface[erosionMode.w-1].rgb/.145)*(1+.15*LatticeRandom(k.looks).z);
 #else
+    ApplyTropicalTreeLight(TropicalFormationClimate(m,v),v);
     if (stone)
     {
         // Partly buried in soft ground, deeply wedged on slopes for boulders > 0.4 m so cliff talus sits naturally.
@@ -972,7 +1091,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         burial = max(0.05, OBJECT_BURIAL.z / (0.8 * k.size)) + meshDrop;
         const float3 patchTint = lerp(float3(1.14, 1.00, 0.78), float3(0.82, 1.10, 0.84), smoothstep(-0.55, 0.55, k.patches));
         const float3 groundCol = VegetatedGroundColor(m, v);
-        albedo = lerp(ClimateColor(m), groundCol, 0.58) * patchTint * (1.0 + 0.22 * LatticeRandom(k.looks).z);
+        const float3 leaves = SeasonalGrassReflectance(ClimateColor(m), tuftHabitatWeight < 0.5 ? m.grassSeason : 0.0);
+        albedo = lerp(leaves, groundCol, 0.58) * patchTint * (1.0 + 0.22 * LatticeRandom(k.looks).z);
         if (tuftHabitatWeight > 2.5)
             albedo *= float3(0.84, 1.08, 0.74); // boreal bilberry / mossy forest floor cover
         else if (tuftHabitatWeight > 1.5)
@@ -1016,6 +1136,43 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     o.burial = burial;
     o.axisY = axisY;
     o.elevation = placedE0;
+#if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+    if (((flags & 4u) || CanopyHandoffEnabled()) && k.kind == TUFTS && meshElevation >= 0.0)
+    {
+        const bool openGrass = variantBits < MEADOW_SHAPES || variantBits == 12u || variantBits == 13u;
+        const float meadow = ((flags & 4u) && openGrass) ? MeadowHabitat(m, soils, treeCover, steepness) : 0.0;
+        if (MeadowSurfaceEnabled() || CanopyHandoffEnabled())
+        {
+            // Soil/whole-biome reflectance can approach black on a bare or wooded slope. A leaf still has
+            // its own pigment there. Keep credible local colours and let the pixel shader apply real shelter.
+            float pigmentShare = CanopyHandoffEnabled()?1.0:meadow;
+            if (MeadowPaletteIndex() >= MEADOW_PIGMENT_PALETTE)
+                pigmentShare = max(pigmentShare, 1.0 - smoothstep(0.028, 0.080, dot(albedo, float3(0.2126, 0.7152, 0.0722))));
+            [branch] if (pigmentShare > 0.001)
+            {
+                float3 leaf = MeadowLeafAlbedo(m, q, log2(k.cell));
+                if (CanopyHandoffEnabled()) {
+                    const uint group=openGrass?0u:variantBits<6u?1u:variantBits<8u?2u:3u;
+                    leaf=TuftPigment(leaf,group,m.grassSeason);
+                } else if (variantBits == 6u || variantBits == 7u)
+                    leaf = lerp(leaf, float3(0.175, 0.155, 0.091), 0.60); // dry tussock
+                else if (!openGrass && variantBits >= 8u)
+                    leaf *= float3(0.77, 0.83, 0.88); // sedges and fern fronds below crowns
+                albedo = lerp(albedo, leaf, pigmentShare);
+            }
+        }
+        const float habitatSample = float(Hash(k.looks ^ 0x736d19abu).z >> 8) / 16777216.0;
+        if ((flags & 4u) && variantBits < MEADOW_SHAPES && habitatSample < meadow)
+        {
+            const uint groups = WriteMeadowRoots(k, pos, upLocal, placedE0, slot);
+            if (groups > 0u)
+            {
+                o.burial = -burial; // the tuft shader reads support only for these batches
+                counters.InterlockedAdd(MEADOW_GROUPS_DRAWN * 4, groups);
+            }
+        }
+    }
+#endif
     if (outcrop)
     {
         o.albedo = albedo; // pre-packed: r = fade, g = PackOutcropGround, b = PackOutcropMeta

@@ -1,6 +1,36 @@
 # Launch the app
 
+**Woodland violets in June and December**
+
+- F1/F2 compare a northern colony in December and June. F3/F4 compare a southern colony in June and December. Each pair keeps its camera and sun direction.
+- F5–F8 repeat both approaches from eight metres. F9/F10 visit the dogwood understory and F11/F12 fly over the northern clearing at 125 m. [Seed 1 route](../tools/tests/2026-12-04-floraison-violettes.txt)
+
+**Woodland spacing in flight**
+
+- F1 opens the reported maquis at 2,000 m on seed 1. F2 and F3 descend to 650 and 90 m. F4 looks across the stand from 4 km.
+- F5 visits a second maquis. F6 and F7 compare the same monsoon woodland from 1,550 and 100 m. F8 visits humid forest. F9 and F10 fly at 12 m over the maquis and the monsoon grove. [April flight](../tools/tests/2026-12-04-trouees-sans-trame.txt)
+
+**Vegetation distance review**
+
+- F1–F4 descend through the reported massif in April, from 1,950 m to 240 m above ground.
+- F5–F8 compare a winter forest and a maquis. F9–F11 visit a summer clearing and dry savanna.
+- F12 switches the former and bank-derived materials and coverage at the same camera and date. [Seed 1 route](../tools/tests/2026-12-04-raccord-vegetation.txt)
+- A second flight climbs over a wet meadow and a steppe to 120 m. F7 and F8 inspect their footprints from above. [Seed 0 grassland route](../tools/tests/2026-12-04-raccord-prairies.txt)
+
 **The executable alone runs the game:** `x64\Release\MyPlanetEngine.exe`, without any environment variables. For an in-flight review, `tools/lance.ps1` builds it if needed, then opens it with the “Tests” palette.
+
+- A route can specify its planet with `# seed=<unsigned integer>` on the first line. Routes without a seed use planet 0. An explicit `MYPLANETENGINE_SEED` takes precedence in a direct engine run.
+- An automatically discovered settlement loads on its authored seed. Explicit `-Ville` and `-VilleLune` banks must match the selected body.
+
+**Tree foliage in June and December**
+
+- F1/F2 return to a northern savanna combretum. F3/F4 visit a temperate birch and oak stand. F5/F6 show the opposite seasons on a southern savanna acacia. F7/F8 inspect evergreen olives. F9/F10 revisit the temperate stand from 210 m above ground. Each pair uses the same camera. [Seed 1 route](../tools/tests/2026-12-04-feuillage-juin-decembre.txt)
+- F12 switches between annual tree foliage and seasonal foliage at the selected date. Both modes use that date's sun and grass. Shift+F5 and Shift+F6 step through the intervening months.
+
+**Formation and season flight review** uses the [seed 1 route](../tools/tests/2026-12-04-formations-et-saisons.txt). F1–F2 compare open savanna and seasonal tropical forest. F3–F4 visit two regional forests. F5–F6 and F11 inspect maquis edges. F7–F8 return to one northern savanna in June and December. F9–F10 repeat the dates in the south.
+
+- F12 switches A/B at the current camera and date. The formation stops compare plant structure. The seasonal stops compare grass pigment with the annual reference under the same sun.
+- Shift+F5 moves back one month. Shift+F6 moves forward one month. A route row can pin the middle of a month with `mois=1` through `mois=12`. Add `soleil-orbital` to take the solar declination from that date and the solar longitude from the row.
 
 ## Game banks
 

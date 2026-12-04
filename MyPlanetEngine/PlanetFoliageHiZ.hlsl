@@ -3,6 +3,7 @@
 #include "PlanetFoliageLod.hlsli"
 #include "PlanetFoliageVisibility.hlsli"
 #include "PlanetFoliageDepth.hlsli"
+#include "PlanetFoliageReflection.hlsli"
 
 
 StructuredBuffer<ObjectInstance> queues : register(t0);
@@ -42,15 +43,22 @@ bool Hidden(ObjectInstance plant, CullModel m) {
 }
 
 groupshared uint groupTested, groupRejected;
+// Each species starts on a group boundary so masked lanes still reach both barriers.
+uint ProxyIndex(uint group, uint lane, out uint species) {
+    const uint2 ends = arguments.Load2(FOLIAGE_HIZ_GROUP_ENDS);
+    species = group < ends.x ? 0u : (group < ends.y ? 1u : 2u);
+    const uint first = species == 0 ? 0u : (species == 1 ? ends.x : ends.y);
+    return (group-first)*64u+lane;
+}
 [numthreads(64,1,1)]
-void Cull(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
-    uint species=group.y;
+void Cull(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
+    uint species;
+    const uint index = ProxyIndex(group.x,lane,species);
     uint count=min(arguments.Load(AGGREGATE+(species*2+1)*4),CAPACITY);
-    if (group.x*64>=count) return; // decision uniforme du groupe
     if (lane==0) { groupTested=0; groupRejected=0; }
     GroupMemoryBarrierWithGroupSync();
-    if (id.x<count) {
-        ObjectInstance plant=queues[(species*2+1)*CAPACITY+id.x];
+    if (index<count) {
+        ObjectInstance plant=queues[(species*2+1)*CAPACITY+index];
         uint model=FoliageModel(plant);
         bool hidden=Hidden(plant,models[model]);
         uint ignored; InterlockedAdd(groupTested,1,ignored);
@@ -63,14 +71,14 @@ void Cull(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
 
 // Le masque est désormais complet ; ce compte tient compte des collisions.
 [numthreads(64,1,1)]
-void CountMasked(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
-    uint species=group.y;
+void CountMasked(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
+    uint species;
+    const uint index = ProxyIndex(group.x,lane,species);
     uint count=min(arguments.Load(AGGREGATE+(species*2+1)*4),CAPACITY);
-    if (group.x*64>=count) return; // decision uniforme du groupe
     if (lane==0) groupRejected=0;
     GroupMemoryBarrierWithGroupSync();
-    if (id.x<count) {
-        ObjectInstance plant=queues[(species*2+1)*CAPACITY+id.x];
+    if (index<count) {
+        ObjectInstance plant=queues[(species*2+1)*CAPACITY+index];
         uint bit=PlanetFoliageVisibilityHash(plant.seed);
         if ((visibility.Load((bit>>5)*4)&(1u<<(bit&31)))==0) { uint ignored; InterlockedAdd(groupRejected,1,ignored); }
     }

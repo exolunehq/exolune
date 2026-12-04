@@ -51,7 +51,9 @@
 - **`recherche-generation-vegetale.md`:** premium game packs and neural authoring; current diversity and native-engine limits; FoliMesh rejected after native review, with the POC archived in the log.
 - **`recherche-comfyui-vegetation.md`:** tested native local generation, separate wood/leaf authoring and compact-mesh candidates; evidence, selection and remaining limits.
 - **`spec-pipeline-creation3d.md`:** local generation, a hybrid radial tropical witness, structural variations and root volume; seven LODs, impostors and art/performance gates.
-- **`spec-rendu-vegetation.md`:** near-trunk curvature and bark, temporally filtered coverage, leaf transmission, litter, canopy transport, bounded observer adaptation and contact lighting.
+- **[Vegetation rendering](spec-rendu-vegetation.md)** covers bark, leaf transmission, litter, observer adaptation and contact lighting. The forest review adds high stands, low-sun shadows and GPU canopy tiles.
+- **[Procedural meadows and sparse grass](recherche-prairies.md)** compares grass spacing, the transfer to distant terrain and leaf colour under sun and shade. Three flight routes use fixed triangle counts and the colour review includes field photographs.
+- **[Biomes, plant communities and shorelines](recherche-biomes-et-rives.md)** maps the seven terrestrial classes, proposes ten photographed formations and links the active-beach, riverbank and seasonal grass flight comparisons.
 - **`direction-artistique-vegetation.md`:** the user's eight biome boards, mature silhouettes and volumetric ground connection.
 - **`arbustes-climatiques.md`:** twelve shapes across six climate families; same instances and range, shared GPU subranges.
 - **`vegetation-hiz.md`:** current-frame depth pyramid and GPU mask for fully occluded impostors; population and drawing order preserved.

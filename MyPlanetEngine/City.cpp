@@ -25,8 +25,15 @@ bool Ground(const std::string& name){return name=="streets"||name.rfind("ground_
 XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&mFrame->shadow)):XMMatrixIdentity(); }
 
 void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12DescriptorHeap* heap,UINT base,
-                      const std::wstring& folder,UINT worldSeed,DXGI_FORMAT hdr,DXGI_FORMAT sunFormat,float radius) {
+                      const std::wstring& folder,UINT worldSeed,DXGI_FORMAT hdr,DXGI_FORMAT sunFormat,float radius,bool optionalForOtherSeeds) {
     if(folder.empty())return;
+    Reader scene(folder+L"\\scene.bin");scene.magic("CITYSCN1");
+    const UINT sceneVersion=scene.read<UINT>();
+    if(sceneVersion<1||sceneVersion>4)throw std::runtime_error("Unsupported city scene version.");
+    if(scene.read<UINT>()!=worldSeed) {
+        if(optionalForOtherSeeds)return;
+        throw std::runtime_error("City scene does not match the planet seed.");
+    }
     mRadius=radius;
     Reader lib(folder+L"\\library.bin");lib.magic("CITYLIB1");
     const UINT version=lib.read<UINT>();if(version<1||version>3)throw std::runtime_error("Unsupported city library version.");
@@ -48,9 +55,6 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     lib.bytes(indices.data(),indices.size()*4);lib.end();
     for(auto& v:vertices){for(float f:v.p)if(!std::isfinite(f))throw std::runtime_error("Nonfinite city vertex.");if(v.material<0||v.material>=materials)throw std::runtime_error("Invalid city material.");}
     for(UINT i:indices)if(i>=nv)throw std::runtime_error("Invalid city index.");
-    Reader scene(folder+L"\\scene.bin");scene.magic("CITYSCN1");
-    const UINT sceneVersion=scene.read<UINT>();
-    if(sceneVersion<1||sceneVersion>4||scene.read<UINT>()!=worldSeed)throw std::runtime_error("City scene does not match the planet seed.");
     mLatitude=scene.read<double>();mLongitude=scene.read<double>();
     if(!std::isfinite(mLatitude)||!std::isfinite(mLongitude)||std::abs(mLatitude)>89.9||std::abs(mLongitude)>180)throw std::runtime_error("Invalid city anchor.");
     const UINT np=scene.read<UINT>(),rv=scene.read<UINT>(),ri=scene.read<UINT>();

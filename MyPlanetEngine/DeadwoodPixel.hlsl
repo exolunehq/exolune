@@ -211,7 +211,7 @@ float4 PSMain(ObjectPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
     const float3 sunTrans = SunTransmittance(h, muS, haze);
     const float3 beam = SUN_ILLUMINANCE * sunTrans;
     const float3 canopyBounce = beam * transport.sunScatter * float3(0.45, 0.65, 0.32);
-    const float3 sky = SkyIrradiance(h, muS, haze) * transport.sky;
+    const float3 sky = SkyIrradiance(h, muS, haze) * ForestSkyTransmission(transport);
 
     const float nl = saturate(dot(normal, sun)), nv = max(dot(normal, view), 1e-3), lv = dot(sun, view);
     const float3 halfVec = normalize(view + sun);

@@ -2,6 +2,65 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Woodland violet rosettes, 2026-12-04**
+
+- Classification is optical coverage on existing plant triangles. The model's UV bands distinguish stems, basal leaves, petals and flower centres.
+- The dormant projection uses the same rooted mesh and reveals the leaves below the flower heads. The upper stalk recedes to the basal foliage along its authored UV coordinate. The live mesh and its projected views retain the same triangle allocations. [Flight route](../tools/tests/2026-12-04-floraison-violettes.txt)
+
+**Filtered vegetation, 2026-12-04**
+
+- Classification is optical coverage on existing terrain and vegetation triangles.
+- Meshes, roots, admission distances and triangle allocations are the inputs to this treatment.
+- The terrain integrates the unresolved portion of those silhouettes. [Native flight route](../tools/tests/2026-12-04-raccord-vegetation.txt)
+
+## **Seasonal tree crowns, 2026-12-04**
+
+- Seasonal leaf loss changes visibility on existing foliage triangles. The model frame anchors retained leaf clusters to their branches across camera movement. Branches, roots, terrain support and LOD meshes retain their geometry. The distant surface integrates the regional fraction of retained crown area. [June and December flight](../tools/tests/2026-12-04-feuillage-juin-decembre.txt)
+
+- Winter understory uses the same visibility rule on each deciduous shrub's existing leaf material. Its woody stems keep their silhouettes. [Shrub flight](../tools/tests/2026-12-04-arbustes-hiver.txt)
+
+## **Formation, regional forest and season review, 2026-12-04**
+
+- Maquis edge redistribution belongs to the terrain-supported vegetation overlay. Its continuous horizontal transport refits the existing roots to accepted ground. The terrain handoff uses the corresponding change in stem density.
+- Tropical crown scaling changes existing plant silhouettes. Forest associations select existing models within the source root’s triangle allowance. The same habitat supplies the unresolved canopy.
+- The annual clock changes solar direction and grass reflectance. Ground, blade topology and woody recruitment use their existing allocations. [Flight route](../tools/tests/2026-12-04-formations-et-saisons.txt)
+
+## **Maquis openings and monsoon groves, 2026-12-04**
+
+- This trial redistributes terrain-supported woody instances. Each eligible root moves horizontally within its stand and samples the destination terrain height, slope, water and settlement clearance. Near tree bases refit their four contact heights. An unsuitable destination keeps the original root.
+- Two reversible horizontal deformations place the stems across overlapping scales. Their local area change supplies the terrain, forest columns and reflections.
+- The foliage bank supplies the meshes, impostors and their triangle counts. [Seasonal stand layout](recherche-biomes-et-rives.md#woody-openings-and-groves)
+
+## **Coastal shingle, 2026-12-04**
+
+- Within a shingle bed, local sorting scales each stone in all three dimensions. The fine gravel fills gaps below its local surface while retaining shallow relief from the underlying grains. The terrain, reflection depth and close-view parallax share that exposed stone height. The overlay uses the existing terrain indices. [Sorting review](../tools/tests/2026-12-04-tri-galets.txt)
+
+- This is a geometric detail overlay below the 13.5 m terrain octave. Resolved marine deposits displace existing vertices along the local vertical. The terrain depth pass and colour pass share these positions. The water reflection guard samples height at its own grid spacing.
+- The installed cobble height map supplies metres relative to the local mean bed. Colour and height share the anchored tile transform. The shading pass reprojects the residual stone height when the pixel resolves more than the mesh. Fine grit contributes to surface shading. Walking, plant roots and hydrology take their support from the underlying terrain. [Flight route](../tools/tests/2026-12-04-galets-en-relief.txt)
+
+**Sediment and seasonal crowns, 2026-12-04**
+
+- The terrain mesh, wet channel section and physical bank define the fluvial surface. Fine-grid samples carry an extra scalar for dry sediment coverage. Filtered river gravel is a surface material.
+- Seasonal crowns select from existing source meshes at existing roots. LOD substitutions and mesh-to-impostor fades stay within the original root's submitted triangle allowance. [Biome and shore review](recherche-biomes-et-rives.md)
+
+**Beach and riverbank vegetation, 2026-12-03**
+
+- Surface cover and plant placement use the existing coastal and fluvial relief. The channel cross-section supplies an additional sediment-mobility weight.
+- Active sand excludes tuft, shrub and tree roots. Pioneer tussocks reuse existing tufts as the upper dune stabilises. Gravel uses the existing scree texture and the reach's local rock colour. Vegetation keeps its source meshes, instance limits and LODs. [Shore habitats](recherche-biomes-et-rives.md#shore-habitats-in-flight)
+
+**Meadow roots on terrain, 2026-12-03**
+
+- The seasonal grass trial redistributes shoots around admitted roots. Each tuft keeps its 448 triangles. A shared habitat weight controls shoot distribution, terrain turf and reflection. [Terrestrial flight](recherche-biomes-et-rives.md#terrestrial-flight-trial--dry-summers-and-monsoons)
+
+- Grass is a cover overlay. Each redistributed group takes its elevation from the local rendered terrain triangle. The reference foot supports groups that cannot spread onto a valid triangle. Water level, slope and occupied city ground constrain the spread. [Grass prototype](recherche-prairies.md#in-engine-comparison)
+- In the altitude review, two leaves can share a basal sheath on an existing shoot. Each batch retains its index buffer, terrain support and 448 triangles. Unresolved grass modifies the material on the terrain surface.
+
+**Forest stands on terrain, 2026-12-03**
+
+- Vegetation is a cover overlay. The exact terrain supplies root elevation, slope and water level.
+- Mature stands select high-crowned forms from the existing bank. Distant crowns occupy four height intervals above their local terrain.
+- Grazing ridge silhouettes use the individual trees. The optical volume participates in terrain shading. [Forest rendering](spec-rendu-vegetation.md#forest-edges-and-distant-stands)
+
 **Stabilized sea cliffs and 3D geological rock formations, 2026-12-01**
 
 - Disabled the experimental folded and radial cornices (`TERRAIN_FOLD_REVIEW = 0`, `TERRAIN_CORNICE_RADIAL = 0`).

@@ -1,0 +1,12 @@
+# seed=1
+# Heights above mean sea level (m). F1 matches the reported April view.
+Maquis de la capture · 2 000 m | 2317.9 -24.035635000 84.755126000 32 0 sol-fixe formations-b | -19.01 102.76
+Maquis · descente à 650 m | 1027.0 -24.017472000 84.755126000 32 0 sol-fixe formations-b | -19.01 102.76
+Maquis · lisière à 90 m | 372.3 -24.007855267 84.755125798 30 0 sol-fixe formations-b | -19.01 102.76
+Maquis · vue oblique à 4 km | 4133.2 -24.060000000 84.755126000 38 31 sol-fixe formations-b | -19.01 102.76
+Deuxième maquis · 1 850 m | 2099.8 -20.313922688 67.602981800 34 32 sol-fixe formations-b | -15.31 85.6
+Savane de mousson · 1 550 m | 1683.7 19.793320910 -145.720068387 32 0 sol-fixe formations-b | 13.79 -109.72
+Savane de mousson · 100 m | 234.8 19.793320910 -145.720068387 32 0 sol-fixe formations-b | 13.79 -109.72
+Forêt humide · 740 m | 998.7 29.642579000 -36.647262000 38.1 13.01 sol-fixe formations-b | 24.63 -3.65
+Maquis · au-dessus des couronnes à 12 m | 294.269 -24.007855267 84.755125798 14 0 sol-fixe formations-b | -19.01 102.76
+Savane · bosquet à 12 m | 146.836 19.793320910 -145.720068387 13 0 sol-fixe formations-b | 13.79 -109.72

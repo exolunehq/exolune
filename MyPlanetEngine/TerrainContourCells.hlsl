@@ -8,6 +8,8 @@
 // image the same.
 #include "Planet.hlsli"
 #include "PlanetSettings.hlsli"
+#include "HabitatReview.hlsli"
+#include "RiverBank.hlsli"
 #include "Mesh.hlsli"
 
 StructuredBuffer<FaceVertex> verts : register(t0);  // the mesh as drawn
@@ -28,6 +30,8 @@ bool MayRefine(uint i, uint j, uint n)
     float wLo = 1e30, wHi = -1e30, xLo = 1e30, xHi = -1e30, eLo = 1e30, eHi = -1e30, rough = 0.0, step = 0.0, bend = 0.0;
     // Project both corners into the fine grid, whose cells extend past the face.
     // At most eight taps per axis, including the B-splines' support.
+    const bool filterBank = ((uint)(taa.z + 0.5) & SHORE_FILTER_FLAG) != 0u;
+    float mobile = 0.0;
     bool complete = ringParams.z > 0.0;
     [branch] if (ringParams.z > 0.0)
     {
@@ -49,6 +53,7 @@ bool MayRefine(uint i, uint j, uint n)
                 [branch] if (dot(terrain.xyz, terrain.xyz) > 0.0)
                 {
                     const float4 inland = fine[id].inland;
+                    if (filterBank) mobile = max(mobile, fine[id].barMobility);
                     e = terrain.w;
                     wLo = min(wLo, inland.w), wHi = max(wHi, inland.w);
                     xLo = min(xLo, inland.x), xHi = max(xHi, inland.x);
@@ -79,6 +84,7 @@ bool MayRefine(uint i, uint j, uint n)
         [branch] if (!fineOnly)
         {
             const float x = InlandSample(v.water.w, v.waterDepth, v.waterCoverage).x;
+            if (filterBank) mobile = max(mobile, v.barMobility);
             wLo = min(wLo, v.waterDistance), wHi = max(wHi, v.waterDistance);
             xLo = min(xLo, x), xHi = max(xHi, x);
         }
@@ -101,6 +107,10 @@ bool MayRefine(uint i, uint j, uint n)
                 eLo = min(eLo, e), eHi = max(eHi, e);
                 step = max(step, max(abs(ex - e), abs(ey - e)) * (fineCell / faceCell));
             }
+    // A wholly dry quad can still contain the dry margin whose coverage the full pixel permutation resolves.
+    const float bankReach = RiverBarSearchRadius(sampleCell, faceCell, faceCell);
+    if (filterBank && rivers && (mobile > 0.0 || (wLo < bankReach && wHi > -bankReach)))
+        return true;
     if (!(wLo >= band) && !(wHi <= -band))
         return true;
     // A shore's mixed samples: partly wet, or wet and dry.

@@ -36,6 +36,10 @@
 #include "FlightDynamics.h"
 #include "GroundMaterialPalette.h"
 #include "GroundObjectLayout.h"
+#include "Meadow.hlsli"
+#include "ShoreVegetation.hlsli"
+#include "HabitatReview.hlsli"
+#include "DrylandCrowns.hlsli"
 class Ocean;
 namespace Tectonics { struct Map; }
 
@@ -54,6 +58,7 @@ const double kWeatherWindSpeed = 12.0; // m/s at the equator: a shared eastward 
 #include "PlanetFoliage.h"
 #include "FoliageHiZ.h"
 #include "PlanetPlantPlacement.h"
+#include "ForestTiles.h"
 
 class D3DApp {
 public:
@@ -81,7 +86,28 @@ protected:
     // starts a comment; view is a diagnostic name or "marche" for grounded walking), a "Tests" palette beside the render
     // window has a button for each, and F1 to F12 do the same: the camera goes there, in the test's view or the game's,
     // the temporal smoothing starts afresh, the test's label shows in the title, and the focus comes back to fly.
+    enum class GrassReview { Off, Tufts, Meadow, Surface };
+    GrassReview mGrassReview = GrassReview::Off;
+    MeadowPalette mGrassPalette = MeadowPalette::Off;
+    ShoreReview mShoreReview = ShoreReview::Off;
+    BiomeReview mBiomeReview = BiomeReview::Off;
+    HabitatTrial mHabitatTrial = HabitatTrial::Off;
+    bool mHabitatAfter = true;
+    double mYearDay = 0.0, mStartYearDay = 0.0;
+    bool mOrbitalSun = true, mFixedDate = false;
+    void UpdateSeasonSun();
+    bool mGrassReviewRoute = false;
+    bool mGrassSurfaceRoute = false;
+    XMFLOAT4 mTuftProjection[2]{}; // summed ribbon areas per unit tuft, overhead and horizontal
     struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false;
+        ShoreReview shore = ShoreReview::Off;
+        BiomeReview biome = BiomeReview::Off;
+        HabitatTrial habitat = HabitatTrial::Off;
+        bool habitatAfter = true;
+        int month = 0;
+        bool orbitalSun = false;
+        GrassReview grass = GrassReview::Off;
+        MeadowPalette grassPalette = MeadowPalette::Off;
         bool fixedLocation=false; // sol-fixe pins a terrain landmark to its longitude as weather advances
         // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
         // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
@@ -190,6 +216,9 @@ protected:
         XMFLOAT4X4 foliageSunShadow[2];
         XMFLOAT4 foliageShadowInfo;
         XMFLOAT4 foliageShadowBias;
+        ForestTiles::Frame forest;
+        XMFLOAT4 tuftProjection[2];
+        XMFLOAT4 planetSeason; // northern temperature and rain-response phases, seasonal trees enabled, ground season (zero off, otherwise 2 + northern late-spring wave)
     };
     static_assert(sizeof(FrameConstants) <= 65536, "The frame constants must fit one constant buffer view.");
 
@@ -224,8 +253,9 @@ protected:
         float waterDepth, waterCoverage; // footprint mean depth and physical wet fraction
         uint32_t corniceSite;
         float corniceOffset;
+        float barMobility;
     };
-    static_assert(sizeof(FaceVertex) == 84, "FaceVertex layout mismatch with Planet.hlsli.");
+    static_assert(sizeof(FaceVertex) == 88, "FaceVertex layout mismatch with Planet.hlsli.");
 
     static constexpr double PlanetRadius = 6378000.0;
     // The mesh: a face of FaceCells x FaceCells cells, then up to MaxRings square rings of 4 x FaceCells
@@ -246,7 +276,7 @@ protected:
     // snow and rock came and went on the way down (docs/journal-planete.md, 2026-10-24).
     static const UINT FineSubdivision = 4;
     static const UINT FineVertexCount = (FaceCells * FineSubdivision + 1) * (FaceCells * FineSubdivision + 1);
-    static const UINT FineSampleBytes = 12 * sizeof(float); // Planet.hlsli: terrain, inland water, flow moments
+    static const UINT FineSampleBytes = 13 * sizeof(float); // FineSample in Planet.hlsli, including mobile gravel cover
     static constexpr double FineMinCell = 13.5 / 4.0;
 
     HINSTANCE mhAppInst = nullptr;
@@ -339,6 +369,11 @@ protected:
     // 2-cascade planet-locked local foliage & rock shadow map (0..120 m, Komorebi).
     static const UINT FoliageShadowSize = 1024;
     ComPtr<ID3D12Resource> mFoliageShadowMap;
+    ComPtr<ID3D12Resource> mForestColumns;
+    ComPtr<ID3D12PipelineState> mForestBuildPSO;
+    ForestTiles::Cache mForestCache;
+    unsigned mForestErosionMode=~0u;
+    bool mForestCityActive=false;
     ComPtr<ID3D12DescriptorHeap> mFoliageShadowDsvHeap;
     ComPtr<ID3D12PipelineState> mObjectShadowPSO;
     // Stateless GPU ambient micro-life (soaring bird flocks, pollen motes, falling leaves, sea spray).
@@ -446,7 +481,7 @@ protected:
     ComPtr<ID3D12Resource> mScreenRiverFallback;
     static const UINT ScreenTimestampCount = 39;
     UINT mScreenWorkTexels = 0;
-    static const UINT ScreenWorkBytes = (4 + 40) * sizeof(float); // ScreenReliefWork.hlsli
+    static const UINT ScreenWorkBytes = (4 + 41) * sizeof(float); // ScreenReliefWork.hlsli
     struct ScreenInputs {
         XMFLOAT4 faceX, faceY, faceZ;
         double nadir[4];
@@ -497,6 +532,7 @@ protected:
     struct ShapeVertex { XMFLOAT3 pos; float height; XMFLOAT3 normal; float shade; };
     static void BuildRocks(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static void BuildTufts(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
+    static void BuildMeadowShoots(std::vector<ShapeVertex>& vertices);
     static void BuildDeadwood(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static void BuildOutcrops(std::vector<ShapeVertex>& vertices, std::vector<UINT>& indices);
     static const UINT RockVariants = ROCK_VARIANTS, RockVertices = ROCK_VERTICES;
@@ -527,7 +563,7 @@ protected:
                              SinkRatio, GapPixels, TuftsPlaced, TuftArguments, TuftInstances, PlantsPlaced = 21, PlantInstances = 23,
                              PlantFloating = 27, PlantGap, PlantsCoarse, PlantCoarseInstances = 31,
                              DeadwoodPlaced = COUNT_DEADWOOD, DeadwoodArguments = DEADWOOD_ARGUMENTS,
-                             OutcropsPlaced = COUNT_OUTCROPS, OutcropArguments = OUTCROP_ARGUMENTS, ObjectCounters = OutcropArguments + 5 };
+                             OutcropsPlaced = COUNT_OUTCROPS, OutcropArguments = OUTCROP_ARGUMENTS, ObjectCounters = MEADOW_GROUPS_DRAWN + 1 };
     static constexpr float ObjectsView = 13.0f; // the objects' diagnostic view, MYPLANETENGINE_VIEW=objects
     static constexpr float HeightView = 25.0f;  // the height seen over the ground, then the distance: every object drawn
     ComPtr<ID3D12RootSignature> mObjectRootSignature;
@@ -614,6 +650,7 @@ protected:
         float view;
         double height, latitude, longitude, pitchDown, heading, faceFactor;
         double weatherTime = -1.0; // optional snapshot; otherwise the environment's fixed time
+        int month = 0; // optional snapshot month after the explicit sun coordinates
         double sunLatitude = 0, sunLongitude = 0;
         bool sun = false;
     };

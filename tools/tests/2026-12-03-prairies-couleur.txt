@@ -1,0 +1,12 @@
+# Seed 0. F12 cycles A (previous grass), B (pigment only), C (pigment and leaf lighting) at the current pose.
+Clairière F1 · sous-bois | 450 41.75 -22.25 8 86 marche sol-fixe herbe-teinte-c | 8 65
+Prairie humide · lumière du parcours | 46.7 -43.0502 -77.4475 8.23 59.95 sol-fixe herbe-teinte-c | -25 -32
+Touffes · pente de la capture | 92.9 -41.865460 -75.419501 3.09 -47.03 sol-fixe herbe-teinte-c | -25 -30
+Prairie humide · soleil haut | 46.7 -43.0502 -77.4475 8.23 59.95 sol-fixe herbe-teinte-c | -42 -72
+Prairie humide · soleil bas | 46.7 -43.0502 -77.4475 8.23 59.95 sol-fixe herbe-teinte-c | -8 -2
+Steppe · versant ouvert | 60.0 -41.7130 -76.1746 12 90 sol-fixe herbe-teinte-c | -25 -30
+Prairie humide · 35 m | 78.2 -43.0502 -77.4475 23 59.95 sol-fixe herbe-teinte-c | -25 -32
+Prairie humide · 120 m | 163.2 -43.0502 -77.4475 28 59.95 sol-fixe herbe-teinte-c | -25 -32
+Touffes · soleil opposé | 92.9 -41.865460 -75.419501 3.09 -47.03 sol-fixe herbe-teinte-c | -25 -121
+Touffes · A origine | 92.9 -41.865460 -75.419501 3.09 -47.03 sol-fixe herbe-teinte-a | -25 -30
+Touffes · B pigment seul | 92.9 -41.865460 -75.419501 3.09 -47.03 sol-fixe herbe-teinte-b | -25 -30

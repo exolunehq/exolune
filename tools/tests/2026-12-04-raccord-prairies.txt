@@ -1,0 +1,10 @@
+# seed=0
+# F1-F3 and F4-F6 follow the same grassland at three heights. F7 and F8 look down on the two fields.
+Prairie humide · au sol | 46.7 -43.0502 -77.4475 16 59.95 sol-fixe raccord-b mois=6 | -25 -32
+Prairie humide · 35 m | 78.2 -43.0502 -77.4475 23 59.95 sol-fixe raccord-b mois=6 | -25 -32
+Prairie humide · 120 m | 163.2 -43.0502 -77.4475 28 59.95 sol-fixe raccord-b mois=6 | -25 -32
+Steppe · 9 m | 65.5 -41.7130 -76.1746 32 90 sol-fixe raccord-b mois=12 | -25 -30
+Steppe · 50 m | 106.5 -41.7130 -76.1746 32 90 sol-fixe raccord-b mois=12 | -25 -30
+Steppe · 120 m | 176.5 -41.7130 -76.1746 32 90 sol-fixe raccord-b mois=12 | -25 -30
+Prairie humide · verticale à 25 m | 68.2 -43.0502 -77.4475 89 0 sol-fixe raccord-b mois=6 | -25 -32
+Steppe · verticale à 25 m | 81.5 -41.7130 -76.1746 89 0 sol-fixe raccord-b mois=12 | -25 -30

@@ -5,6 +5,8 @@
 #include "OceanSurface.hlsli"
 #ifdef AIRLESS_SURFACE
 #include "AirlessField.hlsli"
+#else
+#include "ShingleRelief.hlsli"
 #endif
 
 StructuredBuffer<FaceVertex> verts : register(t0);
@@ -127,8 +129,6 @@ PSInput VSMain(uint id : SV_VertexID)
     horizontal-=dot(horizontal,v.dir)*v.dir;
     float3 renderPos=v.pos+v.dir*displacement.y+horizontal;
     PSInput output;
-    output.position = mul(float4(renderPos, 1.0), viewProj);
-    output.pos = renderPos;
     output.seaParam=rest;
     output.seaHeight=displacement.y;
     output.dir = v.dir;
@@ -145,7 +145,7 @@ PSInput VSMain(uint id : SV_VertexID)
         output.cornice.z=0;
     }
 #endif
-    output.water = v.water;
+    output.water = float4(v.water.xyz, v.barMobility);
     output.inland = float4(InlandSample(v.water.w, v.waterDepth, v.waterCoverage), v.waterDistance);
     output.water.xyz *= output.inland.x;
     output.normal = unit;
@@ -167,11 +167,17 @@ PSInput VSMain(uint id : SV_VertexID)
     const float3 q = detailOrigin.xyz + v.pos.x * faceX.xyz + v.pos.y * faceY.xyz + v.pos.z * faceZ.xyz;
     // On fresh volcanic ground, basalt, the palette's darkest rock (Materials.hlsli, RockColor).
     #ifdef AIRLESS_SURFACE
+    output.shingleHeight = 0.0;
     output.geology = float4(v.volcanic,0,0,0); // impact reflectance sampled with the physical ground
 #else
     output.geology = float4(Geology(q, cellSize), v.volcanic);
     output.geology.x = lerp(output.geology.x, -0.6, v.volcanic);
+    output.shingleHeight = ShingleMeshHeight(q, v.elevation, v.dir, decision, shore, output.geology.xw,
+                                             output.inland.x, cellSize);
+    renderPos += v.dir * output.shingleHeight;
 #endif
+    output.position = mul(float4(renderPos, 1.0), viewProj);
+    output.pos = renderPos;
     output.horizon = float2(v.horizon, v.skyVis);
     return output;
 }

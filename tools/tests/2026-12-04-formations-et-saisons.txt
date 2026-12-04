@@ -1,0 +1,13 @@
+# seed=1
+# Heights above mean sea level (m). F12 compares the current pose. Shift+F5/F6 changes the month.
+Savane ouverte · plateau austral | 564.018 -19.875749413 -135.168351463 32 0 sol-fixe formations-b | -25.88 -99.17
+Forêt tropicale saisonnière · canopée | 532.291 13.440452657 -104.935516512 30 -45.74 sol-fixe formations-b | 8.44 -71.94
+Forêt régionale · bassin des bouleaux | 357.818 29.630491339 -36.654433493 32 0 sol-fixe formations-b | 24.63 -3.65
+Forêt régionale · bassin des chênes | 275.017 30.869327000 -103.717327000 32 0 sol-fixe formations-b | 25.86 -70.72
+Maquis · survol des lisières | 382.269 -24.007855267 84.755125798 32 0 sol-fixe formations-b | -19.01 102.76
+Maquis · versant du deuxième bassin | 349.912 -20.313922688 67.602981800 32 0 sol-fixe formations-b | -15.31 85.60
+Savane nord · juin | 142.846 19.793320910 -145.720068387 12 0 sol-fixe cycle-b mois=6 soleil-orbital | 13.79 -109.72
+Savane nord · décembre | 142.846 19.793320910 -145.720068387 12 0 sol-fixe cycle-b mois=12 soleil-orbital | 13.79 -109.72
+Savane sud · juin | 472.018 -19.875749413 -135.168351463 12 0 sol-fixe cycle-b mois=6 soleil-orbital | -25.88 -99.17
+Savane sud · décembre | 472.018 -19.875749413 -135.168351463 12 0 sol-fixe cycle-b mois=12 soleil-orbital | -25.88 -99.17
+Maquis · lisière à dix mètres | 292.269 -24.007855267 84.755125798 10 0 sol-fixe formations-b | -19.01 102.76

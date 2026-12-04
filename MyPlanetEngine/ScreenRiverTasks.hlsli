@@ -31,5 +31,6 @@ void ScreenRiverStore(uint id, ErosionRiver r)
     screenWork[id].ground.channelCut = r.cut;
     screenWork[id].ground.channelCoverage = r.coverage;
     screenWork[id].ground.channelBank = r.bank;
+    screenWork[id].ground.barMobility = r.barMobility;
     screenWork[id].ground.waterFlow = r.flow;
 }

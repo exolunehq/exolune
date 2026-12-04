@@ -1,0 +1,9 @@
+# Seed 0. Camera heights are metres above sea level. F12 switches annual cover (A) and seasonal rainfall (B) at the same pose.
+Été sec · herbes en vol bas | 11.5 28.25 -42.25 12 0 sol-fixe biomes-b | 20 0
+Été sec · mosaïque à 100 m | 107.5 28.25 -42.25 28 0 sol-fixe biomes-b | 20 0
+Mousson · herbes en vol bas | 283.0 19.75 99.75 12 0 sol-fixe biomes-b | 12 140
+Mousson · savane à 100 m | 379.0 19.75 99.75 28 0 sol-fixe biomes-b | 12 140
+Forêt équatoriale · canopée à 100 m | 147.9 -7.75 -37.25 28 0 sol-fixe biomes-b | -12 3
+Prairie fraîche · tapis à 3,5 m | 46.7 -43.0502 -77.4475 8.23 59.95 sol-fixe biomes-b | -25 -32
+Bassin à été sec · 675 mm annuels | 404.9 -29.306285319 161.531485991 15 0 sol-fixe biomes-b | -18 122
+Bassin à été pluvieux · 675 mm annuels | 142.8 -29.853796688 8.333666716 15 0 sol-fixe biomes-b | -18 -31

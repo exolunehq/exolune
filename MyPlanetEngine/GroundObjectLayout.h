@@ -8,6 +8,11 @@ static const unsigned int OUTCROP_VARIANTS = 16, OUTCROP_BLOCKS = 1, OUTCROP_VER
 static const unsigned int CLASS_CAPACITY = 262144, DEADWOOD_CAPACITY = 16384, OUTCROP_CAPACITY = 16384;
 static const unsigned int COUNT_DEADWOOD = 40, DEADWOOD_ARGUMENTS = 41;
 static const unsigned int COUNT_OUTCROPS = 46, OUTCROP_ARGUMENTS = 47;
+static const unsigned int PLANT_CLASSIFY_DISPATCH = OUTCROP_ARGUMENTS + 5;
+static const unsigned int MEADOW_GROUPS_DRAWN = PLANT_CLASSIFY_DISPATCH + 3;
+static const unsigned int MEADOW_GROUP_BLADES = 4, MEADOW_GROUPS = TUFT_BLADES / MEADOW_GROUP_BLADES;
+static const unsigned int MEADOW_SHAPES = 4;
+static const unsigned int MEADOW_SUPPORT_BASE = 4 * CLASS_CAPACITY + DEADWOOD_CAPACITY + OUTCROP_CAPACITY;
 static const unsigned int GROUND_OBJECT_WINDOW = 256;
 static const int STONE_FIRST_OCTAVE = -5, STONE_LAST_OCTAVE = 1;
 static const int TUFT_FIRST_OCTAVE = -3, TUFT_LAST_OCTAVE = -1;

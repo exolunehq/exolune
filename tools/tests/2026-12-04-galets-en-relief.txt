@@ -1,0 +1,10 @@
+# Seed zero. Altitudes above mean sea level in metres. F12 switches shingle displacement at the current pose.
+Plage de F10 · galets en vue rasante | 3.65 -23.289357039 157.804343761 9 184.04 sol-fixe galets-b | -20 125
+Plage de F10 · hauteur de marche | 4.15 -23.289357039 157.804343761 21 184.04 sol-fixe galets-b | -20 125
+Plage de F10 · survol à 9 m | 11.65 -23.289357039 157.804343761 17 184.04 sol-fixe galets-b | -20 125
+Deuxième côte · cordon de galets | 3.10 11.264318075 -51.581270788 23 341.026 sol-fixe galets-b | 14.2643 -96.5813
+Bord de l’eau · galets et ressac | 1.20 11.312858494 -51.345509636 23 13.838 sol-fixe galets-b | 14.3129 -96.3455
+Plage de F10 · survol à 65 m | 67.65 -23.289357039 157.804343761 32 184.04 sol-fixe galets-b | -20 125
+Témoin · sable clair | 3.30 -27.310727036 -152.267274568 18 99.378 sol-fixe galets-b | -24 -116
+Témoin · sable volcanique | 3.90 9.352902134 -50.179537700 18 6.82 sol-fixe galets-b | 12 -23
+Témoin · graviers de rivière | 1553.00 -6.249300000 125.347470000 13 3 sol-fixe galets-b | 3 155

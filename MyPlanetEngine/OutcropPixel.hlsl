@@ -281,6 +281,7 @@ float4 PSMain(OutcropPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
     const float3 sunTrans = SunTransmittance(h, muS, haze);
     const float3 beam = SUN_ILLUMINANCE * sunTrans;
     const float3 canopyBounce = beam * sunHorizon * transport.sunScatter * float3(0.45, 0.65, 0.32);
+    const float3 skyTransmission = ForestSkyTransmission(transport);
     const float3 sky = SkyIrradiance(h, muS, haze);
 
     const float nlRaw = dot(normal, sun), nl = saturate(nlRaw);
@@ -305,7 +306,7 @@ float4 PSMain(OutcropPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
     const TerrainBounce tBounce = TerrainBounceIrradiance(bounceAlbedo, beam, sky, normal, up, sun, muS, skyVis, sunHorizon);
     float3 refl = reflect(-view, normal);
     refl = normalize(refl + max(0.02 - dot(refl, up), 0.0) * up);
-    const float3 skySpec = DirectionalSkyRadiance(sky, sunTrans, refl, up, sun, muS) * (fSky * skyVis * cavity * transport.sky);
+    const float3 skySpec = DirectionalSkyRadiance(sky, sunTrans, refl, up, sun, muS) * (fSky * skyVis * cavity * skyTransmission);
     const float3 sunSpec = directVis * min(TerrainGGX(nl, nv, nh, vh, alpha, f0), 16.0);
 
     float3 sunRad = (albedo / PI) * (directVis * (nl * roughDiff * (1.0 - fDir))
@@ -315,7 +316,7 @@ float4 PSMain(OutcropPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
         const float snowWrap = saturate((nlRaw + 0.30) / 1.30) - nl;
         sunRad += (snowW * snowWrap) * float3(0.10, 0.16, 0.24) * (beam * sunHorizon * directCanopy) / PI;
     }
-    const float3 skyRad = (albedo / PI) * ((skyDir * (1.0 - fSky) + tBounce.sky) * cavity * transport.sky) + skySpec;
+    const float3 skyRad = (albedo / PI) * ((skyDir * (1.0 - fSky) + tBounce.sky) * cavity * skyTransmission) + skySpec;
     sunOut = float4(sunRad, 0.0);
     return float4(sunRad + skyRad, length(input.pos) / 1000.0);
 }

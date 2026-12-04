@@ -7,6 +7,8 @@
 #include "CanopyLighting.hlsli"
 #include "FoliageLighting.hlsli"
 #include "FoliageSequence.hlsli"
+#include "TreeLeafSeason.hlsli"
+#include "CrownAdmission.hlsli"
 #include "FoliageShadow.hlsli"
 StructuredBuffer<ObjectInstance> plants : register(t0);
 cbuffer PlanetFoliageSettings : register(b1) { // PlanetFoliage::Settings
@@ -59,7 +61,7 @@ float RandomPixel(float2 pixel,uint seed,uint salt) {
     return ((FoliagePixelHash(pixel,seed,salt)&0x00ffffffu)+0.5)/16777216.0;
 }
 float FoliageCoverageSample(float2 pixel,uint seed,uint dimension) {
-    const uint salts[3]={0x2f6b1c3du,0xa3c59ac3u,0x86e6b841u};
+    const uint salts[4]={0x2f6b1c3du,0xa3c59ac3u,0x86e6b841u,0x6ab42d1bu};
     if((((uint)(taa.z+0.5))&8192u)!=0u)
         return RandomPixel(pixel,seed^(FoliageFadeFrame()*0x9e3779b9u),salts[dimension]);
     return FoliageSequence(FoliageFadeFrame(),dimension,FoliagePixelHash(pixel,seed,salts[dimension]));
@@ -70,6 +72,12 @@ void ClipFoliageCoverage(float2 pixel,float coverage,ObjectInstance o) {
     const float threshold=FoliageTemporalEnabled()
         ? FoliageCoverageSample(pixel,o.seed,2u) : 0.5;
     clip(coverage-threshold);
+}
+void ClipCrownAdmission(float2 pixel,ObjectInstance o) {
+    if (o.burial>=0.0) return;
+    const float rank=FoliageTemporalEnabled() ? FoliageCoverageSample(pixel,o.seed,3u)
+                                               : CrownScreenRank((uint2)pixel,o.seed);
+    clip(CrownPresence(o.burial)-rank);
 }
 void Transition(float2 pixel, ObjectInstance o, bool mesh) {
     // Une seule représentation par plante, sauf dans la bande du fondu (touche H).
@@ -86,14 +94,15 @@ float3 Light(float3 colour, float3 normal, float3 position, ObjectInstance o, fl
     const float muS=dot(up,sunDir), h=max(o.elevation,0.0)/1000.0;
     const float haze=RegionalGround(PlanetDirection(up));
     const float valleyVis=1.0-0.18*saturate((haze-h)/0.30);
-    const CanopyTransport canopyLight=CanopyLight(o.axisY.z,localHeight,muS);
+    const CanopyTransport canopyLight=CanopyLight(DrawTreeCover(o.axisY.z),localHeight,muS);
     normal=normalize(normal); if(dot(normal,position)>0.0) normal=-normal;
     const float2 fShadow=SampleFoliageShadow(position,normal,sunDir,true);
-    const float directVis=ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0);
+    const float2 sunVisibility=FoliageSunAtHeight(o.axisY.x,localHeight);
+    const float directVis=min(ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0),sunVisibility.y);
     const float3 sunTrans=SunTransmittance(h,muS,haze);
-    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*o.axisY.x;
+    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*sunVisibility.x;
     const float3 sun=sunBeam*directVis, sunStat=sunBeam*canopyLight.direct;
-    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sunStat*saturate(muS)+sky;
+    const float3 sky=SkyIrradiance(h,muS,haze)*ForestSkyTransmission(canopyLight), ground=sunStat*saturate(muS)+sky;
     const float3 canopyBounce=sunBeam*canopyLight.sunScatter*float3(0.45,0.65,0.32);
     const float k=1.0-saturate(dispersion);
 #if defined(PLANET_FOLIAGE_IMPOSTOR)
@@ -115,15 +124,16 @@ float3 LightMaterial(float3 colour, float3 normal, float3 position, ObjectInstan
     const float muS=dot(up,sunDir), h=max(o.elevation,0.0)/1000.0;
     const float haze=RegionalGround(PlanetDirection(up));
     const float valleyVis=1.0-0.18*saturate((haze-h)/0.30);
-    const CanopyTransport canopyLight=CanopyLight(o.axisY.z,localHeight,muS);
+    const CanopyTransport canopyLight=CanopyLight(DrawTreeCover(o.axisY.z),localHeight,muS);
     normal=normalize(normal); if(dot(normal,position)>0.0) normal=-normal;
     const float leaf=saturate(transmission);
     const float2 fShadow=SampleFoliageShadow(position,normal,sunDir,leaf>0.25);
-    const float directVis=ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0);
+    const float2 sunVisibility=FoliageSunAtHeight(o.axisY.x,localHeight);
+    const float directVis=min(ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0),sunVisibility.y);
     const float3 sunTrans=SunTransmittance(h,muS,haze);
-    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*o.axisY.x;
+    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*sunVisibility.x;
     const float3 sun=sunBeam*directVis, sunStat=sunBeam*canopyLight.direct;
-    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sunStat*saturate(muS)+sky;
+    const float3 sky=SkyIrradiance(h,muS,haze)*ForestSkyTransmission(canopyLight), ground=sunStat*saturate(muS)+sky;
     const float3 view=normalize(-position);
     const float normalUp=dot(normal,up), nl=dot(normal,sunDir);
     const float ambient=lerp(0.45,1.0,saturate(ao));
@@ -225,6 +235,10 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
         skyVisibility *= lerp(0.68, 1.0, smoothstep(0.0, 0.16, localHeight));
     }
     float leaf=saturate(visibility1.w);
+#if defined(PLANET_FOLIAGE_IMPOSTOR)
+    const float3 seasonalColour=colour;
+    const float measuredUp=dot(normal,PlantUp(o))*coherence;
+#endif
     uint hash=o.seed ^ 0xd32a9b5du; hash^=hash>>16; hash*=0x7feb352du; hash^=hash>>15;
     float variation=(((hash&65535u)/65535.0)*2.0-1.0)*min(max(volumeParams.y,0.09),0.11)*strength;
     float valVar=((((hash>>16)&65535u)/65535.0)*2.0-1.0)*0.08*strength;
@@ -233,7 +247,7 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
     const float muS=dot(up,sunDir), h=max(o.elevation,0.0)/1000.0;
     const float haze=RegionalGround(PlanetDirection(up));
     const float valleyVis=1.0-0.18*saturate((haze-h)/0.30);
-    const CanopyTransport canopyLight=CanopyLight(o.axisY.z,localHeight,muS);
+    const CanopyTransport canopyLight=CanopyLight(DrawTreeCover(o.axisY.z),localHeight,muS);
     normal=normalize(normal);
 #if defined(PLANET_FOLIAGE_IMPOSTOR)
     if (leaf > 0.25) {
@@ -259,13 +273,14 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
         colour *= lerp(float3(0.87, 0.95, 1.07), float3(1.09, 1.05, 0.88), crownWarm);
     }
     const float2 fShadow=SampleFoliageShadow(position,normal,sunDir,leaf>0.25);
-    const float directVis=ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0);
+    const float2 standSun=FoliageSunAtHeight(o.axisY.x,localHeight);
+    const float directVis=min(ComposeCanopyDirect(canopyLight.direct,fShadow.x,fShadow.y,1.0),standSun.y);
     // Soften baked coarse intra-plant sun occlusion where real branch/canopy shadow map is active.
     sunVisibility=lerp(sunVisibility,sqrt(max(sunVisibility,0.0)),fShadow.y*0.5);
     const float3 sunTrans=SunTransmittance(h,muS,haze);
-    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*o.axisY.x;
+    const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*standSun.x;
     const float3 sun=sunBeam*directVis, sunStat=sunBeam*canopyLight.direct;
-    const float3 sky=SkyIrradiance(h,muS,haze)*canopyLight.sky, ground=sunStat*saturate(muS)+sky;
+    const float3 sky=SkyIrradiance(h,muS,haze)*ForestSkyTransmission(canopyLight), ground=sunStat*saturate(muS)+sky;
     float3 view=normalize(-position);
 #if defined(PLANET_FOLIAGE_IMPOSTOR)
     // L'imposteur : sa normale est la moyenne des feuilles qu'il couvre, de longueur k. Renormalisée, elle tourne vers la
@@ -310,6 +325,19 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
     const float3 canopyBounce=sunBeam*canopyLight.sunScatter*float3(0.45,0.65,0.32);
     const float3 scattered=colour/PI*ambient*skyVisibility*canopyBounce*skyHemi;
     radiance+=scattered;solar+=scattered;
+#if defined(PLANET_FOLIAGE_IMPOSTOR)
+    const float crownPixels=o.size*crown*(species==BROADLEAF?o.axisY.y:1.0)*PlanetFoliageOwn(o).x/max(length(position)*taa.w,1e-5);
+    [branch] if (CanopyHandoffEnabled() && crownPixels<18.0) {
+        const float meanVis=(visibility0.y+visibility0.z+2.0*visibility0.w+visibility1.y+visibility1.z)/6.0;
+        const float meanBeam=lerp(1.0,0.025+0.975*saturate((meanVis-0.20)/0.80),strength);
+        const float meanSky=lerp(1.0,0.17+0.83*saturate((visibility0.x-0.28)/0.72),strength);
+        const float3 response=float3(CrownBeamGain(leaf,0),CrownBeamGain(leaf,1),CrownBeamGain(leaf,2));
+        const float3 smallSun=seasonalColour/PI*sunBeam*standSun.y*meanBeam*response;
+        const float3 smallSky=seasonalColour/PI*SkyIrradiance(h,muS,haze)*meanSky*CrownSkyGain(clamp(measuredUp,-1.0,1.0));
+        const float small=1.0-smoothstep(4.0,18.0,crownPixels);
+        solar=lerp(solar,smallSun,small); radiance=lerp(radiance,smallSun+smallSky,small);
+    }
+#endif
     result.colour=float4(radiance,length(position)/1000.0);
     result.solar=float4(solar,0.0);
     float4 c=mul(float4(position,1),viewProj); result.depth=c.z/c.w;

@@ -2,9 +2,34 @@
 #include "Settings.h"
 #include "FoliageCatalog.hlsli"
 #include <algorithm>
+#include <cstdint>
+#include <fstream>
 #include <cmath>
 #include <cwchar>
 #include <stdexcept>
+
+namespace {
+uint32_t RouteSeed(const std::wstring& path) {
+    std::ifstream route(path.c_str(), std::ios::binary);
+    std::string first;
+    if (!std::getline(route, first)) return 0;
+    if (first.compare(0, 3, "\xEF\xBB\xBF") == 0) first.erase(0, 3);
+    if (!first.empty() && first.back() == '\r') first.pop_back();
+    constexpr char prefix[] = "# seed=";
+    if (first.compare(0, sizeof(prefix) - 1, prefix) != 0) return 0;
+    constexpr size_t start = sizeof(prefix) - 1;
+    const char* invalid = "Invalid route seed. Use # seed=<unsigned integer> on the first line.";
+    if (first.size() == start) throw std::runtime_error(invalid);
+    uint64_t value = 0;
+    for (size_t i = start; i < first.size(); ++i) {
+        const char digit = first[i];
+        if (digit < '0' || digit > '9') throw std::runtime_error(invalid);
+        value = value * 10 + (digit - '0');
+        if (value > UINT32_MAX) throw std::runtime_error(invalid);
+    }
+    return static_cast<uint32_t>(value);
+}
+}
 
 void ApplyProfile(double& altitude,double& latitude,double& longitude,double& pitch,double& heading) {
     wchar_t module[MAX_PATH]={};
@@ -48,7 +73,7 @@ float DiagnosticView(const wchar_t* name) {
                                L"height", L"distance", L"foam", L"glint", L"foamfresh", L"foamold", L"crest", L"clouds",
                                L"weather", L"cloudshadow", L"plates", L"boundaries", L"boundarydist", L"crustage",
                                L"rocktype", L"uplift", L"relief", // the tectonic map's and the relief's (Tectonics.hlsli)
-                               L"precipitation", L"wind", L"plantalbedo", L"plantlod", L"forestlight", L"groundalbedo" }; // asset and light validation
+                               L"precipitation", L"wind", L"plantalbedo", L"plantlod", L"forestlight", L"groundalbedo", L"foresttiles", L"shorehabitat", L"activebeach", L"beachshingle", L"beachbasalt", L"shingleheight" }; // asset and light validation
     for (int i = 0; i < _countof(views); ++i)
         if (wcscmp(name, views[i]) == 0) return float(i + 1);
     return 0.0f;
@@ -177,6 +202,7 @@ Settings ReadSettings() {
     wchar_t map[MAX_PATH] = {};
     if (GetEnvironmentVariableW(L"MYPLANETENGINE_MAP", map, MAX_PATH) > 0) s.map = map;
     if (GetEnvironmentVariableW(L"MYPLANETENGINE_SEED", map, MAX_PATH) > 0) s.seed = uint32_t(_wtoi(map));
+    else if (!s.tests.empty()) s.seed = RouteSeed(s.tests);
     wchar_t glare[8] = {};
     if (GetEnvironmentVariableW(L"MYPLANETENGINE_GLARE", glare, _countof(glare)))
         s.glare = wcscmp(glare, L"0") != 0;

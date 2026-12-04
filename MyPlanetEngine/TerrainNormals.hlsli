@@ -82,12 +82,13 @@ StructuredBuffer<FineSample> fineNormals : register(t7); // the fine grid's norm
 // uncertainty (m): how far the bilinear and the B-spline reconstructions of the same samples disagree, what the grid
 // cannot tell of the height between its samples.
 float3 FineNormal(float3 direction, out float weight, out float elevation, out float4 inland, out float3 flow, out float uncertainty,
-                  out uint4 near)
+                  out uint4 near, out float barMobility)
 {
     near = (uint4)0xffffffffu; // the wet nodes its four samples around the pixel know (Erosion.hlsli, ErosionRiversNear)
     weight = 0.0;
     elevation = 0.0;
     uncertainty = 0.0;
+    barMobility = 0.0;
     inland = 0.0;
     flow = 0.0;
     if (ringParams.z <= 0.0 || direction.z <= 0.0)
@@ -108,16 +109,18 @@ float3 FineNormal(float3 direction, out float weight, out float elevation, out f
         return 0.0;
     near = uint4(asuint(sa.flow.w), asuint(sb.flow.w), asuint(sd.flow.w), asuint(se.flow.w));
     inland = lerp(lerp(sa.inland, sb.inland, t.x), lerp(sd.inland, se.inland, t.x), t.y);
+    barMobility = lerp(lerp(sa.barMobility, sb.barMobility, t.x), lerp(sd.barMobility, se.barMobility, t.x), t.y);
     flow = lerp(lerp(sa.flow.xyz, sb.flow.xyz, t.x), lerp(sd.flow.xyz, se.flow.xyz, t.x), t.y);
     const float4 wu = SplineWeights(t.x), wv = SplineWeights(t.y), su = SplineSlopes(t.x), sv = SplineSlopes(t.y);
     float height = 0.0;
     float2 slope = 0.0;
     float4 water = 0.0;
     float3 velocity = 0.0;
+    float mobile = 0.0;
     bool valid = true;
     [unroll] for (int y = 0; y < 4; ++y)
     {
-        float row = 0.0, rowSlope = 0.0;
+        float row = 0.0, rowSlope = 0.0, rowMobile = 0.0;
         float4 rowWater = 0.0;
         float3 rowFlow = 0.0;
         [unroll] for (int x = 0; x < 4; ++x)
@@ -131,11 +134,13 @@ float3 FineNormal(float3 direction, out float weight, out float elevation, out f
             rowSlope += su[x] * (sample.w - a.w);
             rowWater += wu[x] * field.inland;
             rowFlow += wu[x] * field.flow.xyz;
+            rowMobile += wu[x] * field.barMobility;
         }
         height += wv[y] * row;
         slope += float2(wv[y] * rowSlope, sv[y] * row);
         water += wv[y] * rowWater;
         velocity += wv[y] * rowFlow;
+        mobile += wv[y] * rowMobile;
     }
     const float4 mixed = lerp(lerp(a, b, t.x), lerp(d, e, t.x), t.y);
     elevation = valid ? a.w + height : mixed.w;
@@ -144,6 +149,7 @@ float3 FineNormal(float3 direction, out float weight, out float elevation, out f
     if (!valid) return normalize(mixed.xyz);
     inland = water;
     flow = velocity;
+    barMobility = mobile;
     slope /= FineGridCell();
     const float3 radial = float3(xy, faceParams.y);
     const float radius = length(radial);
