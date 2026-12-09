@@ -1,5 +1,7 @@
 # Launch the app
 
+**AI flight computer.** Press Insert in the cockpit. Ctrl+K configures the LiveKit connection or an HTTP service. Enter sends text. Hold End to speak to the same agent. Delete takes back the helm. [Setup and test flight](spec-ordinateur-bord.md)
+
 **Two-seed tundra flight.** Close the first flight to start the second seed. F12 switches the treatment at the current camera. Each seed has nine stops. Clear skies make ground cover visible on both flanks. N restores the clouds.
 
 ```powershell
@@ -89,7 +91,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours to
 - Automatic wings open at 150 km/h indicated and retract at 90 km/h indicated. Between these speeds they keep their previous state. Vacuum, 1,340 km/h indicated or 48% entry heat engages protection. In supporting air it releases below 1,140 km/h and 22% heat. The automatic landing and departure sequences also stow the wings.
 - Hold X to brake. The dorsal panels follow the braking demand in the atmosphere.
 - In manual flight, 2 overrides wings, 3 gear and 4 the airbrake. When parked, 5 operates the stair. Pressing 6 or starting an automatic manoeuvre restores automatic equipment control. The number pad also works with Num Lock.
-- Tab cycles the cockpit, chase view and unobstructed view. Hold the right mouse button to look around.
+- Tab cycles the cockpit, chase view and unobstructed view. In manual flight, hold the right mouse button to look around. During computer-guided flight, mouse motion turns the view directly. R centres it and Delete hands the ship back to the pilot.
 - The right display shows actual travel, automatic or manual control, throttle and engine demand. The left display shows attitude, speed and altitude. The middle display shows heading and coordinates.
 
 ~~~powershell

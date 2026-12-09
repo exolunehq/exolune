@@ -2,6 +2,23 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-06 · Planetary map readings**
+
+- The flight computer reads continuous terrain, climate and current cloud cover at arbitrary coordinates. Its shoreline bearings use the regional sea-level contour. The local rain reading comes from the existing observer probe.
+- A fixed, equal-area planetary survey reports annual air temperature over land in 30-degree latitude bands. The local baseline is `piste/2026-12-06-lecture-carte-base`.
+- The hosted cockpit uses DeepSeek V4.1 Flash 1017 for dialogue and flight tools. Recognition uses Deepgram Nova-3 and synthesis uses Inworld TTS 2 Flash. [Flight computer](spec-ordinateur-bord.md)
+
+**2026-12-05 · Onboard flight computer**
+
+- Insert opens a single-key cloud assistant. Push-to-talk uses End. Native navigation enables a per-frame velocity command only during computer-guided flight.
+- Ctrl+K adds a LiveKit Cloud connection for text and push-to-talk. The agent's server settings select speech recognition, dialogue and synthesis independently. The pilot's journal spans LiveKit, OpenRouter, direct OpenAI and compatible HTTP gateways.
+- French recognition moved from AssemblyAI Universal-Streaming Multilingual to Deepgram Nova-3 after a flight replay exposed missing destination numbers at the end of spoken commands. Dialogue uses Gemini 3.1 Flash-Lite. Inworld TTS 2 Flash speaks with the French voice Hélène.
+- Voice turns wait for committed dialogue. A direct flight resolves a visit, bookmark or port before engaging guidance. A rejected operation supplies its own spoken readback.
+- A new push-to-talk press or text submission interrupts the current answer. Guided flight gives the mouse to the camera in cockpit, exterior and unobstructed views.
+- LiveKit retains the played portion of an interrupted reply. A finalized transcript uses the two-second SDK timeout. An unfinished transcript has up to six seconds to deliver the last words.
+- The computer charts the generated coast, beaches, mountains and volcanoes before flight. Discovery selects a measured site away from previous touchdowns.
+- The local baseline is `piste/2026-12-05-ordinateur-bord-base`. [Controls and flight review](spec-ordinateur-bord.md)
+
 **2026-12-04 · Wet tundra and mountain exposure**
 
 - The growing climate, regional drainage and local surface slope govern wet mats. Climate wind and slope aspect govern the two mountain flanks.

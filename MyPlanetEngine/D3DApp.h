@@ -27,6 +27,7 @@
 #include "Tectonics.h"
 #include "CineVideo.h"
 #include "FlightTake.h"
+#include "FlightComputer.h"
 #include "Climate.h"
 #include "WalkController.h"
 #include "FlightContact.h"
@@ -319,7 +320,7 @@ protected:
     static constexpr double NearDetailClearance = 1000.0;
     ComPtr<ID3D12PipelineState> mComputePSO;
     ComPtr<ID3D12PipelineState> mTerrainFoldPSO, mTerrainFoldSourcePSO;
-    ComPtr<ID3D12RootSignature> mFoldComputeRoot, mFoldGraphicsRoot;
+    ComPtr<ID3D12RootSignature> mTerrainProbeRoot, mFoldGraphicsRoot;
     struct FoldFrame {
         XMINT4 chart, origin[TERRAIN_FOLD_GRID_LEVELS];
         double eye[4];
@@ -498,7 +499,16 @@ protected:
     ComPtr<ID3D12Resource> mReadbackBuffer;   // the dedicated nadir sample, to know the ground height
     // The planet map (PlanetMap.h): the relief on a cube fixed on the planet, drained, once at startup.
     ComPtr<ID3D12Resource> mPlanetMap;
-    void CreatePlanetMap();
+    void CreatePlanetMap(const Tectonics::Map& tectonics);
+    void CreateComputerAtlas(const std::vector<float>& elevation, const Tectonics::Map& tectonics,
+                             ID3DBlob* planetShader, D3D12_GPU_DESCRIPTOR_HANDLE terrain);
+    uint64_t mComputerTerrainKey = 0;
+    std::string mComputerChart;
+    std::vector<float> mComputerElevation;
+    std::vector<uint8_t> mComputerWeather;
+    std::vector<Vec3d> mComputerCoast;
+    void IndexComputerCoast();
+    std::string ReadComputerMap(const std::string& request) const;
     // The tectonic map (Tectonics.h): the planet's plates and their fields, once at startup; its time (ms) and size (MB).
     ComPtr<ID3D12Resource> mTectonicMap, mTectonicViews;
     // The volcanoes (docs/spec-volcanisme.md) and their index, two structured buffers beside the map; their count.
@@ -674,6 +684,28 @@ protected:
         double nav[6], cam[6], fov, weather, thrust = -1.0;
     };
     FlightTake mFlightTake;
+    FlightComputer::Link mComputerLink;
+    FlightComputer::Pilot mComputerPilot;
+    bool mComputerOpen = false, mComputerRecording = false, mComputerStarted = false;
+    bool mComputerSettled = false, mComputerLandingHandoff = false, mComputerServo = false;
+    unsigned long long mComputerEpoch = 1;
+    double mComputerContactTime = 0, mComputerRetry = 0, mComputerApproachTime = 0;
+    Vec3d mComputerVelocity = {}, mComputerGroundOrigin = {};
+    std::wstring mComputerInput, mComputerStatus;
+    std::deque<std::pair<std::wstring,std::wstring>> mComputerLines;
+    std::deque<std::string> mComputerInbox;
+    std::deque<FlightComputer::Touchdown> mComputerLandings;
+    void OpenComputer(bool open);
+    bool ComputerInput(UINT msg, WPARAM key, LPARAM flags);
+    void ComputerLine(const std::wstring& who, const std::wstring& line);
+    std::string ComputerRequest(const std::string& line);
+    std::string ComputerInstruments() const;
+    FlightComputer::Waypoint ComputerSite() const;
+    void CancelComputer(const char* reason, bool discardVoice = false);
+    void AdvanceComputer(double dt);
+    void ComputerTouchdown();
+    void ComputerDeparture();
+    Mission::Place ComputerTarget() const;
     std::vector<CineFrame> mCine;
     double mCineFps = 60.0, mCineFov = 60.0, mCineShipGround = 0.0;
     UINT mCineIndex = 0, mCineEnd = 0, mCineLead = 0;
@@ -855,6 +887,8 @@ protected:
     bool mWorldPending = false, mWorldValid = false;
     D3D12_GPU_DESCRIPTOR_HANDLE mWorldTectonics = {}, mWorldPlanet = {}, mWorldClouds = {}, mWorldMaterials = {};
     Vec3d mWorldProbePos = {};
+    Vec3d mWorldMeasuredPos = {};
+    double mWorldProbeWeatherTime = 0.0, mWorldMeasuredWeatherTime = 0.0;
     double mWorldNextProbe = 0.0;
     void InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics, D3D12_GPU_DESCRIPTOR_HANDLE planet,
         D3D12_GPU_DESCRIPTOR_HANDLE clouds, D3D12_GPU_DESCRIPTOR_HANDLE materials);
@@ -902,6 +936,7 @@ protected:
     Vec3d mFlightSlideNormal={},mFlightSlideOrigin={};
     unsigned mFlightSlideBody=0;
     void UpdateShip(float dt);
+    double RestingHeadPitch() const;
     void MoveShipThrottle(double detents);
     void UpdateShipCamera(float dt);
     FlightDynamics::Field ShipField() const;

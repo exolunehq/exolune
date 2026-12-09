@@ -141,6 +141,7 @@ void D3DApp::GroundTransport(const LandingSite& site) {
     mShipForward=Normalize(mShipForward-mShipUp*Dot(mShipForward,mShipUp));
     ShipSound(ShipCue::Touchdown,float(std::min(.55+Length(mShipVelocity)*.35,1.2)));
     mTransport.SetPhase(TransportEquipment::Phase::Parked);
+    ComputerTouchdown();
     mTransportExhaust={}; mFlightLoads={}; mFlightPilot={};
     mShipRate=mShipVelocity=mShipContactImpulse=mHeadSway=mHeadSwayRate=mEyeSpin={};
     mPlume=mStickX=mStickY=mThrottle=mHeadTilt=mHeadTiltRate=mFlightCues.engine=0;
@@ -178,7 +179,7 @@ void D3DApp::MoveShipThrottle(double detents) {
 // In vacuum a stick turn carries the inertial course. Atmospheric lift curves a banked ship's heading.
 void D3DApp::UpdateShip(float dt) {
     const double eyeAhead = mShip.Profile().eyeAhead;
-    const bool focused = GetForegroundWindow() == mhMainWnd;
+    const bool focused = !mComputerOpen && GetForegroundWindow() == mhMainWnd;
     // A remote pilot sends the same raw mouse counts, wheel detents and buttons as the window.
     const auto& input = mFlightTake.input;
     if (mFlightTake.Connected()) {
@@ -200,15 +201,21 @@ void D3DApp::UpdateShip(float dt) {
         if (vk == mMoveKeys[4]) return std::min(std::max(-input[FlightTake::Roll], 0.0), 1.0);
         return 0.0;
     };
-    const double dx = mRawDx, dy = mRawDy, rest = mView != View::Chase ? (mShip.HasTransportRig() ? -.265 : kHeadRest) : 0.0;
+    const double dx = mRawDx, dy = mRawDy;
     mRawDx = mRawDy = 0.0;
     const bool transport=TransportInView();
+    const bool automatic = mComputerPilot.mode != FlightComputer::Mode::Manual;
+    const bool mouseLooks = automatic || mLooking || mHeadFree || (transport && mTransport.phase!=TransportEquipment::Phase::Flight);
+    if ((mComputerStarted || automatic) && !mComputerOpen &&
+        ((!mouseLooks && std::abs(dx) + std::abs(dy) > 2) || held(VK_UP) || held(VK_DOWN) || held('X') || held(VK_SHIFT) ||
+         held(VK_SPACE) || held(VK_CONTROL) || std::any_of(std::begin(mMoveKeys), std::end(mMoveKeys),
+             [&](UINT key) { return held(key) != 0; }))) CancelComputer("manual_control");
     using Phase=TransportEquipment::Phase;
     const bool flying=transport && !mTransport.GroundLocked();
     const double clearance=flying ? TransportClearance() : 0;
     const auto site=flying && clearance<600 ? CurrentLandingSite() : LandingSite{};
     if (flying && mTransport.phase!=Phase::Takeoff && clearance<7) GroundTransport(site);
-    if (mLooking || mHeadFree || (transport && mTransport.phase!=Phase::Flight)) {
+    if (mouseLooks) {
         if (mView == View::Chase) { // all around the ship, from below to above
             mHeadYaw = std::remainder(mHeadYaw + dx * 0.003, 2.0 * XM_PI);
             mHeadPitch = std::min(std::max(mHeadPitch - dy * 0.003, -1.45), 1.45);
@@ -219,7 +226,7 @@ void D3DApp::UpdateShip(float dt) {
     } else {
         const double back = mHeadKept ? 0.0 : 1.0 - std::exp(-dt / 0.15);
         mHeadYaw -= mHeadYaw * back;
-        mHeadPitch += (rest - mHeadPitch) * back;
+        mHeadPitch += (RestingHeadPitch() - mHeadPitch) * back;
         mStickX = std::min(std::max(mStickX + dx * 0.004, -1.0), 1.0);
         mStickY = std::min(std::max(mStickY + dy * 0.004, -1.0), 1.0);
     }
@@ -286,7 +293,12 @@ void D3DApp::UpdateShip(float dt) {
             controls.throttle=controls.lift=controls.strafe=0;
             controls.brake=controls.boost=controls.fullThrust=false;
             controls.landingSite=Landable(site);
-            if (mTransport.phase==Phase::Approach) controls.landingDrift=MissionPadDrift(controls.localUp);
+            if (mTransport.phase==Phase::Approach) {
+                if (mComputerLandingHandoff && !mComputerPilot.route.empty()) {
+                    const Vec3d delta=ComputerTarget().point-mShipPos;
+                    controls.landingDrift=FlightDynamics::Limited((delta-controls.localUp*Dot(delta,controls.localUp))*.5,12);
+                } else if (!mComputerLandingHandoff) controls.landingDrift=MissionPadDrift(controls.localUp);
+            }
             if (mTransport.phase==Phase::Approach && !controls.landingSite && controls.terrainClearance<12 &&
                 Length(mShipVelocity)<9 && site.sampled) {
                 const Vec3d relative=mShipPos-SurfaceCentre(mShipPos);
@@ -305,6 +317,22 @@ void D3DApp::UpdateShip(float dt) {
         }
     }
     Vec3d newPos = mShipPos;
+    if (mComputerServo && !guided) {
+        controls.velocityCommand = true;
+        controls.wantedVelocity = mComputerVelocity;
+        controls.localUp = SurfaceUp(mShipPos);
+        controls.brake = controls.fullThrust = controls.boost = false;
+        mFlightPilot.holding = false;
+        if (Length(mComputerVelocity) > 1)
+            controls.forward = FlightDynamics::TurnCourse(controls.forward, Normalize(mComputerVelocity),
+                controls.right, -std::expm1(-2.2 * dt), 1.5 * dt);
+        Vec3d level = controls.localUp - controls.forward * Dot(controls.localUp, controls.forward);
+        if (Length(level) > .05)
+            controls.up = FlightDynamics::TurnCourse(controls.up, Normalize(level), controls.right,
+                -std::expm1(-2.2 * dt), 1.5 * dt);
+        FlightFrame::Orthonormalize(controls.forward, controls.up);
+        controls.right = Normalize(Cross(controls.up, controls.forward));
+    }
     mFlightLoads = FlightDynamics::Advance(mSettings.Automated() ? 0 : dt, newPos, mShipVelocity,
                                            mFlightCues, controls, mFlightPilot, ShipField());
     AdvanceEntryFlow(dt);
@@ -321,7 +349,7 @@ void D3DApp::UpdateShip(float dt) {
             std::abs(controls.terrainClearance-TransportEquipment::PadDepth-TransportEquipment::HoverHeight)<.12) {
             mTransport.SetPhase(Phase::Flight);
             mFlightPilot.holding=true; mFlightPilot.heldNotch=0;
-            TransportNotice(L"Stationnaire \u00e9tabli. Vous avez les commandes.");
+            TransportNotice(automatic ? L"Stationnaire \u00e9tabli. Pilotage automatique." : L"Stationnaire \u00e9tabli. Vous avez les commandes.");
         }
     }
     // The flight corridor sweeps the hull before this candidate pose is accepted. Keep only the sea floor here.
@@ -371,6 +399,10 @@ void D3DApp::UpdateShip(float dt) {
     UpdateShipCamera(dt);
 }
 
+double D3DApp::RestingHeadPitch() const {
+    return mView == View::Cockpit || mView == View::Bare ? (mShip.HasTransportRig() ? -.265 : kHeadRest) : 0.0;
+}
+
 void D3DApp::UpdateShipCamera(float dt) {
     const double eyeAhead=mShip.Profile().eyeAhead;
     Vec3d look = Rotate(mShipForward, mShipUp, mHeadYaw);
@@ -413,7 +445,7 @@ void D3DApp::PlaceShipAtCamera() {
     mHeadTilt = mHeadTiltRate = mPlume = 0.0;
     for (double& jet : mJets) jet = 0.0;
     mStickX = mStickY = mHeadYaw = mThrottle = 0.0;
-    mHeadPitch = mView != View::Chase ? (mShip.HasTransportRig() ? -.265 : kHeadRest) : 0.0;
+    mHeadPitch = RestingHeadPitch();
     mChaseOffset = mShipForward * -15.0 + mShipUp * 6.5;
     mPrevShipPos = mShipPos;
     mPrevShipForward = mShipForward;
@@ -423,7 +455,7 @@ void D3DApp::PlaceShipAtCamera() {
 
 // The ship's views hold the mouse: hidden, kept in the window, read raw.
 void D3DApp::HoldMouse(bool hold) {
-    hold = hold && !mMouseFree && !mTransportMenu;
+    hold = hold && !mMouseFree && !mTransportMenu && !mComputerOpen;
     if (hold == mMouseHeld) return;
     mMouseHeld = hold;
     if (hold) {
@@ -440,6 +472,7 @@ void D3DApp::HoldMouse(bool hold) {
 }
 
 void D3DApp::SetView(View view) {
+    if (view == View::Free || view == View::Walk) CancelComputer("left_helm", true);
     ResetFlightContact();
     mCameraBody = -1;
     if (view == View::Cockpit && !mShip.Profile().cockpit) view = View::Chase;
@@ -451,7 +484,7 @@ void D3DApp::SetView(View view) {
     if (view != View::Free && view != View::Walk && mView == View::Free) PlaceShipAtCamera(); // the ship comes to the free camera
     mView = view;
     mHeadYaw = 0.0;
-    mHeadPitch = view == View::Cockpit || view == View::Bare ? (mShip.HasTransportRig() ? -.265 : kHeadRest) : 0.0;
+    mHeadPitch = RestingHeadPitch();
     mHeadFree = mHeadKept = false;
     FlightFrame::Orthonormalize(mCamForward,mCamUp);
     mHistoryValid = false;

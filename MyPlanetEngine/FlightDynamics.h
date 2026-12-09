@@ -140,6 +140,8 @@ struct Controls {
     Vec3d localUp = {};
     Vec3d landingDrift = {};
     bool hasControlSurfaces = true;
+    bool velocityCommand = false;
+    Vec3d wantedVelocity = {};
 };
 inline double MoveThrottle(double notch, double detents, TransportEquipment* transport = nullptr, double density = 0) {
     if (transport && transport->phase != TransportEquipment::Phase::Flight) return notch;
@@ -335,7 +337,7 @@ inline Loads Advance(double seconds, Vec3d& position, Vec3d& velocity, Cues& cue
             c.transport->brakeToHover = false;
     }
     const bool hoverSelected = manualTransport && c.transport->brakeToHover;
-    const bool stop = c.brake || hoverSelected;
+    const bool stop = !c.velocityCommand && (c.brake || hoverSelected);
     const double notch = c.fullThrust ? ThrottleNotches : c.throttle;
     const double target = CruiseSpeed(notch);
     const bool translating = c.strafe != 0 || c.lift != 0;
@@ -362,7 +364,7 @@ inline Loads Advance(double seconds, Vec3d& position, Vec3d& velocity, Cues& cue
             pilot.holding = true;
             pilot.heldNotch = c.throttle;
         }
-        const bool braking = stop || pilot.holding;
+        const bool braking = !c.velocityCommand && (stop || pilot.holding);
         const double overrun = notch > 0 && !burn
             ? std::max(0.0, Dot(velocity - field.wind * atmosphere, c.forward) - target) : 0;
         const double excess = pilot.holding ? 0 : stop ? speed : overrun;
@@ -416,7 +418,16 @@ inline Loads Advance(double seconds, Vec3d& position, Vec3d& velocity, Cues& cue
         Vec3d thrust, stopped = {};
         loads.supportThrust = {};
         loads.retroJet = 0;
-        if (guided || precision) {
+        if (c.velocityCommand) {
+            // The navigation controller selects ground-relative velocity. The normal integrator,
+            // gravity, air, engine loads and swept hull execute the manoeuvre.
+            const double authority = 32 + .65 * speed;
+            const Vec3d correction = Limited((c.wantedVelocity - velocity) * 1.8, authority);
+            thrust = correction - passive;
+            loads.supportThrust = c.localUp * std::max(0.0, Dot(thrust, c.localUp));
+            mainReference = jetReference = authority;
+            loads.retroJet = Clamp(-Dot(thrust, c.forward) / authority, 0, 1);
+        } else if (guided || precision) {
             const Vec3d vertical = c.localUp;
             const Vec3d horizontal = velocity - vertical * Dot(velocity, vertical);
             const double height = c.terrainClearance - TransportEquipment::PadDepth;

@@ -614,6 +614,7 @@ void D3DApp::UpdateOceanPlane(double dt, const Vec3d& faceX, const Vec3d& faceY,
 }
 
 D3DApp::~D3DApp() {
+    for (const auto& landing:mComputerLandings) FlightComputer::RecordTouchdown(landing, 2000);
     if (mCommandQueue && mFence && mSwapChain) WaitForPreviousFrame();
     if (mFenceEvent) CloseHandle(mFenceEvent);
 }
@@ -1135,9 +1136,8 @@ bool D3DApp::InitDirect3D() {
     computeParams[3].InitAsConstantBufferView(3);
     computeParams[4].InitAsShaderResourceView(96);
     mComputeRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(3, computeParams, 1, &samplers[3]));
-#if TERRAIN_FOLD_REVIEW
-    mFoldComputeRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(_countof(computeParams),computeParams,1,&samplers[3]));
-#endif
+    // Both the flight chart and the optional fold pass supply a structured probe buffer at t96.
+    mTerrainProbeRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(_countof(computeParams),computeParams,1,&samplers[3]));
     CD3DX12_ROOT_PARAMETER screenParams[8];
     screenParams[0].InitAsConstantBufferView(0);
     screenParams[1].InitAsUnorderedAccessView(0);
@@ -1600,7 +1600,7 @@ bool D3DApp::InitDirect3D() {
     Check(md3dDevice->CreateComputePipelineState(&computeDesc, IID_PPV_ARGS(&mComputePairsPSO)), "Compute PSO creation failed.");
 #if TERRAIN_FOLD_REVIEW
     const auto foldCs = LoadShader(L"TerrainFoldVertices.cso");
-    computeDesc.pRootSignature=mFoldComputeRoot.Get();
+    computeDesc.pRootSignature=mTerrainProbeRoot.Get();
     computeDesc.CS = CD3DX12_SHADER_BYTECODE(foldCs.Get());
     Check(md3dDevice->CreateComputePipelineState(&computeDesc, IID_PPV_ARGS(&mTerrainFoldPSO)), "Terrain fold PSO creation failed.");
     const auto foldSource=LoadShader(L"TerrainFoldSource.cso");
@@ -2146,7 +2146,7 @@ bool D3DApp::InitDirect3D() {
     CreateErosionMap(tectonics, erosionForm.get().Get());
     if (!mSettings.cityProbe.empty()) { ExportCityGround(GpuDescriptor(TectonicSrv)); PostQuitMessage(0); return true; }
     InitCine(GpuDescriptor(TectonicSrv));
-    CreatePlanetMap();
+    CreatePlanetMap(tectonics);
     InitializeWorld(GpuDescriptor(TectonicSrv),GpuDescriptor(PlanetMapSrv),GpuDescriptor(CloudSrv),GpuDescriptor(MaterialSrv));
     InitializeFlightContact();
     if (ExportContactColumns()) PostQuitMessage(0);
@@ -2157,7 +2157,7 @@ bool D3DApp::InitDirect3D() {
 // CPU, uploaded as a cube map with its mips. MYPLANETENGINE_MAP=<file> also saves there the elevation, the filled
 // surface, the drained area and the receivers, four arrays of PlanetMap::Cells, and the times in <file>.txt
 // (tools/banc_carte.py).
-void D3DApp::CreatePlanetMap() {
+void D3DApp::CreatePlanetMap(const Tectonics::Map& tectonics) {
     ComPtr<ID3DBlob> shader = LoadShader(L"PlanetMap.cso");
     D3D12_COMPUTE_PIPELINE_STATE_DESC psoDesc = {};
     psoDesc.pRootSignature = mComputeRootSignature.Get();
@@ -2190,12 +2190,19 @@ void D3DApp::CreatePlanetMap() {
     WaitForPreviousFrame();
     QueryPerformanceCounter(&t1);
 
-    std::vector<float> e(PlanetMap::Cells);
+    const bool interactive = !mSettings.Automated() && !mFlightTake.Connected();
+    std::vector<float> temporaryElevation;
+    auto& e = interactive ? mComputerElevation : temporaryElevation;
+    e.resize(PlanetMap::Cells);
     void* mapped = nullptr;
     CD3DX12_RANGE readRange(0, bytes), noWrite(0, 0);
     Check(readback->Map(0, &readRange, &mapped), "Planet map readback failed.");
     memcpy(e.data(), mapped, bytes);
     readback->Unmap(0, &noWrite);
+    if (interactive) {
+        IndexComputerCoast();
+        CreateComputerAtlas(e, tectonics, shader.Get(), GpuDescriptor(TectonicSrv));
+    }
     const PlanetMap::Drainage drainage = PlanetMap::Drain(e);
     QueryPerformanceCounter(&tDrain);
     const std::vector<uint16_t> texels = PlanetMap::Texels(e, drainage);
@@ -2428,6 +2435,7 @@ void D3DApp::CreateErosionMap(const Tectonics::Map& tectonics, ID3D12PipelineSta
     GetFileAttributesExW(exePath, GetFileExInfoStandard, &exeInfo);
     const uint64_t key = Erosion::Key(e, mClimateCpu, seed,
         uint64_t(exeInfo.ftLastWriteTime.dwHighDateTime) << 32 | exeInfo.ftLastWriteTime.dwLowDateTime, passes);
+    mComputerTerrainKey = key;
     std::wstring cache(exePath);
     cache = cache.substr(0, cache.find_last_of(L"\\/") + 1) + L"erosion-" + std::to_wstring(seed) + L".bin";
     Erosion::Map map;
@@ -2590,7 +2598,7 @@ void D3DApp::CreateClimateMap(const Tectonics::Map& tectonics, uint32_t seed, co
     Climate::Save(climate, seed, cache);
     const auto weatherStart = std::chrono::steady_clock::now();
     std::vector<float> cyclones;
-    const std::vector<uint8_t> weather = Climate::Weather(climate, tectonics, seed, PlanetRadius / 1000.0, &cyclones);
+    auto weather = Climate::Weather(climate, tectonics, seed, PlanetRadius / 1000.0, &cyclones);
     mWeatherMapMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - weatherStart).count();
     const std::wstring weatherPath = cache.substr(0, cache.find_last_of(L"\\/") + 1) + L"meteo-" + std::to_wstring(seed);
     FILE* weatherFile = nullptr;
@@ -2650,6 +2658,7 @@ void D3DApp::CreateClimateMap(const Tectonics::Map& tectonics, uint32_t seed, co
     md3dDevice->CreateShaderResourceView(mClimateMap.Get(), &srv, CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(),
         TectonicSrv + 2, md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)));
     md3dDevice->CreateShaderResourceView(mClimateMap.Get(), &srv, mShip.ClimateDescriptor());
+    if (!mSettings.Automated() && !mFlightTake.Connected()) mComputerWeather = std::move(weather);
 }
 
 Vec3d D3DApp::ClimateWindAt(Vec3d position) const {
@@ -2912,10 +2921,12 @@ void D3DApp::Draw() {
     }
     UpdateCelestialFrame();
     mClock += dt;
+    if (!mSettings.Automated() && mCine.empty() && !mFlightTake.Connected() && !mTransportMenu)
+        AdvanceComputer(dt);
     const FlightPose flightBefore=FlightPoseNow();
     if (mCine.empty()) {
-        if (mView == View::Walk) UpdateWalking(dt);
-        else if (mView == View::Free) UpdateCamera(dt);
+        if (mView == View::Walk) { if (!mComputerOpen) UpdateWalking(dt); }
+        else if (mView == View::Free) { if (!mComputerOpen) UpdateCamera(dt); }
         else if (!mTransportMenu) UpdateShip(dt);
         if (!mTransportMenu) AdvanceMission(dt);
     }
@@ -3560,7 +3571,7 @@ void D3DApp::Draw() {
     mCommandList->ResourceBarrier(1, &terrainWritten);
 #if TERRAIN_FOLD_REVIEW
     if (foldActive && !sameTerrain && faceCell>0) {
-        mCommandList->SetComputeRootSignature(mFoldComputeRoot.Get());
+        mCommandList->SetComputeRootSignature(mTerrainProbeRoot.Get());
         mCommandList->SetComputeRootConstantBufferView(0,mConstantBuffer->GetGPUVirtualAddress());
         mCommandList->SetComputeRootDescriptorTable(2,GpuDescriptor(TectonicSrv));
         mCommandList->SetComputeRootConstantBufferView(3,mFoldGridBuffer->GetGPUVirtualAddress());
@@ -4809,6 +4820,12 @@ LRESULT CALLBACK D3DApp::WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 }
 
 LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_COPYDATA) {
+        std::string request;
+        return lParam && mComputerLink.Request(*reinterpret_cast<const COPYDATASTRUCT*>(lParam), request)
+            ? mComputerLink.Reply(ComputerRequest(request)) : 0;
+    }
+    if (ComputerInput(msg, wParam, lParam)) return 0;
     if (!mCine.empty() && (msg == WM_INPUT || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST) ||
         (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST))) return DefWindowProc(hwnd, msg, wParam, lParam);
     if (msg==WM_KEYDOWN && (wParam=='P' || (wParam==VK_ESCAPE && mTransportMenu)) &&
@@ -4886,6 +4903,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_MOUSEWHEEL:
         if (mView == View::Walk) return 0;
         if (mView != View::Free) { // the ship's gas, notch by notch; it stays where it is left
+            CancelComputer("manual_throttle");
             MoveShipThrottle(GET_WHEEL_DELTA_WPARAM(wParam) / double(WHEEL_DELTA));
             return 0;
         }
@@ -4947,7 +4965,11 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         const WPARAM equipmentKey = wParam>=VK_NUMPAD2 && wParam<=VK_NUMPAD6 ? wParam-VK_NUMPAD0+'0' : wParam;
         if (MissionKey(wParam)) return 0; // a mission's checklist takes or refuses its own commands first
-        if (wParam=='L' && TransportInView()) { TransportLandingCommand(); return 0; }
+        if (wParam=='L' && TransportInView()) {
+            if (mComputerPilot.mode!=FlightComputer::Mode::Manual) CancelComputer("manual_control");
+            else TransportLandingCommand();
+            return 0;
+        }
         if (mShip.HasTransportRig() && mView!=View::Free && mView!=View::Walk && equipmentKey>='2' && equipmentKey<='6') {
             if (equipmentKey=='6') {
                 mTransport.Automatic();
@@ -4976,7 +4998,13 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (wParam == 'F') mWireframe = !mWireframe;
         if (wParam == 'G') mMeshFrozen = !mMeshFrozen; // diagnostic: the mesh stops following the camera
         if (wParam == 'R' && mView == View::Free) mFaceted = !mFaceted; // compare with the faceted shading
-        if (wParam == 'R' && mView != View::Free) mHeadFree = mHeadKept = false; // the head back to rest
+        if (wParam == 'R' && mView != View::Free) {
+            mHeadFree = mHeadKept = false;
+            if (mComputerPilot.mode != FlightComputer::Mode::Manual) {
+                mRawDx = mRawDy = mHeadYaw = 0;
+                mHeadPitch = RestingHeadPitch();
+            }
+        }
         if (wParam == 'T') mTaa = !mTaa;
         if (wParam == 'H' && mView == View::Free) // compare the trees' fade at the impostor-mesh relay with the hard switch;
             mFoliageFade = !mFoliageFade;          // in the ship's views H is the head's

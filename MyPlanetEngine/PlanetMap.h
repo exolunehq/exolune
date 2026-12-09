@@ -20,6 +20,11 @@ namespace PlanetMap
 
     // The cell's area (km2).
     double CellArea(uint32_t cell);
+    void CellDirection(uint32_t cell, double direction[3]);
+    uint32_t OffsetCell(uint32_t cell, int dx, int dy);
+    struct Surface { double elevation, relief; };
+    // Bilinear signed elevation and the elevation range within four map cells in each cardinal direction.
+    Surface SurfaceAt(const std::vector<float>& elevation, const double direction[3]);
 
     // Every pit filled to its spill and every cell's way to the sea, by one Priority-Flood: the sea, where the elevation
     // e < 0, is the outlet.

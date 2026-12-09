@@ -431,6 +431,7 @@ void D3DApp::QueueWorldSound() {
     mCommandList->ResourceBarrier(1,&barrier); mCommandList->CopyResource(mWorldReadback.Get(),mWorldSound.Get());
     barrier=CD3DX12_RESOURCE_BARRIER::Transition(mWorldSound.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     mCommandList->ResourceBarrier(1,&barrier); mWorldPending=true; mWorldProbePos=mCamPos;
+    mWorldProbeWeatherTime = mWeatherTime;
     mWorldNextProbe=mClock+(mView==View::Walk?0.0:0.1); // resolve small surface patches at walking speed
 }
 
@@ -442,6 +443,8 @@ void D3DApp::ReadWorldSound() {
     std::memcpy(mHabitat,values,sizeof(mHabitat)); mWorldReadback->Unmap(0,&noWrite);
     for (const auto& v:mHabitat) for (float f:{v.x,v.y,v.z,v.w}) if (!std::isfinite(f)) return;
     mWorldValid=Length(mCamPos-mWorldProbePos)<250;
+    mWorldMeasuredPos = mWorldProbePos;
+    mWorldMeasuredWeatherTime = mWorldProbeWeatherTime;
 }
 
 void D3DApp::ToggleAudio() {

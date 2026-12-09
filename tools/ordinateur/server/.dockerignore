@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!requirements.txt
+!tools.json
+!hosted_agent.py
+!room_protocol.py
+!skills/
+!skills/*.md

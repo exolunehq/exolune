@@ -1,0 +1,465 @@
+"""Model-visible flight deck tools. The SDK owns the model/tool loop and session history."""
+
+import asyncio
+import json
+import math
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+from agents import Agent, ModelSettings, RunConfig, RunContextWrapper, Runner, SQLiteSession, function_tool
+from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
+from agents.models.openai_responses import OpenAIResponsesModel
+from cartography import KINDS, Landscape, landscapes, named_place
+from logbook import Logbook
+from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from bridge import Bridge
+
+
+def flight_error(context, error):
+    if isinstance(error, (ValueError, ConnectionError)):
+        reason = str(error)
+        readback = {
+            "already airborne": "Le vaisseau est déjà en vol.",
+            "already landed": "Le vaisseau est déjà posé.",
+            "already parked": "Le vaisseau est déjà au sol.",
+            "manoeuvre in progress": "Une manœuvre est déjà en cours.",
+            "throttle interlock": "Le réglage des gaz est verrouillé dans cette phase de vol.",
+            "equipment interlock": "Cet équipement est verrouillé dans cette phase de vol.",
+            "pilot intervened; request expired": "Votre intervention a annulé cet ordre en attente.",
+            "ship controls unavailable; take the pilot seat and close the flight handbook": "Les commandes sont indisponibles. Prenez le siège du pilote et fermez le manuel de vol.",
+            "flight phase or extra data": "Le vaisseau a refusé la mise en route de cet itinéraire.",
+        }.get(reason, reason)
+        details = {"error": readback}
+        if readback != reason:
+            details["code"] = reason
+        return json.dumps(details, ensure_ascii=False)
+    return json.dumps({"error": "L’outil de bord est indisponible.", "type": type(error).__name__})
+
+
+flight_tool = partial(function_tool, failure_error_function=flight_error)
+
+
+@dataclass
+class Cockpit:
+    wire: "Bridge"
+    book: Logbook
+    epoch: int
+
+    def instruments(self):
+        return self.request("instruments")
+
+    def request(self, text):
+        status, _, value = self.wire.call(text).partition("\t")
+        if status != "ok":
+            raise ValueError(value or "Liaison de bord indisponible")
+        return json.loads(value)
+
+    def fly(self, command, *args):
+        packet = " ".join(map(str, (command, self.epoch, *args)))
+        try:
+            result = self.request(packet)
+        except (ValueError, ConnectionError) as error:
+            self.book.log("flight", {"command": command, "arguments": args, "error": str(error)})
+            raise
+        self.book.log("flight", {"command": command, "arguments": args, "readback": result})
+        return result
+
+    def fly_route(self, points, land_at_end):
+        return self.fly("route", int(land_at_end), len(points), *(v for point in points for v in point))
+
+    def destination(self, state, name):
+        try:
+            return named_place(self.book, state, name)
+        except ValueError:
+            port = next((p for p in self.request("ports") if p["name"].casefold() == name.casefold()), None)
+            if port is None:
+                raise
+            return port
+
+    def map_centre(self, latitude, longitude, place):
+        if (latitude is None) != (longitude is None) or (place.strip() and latitude is not None):
+            raise ValueError("Choisissez un centre par son nom ou par une paire latitude-longitude.")
+        if place.strip():
+            target = self.destination(self.instruments(), place.strip())
+            if target["body"] != -1:
+                raise ValueError("Ce lieu est sur une lune. La carte géographique couvre Exolune.")
+            latitude, longitude = target["lat"], target["lon"]
+        if latitude is None:
+            return "here"
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            raise ValueError("Coordonnées hors du domaine de la carte.")
+        return f"point {latitude} {longitude}"
+
+
+@flight_tool
+def read_instruments(ctx: RunContextWrapper[Cockpit]) -> dict:
+    """Read the ship's live position, flight dynamics, equipment, mission, guidance and most recent outcome."""
+    return ctx.context.instruments()
+
+
+@flight_tool
+def read_planet_map(
+    ctx: RunContextWrapper[Cockpit],
+    layer: Literal["overview", "coasts", "mountains", "temperature", "weather"],
+    radius_km: float = 350,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    place: str = "",
+) -> dict:
+    """Read Exolune's continuous terrain, climate or weather map. For 'here' pass null latitude and longitude and an empty place. For a different centre pass both coordinates or a known place. Radius 0 reads a point, 350 a region and 20040 the whole planet. Read bearings to the coast, regional relief, global temperature bands or current clouds. Only a measured local_observation confirms rain or dry weather."""
+    if not math.isfinite(radius_km) or not 0 <= radius_km <= 20050:
+        raise ValueError("Le rayon doit être compris entre 0 et 20 050 kilomètres.")
+    centre = ctx.context.map_centre(latitude, longitude, place)
+    reading = ctx.context.request(f"map {layer} {centre} {radius_km}")
+    if summit := reading.get("highest_sample"):
+        summit["at_map_centre"] = summit["distance_km"] < 0.001
+    return reading
+
+
+@flight_tool
+def read_weather_bulletin(
+    ctx: RunContextWrapper[Cockpit],
+    language: Literal["fr", "en"],
+    latitude: float | None = None,
+    longitude: float | None = None,
+    place: str = "",
+) -> str:
+    """Deliver a finished French or English point weather report for a standalone question about present rain, clouds or wind. For here use null coordinates and an empty place. For comparisons, calculations or a compound flight order use the weather layer of read_planet_map."""
+    centre = ctx.context.map_centre(latitude, longitude, place)
+    reading = ctx.context.request(f"map weather {centre} 0")
+    observation = reading["local_observation"]
+    sky = reading["synoptic_weather"]
+    measured = reading["local_observation_status"] == "measured" and observation is not None
+    raining = measured and observation["rain_intensity_0_1"] > 0
+    fr = language == "fr"
+    if measured:
+        if fr:
+            rain = (
+                "Le capteur de bord détecte de la pluie."
+                if raining
+                else "Le capteur de bord ne détecte aucune pluie."
+            )
+        else:
+            rain = "The onboard sensor detects rain." if raining else "The onboard sensor detects no rain."
+    else:
+        rain = (
+            "Je n’ai pas de mesure de pluie à cet endroit."
+            if fr
+            else "I have no rain measurement at that location."
+        )
+    levels = ("faible", "modérée", "forte") if fr else ("light", "moderate", "heavy")
+
+    def cover(index):
+        return levels[0 if index < 0.3 else 1 if index < 0.65 else 2]
+
+    low, high = cover(sky["low_cloud_index"]), cover(sky["high_cloud_index"])
+    clouds = (
+        f"La couverture nuageuse est {low} en basses couches et {high} en altitude."
+        if fr
+        else f"Low cloud cover is {low} and high cloud cover is {high}."
+    )
+    speed = round(3.6 * sky["prevailing_wind_speed_mps"])
+    bearing = sky["prevailing_wind_from_deg"]
+    if speed == 0 or bearing is None:
+        wind = "Le vent dominant est calme." if fr else "The prevailing wind is calm."
+    else:
+        points = (
+            (
+                "du nord",
+                "du nord-est",
+                "de l’est",
+                "du sud-est",
+                "du sud",
+                "du sud-ouest",
+                "de l’ouest",
+                "du nord-ouest",
+            )
+            if fr
+            else ("north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest")
+        )
+        direction = points[int(bearing / 45 + 0.5) % 8]
+        wind = (
+            f"Le vent dominant vient {direction} à environ {speed} kilomètres par heure."
+            if fr
+            else f"The prevailing wind is from the {direction} at about {speed} kilometres per hour."
+        )
+    return f"{rain} {clouds} {wind}"
+
+
+@flight_tool
+def manoeuvre(ctx: RunContextWrapper[Cockpit], action: Literal["takeoff", "land", "hold", "cancel"]) -> dict:
+    """Engage takeoff, landing here, powered hover or manual override. Readback is the current phase."""
+    state = ctx.context.fly(action)
+    confirmation = {
+        "takeoff": "Procédure de décollage engagée.",
+        "land": "Procédure d’atterrissage engagée.",
+        "hold": "Maintien en vol stationnaire engagé.",
+        "cancel": "Vous avez les commandes.",
+    }[action]
+    return {**state, "confirmation": confirmation}
+
+
+@flight_tool
+def set_throttle(ctx: RunContextWrapper[Cockpit], percent: float) -> dict:
+    """Set the ship's absolute throttle, from 0 to 100 percent. This disengages route guidance."""
+    if not math.isfinite(percent) or not 0 <= percent <= 100:
+        raise ValueError("Gaz attendus entre 0 et 100 %.")
+    return ctx.context.fly("throttle", percent)
+
+
+@flight_tool
+def save_place(ctx: RunContextWrapper[Cockpit], name: str) -> dict:
+    """Bookmark the current location. On foot or in free camera it uses the observer's position."""
+    state = ctx.context.instruments()
+    return ctx.context.book.bookmark(name, state.get("observer", state))
+
+
+@flight_tool
+def set_course(
+    ctx: RunContextWrapper[Cockpit], heading_deg: float, clearance_m: float, speed_mps: float
+) -> dict:
+    """Track a compass heading, terrain clearance and horizontal ground speed until a new order or takeover."""
+    return ctx.context.fly("heading", heading_deg, clearance_m, speed_mps)
+
+
+@flight_tool
+async def wait_for_phase(
+    ctx: RunContextWrapper[Cockpit], phase: Literal["airborne", "parked", "holding", "arrived"]
+) -> dict:
+    """Wait up to 25 seconds for a native flight phase when a subsequent order depends on completion."""
+    for attempt in range(26):
+        state = ctx.context.instruments()
+        reached = {
+            "airborne": state["phase"] == "flight" and state["autopilot"] != "departure",
+            "parked": state["phase"] == "parked",
+            "holding": state["autopilot"] == "hold" and state["speed_mps"] < 0.3,
+            "arrived": state["outcome"] in ("arrived", "landed"),
+        }[phase]
+        if (
+            reached
+            or attempt == 25
+            or state["outcome"] in ("no_landing_site", "landed_off_target", "manual_control")
+        ):
+            return {"reached": reached, "instruments": state}
+        await asyncio.sleep(1)
+
+
+@flight_tool
+def set_equipment(
+    ctx: RunContextWrapper[Cockpit], part: Literal["wings", "gear", "airbrake", "hatch"], deployed: bool
+) -> dict:
+    """Set a shuttle equipment target. The ship enforces its phase, wing protection and hatch interlocks."""
+    parts = ("wings", "gear", "airbrake", "hatch")
+    return ctx.context.fly("equipment", parts.index(part), int(deployed))
+
+
+@flight_tool
+def call_radio(ctx: RunContextWrapper[Cockpit]) -> dict:
+    """Use the game radio or request mission departure clearance when available."""
+    return ctx.context.fly("radio")
+
+
+@flight_tool
+def list_spaceports(ctx: RunContextWrapper[Cockpit]) -> list:
+    """Read published spaceport names and exact pad coordinates from the game's mission catalogue."""
+    return ctx.context.request("ports")
+
+
+@flight_tool
+def list_places(ctx: RunContextWrapper[Cockpit], query: str = "", offset: int = 0) -> list:
+    """Find named bookmarks and automatic touchdowns on this seed. Each visit-N is a usable waypoint."""
+    return ctx.context.book.places(ctx.context.instruments()["seed"], query, offset)
+
+
+class Waypoint(BaseModel):
+    place: str | None = None
+    body: int | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    ground_m: float | None = None
+
+    def resolve(self, book, seed, chart=""):
+        if self.place:
+            p = named_place(book, {"seed": seed, "chart": chart}, self.place)
+            point = [p["body"], p["lat"], p["lon"], p["ground_m"]]
+            supplied = (self.body, self.latitude, self.longitude, self.ground_m)
+            tolerances = (0, 0.00001, 0.00001, 0.5)
+            if any(
+                v is not None and not math.isclose(v, saved, rel_tol=0, abs_tol=margin)
+                for v, saved, margin in zip(supplied, point, tolerances)
+            ):
+                raise ValueError("Les coordonnées ne correspondent pas au lieu enregistré.")
+            return point
+        if self.body not in (-1, 0, 1, 2) or self.latitude is None or self.longitude is None:
+            raise ValueError("Une étape géographique demande un astre, une latitude et une longitude.")
+        ground = 0 if self.ground_m is None else self.ground_m
+        if not (-90 <= self.latitude <= 90 and -180 <= self.longitude <= 180 and abs(ground) <= 100000):
+            raise ValueError("Coordonnées de l’étape hors domaine.")
+        return [self.body, self.latitude, self.longitude, ground]
+
+
+@flight_tool
+def create_route(ctx: RunContextWrapper[Cockpit], name: str, waypoints: list[Waypoint]) -> dict:
+    """Store 1..32 ordered waypoints without engaging flight. Each is a saved place name, a chart name returned by search_landscapes, or explicit coordinates. Body -1 is Exolune, 0..2 are its moons."""
+    if not 1 <= len(waypoints) <= 32:
+        raise ValueError("Un itinéraire contient entre 1 et 32 étapes.")
+    state = ctx.context.instruments()
+    seed = state["seed"]
+    points = [p.resolve(ctx.context.book, seed, state.get("chart", "")) for p in waypoints]
+    return ctx.context.book.save_route(seed, name, points)
+
+
+@flight_tool
+def list_routes(ctx: RunContextWrapper[Cockpit]) -> list:
+    """List stored itineraries for the current planet seed."""
+    return ctx.context.book.routes(ctx.context.instruments()["seed"])
+
+
+@flight_tool
+def follow_route(ctx: RunContextWrapper[Cockpit], name: str, land_at_end: bool) -> dict:
+    """Fly a stored route in order, taking off if parked. Choose a final landing or hover."""
+    points = ctx.context.book.route(ctx.context.instruments()["seed"], name)
+    return ctx.context.fly_route(points, land_at_end)
+
+
+@flight_tool
+def search_landscapes(
+    ctx: RunContextWrapper[Cockpit], landscape: Landscape, only_unvisited: bool = True
+) -> list:
+    """Consult Exolune's terrain chart for up to three real destinations. Works before the first visit. Read-only. Each result includes a spoken catalogue name (e.g. Massif 12), coordinates, measurements and touchdown history. Use its exact name to return or plan a route."""
+    sites = landscapes(ctx.context.book, ctx.context.instruments(), landscape, only_unvisited)
+    return [{key: value for key, value in site.items() if key != "id"} for site in sites]
+
+
+@flight_tool
+def fly_to_place(
+    ctx: RunContextWrapper[Cockpit],
+    destination: str = "",
+    land_at_end: bool = False,
+    landscape: Landscape = "scenic",
+) -> dict:
+    """Fly to a landscape on Exolune: leave destination empty and set landscape (e.g. tropical_beach, coast, mountain). This discovers actual unvisited terrain, including on a fresh log. For a specific chart site, bookmark, visit-N or port, supply its exact name. Hover unless asked to land."""
+    cockpit = ctx.context
+    state = cockpit.instruments()
+    destination = destination.strip()
+    if destination:
+        target = cockpit.destination(state, destination)
+    else:
+        sites = landscapes(cockpit.book, state, landscape)
+        if not sites:
+            raise ValueError("La carte ne contient aucun autre site inexploré répondant à cette demande.")
+        target = sites[0]
+    if landscape != "scenic" and target.get("kind") not in KINDS[landscape]:
+        raise ValueError("La carte ne confirme pas ce paysage à la destination indiquée.")
+    point = [target["body"], target["lat"], target["lon"], target["ground_m"]]
+    result = cockpit.fly_route([point], land_at_end)
+    if target.get("source") == "terrain_survey":
+        with cockpit.book.connect() as db:
+            db.execute(
+                "INSERT INTO charted_courses(chart,site,lat,lon) VALUES(?,?,?,?)",
+                (state["chart"], target["id"], target["lat"], target["lon"]),
+            )
+    spoken_name = target.get("description", target["name"])
+    if target.get("source") == "touchdown":
+        spoken_name = "la visite " + spoken_name.removeprefix("visit-")
+    confirmation = (
+        f"Procédure de décollage engagée vers {spoken_name}."
+        if result["autopilot"] == "departure"
+        else f"Cap sur {spoken_name}."
+    )
+    return {
+        "confirmation": confirmation,
+        "destination": target["name"],
+        "landscape": target.get("kind"),
+        "destination_body": target["body"],
+        "land_at_end": land_at_end,
+        "autopilot": result["autopilot"],
+        "phase": result["phase"],
+        "outcome": result["outcome"],
+    }
+
+
+@flight_tool
+def recall_log(ctx: RunContextWrapper[Cockpit], query: str = "") -> list:
+    """Search previous pilot messages, replies, flight command results and flight events, newest first."""
+    return ctx.context.book.recent(query)
+
+
+class CockpitSession(SQLiteSession):
+    async def get_items(self, limit=None):
+        # Keep whole turns. An orphaned function result is invalid input to the Responses API.
+        history = await super().get_items(limit=limit if limit is not None else 96)
+        starts = [i for i, item in enumerate(history) if item.get("role") == "user"]
+        if not starts:
+            return []
+        return history[starts[max(0, len(starts) - 8)] :]
+
+
+TOOLS = [
+    read_instruments,
+    read_planet_map,
+    read_weather_bulletin,
+    manoeuvre,
+    set_throttle,
+    set_course,
+    wait_for_phase,
+    set_equipment,
+    call_radio,
+    save_place,
+    list_places,
+    list_spaceports,
+    search_landscapes,
+    fly_to_place,
+    create_route,
+    list_routes,
+    follow_route,
+    recall_log,
+]
+
+
+def tool_contract():
+    return [{"name": t.name, "description": t.description, "parameters": t.params_json_schema} for t in TOOLS]
+
+
+def conversation_input(history, new_items):
+    # Carry the pilot's words and spoken answers across providers. Tool IDs belong to one backend.
+    # The complete tool records stay in SQLite and flight readbacks are searchable through recall_log.
+    messages = []
+    for item in history:
+        role = item.get("role")
+        if role in ("user", "assistant"):
+            content = item.get("content", "")
+            if isinstance(content, list):
+                content = "\n".join(part["text"] for part in content if isinstance(part.get("text"), str))
+            if content:
+                item.clear()
+                item.update(role=role, content=content)
+                messages.append(item)
+    return messages + new_items
+
+
+async def respond(client, profile, context, session, text):
+    skills = Path(__file__).with_name("skills")
+    procedures = "\n\n".join(path.read_text(encoding="utf-8") for path in sorted(skills.glob("*.md")))
+    responses = profile.protocol == "responses"
+    adapter = OpenAIResponsesModel if responses else OpenAIChatCompletionsModel
+    agent = Agent(
+        name="Exolune",
+        instructions=procedures,
+        model=adapter(profile.model, client),
+        tools=TOOLS,
+        model_settings=ModelSettings(parallel_tool_calls=False, store=False if responses else None),
+    )
+    result = await Runner.run(
+        agent,
+        text,
+        context=context,
+        session=session,
+        max_turns=12,
+        run_config=RunConfig(tracing_disabled=True, session_input_callback=conversation_input),
+    )
+    return str(result.final_output)

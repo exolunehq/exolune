@@ -1,0 +1,8 @@
+# Navette, cockpit. Insert opens the computer. Ctrl+K selects LiveKit Cloud. Enter sends text and holding End sends voice to the same agent.
+# Hold End during a spoken reply to interrupt. Under guidance, move the mouse to look around, press R to centre, and Delete to fly manually.
+Aire 43 · départ, carnet et retour | 563.312 -11.0033393916 63.6791251489 0.895 45.000 navette-fixe cockpit | 5.003003 43.681051
+Lune 1 · approche et contact sur le régolithe | 42 -50.264431 -69.153418 0 16 lune1 | -59.7664 51.5299
+Exolune · arrivée par étapes | 900 -11.009082 63.673275 0 45 sol-fixe | 5.003003 43.681051
+Lune 1 · départ avec la check-list de mission | 0 -50.264431 -69.153418 0 16 lune1 mission=premier_vol cockpit depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+Exolune · découverte d’une plage tropicale | 650 -7.346887 70.753676 0 180 sol-fixe cockpit v=0 | 10 92
+Exolune · découverte d’un massif montagneux | 4800 -2.073770 78.035226 0 180 sol-fixe cockpit v=0 | 12 104

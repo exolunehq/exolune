@@ -81,29 +81,55 @@ bool D3DApp::TransportPanelClick(int x,int y) {
 }
 
 void D3DApp::DrawTransportPanel() {
-    const bool visible=TransportInView() && mCine.empty() && !mSettings.Automated() &&
+    const bool visible=(TransportInView() || mComputerOpen) && mCine.empty() && !mSettings.Automated() &&
         (!mFlightTake.Connected() || mTransportMenu);
     if (!mTransportPanelBuffer) {
         mTransportPanelBuffer=CreateBuffer(md3dDevice.Get(),32+4*MenuW*MenuH,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
         mTransportPanelRefresh=-1;
     }
     mCommandList->SetGraphicsRootShaderResourceView(10,mTransportPanelBuffer->GetGPUVirtualAddress());
-    const int w=mTransportMenu ? MenuW : StripW, h=mTransportMenu ? MenuH : StripH;
+    const bool expanded=mTransportMenu || mComputerOpen;
+    const int w=expanded ? MenuW : StripW, h=expanded ? MenuH : StripH;
     const double scale=std::min({std::max(1.0,mClientWidth/1440.0),(mClientWidth-12.0)/w,(mClientHeight-12.0)/h,1.55});
     const int dw=std::max(1,int(w*scale)), dh=std::max(1,int(h*scale));
-    const int x=mTransportMenu ? (int(mClientWidth)-dw)/2 : int(mClientWidth)-dw-8;
-    const int y=mTransportMenu ? (int(mClientHeight)-dh)/2 : (mClientWidth<900 ? int(mClientHeight)-dh-8 : 10);
+    const int x=expanded ? (int(mClientWidth)-dw)/2 : int(mClientWidth)-dw-8;
+    const int y=expanded ? (int(mClientHeight)-dh)/2 : (mClientWidth<900 ? int(mClientHeight)-dh-8 : 10);
     const RECT rect={x,y,x+dw,y+dh};
     if (visible==mTransportPanelVisible && EqualRect(&rect,&mTransportPanelRect) && mTransportPanelRefresh>=0 &&
-        (!visible || mTransportMenu || mClock<mTransportPanelRefresh)) return;
+        (!visible || expanded || mClock<mTransportPanelRefresh)) return;
     mTransportPanelVisible=visible; mTransportPanelRect=rect; mTransportPanelRefresh=mClock+.20;
     UINT* out=nullptr; CD3DX12_RANGE noRead(0,0);
     Check(mTransportPanelBuffer->Map(0,&noRead,reinterpret_cast<void**>(&out)),"Transport panel map failed.");
-    UINT header[8]={UINT(x),UINT(y),visible ? UINT(dw) : 0,UINT(dh),UINT(w),UINT(h),UINT(mTransportMenu),0};
+    UINT header[8]={UINT(x),UINT(y),visible ? UINT(dw) : 0,UINT(dh),UINT(w),UINT(h),UINT(expanded),0};
     size_t bytes=sizeof(header);
     if (visible) {
         Canvas c(w,h);
-        if (c.pixels) {
+        if (c.pixels && mComputerOpen) {
+            c.fill(0,0,w,64,Band);
+            c.line(24,12,w-180,L"Ordinateur de bord",3);
+            c.line(w-155,22,145,L"Échap · Fermer",0,Accent);
+            c.line(24,76,w-48,mComputerStatus,1,Accent);
+            int bottom=443;
+            SelectObject(c.dc,c.fonts[1]);
+            for (auto it=mComputerLines.rbegin();it!=mComputerLines.rend() && bottom>135;++it) {
+                RECT measure={0,0,w-48,0};
+                const std::wstring entry=it->first+L"   "+it->second;
+                DrawTextW(c.dc,entry.c_str(),-1,&measure,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
+                const int height=std::min(int(measure.bottom)+2,bottom-110);
+                RECT area={24,bottom-height,w-24,bottom};
+                SetTextColor(c.dc,it->first==L"Pilote"?Muted:Ink);
+                DrawTextW(c.dc,entry.c_str(),-1,&area,DT_WORDBREAK|DT_NOPREFIX|DT_WORD_ELLIPSIS);
+                bottom-=height+13;
+            }
+            c.fill(16,458,w-32,68,Band);
+            c.line(28,462,w-56,L"Message au vaisseau",0,Accent);
+            const auto& draft=mComputerInput;
+            c.line(28,489,w-56,(draft.size()>75?L"…"+draft.substr(draft.size()-75):draft)+L"│",2);
+            c.line(24,539,w-48,L"Entrée  Envoyer     ·     Fin  Parler / interrompre     ·     Ctrl+K  Services IA",1);
+            c.line(24,572,w-48,L"Suppr  Reprendre les commandes     ·     Inser  Afficher ou masquer la console",0,Muted);
+            GdiFlush();
+            std::memcpy(out+8,c.pixels,size_t(w)*h*4); bytes+=size_t(w)*h*4;
+        } else if (c.pixels) {
             const auto& rig=mTransport;
             const bool inAir=mFlightCues.density >= Rig::AtmosphericControlDensity;
             const double feet=std::max(0.0,TransportClearance()-Rig::PadDepth);
@@ -174,7 +200,9 @@ void D3DApp::DrawTransportPanel() {
                 c.fill(w-131,7,122,25,Band);
                 c.line(w-122,9,114,L"P   Commandes",0,Accent);
                 c.line(14,35,w-28,notice ? mTransportNotice : action,0,notice ? Warm : Accent);
-                c.line(14,56,w-28,air,0,Muted);
+                c.line(14,56,w-28,mComputerRecording?L"Canal vocal · Relâcher Fin pour transmettre":
+                    mComputerPilot.mode!=FlightComputer::Mode::Manual ? L"Pilotage IA · Souris  Vue   R  Recentrer   Suppr  Reprendre":
+                    std::wstring(L"Inser · IA    Fin · Parler    ")+air,0,Muted);
             } else {
                 c.fill(0,0,w,62,Band);
                 c.line(23,10,620,L"Commandes de la navette",3);
@@ -183,7 +211,8 @@ void D3DApp::DrawTransportPanel() {
                 c.line(24,76,360,L"Pilotage",2);
                 c.line(415,76,360,L"Atterrissage et équipements",2);
                 c.fill(24,105,367,1,Rule); c.fill(415,105,371,1,Rule);
-                c.row(24,116,L"Souris",L"Orienter la navette");
+                const bool guided = mComputerPilot.mode != FlightComputer::Mode::Manual;
+                c.row(24,116,L"Souris",guided ? L"Regarder autour (R recentre)" : L"Orienter la navette");
                 c.row(24,143,L"Molette",inAir ? L"Régler les gaz · 0 = stationnaire" : L"Régler les gaz · 0 = vol inertiel");
                 c.row(24,170,L"↑  /  Maj",inAir ? L"Caler plein gaz / surpuissance" : L"Maintenir plein gaz / surpuissance");
                 c.row(24,197,L"↓  /  X",inAir ? L"Freiner jusqu’au stationnaire" : L"Maintenir pour freiner et s’arrêter");
@@ -191,7 +220,8 @@ void D3DApp::DrawTransportPanel() {
                 c.row(24,251,KeyPair(mMoveKeys[2],mMoveKeys[3]),wingborne ? L"Virer à gauche / à droite" : L"Translation gauche / droite");
                 c.row(24,278,KeyPair(mMoveKeys[4],mMoveKeys[5]),L"Roulis gauche / droite");
                 c.row(24,305,L"Tab",L"Changer de vue");
-                c.row(24,332,L"Clic droit",L"Regarder autour (R recentre)");
+                if (guided) c.row(24,332,L"Suppr",L"Reprendre le pilotage");
+                else c.row(24,332,L"Clic droit",L"Regarder autour (R recentre)");
                 c.row(415,116,L"L",L"Atterrir, annuler ou décoller");
                 c.row(415,143,L"J",L"Sortir à pied / remonter à bord");
                 c.row(415,170,L"2",L"Sortir / rentrer les ailes");
@@ -223,7 +253,7 @@ void D3DApp::DrawTransportPanel() {
                     100*mTransportExhaust.MainPower(),regime);
                 c.line(24,480,w-48,power,1,Accent);
                 c.line(24,510,w-48,L"Auto sous 5 km et 1 200 km/h sol. En manuel, gaz à zéro, Ctrl descend et relâcher stabilise.",1);
-                c.line(24,537,w-48,L"H  Regard libre     ·     U  Viseur     ·     I  Coordonnées     ·     7  8  9  Entrée  Check-list de mission",0,Muted);
+                c.line(24,537,w-48,L"Inser  Ordinateur IA     ·     H  Regard libre     ·     U  Viseur     ·     I  Coordonnées     ·     7  8  9  Entrée  Mission",0,Muted);
                 wchar_t readings[180];
                 swprintf_s(readings,L"Vol en pause    ·    Hauteur des patins %.0f m    ·    Vitesse sol %.0f km/h    ·    Verticale %+.1f m/s",
                     feet,horizontalSpeed*3.6,verticalSpeed);

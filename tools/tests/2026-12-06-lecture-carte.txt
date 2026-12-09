@@ -1,0 +1,6 @@
+# Carte d’Exolune. Inser ouvre l’ordinateur. Comparer les directions, le climat et la météo par texte ou par voix.
+Aire 43 · direction et distance de la côte | 563.312 -11.0033393916 63.6791251489 0.895 45 navette-fixe cockpit | 5.003003 43.681051
+Rive tropicale · couverture nuageuse et pluie locale | 150 -7.40689 70.75368 8 125 sol-fixe cockpit v=0 | 10 92
+Massif · lecture régionale du relief | 4100 -2.13377 78.03523 14 150 sol-fixe cockpit v=0 | 12 104
+Haute latitude · carte près de l’antiméridien | 9000 80 179.99 20 180 sol-fixe cockpit v=0 | 62 160
+Lune 1 · météo locale et carte distante d’Exolune | 142 -50.264431 -69.153418 0 16 lune1 cockpit | -59.7664 51.5299

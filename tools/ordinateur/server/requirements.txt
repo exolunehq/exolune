@@ -1,0 +1,2 @@
+livekit-agents==1.9.1
+num2words==0.5.14

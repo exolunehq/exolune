@@ -18,8 +18,8 @@ namespace PlanetMap
             d[0] = table[f][0], d[1] = table[f][1], d[2] = table[f][2];
         }
 
-        // The cell holding direction d: D3D's choice of face and coordinates for a cube map.
-        uint32_t CellOf(const double d[3])
+        // D3D's face and texel-centred coordinates, shared by drainage and cockpit map reads.
+        uint32_t FaceTexel(const double d[3], double& x, double& y)
         {
             const double ax = std::fabs(d[0]), ay = std::fabs(d[1]), az = std::fabs(d[2]);
             uint32_t f;
@@ -27,8 +27,17 @@ namespace PlanetMap
             if (ax >= ay && ax >= az) f = d[0] > 0.0 ? 0 : 1, ma = ax, sc = d[0] > 0.0 ? -d[2] : d[2], tc = -d[1];
             else if (ay >= az)        f = d[1] > 0.0 ? 2 : 3, ma = ay, sc = d[0], tc = d[1] > 0.0 ? d[2] : -d[2];
             else                      f = d[2] > 0.0 ? 4 : 5, ma = az, sc = d[2] > 0.0 ? d[0] : -d[0], tc = -d[1];
-            auto texel = [](double x) { return (uint32_t)std::fmin(std::fmax(std::floor((x + 1.0) * 0.5 * Size), 0.0), Size - 1.0); };
-            return (f * Size + texel(tc / ma)) * Size + texel(sc / ma);
+            x = (sc / ma + 1.0) * (0.5 * Size) - 0.5;
+            y = (tc / ma + 1.0) * (0.5 * Size) - 0.5;
+            return f;
+        }
+
+        uint32_t CellOf(const double d[3])
+        {
+            double x, y;
+            const auto face = FaceTexel(d, x, y);
+            auto texel = [](double v) { return uint32_t(std::fmin(std::fmax(std::floor(v + 0.5), 0.0), Size - 1.0)); };
+            return (face * Size + texel(y)) * Size + texel(x);
         }
 
         // Calls f with each of the 8 neighbours of cell c; across a face's edge, the cell beyond it. At the cube's corners
@@ -46,6 +55,46 @@ namespace PlanetMap
                     f(CellOf(d));
                 }
         }
+    }
+
+    void CellDirection(uint32_t cell, double d[3])
+    {
+        FaceDirection(cell / (Size * Size), (cell % Size + .5) * 2 / Size - 1,
+                      (cell / Size % Size + .5) * 2 / Size - 1, d);
+        const double norm = std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
+        for (int i = 0; i < 3; ++i) d[i] /= norm;
+    }
+
+    uint32_t OffsetCell(uint32_t cell, int dx, int dy)
+    {
+        const int x = int(cell % Size) + dx, y = int(cell / Size % Size) + dy;
+        const uint32_t face = cell / (Size * Size);
+        if (unsigned(x) < Size && unsigned(y) < Size) return (face * Size + y) * Size + x;
+        double d[3];
+        FaceDirection(face, (x + .5) * 2 / Size - 1, (y + .5) * 2 / Size - 1, d);
+        return CellOf(d);
+    }
+
+    Surface SurfaceAt(const std::vector<float>& elevation, const double direction[3])
+    {
+        double x, y;
+        const uint32_t face = FaceTexel(direction, x, y);
+        const int ix = int(std::floor(x)), iy = int(std::floor(y));
+        const uint32_t corner = face * Size * Size;
+        const double fx = x - ix, fy = y - iy;
+        auto height = [&](int dx, int dy) { return elevation[OffsetCell(corner, ix + dx, iy + dy)]; };
+        const double a = (1 - fx) * height(0, 0) + fx * height(1, 0);
+        const double b = (1 - fx) * height(0, 1) + fx * height(1, 1);
+        const double h = a + fy * (b - a);
+        double low = h, high = h;
+        const uint32_t centre = OffsetCell(corner, ix + int(fx >= .5), iy + int(fy >= .5));
+        for (const int offset : {-4, 4}) {
+            for (float v : {elevation[OffsetCell(centre, offset, 0)], elevation[OffsetCell(centre, 0, offset)]}) {
+                low = std::fmin(low, v);
+                high = std::fmax(high, v);
+            }
+        }
+        return {h, high - low};
     }
 
     double CellArea(uint32_t c) // the cube's area element, (1 + s^2 + t^2)^-1.5

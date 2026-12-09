@@ -2,6 +2,17 @@
 
 Status: reference, since 2026-10-22. Any fix and any new function complies with it; the specs detail, this file is authoritative.
 
+**Flight computer authority**
+
+- Cloud agents issue typed orders. The game owns flight dynamics, equipment interlocks, terrain contact and manoeuvre outcomes.
+- Bind each cloud turn and its credential to one chosen endpoint. Keep provider selection independent of ship tools and the persistent flight log.
+- For a hosted cockpit, route writing and speech to the same private agent session. Select inference providers on the server. Accept tool calls only from the linked agent and the active pilot turn.
+- Commit the current pilot utterance to conversation history before requesting a decision. Confirm movement from the engine's readback. Relay a rejected operation's reason to the pilot.
+- Ground a discovery in the current world's measured terrain and climate. Keep charted destinations separate from the pilot's confirmed touchdowns.
+- Answer geographical questions from continuous planetary layers at the requested position and scale. Give bearings in the local tangent frame. Distinguish climatology, the current cloud map and an observation at the pilot.
+- Give a new pilot turn immediate priority over speech and pending tool calls. Keep an accepted flight manoeuvre active across conversational interruptions. During guidance, route mouse motion to the camera.
+- Manual takeover expires outstanding movement orders. Journal a visit on accepted touchdown in the body's frame and terrain seed. [AI flight computer](spec-ordinateur-bord.md)
+
 **Vegetation across viewing scales**
 
 - Use the covered texels of the loaded plant bank and the projected area of procedural blades to derive the distant material.

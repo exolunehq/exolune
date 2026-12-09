@@ -90,7 +90,9 @@ void checkOrbit() {
 void CheckFlightDynamics();
 void CheckEntryHeat();
 void CheckCanopyWater();
+void CheckFlightComputer();
 int main() {
+    CheckFlightComputer();
     using FlightFrame::CameraMode;
     CameraMode mode = CameraMode::Free;
     for (CameraMode expected : {CameraMode::Horizon, CameraMode::FixedAltitude, CameraMode::Free}) {

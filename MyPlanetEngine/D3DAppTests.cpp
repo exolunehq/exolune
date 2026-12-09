@@ -175,6 +175,9 @@ void D3DApp::CreateTestsWindow() {
 // The camera at test `index`: its place, its sun or the startup one (the previous test's could leave it in the
 // night); the smoothing starts afresh; the focus back to fly.
 void D3DApp::GoToTest(size_t index) {
+    CancelComputer("changed_location", true);
+    mComputerContactTime = 0;
+    mComputerSettled = false;
     if (mTransportMenu) SetTransportMenu(false);
     const TestView& t = mTests[index];
     const bool walking = mView==View::Walk;

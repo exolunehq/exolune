@@ -45,6 +45,14 @@
     <ClCompile Include="D3DAppShip.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
+    <ClCompile Include="D3DAppComputer.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
+    <ClCompile Include="D3DAppAtlas.cpp"><Filter>Fichiers sources</Filter></ClCompile>
+    <ClCompile Include="D3DAppGeography.cpp"><Filter>Fichiers sources</Filter></ClCompile>
+    <ClCompile Include="FlightComputer.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
     <ClCompile Include="D3DAppTransportPanel.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
@@ -100,6 +108,12 @@
       <Filter>Fichiers sources</Filter>
     </ClInclude>
     <ClInclude Include="FlightFrame.h">
+      <Filter>Fichiers sources</Filter>
+    </ClInclude>
+    <ClInclude Include="FlightComputer.h">
+      <Filter>Fichiers sources</Filter>
+    </ClInclude>
+    <ClInclude Include="FlightComputerGuidance.h">
       <Filter>Fichiers sources</Filter>
     </ClInclude>
     <ClInclude Include="FlightDynamics.h">
@@ -170,6 +184,7 @@
     <FxCompile Include="FineTerrain.hlsl" />
     <FxCompile Include="FineNormals.hlsl" />
     <FxCompile Include="PlanetMap.hlsl" />
+    <FxCompile Include="AtlasSurvey.hlsl" />
     <FxCompile Include="ErosionForm.hlsl" />
     <FxCompile Include="ErosionNodes.hlsl" />
     <FxCompile Include="ErosionStages.hlsl" />

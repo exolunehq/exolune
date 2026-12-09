@@ -102,6 +102,7 @@ struct Guide {
     double distance = 0;      // to the pad (m)
     double timeToGo = -1;     // at the measured closing speed (s); negative while the pad gets no closer
     double brake = 0;         // 0 to 1: how far the speed exceeds what the remaining room allows
+    double allowedSpeed = 0;  // the same limit, in m/s, for a coupled autopilot
     bool direct = false;      // the aim is the gate or the pad itself, not a way around a body
     bool plan = false;        // close enough for the pad plan
     double padRight = 0, padAhead = 0; // the plan: the pad from the ship, in its level frame (m)
@@ -175,7 +176,10 @@ inline Guide Route(const World& world, const Place& to, Vec3d ship, Vec3d veloci
         g.body = to_body * (1 / d);
         g.bodyAngle = d > world.bodies[i].radius ? std::asin(world.bodies[i].radius / d) : Pi / 2;
     }
-    auto cue = [&](double allowed) { return Clamp((speed - allowed) / (.25 * allowed), 0.0, 1.0); };
+    auto cue = [&](double allowed) {
+        g.allowedSpeed = allowed;
+        return Clamp((speed - allowed) / (.25 * allowed), 0.0, 1.0);
+    };
 
     if (ground < PlanReach && g.height < PlanCeiling && g.height > -500) {
         g.plan = g.direct = true;

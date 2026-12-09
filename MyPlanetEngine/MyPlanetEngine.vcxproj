@@ -91,6 +91,10 @@
     <ClCompile Include="D3DAppCine.cpp" />
     <ClCompile Include="D3DAppContact.cpp" />
     <ClCompile Include="D3DAppMission.cpp" />
+    <ClCompile Include="D3DAppComputer.cpp" />
+    <ClCompile Include="D3DAppAtlas.cpp" />
+    <ClCompile Include="D3DAppGeography.cpp" />
+    <ClCompile Include="FlightComputer.cpp" />
     <ClCompile Include="D3DAppShip.cpp" />
     <ClCompile Include="D3DAppTransportPanel.cpp" />
     <ClCompile Include="D3DAppWalk.cpp" />
@@ -209,6 +213,8 @@
     <ClInclude Include="CharactersInternal.h" />
     <ClInclude Include="Gameplay.h" />
     <ClInclude Include="Mission.h" />
+    <ClInclude Include="FlightComputer.h" />
+    <ClInclude Include="FlightComputerGuidance.h" />
     <ClInclude Include="TransportEquipment.h" />
     <ClInclude Include="ShipProfiles.h" />
   </ItemGroup>
@@ -1128,6 +1134,12 @@
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <AdditionalInputs>Relief.hlsli;SurfaceProbe.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="AtlasSurvey.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>Relief.hlsli;SurfaceProbe.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CityVertex.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
