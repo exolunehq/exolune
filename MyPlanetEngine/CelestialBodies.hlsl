@@ -27,7 +27,7 @@ float3 CelestialDiscs(float3 view,float pixelAngle,out float coverage,out float 
                 /(2.0*PLANET_RADIUS_KM*lowest*pixelAngle)+.5);
         if(cover<=0.0 || depth>=nearest) continue;
         nearest=depth; coverage=cover; bodyDepth=depth;
-        if(i==6) {
+        if(i==CELESTIAL_SUN) {
             const float mu=sqrt(saturate(1.0-impact*impact/(radius*radius)));
             radiance=celestialFlux[i].rgb/(CELESTIAL_PI*pow(radius/distance,2.0))*(.4+.6*mu)/.8;
         } else {

@@ -2,9 +2,8 @@
 // view is sRGB: the hardware encodes the output. See docs/recherche-tons-exposition.md and docs/log/spec-rendu.md.
 #include "Planet.hlsli"
 #include "Atmosphere.hlsli" // the atmosphere tables, t1 to t3, and the sampler
-#include "Coordinates.hlsli"
 #include "SceneExposure.hlsli"
-#include "OpticalSurface.hlsli"
+#include "DisplayResponse.hlsli"
 
 Texture2D<float4> composite : register(t0); // the scene under its atmosphere; alpha: distance (km), 0 for the sky,
                                             // negative on the waves the sea shows, which move by themselves
@@ -15,67 +14,9 @@ Texture2D<float4> glareLight : register(t8); // the lens's glare summed over its
 Texture2D<float4> adaptation : register(t9); // the image's light by region (Adaptation.h): weighted stops, weight
 Texture2D<float2> velocity   : register(t10); // dynamic deforming geometry velocity (prevUv - currUv), -10 untouched, -4 disoccluded
 Texture2D<float4> surfaceSun : register(t17); // alpha identifies a visible opaque ship surface in the scene pass
-cbuffer VisorFrame : register(b1) { float4 visor; } // walking, exertion, rain/cloud water, ambient humidity
-ByteAddressBuffer transportPanel : register(t60);
-
-float3 TransportOverlay(float3 scene, int2 pixel) {
-    const uint4 rect=transportPanel.Load4(0);
-    if (rect.z==0) return scene;
-    const uint4 image=transportPanel.Load4(16);
-    const int2 p=pixel-int2(rect.xy);
-    if (any(p<0) || any(p>=int2(rect.zw))) return image.z ? scene*.35 : scene;
-    const uint2 uv=uint2(p)*image.xy/rect.zw;
-    const uint bgra=transportPanel.Load(32+4*(uv.y*image.x+uv.x));
-    return pow(float3((bgra>>16)&255,(bgra>>8)&255,bgra&255)/255.0,2.2);
-}
+#include "WeatherVisuals.hlsli"
 
 static const float3 LUMINANCE = float3(0.2126, 0.7152, 0.0722); // Rec. 709
-
-float3 HelmetOptics(float3 exposed, float2 uv)
-{
-    const float2 p = 2.0 * uv - 1.0;
-    const float edge = smoothstep(0.55, 1.16, length(p * float2(0.90, 1.0)));
-    const float2 tangent = p * float2(camRight.w, camUp.w);
-    // The visor is head-fixed. Its metric chart follows the view angle, including FOV changes.
-    const float2 q = 0.18 * tangent * rsqrt(1.0 + dot(tangent, tangent));
-    const float hairline = GlassHairline(q + float2(0.019, 0.042), max(length(ddx(q)), length(ddy(q))));
-    const float grazing = GlassFresnel(rsqrt(1.0 + 1.9 * dot(tangent, tangent)));
-    const float veil = smoothstep(0.36, 0.97, p.y) * (0.65 + 0.35 * GlassNoise(q * 57.0));
-    // Condensation grows from the chin rim with the walker's actual effort.
-    const float mist = veil * (0.012 + 0.041 * visor.y + 0.018 * visor.z + 0.009 * visor.w);
-    const float optical = edge * (0.015 + 0.3 * (grazing - 0.04) + mist + 0.18 * hairline);
-    const bool lunar = erosionMode.w != 0u;
-    const float3 up = lunar ? -normalize(celestialPosition[max(erosionMode.w, 1u) - 1u].xyz) : camVertical.xyz;
-    const float3 view = normalize(camForward.xyz + tangent.x * camRight.xyz - tangent.y * camUp.xyz);
-    const float sun = smoothstep(-0.01, 0.09, dot(up, lightDir.xyz)) * (1.0 - 0.75 * visor.z)
-                    * (0.18 + 0.82 * pow(saturate(dot(view, lightDir.xyz)), 4.0));
-    const float incident = min(dot(exposed, LUMINANCE), 1.5) * 0.66 + 0.22 * sun;
-    float3 through = lerp(exposed, incident * float3(0.88, 0.95, 1.0), optical);
-    // The lower seal rolls away from the cheek. Its polished inner lip catches light on the sunward side.
-    const float radius = length(float2(0.91 * p.x, 0.90 * (p.y + 0.045)));
-    const float aa = max(fwidth(radius), 0.001);
-    const float cheek = smoothstep(0.30, 0.76, p.y);
-    const float seal = cheek * smoothstep(1.102 - aa, 1.137 + aa, radius);
-    const float lip = cheek * (1.0 - smoothstep(0.001, 0.004 + aa, abs(radius - 1.106)));
-    const float facing = saturate(0.52 + 0.48 * p.x * dot(camRight.xyz, lightDir.xyz));
-    through *= 1.0 - 0.125 * seal;
-    return through + float3(0.82, 0.92, 1.0) * lip * facing * (0.12 * incident + 0.055 * sun);
-}
-
-// The film curve: the photoreceptors' response, x^a / (x^a + k^a) (Naka-Rushton; Lottes 2016 and ACES 2 build on it),
-// through the grey card, 0.18 to 0.18. Its toe deepens the shadows, its shoulder rolls the highlights off towards white.
-// Applied to the brightest channel, the colour's ratios kept: hues never turn. What it takes off the brightest channel
-// bleaches the colour towards white, as overexposed film does (Khronos PBR Neutral's desaturation, 0.15).
-float3 FilmCurve(float3 color)
-{
-    const float peak = max(color.r, max(color.g, color.b));
-    if (peak <= 0.0)
-        return 0.0;
-    const float z = pow(peak, FILM_CONTRAST), newPeak = z / (z + pow(0.18, FILM_CONTRAST) * (1.0 / 0.18 - 1.0));
-    color *= newPeak / peak;
-    const float g = 1.0 - 1.0 / (0.15 * max(peak - newPeak, 0.0) + 1.0);
-    return lerp(color, newPeak.xxx, g);
-}
 
 // The cubic B-spline's weight at a distance of d texels: smooth as the regions move, without a bilinear's diamonds.
 float BSpline(float d)
@@ -231,17 +172,11 @@ Output PSMain(float4 position : SV_POSITION)
     // bright as either input as a transparent limb crosses the star field.
     const float stellarLuma=dot(starlight,LUMINANCE);
     const float contrast=stellarLuma/max(stellarLuma+dot(foreground,LUMINANCE),1.0e-20);
-    float3 shown=opaqueOverlay?color*exposure:(foreground+starlight*contrast)*g.a+g.rgb*exposure;
-    if (visor.x > 0.5 && taa.y < 0.5) shown = HelmetOptics(shown, position.xy / size);
-    output.screen = float4(taa.y > 0.5 ? (opaqueOverlay?color:color*g.a+g.rgb) : FilmCurve(shown), 1.0);
-    // Sub-code-value, fixed screen dither, in display space: dark sky gradients must not form contour bands.
-    if(taa.y<.5) {
-        float3 encoded=pow(max(output.screen.rgb,0.0),1.0/2.2);
-        encoded+=(CelestialRandom(uint(pixel.x)+uint(pixel.y)*65537u)-.5)/255.0;
-        output.screen.rgb=pow(saturate(encoded),2.2);
-    }
-    output.screen.rgb = CoordinateOverlay(output.screen.rgb, pixel, int2(size));
-    output.screen.rgb = ActionOverlay(output.screen.rgb, pixel, int2(size));
-    output.screen.rgb = TransportOverlay(output.screen.rgb, pixel);
+    const float3 shown=opaqueOverlay?color*exposure:(foreground+starlight*contrast)*g.a+g.rgb*exposure;
+    const bool diagnostic = taa.y > 0.5;
+    if (visor.x > 0.5 && !diagnostic)
+        output.screen = float4(shown,current.a); // WalkingGlass refracts the resolved light before display.
+    else
+        output.screen = DisplayPixel(diagnostic ? (opaqueOverlay ? color : color*g.a+g.rgb) : shown,pixel,int2(size),diagnostic);
     return output;
 }

@@ -1,0 +1,10 @@
+# F1 to F3 share a dry coastal approach. F5, F6 and F8 share the orbital sightline.
+Mer calme — passage rapide à 295 m/s | 90 -20.47 -75.45 0 160 v=295 | -44 -70
+Mer calme — même passage à 22 m/s | 90 -20.47 -75.45 0 160 v=22 | -44 -70
+Mer calme — départ arrêté | 90 -20.47 -75.45 0 160 v=0 | -44 -70
+Haute atmosphère — ciel sec à 480 m/s | 12500 -11.825 110.867 -4 95 v=480 | -6 179
+Orbite — vol sur l’inertie à 7,75 km/s | 250000 38.1445 103.5352 -8 90 v=7750 | 22 135
+Orbite — même vue en marche arrière | 250000 38.1445 103.5352 -8 90 v=-495 | 22 135
+Averse — passage dans la navette | 1000 -5.0977 -152.4023 2 131 v=155 | -8 -96
+Orbite — départ arrêté sur fond d’étoiles | 250000 38.1445 103.5352 -8 90 v=0 | 22 135
+Désert — survol des dunes à 180 m/s | 1980 -11.825 110.867 1 95 v=180 | -18 88

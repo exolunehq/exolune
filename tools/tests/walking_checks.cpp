@@ -331,6 +331,23 @@ int wmain(int argc,wchar_t** argv) {
         audio.Reset(); sound={}; audio.Update(sound,0.02f);
         for(int i=0;i<80;++i) { std::fill(std::begin(pcm),std::end(pcm),0.0f); audio.Update(sound,0.02f); audio.Render(pcm,960); }
         for(float f:pcm) Require(std::abs(f)<1e-6,"teleport to vacuum discards old sounds");
+        sound.presence=1; sound.strike[0]=2100;
+        double beforeThunder=0, thunderLeft=0, thunderRight=0;
+        for(int block=0; block<70; ++block) {
+            sound.thunder=block==15;
+            std::fill(std::begin(pcm),std::end(pcm),0.0f);
+            audio.Update(sound,0.02f); audio.Render(pcm,960);
+            for(unsigned frame=0; frame<960; ++frame) {
+                if(block<15) beforeThunder+=std::abs(pcm[2*frame])+std::abs(pcm[2*frame+1]);
+                else {
+                    thunderLeft+=pcm[2*frame]*pcm[2*frame];
+                    thunderRight+=pcm[2*frame+1]*pcm[2*frame+1];
+                }
+            }
+        }
+        Require(beforeThunder<0.001 && thunderRight>0.1 && thunderRight>4*thunderLeft,
+                "thunder starts on wave arrival and pans towards its kilometre-distant discharge");
+        audio.Reset();
         sound.presence=1; sound.wind=sound.leaves=sound.rain=sound.surf=sound.birds=sound.insects=sound.frogs=1;
         for(int block=0;block<250;++block) {
             std::fill(std::begin(pcm),std::end(pcm),0.0f); audio.Update(sound,0.02f); audio.Render(pcm,960);

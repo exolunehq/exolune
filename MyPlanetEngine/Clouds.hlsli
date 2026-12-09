@@ -1348,9 +1348,14 @@ float4 CloudComposite(float4 scene, float2 pixel, float2 size, CloudPixel clouds
         airTransmission *= CloudBeyond(clouds.transmission);
         light += CloudAirPiece(view, viewFace, sun, 0.0, endKm, steps, airTransmission, hitsGround);
     }
-    if (scene.a > 0.0)
+    if (scene.a > 0.0) {
         light += airTransmission * surfaceSceneRgb;
-    else if (!seesGround)
+        // The Sun has a finite depth. Preserve its optical path for glass lighting even though it occludes the stars.
+        const float4 source = celestialPosition[CELESTIAL_SUN];
+        const float range = length(source.xyz);
+        if (abs(scene.a-range)<=1.005*source.w && dot(viewFace,source.xyz)>0.9999*range)
+            skyTransport.a = dot(airTransmission,CELESTIAL_LUMA);
+    } else if (!seesGround)
         skyTransport=float4(airTransmission,0.0);
     return float4(light, scene.a);
 }

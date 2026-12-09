@@ -5,6 +5,7 @@
 #include "PlanetSettings.hlsli"
 static const float CELESTIAL_PI=3.14159265359;
 static const uint CELESTIAL_STARS=42000, CELESTIAL_BODIES=7;
+static const uint CELESTIAL_SUN=6; // Celestial::Sun in the ephemeris
 static const float3 CELESTIAL_LUMA=float3(.2126,.7152,.0722);
 static const float NIGHT_IRRADIANCE=2.0e-8; // about 0.8 millilux, natural sky without moons
 static const float SKY_EYE_EXPOSURE=650000.0; // bounded point/diffuse-source response, not terrain exposure

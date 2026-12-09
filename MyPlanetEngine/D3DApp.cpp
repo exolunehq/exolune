@@ -69,14 +69,16 @@ namespace
                              FoliageShadowSrv = WaterSsrUav + 2,
                              ForestColumnSrv = FoliageShadowSrv + 1, WaterGuardSrv = ForestColumnSrv + 1,
                              FoldSrv = WaterGuardSrv + 1, FoldCbv = FoldSrv + 1,
-                             DescriptorCount = FoldCbv + 1 };
+                             VisorEnvSrv = FoldCbv + 1, VisorWaterSrv = VisorEnvSrv + 2,
+                             VisorScatterSrv = VisorWaterSrv + 2, VisorWaterUav = VisorScatterSrv + 1, DescriptorCount = VisorWaterUav + 2 };
     // Render target views: the back buffers, then the HDR image, the composite image, the two histories and the terrain's
     // sunlit part, for the clouds' shade.
     // Then the cloud temporal pass's fresh light and data, its two histories, light, data and offset each, and the light
     // and data of its drifted pixels.
     enum RenderTarget : UINT { HdrRtv = 2, CompositeRtv = 3, HistoryRtv = 4, SunRtv = 6, CloudFreshRtv = 7,
                                CloudHistoryRtv = 9, CloudHalfRtv = 15, SkyTransportRtv = 17, CelestialRtv = 18,
-                               VelocityRtv = 19, WaterGuardRtv = 20, WaterGuardSunRtv = 21, RtvCount = 22 };
+                               VelocityRtv = 19, WaterGuardRtv = 20, WaterGuardSunRtv = 21,
+                               VisorEnvRtv = WaterGuardSunRtv + 1, VisorScatterRtv = VisorEnvRtv + 2, RtvCount = VisorScatterRtv + 1 };
     // Must match Atmosphere.hlsli: each table's size, and its slices for the haze's ground, GROUND_SLICES.
     const UINT kLutSizes[3][2] = { { 256, 64 }, { 32, 32 }, { 64, 16 } }, kLutGroundSlices = 25;
 
@@ -570,6 +572,9 @@ void D3DApp::PlaceCamera(double latitude, double longitude, double pitchDown, do
     FlightFrame::FromHeading(up,north*std::cos(cap)+east*std::sin(cap),pitch,mCamForward,mCamUp);
     mWaveReset = true;
     mWorldPending = mWorldValid = mWalkProbePending = mWalkPatchValid = false;
+    mStorm = {};
+    mVisorWater = 0;
+    mVisorRainReset = true;
     mAudio.ResetWorld();
 }
 
@@ -841,6 +846,25 @@ bool D3DApp::InitDirect3D() {
     }
     createImage(mHistory[0], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, HistoryRtv, HistorySrv);
     createImage(mHistory[1], D3D12_RESOURCE_STATE_RENDER_TARGET, HistoryRtv + 1, HistorySrv + 1);
+    const auto visorEnvDesc = CD3DX12_RESOURCE_DESC::Tex2D(VisorEnvFormat, VisorEnvWidth, VisorEnvHeight,
+        1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    for (UINT i = 0; i < 2; ++i) {
+        Check(md3dDevice->CreateCommittedResource(&hdrHeapProps, D3D12_HEAP_FLAG_NONE, &visorEnvDesc,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&mVisorEnvironment[i])), "Visor environment allocation failed.");
+        md3dDevice->CreateRenderTargetView(mVisorEnvironment[i].Get(), nullptr,
+            CD3DX12_CPU_DESCRIPTOR_HANDLE(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), VisorEnvRtv + i, mRtvDescriptorSize));
+        md3dDevice->CreateShaderResourceView(mVisorEnvironment[i].Get(), nullptr, cpuDescriptor(VisorEnvSrv + i));
+    }
+    CreateVisorRain(cpuDescriptor(VisorWaterSrv),cpuDescriptor(VisorWaterUav));
+    mVisorScatterHeight = std::min(144u,UINT(mClientHeight));
+    mVisorScatterWidth = std::max(1u,UINT(std::lround(double(mClientWidth)*mVisorScatterHeight/mClientHeight)));
+    const auto scatterDesc = CD3DX12_RESOURCE_DESC::Tex2D(VisorEnvFormat,mVisorScatterWidth,mVisorScatterHeight,
+        1,1,1,0,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    Check(md3dDevice->CreateCommittedResource(&hdrHeapProps,D3D12_HEAP_FLAG_NONE,&scatterDesc,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&mVisorScatter)),"Visor scatter allocation failed.");
+    md3dDevice->CreateRenderTargetView(mVisorScatter.Get(),nullptr,
+        CD3DX12_CPU_DESCRIPTOR_HANDLE(mRtvHeap->GetCPUDescriptorHandleForHeapStart(),VisorScatterRtv,mRtvDescriptorSize));
+    md3dDevice->CreateShaderResourceView(mVisorScatter.Get(),nullptr,cpuDescriptor(VisorScatterSrv));
 
     // The cloud temporal pass (CloudsTemporal.hlsli): fresh tiles, one texel per 4x4 pixels, the drifted pixels,
     // one texel per 2x2, and two full histories; light and transmittance in half floats, distances in floats, and the
@@ -1210,7 +1234,9 @@ bool D3DApp::InitDirect3D() {
         glassRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 5);
     CD3DX12_DESCRIPTOR_RANGE celestialRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 6), glareRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 8),
         adaptationRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 9), velocityRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 10);
-    CD3DX12_ROOT_PARAMETER resolveParams[12];
+    CD3DX12_DESCRIPTOR_RANGE visorEnvRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 11);
+    CD3DX12_DESCRIPTOR_RANGE visorWaterRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 12);
+    CD3DX12_ROOT_PARAMETER resolveParams[15];
     resolveParams[0].InitAsConstantBufferView(0);
     resolveParams[1].InitAsDescriptorTable(1, &compositeRange, D3D12_SHADER_VISIBILITY_PIXEL);
     resolveParams[2].InitAsDescriptorTable(1, &historyRange, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -1219,10 +1245,13 @@ bool D3DApp::InitDirect3D() {
     resolveParams[5].InitAsDescriptorTable(1, &celestialRange, D3D12_SHADER_VISIBILITY_PIXEL);
     resolveParams[6].InitAsDescriptorTable(1, &glareRange, D3D12_SHADER_VISIBILITY_PIXEL); // the summed glare (Glare.h)
     resolveParams[7].InitAsDescriptorTable(1, &adaptationRange, D3D12_SHADER_VISIBILITY_PIXEL); // local adaptation
-    resolveParams[8].InitAsConstants(4, 1, 0, D3D12_SHADER_VISIBILITY_PIXEL); // visor, after the scene history
+    resolveParams[8].InitAsConstants(sizeof(WeatherVisualFrame) / sizeof(float), 1); // local weather and visor
     resolveParams[9].InitAsDescriptorTable(1, &sunRange, D3D12_SHADER_VISIBILITY_PIXEL); // opaque ship coverage
     resolveParams[10].InitAsShaderResourceView(60, 0, D3D12_SHADER_VISIBILITY_PIXEL);
     resolveParams[11].InitAsDescriptorTable(1, &velocityRange, D3D12_SHADER_VISIBILITY_PIXEL); // dynamic character TAA velocity
+    resolveParams[12].InitAsDescriptorTable(1, &visorEnvRange, D3D12_SHADER_VISIBILITY_PIXEL);
+    resolveParams[13].InitAsConstants(4, 2, 0, D3D12_SHADER_VISIBILITY_PIXEL);
+    resolveParams[14].InitAsDescriptorTable(1, &visorWaterRange, D3D12_SHADER_VISIBILITY_PIXEL);
     mResolveRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(_countof(resolveParams), resolveParams, 1, &linearClamp));
     CD3DX12_DESCRIPTOR_RANGE skyTransportRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4);
     CD3DX12_DESCRIPTOR_RANGE lunarRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,8);
@@ -1532,6 +1561,25 @@ bool D3DApp::InitDirect3D() {
     postDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     postDesc.RTVFormats[1] = HdrFormat;
     Check(md3dDevice->CreateGraphicsPipelineState(&postDesc, IID_PPV_ARGS(&mToneMapPSO)), "Tone map PSO creation failed.");
+    CreateWeatherPipelines(postDesc);
+    {
+        auto desc = postDesc;
+        desc.RTVFormats[0] = HdrFormat;
+        Check(md3dDevice->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&mVisorResolvePSO)), "Visor scene resolve pipeline failed.");
+        const auto glass = LoadShader(L"WalkingGlass.cso");
+        desc.PS = CD3DX12_SHADER_BYTECODE(glass.Get());
+        desc.NumRenderTargets = 1;
+        desc.RTVFormats[0] = postDesc.RTVFormats[0];
+        desc.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+        Check(md3dDevice->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&mVisorGlassPSO)), "Walking glass pipeline failed.");
+        const auto ps = LoadShader(L"VisorEnvironment.cso");
+        desc.PS = CD3DX12_SHADER_BYTECODE(ps.Get());
+        desc.RTVFormats[0] = VisorEnvFormat;
+        Check(md3dDevice->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&mVisorEnvironmentPSO)), "Visor environment pipeline failed.");
+        const auto scatter = LoadShader(L"VisorScatter.cso");
+        desc.PS = CD3DX12_SHADER_BYTECODE(scatter.Get());
+        Check(md3dDevice->CreateGraphicsPipelineState(&desc,IID_PPV_ARGS(&mVisorScatterPSO)),"Visor scatter pipeline failed.");
+    }
     {   // The local adaptation's first level: the tone map's bindings, one target at a quarter of its resolution.
         const auto seed = LoadShader(L"AdaptSeed.cso");
         auto seedDesc = postDesc;
@@ -2924,7 +2972,6 @@ void D3DApp::Draw() {
         mOrbitFrame.Follow(mCamPos - mCameraCentre);
         mOrbitFrame.View(mCamForward, mCamUp);
     }
-    UpdateWorldSound(dt);
     const bool shipDrawn = mView != View::Bare && mShip.Ready()
         && ((mView != View::Walk && mView != View::Free)
             || ((mTransport.GroundLocked() || mView == View::Walk) && Length(mShipPos - mCamPos) < 250.0));
@@ -2938,7 +2985,19 @@ void D3DApp::Draw() {
     const Vec3d up=Normalize(bodyCamera);
     const double camAltitude=Length(bodyCamera)-bodyRadius;
     const double clearance=std::max(camAltitude-mGroundHeight,.01);
-    const double pixelAngle=2*std::tan(mCineFov*XM_PI/360)/mClientHeight;
+    const bool piloting = mView == View::Cockpit || mView == View::Bare || mView == View::Chase;
+    if (piloting && mCine.empty() && mDiagnosticView == 0) {
+        const double speed = Length(mShipVelocity);
+        const double groundFlow = FlightDynamics::Smooth(24, 115, speed)
+                                * FlightDynamics::Smooth(0.10, 1.65, speed / std::max(clearance, 35.0));
+        const double airFlow = FlightDynamics::Smooth(25, 300, mFlightCues.equivalentAirspeed);
+        const double vacuumBurn = (1.0 - FlightDynamics::Smooth(0.005,0.12,mFlightCues.density))
+                                * FlightDynamics::Smooth(0.12,0.90,mPlume)*FlightDynamics::Smooth(20,240,speed);
+        const double target = std::max(6.0 * airFlow, 3.5 * vacuumBurn) + 2.5 * groundFlow;
+        const double follow = mSettings.Automated() ? 1.0 : -std::expm1(-dt / (target > mFlightFovOffset ? 0.55 : 0.85));
+        mFlightFovOffset += (target - mFlightFovOffset) * follow;
+    } else mFlightFovOffset = 0;
+    const double pixelAngle=2*std::tan(ViewFov()*XM_PI/360)/mClientHeight;
     const double reliefPixels=kMaxElevation/(Length(mCamPos)*pixelAngle);
     const double proxyRise=mDiagnosticView!=0?0:std::min(std::max((.5-reliefPixels)/.25,0.0),1.0);
     const float earthProxy=airless?1.0f:float(proxyRise*proxyRise*(3-2*proxyRise));
@@ -3001,7 +3060,7 @@ void D3DApp::Draw() {
         const double ringLimit = 0.25 * mMeshOuterSpan;
         const double limit = nearLimit * ringLimit / std::hypot(nearLimit, ringLimit);
         mMeshOffset = surfaceDetailed && !trembleTest
-            ? TerrainFocus::Offset(bodyCamera, mCamForward, mCamUp, std::tan(mCineFov * XM_PI / 360.0),
+            ? TerrainFocus::Offset(bodyCamera, mCamForward, mCamUp, std::tan(ViewFov() * XM_PI / 360.0),
                                    double(mClientWidth) / mClientHeight, bodyRadius, meshGround, limit)
             : Vec3d{};
 
@@ -3127,7 +3186,7 @@ void D3DApp::Draw() {
         static_assert(sizeof(lines) == sizeof(mConstants->coordinateText), "Coordinate text packing must match HLSL.");
         std::memcpy(mConstants->coordinateText, lines, sizeof(lines));
     }
-    const float fovY = XMConvertToRadians((float)mCineFov);
+    const float fovY = XMConvertToRadians((float)ViewFov());
     const float aspect = float(mClientWidth) / float(mClientHeight);
     const Vec3d viewUp = mCamUp;
     const XMMATRIX view = XMMatrixLookToLH(XMVectorZero(), toLocal(mCamForward), toLocal(viewUp));
@@ -3190,6 +3249,10 @@ void D3DApp::Draw() {
         XMStoreFloat4(&mConstants->shipSphere, toLocal(mShipPos - mCamPos + shipBack * mShip.Profile().centreY + mShipUp * mShip.Profile().centreZ));
         mConstants->shipSphere.w = mShip.EnvelopeRadius();
     }
+    const Vec3d localWind = airless ? Vec3d{} : ClimateWindAt(mCamPos);
+    const double effectsDt = mSettings.Automated() && mCine.empty() ? 1.0 / 60.0 : dt;
+    UpdateLocalWeather(effectsDt, airless, clearance, localWind, faceX, faceY, faceZ);
+    UpdateWorldSound(dt);
     if (mShip.Ready()) UpdateShipFrame(dt, faceX, faceY, faceZ);
     UpdateCityFrame(faceX,faceY,faceZ,view*proj);
     const bool forestCityActive=mConstants->cityLandGrid.w>0.5f;
@@ -3302,7 +3365,7 @@ void D3DApp::Draw() {
     }
     const double windAngle = std::fmod(mWeatherTime * kWeatherWindSpeed / PlanetRadius, 2.0 * XM_PI);
     {
-        XMStoreFloat4(&mConstants->foliageWind,toLocal(ClimateWindAt(mCamPos)));
+        XMStoreFloat4(&mConstants->foliageWind,toLocal(localWind));
         const double windClock = mSettings.Automated() ? mWeatherTime : mWindTime;
         mConstants->foliageWind.w=float(std::fmod(windClock,4096.0));
     }
@@ -4369,6 +4432,7 @@ void D3DApp::Draw() {
         if (mTrailDrawn) mTrail.Draw(mCommandList.Get());
         for (size_t i = 0; i < mDomes.size(); ++i) if (mDomes[i].drawn) mDome.DrawGlass(mCommandList.Get(), UINT(i));
     }
+    DrawLocalWeather(dsvHandle, shipTables);
     if (shipDrawn) {
         *mShipCloudConstants = *mCloudConstants;
         mShipCloudConstants->cameraKm[0] = mShipPos.x * 0.001;
@@ -4387,6 +4451,46 @@ void D3DApp::Draw() {
         mShip.DrawTwinGlass(mCommandList.Get(), shipTables, dsvHandle, mTwinPlumes);
     }
     mShip.OverlayToRead(mCommandList.Get());
+    const bool walkingOptics = mView == View::Walk && mDiagnosticView == 0;
+    if (walkingOptics && mWeatherVisuals.visor.z > 0.002f)
+        UpdateVisorRain(float(effectsDt), GpuDescriptor(VisorWaterUav));
+    else mVisorRainReset = true;
+    if (walkingOptics) {
+        const double travel = Length(mCamPos - mVisorEnvPosition);
+        const bool reset = !mVisorEnvValid || travel > 6.0 || Dot(mSunDir, mVisorEnvSun) < 0.998;
+        // A brief flash lights the glass directly. Keep it out of the slowly fading off-screen reflection.
+        if (reset || mWeatherVisuals.lightning.w < 0.012f) {
+            const float rates[] = {reset ? 1.0f : float(-std::expm1(-effectsDt / 0.10)),
+                reset ? 1.0f : float(-std::expm1(-effectsDt / 5.0 - travel / 2.5)), float(VisorEnvWidth), float(VisorEnvHeight)};
+            const UINT write = 1 - mVisorEnvIndex;
+            D3D12_RESOURCE_BARRIER barrier = CD3DX12_RESOURCE_BARRIER::Transition(mVisorEnvironment[write].Get(),
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            mCommandList->ResourceBarrier(1, &barrier);
+            const CD3DX12_VIEWPORT envViewport(0.f, 0.f, float(VisorEnvWidth), float(VisorEnvHeight));
+            const CD3DX12_RECT envScissor(0, 0, LONG(VisorEnvWidth), LONG(VisorEnvHeight));
+            const CD3DX12_CPU_DESCRIPTOR_HANDLE target(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), VisorEnvRtv + write, mRtvDescriptorSize);
+            mCommandList->RSSetViewports(1, &envViewport);
+            mCommandList->RSSetScissorRects(1, &envScissor);
+            mCommandList->OMSetRenderTargets(1, &target, FALSE, nullptr);
+            mCommandList->SetGraphicsRootSignature(mResolveRootSignature.Get());
+            mCommandList->SetPipelineState(mVisorEnvironmentPSO.Get());
+            mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+            mCommandList->SetGraphicsRootDescriptorTable(1, GpuDescriptor(CompositeSrv));
+            mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(LutSrv));
+            mCommandList->SetGraphicsRootDescriptorTable(4, mShip.OverlaySrv());
+            mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(SkyTransportSrv));
+            mCommandList->SetGraphicsRoot32BitConstants(8, sizeof(WeatherVisualFrame)/sizeof(float), &mWeatherVisuals, 0);
+            mCommandList->SetGraphicsRootDescriptorTable(12, GpuDescriptor(VisorEnvSrv + mVisorEnvIndex));
+            mCommandList->SetGraphicsRoot32BitConstants(13, _countof(rates), rates, 0);
+            mCommandList->DrawInstanced(3, 1, 0, 0);
+            std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+            mCommandList->ResourceBarrier(1, &barrier);
+            mVisorEnvIndex = write;
+            mVisorEnvValid = true;
+            mVisorEnvPosition = mCamPos;
+            mVisorEnvSun = mSunDir;
+        }
+    } else mVisorEnvValid = false;
     {   // The local adaptation: its first level with the tone map's bindings, then its pyramid (Adaptation.h).
         const D3D12_CPU_DESCRIPTOR_HANDLE seedRtv = mAdaptation.SeedTarget();
         const CD3DX12_VIEWPORT seedViewport(0.0f, 0.0f, float(mAdaptation.SeedWidth()), float(mAdaptation.SeedHeight()));
@@ -4403,12 +4507,16 @@ void D3DApp::Draw() {
         mCommandList->DrawInstanced(3, 1, 0, 0);
         mAdaptation.Downsample(mCommandList.Get(), mSrvHeap.Get());
     }
+    const CD3DX12_CPU_DESCRIPTOR_HANDLE screenRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), mFrameIndex, mRtvDescriptorSize);
+    D3D12_RESOURCE_BARRIER toVisorScene = CD3DX12_RESOURCE_BARRIER::Transition(mHdrTarget.Get(), sceneRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    if (walkingOptics)
+        mCommandList->ResourceBarrier(1, &toVisorScene);
     const D3D12_CPU_DESCRIPTOR_HANDLE resolveRtvs[2] = {
-        CD3DX12_CPU_DESCRIPTOR_HANDLE(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), mFrameIndex, mRtvDescriptorSize),
+        walkingOptics ? hdrRtv : screenRtv,
         CD3DX12_CPU_DESCRIPTOR_HANDLE(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), HistoryRtv + next, mRtvDescriptorSize) };
     mCommandList->OMSetRenderTargets(2, resolveRtvs, FALSE, nullptr);
     mCommandList->SetGraphicsRootSignature(mResolveRootSignature.Get());
-    mCommandList->SetPipelineState(mToneMapPSO.Get());
+    mCommandList->SetPipelineState(walkingOptics ? mVisorResolvePSO.Get() : mToneMapPSO.Get());
     DrawTransportPanel();
     mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
     mCommandList->SetGraphicsRootDescriptorTable(1, GpuDescriptor(CompositeSrv));
@@ -4420,11 +4528,36 @@ void D3DApp::Draw() {
     mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(AdaptationSrv));
     mCommandList->SetGraphicsRootDescriptorTable(9, GpuDescriptor(SunSrv));
     mCommandList->SetGraphicsRootDescriptorTable(11, GpuDescriptor(VelocitySrv));
-    const bool visorWeather = mView == View::Walk && !airless && mWorldValid && Length(mCamPos - mWorldProbePos) < 250.0;
-    const XMFLOAT4 visor = { mView == View::Walk ? 1.0f : 0.0f, mWalker.exertion,
-        visorWeather ? std::max(mHabitat[2].x, mHabitat[2].y) : 0.0f, visorWeather ? mHabitat[1].y : 0.0f };
-    mCommandList->SetGraphicsRoot32BitConstants(8, 4, &visor, 0);
+    mCommandList->SetGraphicsRoot32BitConstants(8, sizeof(WeatherVisualFrame)/sizeof(float), &mWeatherVisuals, 0);
     mCommandList->DrawInstanced(3, 1, 0, 0);
+    if (walkingOptics) {
+        // Reuse the opaque scene buffer now that atmosphere and exposure have finished reading it.
+        std::swap(toVisorScene.Transition.StateBefore, toVisorScene.Transition.StateAfter);
+        mCommandList->ResourceBarrier(1, &toVisorScene);
+        D3D12_RESOURCE_BARRIER filter = CD3DX12_RESOURCE_BARRIER::Transition(mVisorScatter.Get(),
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        mCommandList->ResourceBarrier(1,&filter);
+        const CD3DX12_CPU_DESCRIPTOR_HANDLE filteredRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(),VisorScatterRtv,mRtvDescriptorSize);
+        const CD3DX12_VIEWPORT filterViewport(0.f,0.f,float(mVisorScatterWidth),float(mVisorScatterHeight));
+        const CD3DX12_RECT filterScissor(0,0,LONG(mVisorScatterWidth),LONG(mVisorScatterHeight));
+        mCommandList->RSSetViewports(1,&filterViewport);
+        mCommandList->RSSetScissorRects(1,&filterScissor);
+        mCommandList->OMSetRenderTargets(1,&filteredRtv,FALSE,nullptr);
+        mCommandList->SetPipelineState(mVisorScatterPSO.Get());
+        mCommandList->SetGraphicsRootDescriptorTable(1,GpuDescriptor(HdrSrv));
+        const float texel[] = {1.f/mVisorScatterWidth,1.f/mVisorScatterHeight};
+        mCommandList->SetGraphicsRoot32BitConstants(13,2,texel,0);
+        mCommandList->DrawInstanced(3,1,0,0);
+        std::swap(filter.Transition.StateBefore,filter.Transition.StateAfter);
+        mCommandList->ResourceBarrier(1,&filter);
+        mCommandList->RSSetViewports(1,&viewport);
+        mCommandList->RSSetScissorRects(1,&scissor);
+        mCommandList->OMSetRenderTargets(1, &screenRtv, FALSE, nullptr);
+        mCommandList->SetPipelineState(mVisorGlassPSO.Get());
+        mCommandList->SetGraphicsRootDescriptorTable(12, GpuDescriptor(VisorEnvSrv + mVisorEnvIndex));
+        mCommandList->SetGraphicsRootDescriptorTable(14, GpuDescriptor(VisorWaterSrv));
+        mCommandList->DrawInstanced(3, 1, 0, 0);
+    }
     if (glareDrawn) mGlare.Release(mCommandList.Get());
     mAdaptation.Release(mCommandList.Get());
     mShip.OverlayToTarget(mCommandList.Get());
@@ -4716,7 +4849,13 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
     wchar_t weather[96];
     swprintf_s(weather, L" | date %02d/%02d | meteo %.1f s %s x%.0f", PlanetYear::DayOfMonth(mYearDay), PlanetYear::Month(mYearDay), mWeatherTime, mWeatherPaused ? L"pause" : L"", mWeatherRate);
     wcscat_s(title, weather);
-    if (!mTestLabel.empty()) { wcscat_s(title, L" | test : "); wcscat_s(title, mTestLabel.c_str()); }
+    if (!mTestLabel.empty()) {
+        wchar_t conditions[160];
+        swprintf_s(conditions, L" | champ %.1f deg, pluie %.0f %%, convection %.0f %%, feuilles %.0f %%, eclair %.0f %% | test : ",
+            ViewFov(), 100*mWeatherVisuals.airborne.x, mCloudsOn && mWorldValid ? 100*mHabitat[5].z : 0.0f,
+            100*mWeatherVisuals.airborne.y, 100*mWeatherVisuals.lightning.w);
+        wcscat_s(title,conditions); wcscat_s(title,mTestLabel.c_str());
+    }
     wchar_t display[128];
     swprintf_s(display,L" | %ux%u %s | VSync %s%s",mClientWidth,mClientHeight,
         mFullscreen ? L"plein ecran" : L"fenetre",mSettings.vsync ? L"oui" : L"non",

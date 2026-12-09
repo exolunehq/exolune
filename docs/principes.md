@@ -69,6 +69,11 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Drive rigid guides and rams from the same actuator as their surface. Fit each exhaust to the open area and depth of its manufactured outlet. The pilot's thrust command controls its emission.
 - Drive entry light and entry sound from one short inward passage through the upper atmosphere. Fast flight within the atmosphere, orbital flight and ascent keep their ordinary airflow and engine cues.
 - Attach cockpit weather to the exposed pane and helmet optics to the wearer. Fit transport, refraction and frost to the same glass surface. The optical material controls transmission for each viewing side. Use the existing body, weather and habitat fields for outside effects.
+- On foot, the entire view passes through clear glass. Express the suit visor through transmitted light, reflections and surface moisture. Reserve the full image, including its corners, for the world seen through the glass.
+- Keep each deposit on the face that collects it. Exterior water responds to weather and relative wind. Inner condensation responds to breathing and ventilation. Surface marks redirect incident light according to source visibility and viewing direction.
+- Airborne rain follows the sampled liquid-water column. A gust can carry leaves where the surface supports vegetation. One world position and emission time govern a lightning channel, its light on glazing and the arrival of thunder.
+- Use relative motion and surface clearance for the pilot's speed cues. All projection consumers share the active lens. A cinematic camera keeps its authored field of view.
+- Give a translating pilot an exterior reference in clear air and vacuum, including during coasting and sideslip. World depth and the actual course govern near-field streaks. Keep the centre readable and reduce their contribution when rain already gives strong motion cues.
 - Place luminous entry gas in the exterior flow around the manufactured hull. The glass and its seals receive light from nearby gas. Check depth, occlusion and particle motion from the moving cockpit and from outside.
 - Preserve the distinction between structure-borne cockpit sound, suit sound and transport through the surrounding atmosphere.
 

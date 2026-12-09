@@ -396,6 +396,7 @@ void D3DApp::UpdateShipCamera(float dt) {
 // The ship takes the camera's position and attitude, including roll.
 void D3DApp::PlaceShipAtCamera() {
     mShip.ResetSurfaceWeather();
+    mFlightFovOffset = 0.0;
     mShipForward=mCamForward;mShipUp=mCamUp;
     FlightFrame::Orthonormalize(mShipForward,mShipUp);
     mShipPos = mCamPos - mShipForward * mShip.Profile().eyeAhead - mShipUp * mShip.Profile().eyeUp;
@@ -445,6 +446,9 @@ void D3DApp::SetView(View view) {
     if (view == View::Cockpit && !mShip.Profile().cockpit) view = View::Chase;
     if (mView == View::Walk) {
         mWalkProbePending=mWalkPatchValid=false; mWalkJump=false;
+        mVisorWater = mVisorCondensation = 0;
+        mVisorBreathPhase = 0;
+        mVisorRainReset = true;
         mFlightPilot = {};
         mFlightLoads = {};
     }
@@ -648,6 +652,9 @@ void D3DApp::UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, c
     const Vec3d shipLeft = Cross(mShipForward, mShipUp), shipBack = mShipForward * -1.0;
     // Blender's x the pilot's left, y aft, z up.
     Ship::Constants& ship = mShip.Frame();
+    const XMFLOAT4& strike = mWeatherVisuals.lightning;
+    const float distance = std::max(1.0f, std::sqrt(strike.x*strike.x + strike.y*strike.y + strike.z*strike.z));
+    ship.lightning = {strike.x/distance, strike.y/distance, strike.z/distance, strike.w};
     const XMMATRIX model(toLocal(shipLeft), toLocal(shipBack), toLocal(mShipUp), XMVectorSetW(toLocal(mShipPos - mCamPos), 1.0f));
     XMStoreFloat4x4(&ship.model, XMMatrixTranspose(model));
     auto inShip = [&](const Vec3d& v) { return XMFLOAT3((float)Dot(v, shipLeft), (float)Dot(v, shipBack), (float)Dot(v, mShipUp)); };

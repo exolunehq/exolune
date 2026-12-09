@@ -66,7 +66,7 @@
 - Read showers and cloud droplets through `WorldWeather.hlsli`, shared with canopy weather.
 - Probe every walking frame and at up to 10 Hz in flight through the existing frame fence.
 - Continuous layers: wind, leaves, liquid rain, nearby surf and warm-night insects.
-- Sparse voices: recorded birds, procedural wetland calls and distant thunder under strong showers.
+- Recorded birds and procedural wetland calls use sparse voices. Thunder comes from the same world location as the visible discharge and reaches the listener at the speed of sound.
 - Sun elevation drives day/night; cold, altitude, rain and habitat suppress inappropriate fauna.
 - Ground layers fade over 120 m of clearance; outdoor sound follows atmospheric density.
 - The cockpit attenuates and filters the exterior mix.

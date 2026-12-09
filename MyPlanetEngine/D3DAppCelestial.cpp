@@ -50,7 +50,7 @@ bool D3DApp::CelestialRect(Vec3d centre,double radius,D3D12_RECT& rectangle) con
     if(z+radius<=0)return false;
     rectangle={0,0,LONG(mClientWidth),LONG(mClientHeight)};
     if(z<=radius+.05)return true;
-    const double tanY=std::tan(mCineFov*XM_PI/360),tanX=tanY*double(mClientWidth)/mClientHeight;
+    const double tanY=std::tan(ViewFov()*XM_PI/360),tanX=tanY*double(mClientWidth)/mClientHeight;
     auto bounds=[&](double v,double tangent,double size,bool invert) {
         double lo=1e30,hi=-1e30;
         for(double a:{v-radius,v+radius})for(double b:{z-radius,z+radius}) {

@@ -2,6 +2,12 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Flight speed streaks, 2026-12-06.** Transient observer effects. Each ribbon spans two points along the apparent travel of a world-space grain. Its depth and the ship's opaque surfaces determine visibility. The same field works over land, ocean and in vacuum. [Flight optics](spec-vol-immersion.md#weather-sightlines-and-perceived-speed)
+
+**Walking visor water, 2026-12-06.** The exterior water surface is a height field on the existing curved glass. Longitude and latitude locate droplets in metres along the dome. The height gradient supplies the water normal at each optical exit point. [Walking visor optics](spec-vol-immersion.md#weather-sightlines-and-perceived-speed)
+
+**Airborne weather and suit glass, 2026-12-05.** Temporary ribbons and leaf surfaces follow the local air and use the opaque scene depth. The walking shader traces two curved optical interfaces across the full view. Rain and discharge light use the transport ship's existing glazing. [Weather and sightlines](spec-vol-immersion.md#weather-sightlines-and-perceived-speed)
+
 **Cold tundra and mountain cover.** The terrain supplies the root support, slope and elevation. The habitat changes the dimensions of existing shoots and crowns. Mesh topology, root admission and source LOD limits are shared by both review states.
 
 **Woodland violet rosettes, 2026-12-04**

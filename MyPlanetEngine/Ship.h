@@ -71,6 +71,7 @@ public:
         DirectX::XMFLOAT4 guideCue;   // automatic approach capture, refused command flash
         DirectX::XMFLOAT4 textState[2];
         DirectX::XMUINT4 text[8];     // eight lines of twenty glyphs, six bits each
+        DirectX::XMFLOAT4 lightning;   // direction to the cloud discharge in face axes, current light
     };
     // The moving parts' pivots, ship frame, from the pack (pieces_mobiles.py, design_chasseur.py): the stick's twist axis,
     // the throttle's, the elevons' hinges, running outwards.

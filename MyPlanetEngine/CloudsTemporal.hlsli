@@ -59,7 +59,11 @@ float2 CloudTemporalPrevPixel(float3 offsetKm, float4 row0, float4 row1, float4 
     distanceKm = length(c);
     if (c.z <= 1.0e-6)
         return -1.0;
-    const float2 ndc = float2(c.x / (c.z * (float)cloudRightTan.w), c.y / (c.z * (float)cloudUpTan.w));
+    // The rotation in reproject preserves lengths. Its first two columns carry the previous lens scales,
+    // including the aspect ratio. A changing flight lens must sample the pixels written with that lens.
+    const float2 focal = sqrt(reproject[0].xy*reproject[0].xy + reproject[1].xy*reproject[1].xy
+                            + reproject[2].xy*reproject[2].xy);
+    const float2 ndc = c.xy * focal / c.z;
     return float2(0.5 * (ndc.x + 1.0) * size.x, 0.5 * (1.0 - ndc.y) * size.y);
 }
 

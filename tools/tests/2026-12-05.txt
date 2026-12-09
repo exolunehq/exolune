@@ -1,0 +1,13 @@
+# Seed 0. F1–F3 share the cloud map with the canopy. Press a key again to restart its approach.
+Orage sur la mer — éclair puis tonnerre | 1500 4.7461 84.9023 -15 154 | 12 156
+Averse — traversée dans la navette | 1000 -5.0977 -152.4023 2 131 v=155 | -8 -96
+Dans la base du nuage — ruissellement | 2650 -5.0977 -27.9492 1 184 v=110 | -14 46
+Vent en forêt tempérée — marcher puis courir | 525 34.75 50.75 10 80 marche | 30 70
+Sous la canopée tropicale — regarder les feuilles | 60 -7.75 -37.25 14 24 marche | -5 -20
+Rase-mer — passage lent | 90 -20.47 -75.45 0 160 v=22 | -44 -70
+Rase-mer — passage rapide au même cap | 90 -20.47 -75.45 0 160 v=295 | -44 -70
+Désert — visière en lumière rasante | 1735 -11.825 110.867 10 95 marche | -6 179
+Lune — verre clair sur ciel noir | 25 20 15 -8 -102 lune marche | -25 55
+Orbite — maintenir Haut puis relâcher la poussée | 250000 38.1445 103.5352 0 90 v=7750 | 22 135
+À pied sous l’averse — visière face à la mer | 7 3.33984 -77.24134 0 270 marche | 14 -115
+Désert — même site, soleil sur le côté | 1735 -11.825 110.867 10 -8 marche | -6 179
