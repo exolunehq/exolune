@@ -42,6 +42,7 @@ cbuffer ShipFrame : register(b3) // b1: the clouds' frame (Clouds.hlsli)
     float4 shipGuideCue;     // x: 1 within the automatic approach's capture; y: a refused command's flash, 1 to 0
     float4 shipTextState[2]; // the eight lines' states: 0 hidden, 1 waiting, 2 current, 3 running, 4 done, 5 plain, 6 emphasis
     uint4  shipText[8];      // eight lines of twenty glyph codes, six bits each, five to a uint
+    float4   shipLightning; // direction to the active discharge in the face frame, light of this stroke
 };
 
 cbuffer ShipDraw : register(b2)

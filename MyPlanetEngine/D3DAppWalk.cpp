@@ -416,7 +416,8 @@ void D3DApp::QueueWorldSound() {
     if(NearMoon(mCamPos))return;
     if (!mWorldSoundPSO) return;
     if(mSettings.Automated()) {
-        if(mDiagnosticView>0.5f || Length(mCamPos)-PlanetRadius-mGroundHeight>96) return;
+        const double altitude = Length(mCamPos) - PlanetRadius;
+        if(mDiagnosticView>0.5f || (altitude-mGroundHeight>96 && (!mCloudsOn || altitude>8000))) return;
         if(mWorldValid && mFrameNumber%6u!=0u && Length(mCamPos-mWorldProbePos)<0.01) return;
     } else if(mWorldValid && mClock<mWorldNextProbe) return;
     ID3D12DescriptorHeap* heaps[]={mSrvHeap.Get()}; mCommandList->SetDescriptorHeaps(1,heaps);
@@ -518,24 +519,28 @@ void D3DApp::UpdateWorldSound(float dt) {
     sound.rollJet=float(mJets[2]); sound.sideJet=float(mJets[0]); sound.liftJet=float(mJets[1]);
     sound.navigator=mShip.Profile().model==ShipModel::Navigateur;
     sound.exertion=mWalker.exertion;
+    if (focused && !NearMoon(mCamPos))
+        sound.presence=float(FlightDynamics::DensityAtAltitude(Length(mCamPos)-PlanetRadius));
     if (mWorldValid && focused) {
         const float altitude=float(std::max(Length(mCamPos)-PlanetRadius,0.0)), ground=mHabitat[1].w;
         const float clearance=std::max(altitude-std::max(ground,0.0f),0.0f), nearGround=std::exp(-clearance/120.0f);
-        const float air=float(FlightDynamics::DensityAtAltitude(altitude)), cover=mHabitat[1].x, temperature=mHabitat[1].z;
+        const float cover=mHabitat[1].x, temperature=mHabitat[1].z;
         const float day=Smooth(-0.08f,0.18f,float(Dot(up,mSunDir)));
         const double direction[]={up.x,up.y,up.z}; float climate[Climate::Channels]={}; Climate::At(mClimateCpu,direction,climate);
         const float wind=std::hypot(climate[Climate::WindEast],climate[Climate::WindNorth]);
         const float shore=(1-Smooth(2,40,std::max(ground,0.0f)))*std::max(mHabitat[2].w,ground<=0?1.0f:0.0f);
-        sound.presence=air;
         sound.wind=std::min((wind*(1-cover*0.55f)+shore*mOceanSpeed*0.4f)/18.0f,1.0f);
         sound.leaves=cover*nearGround*Smooth(0,10,wind);
-        const float airTemperature=climate[Climate::Temperature]-6.5f*altitude/1000.0f;
-        sound.rain=mHabitat[2].x*Smooth(-2,1,airTemperature);
+        sound.rain=mWeatherVisuals.airborne.x;
         sound.surf=shore*nearGround*std::min(0.4f+mOceanSpeed/20,1.0f);
         const float life=nearGround*Smooth(-2,10,temperature)*(1-Smooth(0.25f,0.9f,sound.rain));
         sound.birds=day*life*std::min(cover+0.25f*mHabitat[0].x,1.0f);
         sound.insects=(1-day)*life*Smooth(8,22,temperature)*mHabitat[1].y*std::max(cover,mHabitat[0].x);
         sound.frogs=(1-day)*life*Smooth(0.65f,0.95f,mHabitat[1].y)*cover;
+    }
+    if (focused && mStorm.thunder && !NearMoon(mCamPos)) {
+        sound.thunder = true;
+        sound.strike[0] = mStorm.source.x; sound.strike[1] = mStorm.source.y; sound.strike[2] = mStorm.source.z;
     }
     mAudio.Update(sound,dt);
 }

@@ -78,8 +78,8 @@ void CSMain()
         WaterDispatch(false, false, 0.0);
         return;
     }
-    const float3 weather = vacuum < 1.0 ? WorldWeather(cloudCameraKm.xyz) * (1.0 - vacuum) : 0.0;
-    const float rain=weather.x, inCloud=weather.y, extinction=weather.z;
+    const float3 weather = vacuum < 1.0 ? WorldWeather(cloudCameraKm.xyz).xyz * (1.0 - vacuum) : 0.0;
+    const float rain=LiquidPrecipitation(weather.x, temperature), inCloud=weather.y, extinction=weather.z;
     float4 s = shipResetWater != 0 ? 0.0 : weatherState[0]; // wet, rain, frost
     const float cold = saturate(-temperature / 10.0);
     // A cloud's droplets are caught the faster the ship goes through them (ShipWater.hlsli gathers them into drops). The

@@ -155,20 +155,24 @@ float4 PSMain(ShipPixel input) : SV_Target
     rgb += (wear.x * (0.12 + 0.18 * (1.0 - nv)) * sky
          + wear.y * (0.18 + 0.60 * rimLight) * beam) / PI;
     float3 drop = 0.0;
+    float2 slope = 0.0;
     if (shipWeather[3].w > 0.5) drop = WaterLens(q);
     drop.z *= (1.0 - ShipVacuum()) * saturate(2.5 * WATER_TEXEL / max(footprint, 1.e-6)) * lerp(0.70, 1.0, peripheral);
     if (drop.z > 0.0) {
         // Rotate the optical slope with the pane and the pilot's head. A sampled opaque
         // instrument in front of the pane cannot be refracted through its wet outer face.
-        const float2 slope = float2(dot(drop.xy, dx) / max(length(dx), 1.e-6), dot(drop.xy, dy) / max(length(dy), 1.e-6));
+        slope = float2(dot(drop.xy, dx) / max(length(dx), 1.e-6), dot(drop.xy, dy) / max(length(dy), 1.e-6));
         const float4 through = sceneComposite.SampleLevel(linearClamp, uv - 0.12 * slope * float2(size.y / size.x, 1.0), 0.0);
         const float rim = 1.0 - 0.60 * smoothstep(0.2, 1.0, dot(drop.xy, drop.xy));
         const float2 skyDir = float2(dot(up, camRight.xyz), -dot(up, camUp.xyz));
         const float spot = pow(saturate(1.0 - length(slope - 0.42 * skyDir) / 0.4), 2.0);
         const float paneKm = length(input.pos) * 0.001;
         if (through.a == 0.0 || abs(through.a) >= paneKm * 0.996) {
-            rgb += drop.z * through.rgb * rim * alpha;
-            alpha *= 1.0 - drop.z;
+            // The overlay beneath the pane already contains rain and lightning. Bend the background's
+            // contrast and carry that intervening light through the drop with the same rim transmission.
+            const float3 background = sceneComposite.Load(int3(input.position.xy,0)).rgb;
+            rgb += drop.z * (through.rgb - background) * rim * alpha;
+            alpha *= 1.0 - drop.z * (1.0 - rim);
         }
         rgb += drop.z * scatter * 0.48 * spot * (1.0 - 0.5 * saturate(shipWeather[1].x * 4.0));
     }
@@ -179,6 +183,17 @@ float4 PSMain(ShipPixel input) : SV_Target
               * lerp(0.18, 0.82, peripheral);
         rgb += frost * scatter * 0.55;
         alpha *= 1.0 - 0.85 * frost;
+    }
+    if (shipLightning.w > 0.001) {
+        const float towards = saturate(dot(-v,shipLightning.xyz));
+        const float incidence = saturate(dot(outward,shipLightning.xyz));
+        const float2 flashDir = float2(dot(shipLightning.xyz,camRight.xyz),-dot(shipLightning.xyz,camUp.xyz));
+        const float2 crest = slope - 0.40*flashDir;
+        const float beadEdge = smoothstep(0.06,0.42,length(drop.xy));
+        const float wetGlint = drop.z*beadEdge*(0.18+0.66*incidence)*(0.25+0.75*towards)
+                             * (0.12+0.78*exp2(-12.0*dot(crest,crest)));
+        const float reflection = fresnel*(0.12+0.76*pow(towards,9.0)) + 0.28*frost + 0.16*wear.x;
+        rgb += float3(0.69,0.79,1.0)*shipLightning.w*(reflection+wetGlint)*min(0.85,0.68/max(Exposure(),1.e-4));
     }
     const float heat = EntryIntensity();
     if (heat > 0.002) {

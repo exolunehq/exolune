@@ -2,11 +2,36 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-06 · Speed streaks in clear flight**
+
+- The pilot sees nearby world-space grains over dry terrain, through clear sky and in orbit. Streak density rises with translation from 2.5 m/s. The high-speed field cross-fades between cell sizes that double above 75 m/s.
+- The glass and HUD follow the exterior streak pass. A rain shower reduces its population. Coasting, reversing and looking to the side use the actual velocity vector.
+- The local tag `piste/filets-vol-sec-2026-12-06-base` identifies the Git base for these working-tree changes. [Flight optics and sources](spec-vol-immersion.md#weather-sightlines-and-perceived-speed) · [Dry and wet flight route](../tools/tests/2026-12-06-vitesse.txt)
+
+**2026-12-06 · Light and moisture on the walking visor**
+
+- Fine polish marks on the curved glass scatter visible sunlight. A 99 nm inner coating sets the colour and strength of the reflected light by angle. The optical pass filters the exposed scene separately for the eye focused beyond the glass.
+- The outer surface carries up to 1,536 drops on a 960 × 672 water map at 0.78 mm per texel. The suit and ship share water adhesion, merging, film and drainage.
+- Exertion, exhalation and outside temperature govern the inner mist. Moisture builds with a 0.38 s time constant and clears with a 1.75 s time constant as demand falls.
+- The local tag `piste/visiere-lumiere-2026-12-06-base` identifies the Git base for these working-tree changes. [Optics and sources](spec-vol-immersion.md#weather-sightlines-and-perceived-speed) · [Eight native review views](../tools/tests/2026-12-06.txt)
+
 **2026-12-06 · Planetary map readings**
 
 - The flight computer reads continuous terrain, climate and current cloud cover at arbitrary coordinates. Its shoreline bearings use the regional sea-level contour. The local rain reading comes from the existing observer probe.
 - A fixed, equal-area planetary survey reports annual air temperature over land in 30-degree latitude bands. The local baseline is `piste/2026-12-06-lecture-carte-base`.
 - The hosted cockpit uses DeepSeek V4.1 Flash 1017 for dialogue and flight tools. Recognition uses Deepgram Nova-3 and synthesis uses Inworld TTS 2 Flash. [Flight computer](spec-ordinateur-bord.md)
+
+**2026-12-05 · Clear walking visor**
+
+- The pilot requested a full field of transparent glass. A 172 mm inner radius, a 3.2 mm wall and a low-reflection inner coating set the transmission and double reflections. The angular light map retains the surroundings during a head turn and fades over 5 s or 2.5 m of travel.
+- Matched native views with clear glass and with the optics bypassed were compared on the Moon, in the forest and under side lighting. The coastline in rain and the dry side-lit view were also inspected at 1920 × 1080.
+- The local tag `piste/visiere-verre-2026-12-05-base` identifies the Git base for this working-tree revision. [Optics and review views](spec-vol-immersion.md#weather-sightlines-and-perceived-speed)
+
+**2026-12-05 · Local storms and flight speed**
+
+- Cloud water and temperature drive airborne rain and canopy collection. Strong convective columns can produce a branching discharge and delayed thunder. Near-ground vegetation and the climate wind supply tumbling leaves.
+- The pilot's 60° vertical lens reached 68.5° in the 295 m/s coastal pass. Main-engine effort adds up to 3.5° in high orbit. The Navigator catches rain on windward panes. Exterior beads collect on the walking visor.
+- The local tag `piste/meteo-vol-2026-12-05-base` identifies the Git base for this working-tree experiment. [Design and sources](spec-vol-immersion.md#weather-sightlines-and-perceived-speed) · [Review route](../tools/tests/2026-12-05.txt)
 
 **2026-12-05 · Onboard flight computer**
 

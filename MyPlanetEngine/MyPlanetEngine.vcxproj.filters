@@ -27,6 +27,9 @@
     <ClCompile Include="D3DApp.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
+    <ClCompile Include="D3DAppWeather.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
     <ClCompile Include="PlanetMap.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
@@ -215,6 +218,23 @@
     <FxCompile Include="TuftPixel.hlsl" />
     <FxCompile Include="Fullscreen.hlsl" />
     <FxCompile Include="ToneMap.hlsl" />
+    <FxCompile Include="WeatherParticleVertex.hlsl" />
+    <FxCompile Include="WeatherParticlePixel.hlsl" />
+    <FxCompile Include="WeatherFlash.hlsl" />
+    <FxCompile Include="VisorEnvironment.hlsl" />
+    <FxCompile Include="VisorScatter.hlsl" />
+    <FxCompile Include="WalkingGlass.hlsl" />
+    <FxCompile Include="VisorRainMove.hlsl" />
+    <FxCompile Include="VisorRainClear.hlsl" />
+    <FxCompile Include="VisorRainSplat.hlsl" />
+    <None Include="VisorGlassSurface.hlsli" />
+    <None Include="VisorRainSurface.hlsli" />
+    <ClInclude Include="VisorRainLayout.h" />
+    <None Include="WeatherVisuals.hlsli" />
+    <None Include="FlightStreaks.hlsli" />
+    <None Include="WindGust.hlsli" />
+    <None Include="HelmetVisor.hlsli" />
+    <None Include="DisplayResponse.hlsli" />
     <FxCompile Include="AdaptSeed.hlsl" />
     <FxCompile Include="GlareDown.hlsl" />
     <FxCompile Include="GlareUp.hlsl" />

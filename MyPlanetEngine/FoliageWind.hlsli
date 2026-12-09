@@ -1,6 +1,7 @@
 #ifndef FOLIAGE_WIND_HLSLI
 #define FOLIAGE_WIND_HLSLI
 #include "TreeLeafSeason.hlsli"
+#include "WindGust.hlsli"
 
 float WindWave(float x) {
     float a = abs(frac(x + 0.5) * 2.0 - 1.0);
@@ -94,7 +95,7 @@ WindField EvaluateWindField(float3 facePos, float3 upFace, float t) {
     const float rawCrest = saturate(0.48 + 0.36 * macroWave + 0.24 * ripple + 0.18 * shortWave);
     const float sharpCrest = pow(rawCrest, 1.45);
     wf.crest = sharpCrest * env;
-    wf.gust = lerp(steady * 0.75, 1.32, env * (0.35 + 0.65 * sharpCrest));
+    wf.gust = WindGust(t) * lerp(steady * 0.75, 1.32, env * (0.35 + 0.65 * sharpCrest));
     wf.ripple = ripple * env;
     wf.shortWave = shortWave * env;
     wf.curl = curl * (0.25 + 0.75 * env);

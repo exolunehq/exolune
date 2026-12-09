@@ -708,6 +708,8 @@ protected:
     Mission::Place ComputerTarget() const;
     std::vector<CineFrame> mCine;
     double mCineFps = 60.0, mCineFov = 60.0, mCineShipGround = 0.0;
+    double mFlightFovOffset = 0.0;
+    double ViewFov() const { return mCineFov + mFlightFovOffset; }
     UINT mCineIndex = 0, mCineEnd = 0, mCineLead = 0;
     bool mCineClamped = false;
     double mCineGpuMs = 0, mCineWallMs = 0; UINT mCineTimed = 0; LARGE_INTEGER mCineMark = {}; // ms per frame, in cine.log
@@ -882,6 +884,42 @@ protected:
     ComPtr<ID3D12RootSignature> mWalkColumnRoot, mWorldSoundRoot;
     ComPtr<ID3D12Resource> mWalkPoints, mWalkSource, mWalkGround, mWalkReadback, mWorldSound, mWorldReadback;
     XMFLOAT4 mHabitat[6] = {}; // habitat/weather, foot contacts, then observer canopy/height
+    // b1 of the resolve root, shared by airborne particles, the lightning and the suit.
+    struct WeatherVisualFrame {
+        XMFLOAT4 visor, airborne, observerMotion, lightning;
+        UINT seed, kind;
+        float leafCeiling, cloudExtinction;
+    } mWeatherVisuals = {};
+    static_assert(sizeof(WeatherVisualFrame) == 20 * sizeof(float));
+    struct Storm {
+        Vec3d source = {};
+        double chargeNeeded = 2.4, age = -1;
+        unsigned sequence = 0, seed = 0;
+        bool echoPending = false, thunder = false;
+    } mStorm;
+    float mVisorWater = 0.0f, mVisorCondensation = 0.0f;
+    double mVisorBreathPhase = 0.0;
+    bool mVisorRainReset = true;
+    ComPtr<ID3D12Resource> mVisorWaterMap[2], mVisorDrops, mVisorMerges;
+    ComPtr<ID3D12RootSignature> mVisorRainRoot;
+    ComPtr<ID3D12PipelineState> mVisorRainPSO[3];
+    void CreateVisorRain(D3D12_CPU_DESCRIPTOR_HANDLE read, D3D12_CPU_DESCRIPTOR_HANDLE write);
+    void UpdateVisorRain(float dt, D3D12_GPU_DESCRIPTOR_HANDLE maps);
+    static constexpr UINT VisorEnvWidth = 98, VisorEnvHeight = 48; // 96 longitude bins and two wrap gutters
+    static constexpr DXGI_FORMAT VisorEnvFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    ComPtr<ID3D12Resource> mVisorEnvironment[2];
+    ComPtr<ID3D12Resource> mVisorScatter;
+    ComPtr<ID3D12PipelineState> mVisorScatterPSO;
+    UINT mVisorScatterWidth = 0, mVisorScatterHeight = 0;
+    ComPtr<ID3D12PipelineState> mVisorEnvironmentPSO, mVisorResolvePSO, mVisorGlassPSO;
+    UINT mVisorEnvIndex = 0;
+    bool mVisorEnvValid = false;
+    Vec3d mVisorEnvPosition = {}, mVisorEnvSun = {};
+    ComPtr<ID3D12PipelineState> mWeatherParticlePSO, mWeatherFlashPSO;
+    void CreateWeatherPipelines(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& fullscreen);
+    void UpdateLocalWeather(double dt, bool airless, double clearance, const Vec3d& wind,
+                            const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);
+    void DrawLocalWeather(D3D12_CPU_DESCRIPTOR_HANDLE depth, const Ship::Tables& tables);
     float mObserverCanopy=0;
     FootContact CurrentFootContact() const;
     bool mWorldPending = false, mWorldValid = false;

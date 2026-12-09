@@ -22,6 +22,8 @@ struct WorldSound {
     float engine = 0, flightDensity = 0, equivalentAirspeed = 0, heat = 0, exertion = 0;
     float rollJet = 0, sideJet = 0, liftJet = 0;
     bool navigator = false;
+    bool thunder = false; // wavefront of the visible discharge just reached this listener
+    double strike[3] = {};
     double position[3] = {};
     float right[3] = {1,0,0}, forward[3] = {0,0,1};
 };
@@ -64,7 +66,7 @@ private:
     float Random();
     float Noise();
     bool Push(const Event&);
-    double mBirdWait = 2.0, mFrogWait = 4.0, mThunderWait = 20.0;
+    double mBirdWait = 2.0, mFrogWait = 4.0;
     unsigned mLastBird = Bird0;
     std::array<unsigned,FootContact::Count> mLastFoot = {{FootVariants,FootVariants,FootVariants,FootVariants,FootVariants,FootVariants}};
     bool mLeftFoot = false;

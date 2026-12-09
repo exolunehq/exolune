@@ -1,5 +1,17 @@
 # Flight and immersion history
 
+**First dry-flight speed cue**
+
+- The December 5 implementation placed a small number of faint mist streaks near clouds and within 900 m of the ground. Equivalent airspeed gated their density. The pilot could read the rain streaks but saw little indication of speed in clear flight. Above the air the mist had zero density, including during orbital coasting.
+
+**Earlier suit and thunder treatment**
+
+- The first walking visor used a chin veil and a narrow highlight at the lower corners. The pilot found the pressure helmet difficult to recognise.
+- The December 5 iteration added an opaque gasket, cheek catches and chin vents. The pilot rejected that frame and requested clear glass and its reflections across the entire view.
+- The first glass-only revision used procedurally repeated bead profiles and a smooth solar highlight. In the matched coast view, the beads had similar outlines. In the dry desert view, the highlight gave little information about the glass surface. The next revision used persistent water and directional scattering by fine surface deposits.
+- In the wet coastal view, sampling the scene before the rain curtain made helmet beads look like bright discs against a uniform sky. The current visor bends the combined exterior light and resolves the curved bead rim separately.
+- The environmental mixer scheduled distant thunder independently during sustained rain. The visible discharge now supplies the event position and time.
+
 **First Navette flight surfaces**
 
 - The film outlet used a 0.34 × 0.38 m ellipse. Its plume lit a small area at the back of each curved grille. The first full-aperture pass made all five streams visible but overlit the edge where the grille turned tangent to the exhaust. The fitted version weights that edge by the projected area of the slots.

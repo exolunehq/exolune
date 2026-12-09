@@ -98,6 +98,7 @@
     <ClCompile Include="D3DAppShip.cpp" />
     <ClCompile Include="D3DAppTransportPanel.cpp" />
     <ClCompile Include="D3DAppWalk.cpp" />
+    <ClCompile Include="D3DAppWeather.cpp" />
     <ClCompile Include="D3DAppCity.cpp" />
     <ClCompile Include="D3DAppTests.cpp" />
     <ClCompile Include="Adaptation.cpp" />
@@ -254,6 +255,14 @@
     <None Include="RootContact.hlsli" />
     <None Include="Coordinates.hlsli" />
     <None Include="WorldWeather.hlsli" />
+    <None Include="WindGust.hlsli" />
+    <None Include="WeatherVisuals.hlsli" />
+    <None Include="FlightStreaks.hlsli" />
+    <None Include="HelmetVisor.hlsli" />
+    <None Include="VisorGlassSurface.hlsli" />
+    <None Include="VisorRainSurface.hlsli" />
+    <ClInclude Include="VisorRainLayout.h" />
+    <None Include="DisplayResponse.hlsli" />
     <None Include="SurfaceProbe.hlsli" />
     <None Include="FlightSweep.hlsli" />
     <None Include="FlightColumn.hlsli" />
@@ -368,12 +377,12 @@
     <FxCompile Include="PlanetFoliageShadowVS.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>VSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;DrylandCrowns.hlsli;PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;DrylandCrowns.hlsli;PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;WindGust.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="PlanetFoliageShadowPS.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;DrylandCrowns.hlsli;PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;DrylandCrowns.hlsli;PlanetFoliageShadow.hlsli;Planet.hlsli;Objects.hlsli;PlanetFoliageLod.hlsli;FoliageWind.hlsli;WindGust.hlsli;RootContact.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="ObjectShadow.hlsl">
       <ShaderType>Vertex</ShaderType><ShaderModel>5.0</ShaderModel>
@@ -1016,12 +1025,56 @@
       <DisableOptimizations>false</DisableOptimizations>
       <AdditionalInputs>Celestial.hlsli;CloudBindings.hlsli;Climate.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
+    <FxCompile Include="WeatherParticleVertex.hlsl">
+      <ShaderType>Vertex</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WeatherVisuals.hlsli;FlightStreaks.hlsli;WindGust.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WeatherParticlePixel.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WeatherVisuals.hlsli;SceneExposure.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WeatherFlash.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WeatherVisuals.hlsli;SceneExposure.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="VisorEnvironment.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WeatherVisuals.hlsli;Planet.hlsli;Atmosphere.hlsli;Celestial.hlsli;CanopyLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="VisorScatter.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="VisorRainMove.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>ShipWater.hlsli;VisorRainSurface.hlsli;VisorRainLayout.h;CanopyWaterActivity.hlsli;WeatherVisuals.hlsli;WindGust.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="VisorRainClear.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>ShipWater.hlsli;VisorRainSurface.hlsli;VisorRainLayout.h;CanopyWaterActivity.hlsli;WeatherVisuals.hlsli;WindGust.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="VisorRainSplat.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>ShipWater.hlsli;VisorRainSurface.hlsli;VisorRainLayout.h;CanopyWaterActivity.hlsli;WeatherVisuals.hlsli;WindGust.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WalkingGlass.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>HelmetVisor.hlsli;VisorGlassSurface.hlsli;VisorRainLayout.h;DisplayResponse.hlsli;WeatherVisuals.hlsli;OpticalSurface.hlsli;SceneExposure.hlsli;Celestial.hlsli;Coordinates.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
     <FxCompile Include="ToneMap.hlsl">
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>OpticalSurface.hlsli;SceneExposure.hlsli;Celestial.hlsli;Coordinates.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>DisplayResponse.hlsli;WeatherVisuals.hlsli;SceneExposure.hlsli;Celestial.hlsli;Coordinates.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CelestialBodies.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>

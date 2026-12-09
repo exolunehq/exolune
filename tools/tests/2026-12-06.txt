@@ -1,0 +1,9 @@
+# F1 and F2 keep the same dry glass and view. F3 and F4 turn the wearer in the same shower.
+Désert — soleil devant à droite | 1735 -11.825 110.867 10 -8 marche | 57.792 144.924
+Désert — même vue, soleil dans le dos | 1735 -11.825 110.867 10 -8 marche | -69.728 -179.277
+Littoral — pluie sur la visière | 7 3.33984 -77.24134 0 270 marche | 14 -115
+Littoral — même averse, demi-tour | 7 3.33984 -77.24134 0 90 marche | 14 -115
+Forêt — courir puis reprendre son souffle | 60 -7.75 -37.25 14 -2 marche | -5 -20
+Lune — ciel noir et relief éclairé | 25 20 15 -8 -102 lune marche | -25 55
+Navette — pluie sur la verrière | 1000 -5.0977 -152.4023 2 131 v=155 | -8 -96
+Désert — même verre après le coucher du soleil | 1735 -11.825 110.867 10 -8 marche | -21 -63

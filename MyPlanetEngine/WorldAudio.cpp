@@ -121,7 +121,7 @@ bool WorldAudio::Push(const Event& e) {
 void WorldAudio::Reset() {
     mLastUpdate=0;
     mEpoch.fetch_add(1);
-    mBirdWait=2; mFrogWait=4; mThunderWait=20;
+    mBirdWait=2; mFrogWait=4;
 }
 void WorldAudio::SetMix(float steps,float ambience,float ship) {
     mFootMix=Clamp(steps); mAmbienceMix=Clamp(ambience); mShipMix=Clamp(ship);
@@ -316,8 +316,11 @@ void WorldAudio::Update(const WorldSound& s,float dt) {
     }
     mFrogWait-=dt*s.frogs;
     if (mFrogWait<=0) { animal(Frog,0.18f,8,18); mFrogWait=4+Random()*10; }
-    mThunderWait-=dt*std::max(0.0f,(s.rain-0.55f)*2.0f);
-    if (mThunderWait<=0) { animal(Thunder,0.32f,20,40); mThunderWait=25+Random()*40; }
+    if (s.thunder) {
+        Event e; e.clip=Thunder; e.epoch=mEpoch.load(); e.gain=0.65f;
+        std::copy_n(s.strike, 3, e.position);
+        Push(e);
+    }
 }
 
 void WorldAudio::Render(float* stereo,unsigned frames) {
@@ -352,8 +355,11 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         }
         // Sound reaches the listener after its flight time; a new voice waits for its first wavefront.
         if (!v.placed) { v.placed=true; v.cursor=v.event.ship ? -double(distance)/343.0*Rate : 0; }
-        float gain=v.event.gain*(v.event.foot?stepMix:ambienceMix*12.0f/std::max(distance,12.0f)*mLevel[Presence]);
-        float cutoff=v.event.foot?v.event.cutoff:std::min(v.event.cutoff,12000.0f/(1+distance*0.015f))*(front<0?0.65f:1.0f);
+        const bool thunder=v.event.clip==Thunder;
+        const float reference=thunder?1500.0f:12.0f;
+        const float absorption=thunder?0.0015f:0.015f;
+        float gain=v.event.gain*(v.event.foot?stepMix:ambienceMix*reference/std::max(distance,reference)*mLevel[Presence]);
+        float cutoff=v.event.foot?v.event.cutoff:std::min(v.event.cutoff,12000.0f/(1+distance*absorption))*(front<0?0.65f:1.0f);
         if (v.event.ship) {
             // The pilot hears the own ship through its frame, in vacuum too. Outside, air carries and darkens it.
             v.direct=cockpit && distance<40;

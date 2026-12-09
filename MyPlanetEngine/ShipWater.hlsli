@@ -1,9 +1,32 @@
-// The water on the canopy (docs/recherche-eau-verriere.md): drops simulated as particles on the bubble, then
-// drawn into a map that the glass reads (ShipGlass.hlsl). Three passes a frame, after the weather (ShipWeather.hlsl):
+// Persistent particles on an optical surface, then a height map and a drying film. The canopy and walking visor
+// supply their own surface coordinates, exposure to rain and relative air velocity.
 // WATER_PASS 0 moves the drops, 1 clears the map and dries the film, 2 draws the drops into the map.
 #include "Planet.hlsli"
-#include "Ship.hlsli"
 #include "CanopyWaterActivity.hlsli"
+
+struct PaneWeather {
+    float dt, air, rain, cloud, catching, vacuum;
+    float3 up, airflow;
+    uint frameKey;
+};
+#ifdef VISOR_RAIN
+#include "VisorRainSurface.hlsli"
+#else
+#include "Ship.hlsli"
+#define WATER_GROUPS shipDropGroups
+bool WaterReset() { return shipWeather[2].w > 0.5; }
+float FilmRetention() { return shipWeather[4].w; }
+PaneWeather PaneInput() {
+    PaneWeather w;
+    w.dt = shipAir.y; w.air = shipAir.x; w.frameKey = asuint(shipAir.z);
+    w.rain = shipWeather[0].y; w.cloud = shipWeather[1].x; w.catching = shipWeather[2].x;
+    w.vacuum = ShipVacuum(); w.up = shipUp.xyz; w.airflow = shipAirflow.xyz;
+    return w;
+}
+static const float2 IMPACT_RATES = float2(250,3000);
+static const float2 RAIN_RADII = float2(0.001,0.003), MIST_RADII = float2(0.001,0.0024);
+static const float LEE_CATCH = 0.24, EXTRA_DRYING = 0.0;
+#endif
 
 // A drop: where (the ship's plan, m), how fast (m/s), its radius (m), whether it lives, its seed, and its heading: the
 // angle (rad) it runs off the force that drives it, since it last met a flaw in the glass.
@@ -40,24 +63,23 @@ float DropVolume(float r) { return 0.785 * r * r * r; }
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
     const uint i = id.x;
-    if (shipWeather[2].w > 0.5) {
+    if (WaterReset()) {
         drops[i] = (Drop)0;
         gathered[i] = 0;
         return;
     }
     Drop d = drops[i];
-    const float dt = shipAir.y, air = shipAir.x;
-    const float4 w = shipWeather[0];
-    const float catching = shipWeather[2].x;
-    uint state = WaterHash(i * 9781u + asuint(shipAir.z) * 6271u);
+    const PaneWeather w = PaneInput();
+    const float dt = w.dt, air = w.air;
+    uint state = WaterHash(i * 9781u + w.frameKey * 6271u);
 
     if (d.alive == 0)
     {
         // Rain lands as drops of 1 to 3 mm, more of them the faster the ship meets it; a cloud's water gathers on the
         // glass into drops of 1 to 2.4 mm, which then grow as more is caught. Each free slot is taken with the share of
         // the rate it stands for.
-        const float rain = w.y * 250.0 * (1.0 + air / 30.0), cloud = catching * 3000.0;
-        const float chance = (rain + cloud) * dt / float(shipDropGroups * 64u);
+        const float rain = w.rain * IMPACT_RATES.x * (1.0 + air / 30.0), cloud = w.catching * IMPACT_RATES.y;
+        const float chance = (rain + cloud) * dt / float(WATER_GROUPS * 64u);
         if (WaterRandom(state) >= chance)
             return;
         float2 p;
@@ -70,9 +92,18 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         if (!OnCanopy(p, 0.004))
             return;
         const bool fromRain = WaterRandom(state) * (rain + cloud) < rain;
+        if (fromRain) {
+            float3 normal, axisX, axisY;
+            CanopyFrame(p, normal, axisX, axisY);
+            // Still rain loads the crown. At speed the windward pane intercepts most of the drops.
+            const float3 incoming = 7.8*w.up - air*w.airflow;
+            const float incidence = saturate(dot(normal,incoming)*rsqrt(max(dot(incoming,incoming),1.e-6)));
+            if (WaterRandom(state) > LEE_CATCH + (1.0-LEE_CATCH)*incidence) return;
+        }
         d.p = p;
         d.v = 0.0;
-        d.r = fromRain ? lerp(1.0e-3, 3.0e-3, pow(WaterRandom(state), 2.0)) : lerp(1.0e-3, 2.4e-3, pow(WaterRandom(state), 1.5));
+        d.r = fromRain ? lerp(RAIN_RADII.x, RAIN_RADII.y, pow(WaterRandom(state), 2.0))
+                       : lerp(MIST_RADII.x, MIST_RADII.y, pow(WaterRandom(state), 1.5));
         d.alive = 1;
         d.seed = WaterHash(state);
         d.heading = 0.0;
@@ -85,7 +116,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     // grows by about half a millimetre a second, until it is heavy enough to run.
     uint more;
     InterlockedExchange(gathered[i], 0, more);
-    const float grown = dt * (0.5e-3 * catching + 0.3e-3 * w.y) * saturate((4.0e-3 - d.r) / 1e-3);
+    const float grown = dt * (0.5e-3 * w.catching + 0.3e-3 * w.rain) * saturate((4.0e-3 - d.r) / 1e-3);
     d.r = pow((DropVolume(d.r) + float(more) * 1e-12) / 0.785, 1.0 / 3.0) + grown;
 
     // Touching a bigger drop (the map's last frame: the highest drop there), it joins it.
@@ -103,16 +134,15 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    // The forces in the pane's plane, per unit of mass: gravity, and the air's push, which grows with the airspeed up to
-    // 100 km/h and then stays as it is there, so that the water keeps streaming back at any speed, in proportion to the
+    // The forces in the pane's plane, per unit of mass: gravity and a bounded aerodynamic load proportional to the
     // drop's section over its mass (1/r). Against them, the contact line holds the drop until they pass a threshold that
     // grows as it shrinks (r^-2): on glass, a 2.6 mm drop just starts to slide down a 35 degree slope. A wet track holds
     // less.
     float3 n, chartX, chartY;
     CanopyFrame(d.p, n, chartX, chartY);
-    const float3 g = -shipUp.xyz * 9.81;
-    const float3 alongAir = shipAirflow.xyz - n * dot(shipAirflow.xyz, n);
-    const float flow = saturate(air / 27.8);
+    const float3 g = -w.up * 9.81;
+    const float3 alongAir = w.airflow - n * dot(w.airflow, n);
+    const float flow = saturate(air / 27.8) + 0.78*smoothstep(27.8,155.0,air);
     const float3 a3 = g - n * dot(g, n) + alongAir * (0.08 * flow / d.r);
     float2 a = float2(dot(a3, chartX), dot(a3, chartY));
     const float film = InMap(here) ? waterFilm[here] : 0.0;
@@ -178,8 +208,8 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     const float left = DropVolume(d.r) - d.r * 0.3e-6 * travel; // a 1 mm drop runs some 2.6 m, bigger ones across
     // Drying, none in the rain or a cloud: the drops the air cannot move (under 0.5 mm) go in a minute or so in still air,
     // in some seven seconds in fast air; in the thin air of space they boil off in two or three.
-    const float dry = (5e-6 + 55e-6 * saturate(air / 100.0)) * (1.0 - saturate(max(w.y, shipWeather[1].x) * 3.0))
-                    + 1e-3 * ShipVacuum();
+    const float dry = (5e-6 + EXTRA_DRYING + 55e-6 * saturate(air / 100.0)) * (1.0 - saturate(max(w.rain, w.cloud) * 3.0))
+                    + 1e-3 * w.vacuum;
     d.r = pow(max(left, 0.0) / 0.785, 1.0 / 3.0) - dry * dt;
     if (d.r < 0.15e-3 || !OnCanopy(d.p, 0.0))
         d.alive = 0;
@@ -192,10 +222,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     if (any(id.xy >= WATER_SIZE))
         return;
     waterMap[id.xy] = 0;
-    if (shipWeather[2].w > 0.5) { waterFilm[id.xy] = 0.0; return; }
+    if (WaterReset()) { waterFilm[id.xy] = 0.0; return; }
     // The trails dry in some five seconds, faster in fast air, slower in rain or a cloud, at once in space: thinning, they
     // break up (ShipGlass.hlsl).
-    waterFilm[id.xy] *= shipWeather[4].w;
+    waterFilm[id.xy] *= FilmRetention();
 }
 #else
 groupshared uint groupHasDrops;
@@ -209,7 +239,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     if (d.alive != 0) InterlockedOr(groupHasDrops, 1u);
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0 && groupHasDrops != 0u) InterlockedOr(gathered[shipDropGroups * 64u], 1u);
+    if (lane == 0 && groupHasDrops != 0u) InterlockedOr(gathered[WATER_GROUPS * 64u], 1u);
     if (d.alive == 0)
         return;
     // A drop sits on glass with steep sides, rounded, its outline never quite a circle; running, a tear, its head round
