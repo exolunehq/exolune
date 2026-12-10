@@ -2,6 +2,14 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-10 · Regional aerosols, distant precipitation curtains and flight weather continuity**
+
+- Added regional boundary-layer aerosol scaling and spectral tinting (`Atmosphere.hlsli`) for Saharan desert dust, crystalline polar/alpine air and humid marine air, plus luminous coastal surf mist ribbons (`B4`) and surf-zone spray cleanup (`AmbientParticles.hlsli`).
+- Added band-limited distant volumetric rain/snow curtains and arid desert virga (`CloudBindings.hlsli`, `Atmosphere.hlsli`) strictly beyond `2.2 km` from camera with high-albedo droplet/crystal scattering and soft cloud-base transitions.
+- Enforced ray-split invariance across `CloudComposite` (`Clouds.hlsli`, `Atmosphere.hlsli`) by anchoring regional climate to camera-relative surface temperature, passing full camera distance `tCam = rayStartKm + t`, and analytically partitioning the cloud-containing air step from its unsplit midpoint, eliminating sharp silhouette seams around faint cloud margins.
+- Decoupled macro weather validity (`6 km`, re-probed every `120 m`) from `250 m` ground habitat probes (`D3DAppWalk.cpp`, `D3DAppWeather.cpp`), added interactive temporal smoothing (`tau = 0.45 s`), and capped foreground-faded screen precipitation veils (`WeatherFlash.hlsl`) to prevent motion flickering and stop-blur.
+- Release x64, `tools/tests/check_walking.ps1` and native review captures pass. Review route: [Atmospheric volume route](../tools/tests/2026-12-10-atmosphere-vol.txt). Milestone `jalon/atmosphere-rideaux-main-2026-12-10`.
+
 **2026-12-10 · Falling snow and wind-driven surface transport**
 
 - Seasonal temperature splits `WorldWeather` precipitation continuously between rain and snow (`-1.5` to `+1.5 °C`). Falling snow drives 18,432 wind-carried snowflakes, a bright snowfall curtain, windshield frost, visor melt moisture and damped snow-hush audio.

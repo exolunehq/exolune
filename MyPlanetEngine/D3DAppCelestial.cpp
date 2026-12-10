@@ -12,7 +12,7 @@ bool D3DApp::NearMoon(Vec3d position) const {return MoonAt(position)>=0;}
 void D3DApp::SelectMoon(int moon) {
     if(mActiveMoon!=moon) {
         mTerrainKept=mScreenKept=mHistoryValid=mCloudHistoryValid=false;mMeshFrozen=false;
-        mWalkPatchValid=mWalkProbePending=false;mWorldValid=mWorldPending=false;
+        mWalkPatchValid=mWalkProbePending=false;mWorldValid=mWorldWeatherValid=mWeatherFilterValid=mWorldPending=false;
         mGroundHeight=0;mOceanElevation=-1000;mWaveReset=true;
         mPlanetPlantPlacement.Reset();mAudio.ResetWorld();ResetFlightContact();
     }

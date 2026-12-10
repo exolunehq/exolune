@@ -1,0 +1,10 @@
+# Seed 0 — Itération 3 : rideaux lointains en ciel bleu, vol/arrêt sans brouillage ni clignotement, aérosols régionaux et brume côtière.
+Cumulus en ciel bleu · mur convectif et voile de pluie lointain | 3020 4.60 -81.45 -2 60 | -25.4 -81.5
+Sous le grain · éclaircie bleue, contre-jour argenté et pluie douce | 1720 4.60 -81.45 -5 60 | 1.942 -16.429
+Rideau de neige · voile hivernal sous nuages vers plaine éclairée | 2460 -39.55 -63.11 -1 30 mois=7 | -15 -10
+Vol dans la neige · lisibilité préservée à l'arrêt et en mouvement | 1150 -45.18 80.33 0 120 mois=7 | -18 140
+Aérosols désertiques · dunes sahariennes et horizon ocre (5,7 m/s) | 850 14.59 32.17 4 290 | 12 96
+Air polaire alpin · pureté cristalline et sommets neigeux | 6100 -45.53 -35.33 4 15 mois=7 | -18 25
+Côte ventée · brume de déferlement et air marin en vol bas (5,6 m/s) | 85 -13.88 25.865 5 10 | -8 80
+Côte ventée · embruns de plage à pied en contre-jour (5,6 m/s) | 12 -13.86 25.850 3 35 marche | -8 80
+Témoin calme · désert sans vent en vol (0,1 m/s) | 1100 29.36 59.59 5 120 | 12 10

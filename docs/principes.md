@@ -18,6 +18,9 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Split rain and snow continuously from seasonal air temperature and cloud water across the planet, never by fixed zones.
 - Gate near-field surface bursts and rising 3D puff clusters on aperiodic 3D gust packets and topographic crest drop-offs, while rendering distant and strong-wind transport as a volumetric boundary-layer veil in the atmosphere pass.
 - Attenuate surface-particle direct sunlight and sky scattering with real cloud-shadow transmittance and adapt drifting snow from sunlit clear-sky plumes to overcast blizzard squalls during active snowfall.
+- Keep `IntegrateScattering` strictly invariant under `CloudComposite` ray splitting: evaluate regional climate, surface temperature, camera distance (`tCam = rayStartKm + t`) and band-limited cloud mip levels from camera-anchored ray constants, and partition the cloud-containing air step analytically from its unsplit sample so faint cloud margins never form a silhouette seam.
+- Decouple macro weather probe validity from short-range footstep contact radius, smooth weather transitions over time in interactive flight, and cap local precipitation screen veiling past foreground relief so landscapes stay legible and flicker-free.
+- Drive distant volumetric rain/snow curtains and arid virga strictly beyond the foreground (`tCam > 2.2 km`) from step-band-limited macro cloud shapes with physical high-albedo water and ice scattering.
 
 **Vegetation across viewing scales**
 

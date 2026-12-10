@@ -26,23 +26,31 @@ float4 PSMain(float4 pixel : SV_Position) : SV_Target {
         const float3 skylight = SkyIrradiance(max(camVertical.w,0),sunHeight,0)/PI;
         const float3 forwardSun = SunTransmittance(max(camVertical.w,0),sunHeight,0)*smoothstep(-0.015,0.12,sunHeight)
                                 * (0.035+0.13*pow(saturate(dot(ray,lightDir.xyz)),6.0));
+        // Keep local precipitation veiling scenic and legible: start gently past foreground terrain,
+        // calm spatial oscillation at flight speeds so rapid movement never pulses brightness, and cap
+        // optical depth so mountains and horizons never wash out into opaque blur.
+        const float nearFade = smoothstep(55.0, 320.0, travel);
+        const float flightCalm = 1.0 - smoothstep(35.0, 180.0, length(observerMotion.xyz));
         float depthRain = 0.0, depthSnow = 0.0;
         float3 rainScat = 0.0, snowScat = 0.0;
         if (airborne.x > 0.015) {
-            const float bands = 0.74 + 0.17*sin(dot(site,float3(0.0025,0.0011,-0.0022))+airborne.w*0.09817477)
-                                     + 0.09*sin(dot(site,float3(-0.0051,0.0027,0.0019))-airborne.w*0.19634954);
-            depthRain = airborne.x*airborne.x*travel*0.00059*bands/(1.0+0.12*cloudExtinction);
+            const float bandsRaw = 0.90 + 0.07*sin(dot(site,float3(0.0025,0.0011,-0.0022))+airborne.w*0.09817477)
+                                        + 0.03*sin(dot(site,float3(-0.0051,0.0027,0.0019))-airborne.w*0.19634954);
+            const float bands = lerp(1.0, bandsRaw, flightCalm);
+            const float rawRain = airborne.x*airborne.x*travel*0.00028*bands/(1.0+0.12*cloudExtinction);
+            depthRain = 0.44 * (1.0 - exp(-rawRain / 0.44)) * nearFade;
             rainScat = (skylight*0.78+forwardSun)*float3(0.88,0.94,1.0);
         }
         if (snowState.x > 0.015) {
             const float3 windWorld = faceX.xyz*foliageWind.x + faceY.xyz*foliageWind.y + faceZ.xyz*foliageWind.z;
             const float3 snowSite = site - windWorld*(airborne.w*0.75);
-            const float squall = 0.72 + 0.18*sin(dot(snowSite,float3(0.0038,0.0017,-0.0031)))
-                                      + 0.10*sin(dot(snowSite,float3(-0.0079,0.0033,0.0042))+airborne.w*0.09817477);
-            // Snow falls far slower than rain for the same mass flux, giving stronger visibility reduction and brighter scatter.
-            const float snowK = lerp(0.00105, 0.00150, snowState.y);
-            depthSnow = snowState.x*snowState.x*travel*snowK*squall/(1.0+0.10*cloudExtinction);
-            snowScat = (skylight*0.94+forwardSun*1.25)*float3(0.95,0.97,1.0);
+            const float squallRaw = 0.90 + 0.07*sin(dot(snowSite,float3(0.0038,0.0017,-0.0031)))
+                                         + 0.03*sin(dot(snowSite,float3(-0.0079,0.0033,0.0042))+airborne.w*0.09817477);
+            const float squall = lerp(1.0, squallRaw, flightCalm);
+            const float snowK = lerp(0.00042, 0.00058, snowState.y);
+            const float rawSnow = snowState.x*snowState.x*travel*snowK*squall/(1.0+0.10*cloudExtinction);
+            depthSnow = 0.56 * (1.0 - exp(-rawSnow / 0.56)) * nearFade;
+            snowScat = (skylight*0.92+forwardSun*1.15)*float3(0.95,0.97,1.0);
         }
         const float depthTotal = depthRain + depthSnow;
         transmission = exp(-depthTotal);

@@ -235,17 +235,18 @@ SurfaceTransport ClassifySurfaceTransport(GroundSample g, float3 upFace, float3 
     const float snowLoose = max(snowCover * coldDrySnow, ambientWeather.y * 0.70 * smoothstep(0.30, 1.0, g.elevation));
     const float snowWeight = snowLoose * smoothstep(3.0, 6.2, localSpeed);
 
-    // Sand: deserts, dry coastal beaches, and dry mobile alluvial river bars.
+    // Sand: deserts, dry coastal beaches (strictly where grass does not cover the ground), and mobile river bars.
+    const float grassCover = smoothstep(0.20, 0.45, humidity) * smoothstep(-2.0, 6.0, tempGroundC);
     const float desertSand = (1.0 - smoothstep(0.08, 0.30, humidity)) * smoothstep(-0.5, 4.0, tempGroundC);
-    const float beachDry = smoothstep(0.45, 1.30, g.elevation) * (1.0 - smoothstep(4.5, 9.5, g.elevation))
-                         * (1.0 - smoothstep(0.24, 0.54, continentality)) * (1.0 - smoothstep(0.32, 0.62, slope));
+    const float beachDry = smoothstep(1.20, 2.20, g.elevation) * (1.0 - smoothstep(3.2, 5.5, g.elevation))
+                         * (1.0 - smoothstep(0.22, 0.48, continentality)) * (1.0 - smoothstep(0.32, 0.62, slope))
+                         * (1.0 - 0.85 * grassCover);
     const float barDry = smoothstep(0.22, 0.65, g.barMobility);
     const float sandCover = dryLand * (1.0 - snowCover) * (1.0 - smoothstep(0.52, 0.88, slope))
                           * max(desertSand, max(beachDry * 0.85, barDry * 0.75));
     const float sandWeight = sandCover * smoothstep(2.9, 6.0, localSpeed);
 
     // Bare dry soil, semi-arid steppe, dry-season savanna soil, and fresh volcanic ash/scoria.
-    const float grassCover = smoothstep(0.20, 0.45, humidity) * smoothstep(-2.0, 6.0, tempGroundC);
     const float seasonDry = planetSeason.w > 0.0
         ? smoothstep(0.15, 0.75, -hemisphere * planetSeason.y) * smoothstep(0.18, 0.52, humidity) * 0.38
         : 0.0;
@@ -256,10 +257,10 @@ SurfaceTransport ClassifySurfaceTransport(GroundSample g, float3 upFace, float3 
                           * max(bareEarth, volcanicAsh * 0.88);
     const float soilWeight = soilCover * smoothstep(3.2, 6.4, localSpeed) * 0.88;
 
-    // Coastal sea spray & surf mist along windy shores.
-    const float sprayCover = smoothstep(8.5, 0.4, g.elevation) * smoothstep(-1.5, 0.1, g.elevation)
-                           * (1.0 - smoothstep(0.26, 0.52, continentality)) * smoothstep(-2.0, 1.5, tempGroundC);
-    const float sprayWeight = sprayCover * smoothstep(3.2, 6.8, localSpeed) * 0.82;
+    // Coastal sea spray & surf mist along the actual breaking surf zone (-0.8..3.2 m above sea level).
+    const float sprayCover = smoothstep(3.4, 0.25, g.elevation) * smoothstep(-1.0, 0.05, g.elevation)
+                           * (1.0 - smoothstep(0.22, 0.50, continentality)) * smoothstep(-2.0, 1.5, tempGroundC);
+    const float sprayWeight = sprayCover * smoothstep(2.8, 6.2, localSpeed) * 0.96;
 
     const float bestW = max(max(snowWeight, sandWeight), max(soilWeight, sprayWeight));
     if (bestW < 0.035)
@@ -723,8 +724,9 @@ ParticleVOut VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
         if (st.kind == 0u || st.strength <= 0.04)
             return o;
 
-        // Exposed snowy ridges retain faint sparse diamond-dust shimmer; flat deserts/steppes burst strictly on gusts.
-        const float snowRidgeFloor = (st.kind == 1u) ? smoothstep(1.06, 1.32, st.ridgeFactor) * 0.22 : 0.0;
+        // Exposed snowy ridges & windy surf zones retain faint sparse mist/sparkle; flat deserts/steppes burst on gusts.
+        const float snowRidgeFloor = (st.kind == 1u) ? smoothstep(1.06, 1.32, st.ridgeFactor) * 0.22
+                                   : (st.kind == 4u) ? 0.26 : 0.0;
         const float gustBurst = max(smoothstep(0.06, 0.72, gustEpisode), snowRidgeFloor);
         if (gustBurst <= 0.02 || rnd.w > lerp(0.18, 1.0, gustBurst))
             return o;

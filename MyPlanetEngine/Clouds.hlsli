@@ -574,6 +574,7 @@ float3 CloudAirPiece(float3 view, float3 viewFace, float3 sun, float beginKm, fl
     shadow.origin = camVertical.xyz * (BOTTOM + camVertical.w) + beginKm * viewFace;
     shadow.direction = viewFace;
     shadow.on = true;
+    shadow.rayStartKm = beginKm;
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
     const double2 windSinCos = cloudWind.xy;
     const double3 originQKm = CloudWeatherBackDP(cloudCameraKm.xyz, windSinCos);
@@ -1335,10 +1336,23 @@ float4 CloudComposite(float4 scene, float2 pixel, float2 size, CloudPixel clouds
         const float stepBeginKm = airBeginKm + k * dt, stepEndKm = stepBeginKm + dt;
         if (k > 0u)
             light += CloudAirPiece(view, viewFace, sun, 0.0, stepBeginKm, k, airTransmission, hitsGround);
-        light += CloudAirPiece(view, viewFace, sun, stepBeginKm, cloudKm, 1u, airTransmission, hitsGround);
+        // Evaluate step k at the exact same unsplit midpoint as its cloud-free neighbours, then partition its optical
+        // path analytically at cloudKm so a faint cloud margin (transmission -> 1) reproduces the unsplit air exactly.
+        float3 stepT = 1.0;
+        const float3 stepLight = CloudAirPiece(view, viewFace, sun, stepBeginKm, stepEndKm, 1u, stepT, hitsGround);
+        const float f = saturate((cloudKm - stepBeginKm) / max(stepEndKm - stepBeginKm, 1.0e-6));
+        const float3 clampedStepT = max(stepT, 1.0e-6);
+        const float3 frontT = pow(clampedStepT, f);
+        const float3 backT = pow(clampedStepT, 1.0 - f);
+        const float3 hasTau = step(1.0e-4, 1.0 - stepT);
+        const float3 frontShare = lerp(f.xxx, (1.0 - frontT) / max(1.0 - stepT, 1.0e-6), hasTau);
+        const float3 backShare = lerp((1.0 - f).xxx, (1.0 - backT) / max(1.0 - stepT, 1.0e-6), hasTau);
+        light += airTransmission * (stepLight * frontShare);
+        airTransmission *= frontT;
         light += airTransmission * clouds.cloudLight;
         airTransmission *= CloudBeyond(clouds.transmission);
-        light += CloudAirPiece(view, viewFace, sun, cloudKm, stepEndKm, 1u, airTransmission, hitsGround);
+        light += airTransmission * (stepLight * backShare);
+        airTransmission *= backT;
         if (k + 1u < steps)
             light += CloudAirPiece(view, viewFace, sun, stepEndKm, endKm, steps - k - 1u, airTransmission, hitsGround);
     }

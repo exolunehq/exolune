@@ -922,8 +922,10 @@ protected:
                             const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);
     void DrawLocalWeather(D3D12_CPU_DESCRIPTOR_HANDLE depth, const Ship::Tables& tables);
     float mObserverCanopy=0;
+    float mSmoothRain = 0.0f, mSmoothSnow = 0.0f, mSmoothCloud = 0.0f, mSmoothCloudExt = 0.0f, mSmoothCloudSunT = 1.0f;
+    bool mWeatherFilterValid = false;
     FootContact CurrentFootContact() const;
-    bool mWorldPending = false, mWorldValid = false;
+    bool mWorldPending = false, mWorldValid = false, mWorldWeatherValid = false;
     D3D12_GPU_DESCRIPTOR_HANDLE mWorldTectonics = {}, mWorldPlanet = {}, mWorldClouds = {}, mWorldMaterials = {};
     Vec3d mWorldProbePos = {};
     Vec3d mWorldMeasuredPos = {};

@@ -572,7 +572,7 @@ void D3DApp::PlaceCamera(double latitude, double longitude, double pitchDown, do
     mCamPos = up * (PlanetRadius + altitude);
     FlightFrame::FromHeading(up,north*std::cos(cap)+east*std::sin(cap),pitch,mCamForward,mCamUp);
     mWaveReset = true;
-    mWorldPending = mWorldValid = mWalkProbePending = mWalkPatchValid = false;
+    mWorldPending = mWorldValid = mWorldWeatherValid = mWeatherFilterValid = mWalkProbePending = mWalkPatchValid = false;
     mStorm = {};
     mVisorWater = 0;
     mVisorRainReset = true;
@@ -4399,8 +4399,7 @@ void D3DApp::Draw() {
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 19);
     // Stateless GPU soft-depth wind transport (blowing snow, sand streamers, soil dust, surf mist) & micro-life.
     if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 260.0) {
-        const float cloudSunT = (mCloudsOn && mWorldValid && Length(mCamPos - mWorldProbePos) < 250.0)
-            ? std::max(0.0f, std::min(1.0f, mHabitat[4].w)) : 1.0f;
+        const float cloudSunT = mCloudsOn ? mSmoothCloudSunT : 1.0f;
         const float ambWeather[4] = {
             mWeatherVisuals.airborne.x, mWeatherVisuals.snowState.x, float(clearance), cloudSunT
         };

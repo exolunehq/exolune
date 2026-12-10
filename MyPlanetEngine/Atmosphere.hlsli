@@ -311,6 +311,7 @@ struct ShadowRay
     float3 origin;
     float3 direction;
     bool on;
+    float rayStartKm; // camera distance at piece start (km) so CloudComposite ray splits stay seamless
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
     float3 weatherOriginKm;
     float3 weatherViewQ;
@@ -397,49 +398,72 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
     // Dual-lobe energy-conserving phase for irregular snow crystals & mineral sand/dust grains:
     // preserves strong forward-scattering backlight while keeping side-lit alpine spindrift luminous white (never grey).
     const float phaseAeo  = 0.52 * MiePhaseG(nu, 0.68) + 0.48 * (1.0 / (4.0 * PI));
-    // Hoist regional climate & map lookups ONCE per ray (climate varies over ~50 km) instead of 12x inside the loop.
+    const float phaseRain = 0.68 * MiePhaseG(nu, 0.72) + 0.32 * (1.0 / (4.0 * PI));
+    // Hoist regional climate & map lookups ONCE per ray using strictly camera/ray-anchored inputs (never piece-local
+    // start/end/h0/tMid) so CloudComposite splitting the ray at clouds.depthKm > 0 never draws a seam around faint clouds.
     float rayHumid = 0.0, rayTempW = 0.0, rayCoastalBase = 0.0, rayMapWater = 0.0;
-    float rayClimateHum = 0.5, raySeaTemp = 15.0, raySeasonal = 0.0, rayWind = 0.0;
+    float rayClimateHum = 0.5, raySeaTemp = 15.0, raySeasonal = 0.0, rayWind = 0.0, rayCont = 0.5;
+    float rayMieScale = 1.0;
+    float3 rayMieTint = float3(1.0, 1.0, 1.0);
     float3 rayWindDirP = float3(1.0, 0.0, 0.0);
-    const float hEndRay = HeightAlong(h0, mu, end);
-    const bool rayHasMist = shadow.on && erosionMode.w == 0u && min(h0, hEndRay) < 4.5 && end > start + 0.15;
-    const bool rayNeedClimate = shadow.on && erosionMode.w == 0u && min(h0, hEndRay) < 7.5 && end > start + 0.04;
+    const bool rayHasMist = shadow.on && erosionMode.w == 0u && camVertical.w < 12.0;
+    const bool rayNeedClimate = shadow.on && erosionMode.w == 0u && camVertical.w < 60.0;
     bool rayHasAeolian = false;
+    bool rayHasSurfMist = false;
     [branch] if (rayNeedClimate)
     {
-        const float tMid = start + 0.5 * min(end - start, 24.0);
-        const float hMid = HeightAlong(h0, mu, tMid);
-        const float3 dMid = PlanetDirection(shadow.origin + tMid * shadow.direction);
-        const float4 clim0 = ClimateAt(linearClamp, dMid, 10000.0, 0);
-        const float4 clim1 = ClimateAt(linearClamp, dMid, 10000.0, 1);
+        const float3 camCenterKm = camVertical.xyz * (BOTTOM + camVertical.w);
+        const float3 dRef = PlanetDirection(camCenterKm + 6.0 * shadow.direction);
+        const float refGroundKm = RegionalGround(dRef);
+        const float4 clim0 = ClimateAt(linearClamp, dRef, 10000.0, 0);
+        const float4 clim1 = ClimateAt(linearClamp, dRef, 10000.0, 1);
         const float humidity = ClimateHumidity(clim0.x);
-        const float tempC = clim0.y - 6.5 * max(hMid, 0.0);
         const float continentality = clim1.z;
         rayClimateHum = humidity;
         raySeaTemp = clim0.y;
-        const float hemi = clamp(dMid.y / 0.07, -1.0, 1.0);
+        rayCont = continentality;
+        const float hemi = clamp(dRef.y / 0.07, -1.0, 1.0);
         raySeasonal = planetSeason.z > 0.0 ? clim0.z * hemi * planetSeason.x : 0.0;
+        const float surfTempC = clim0.y + raySeasonal - 6.5 * max(refGroundKm, 0.0);
         rayWind = length(clim1.xy);
-        if (rayWind > 3.2)
+        // C1 — Regional boundary-layer aerosol loading & spectral tilt (desert dust, crystalline polar air, marine salt).
+        const float desertAir = (1.0 - smoothstep(0.06, 0.24, humidity)) * smoothstep(8.0, 22.0, clim0.y);
+        const float polarAir  = smoothstep(2.0, -14.0, surfTempC);
+        const float marineAir = (1.0 - smoothstep(0.18, 0.55, continentality)) * smoothstep(0.32, 0.70, humidity)
+                              * smoothstep(2.0, 18.0, clim0.y);
+        const float windBoost = smoothstep(2.5, 6.5, rayWind);
+        rayMieScale = clamp(1.0 + desertAir * lerp(0.24, 0.56, windBoost)
+                                - polarAir * 0.36
+                                + marineAir * lerp(0.18, 0.34, windBoost), 0.58, 1.65);
+        rayMieTint = lerp(float3(1.0, 1.0, 1.0), float3(1.24, 1.04, 0.78), desertAir * 0.85);
+        rayMieTint = lerp(rayMieTint, float3(1.05, 1.03, 0.97), marineAir * 0.65);
+        if (rayWind > 0.4)
         {
-            const float2 horiz = float2(-dMid.z, dMid.x);
+            const float2 horiz = float2(-dRef.z, dRef.x);
             const float hLen = length(horiz);
             const float3 east = hLen > 1e-4 ? float3(horiz.x / hLen, 0.0, horiz.y / hLen) : float3(1.0, 0.0, 0.0);
-            const float3 north = cross(east, dMid);
+            const float3 north = cross(east, dRef);
             rayWindDirP = normalize(clim1.x * east + clim1.y * north);
+        }
+        if (rayWind > 3.2)
+        {
             // Active macro boundary-layer dust/spindrift haze only where wind can loft arid sand, dry soil, or cold snow.
-            rayHasAeolian = (humidity < 0.44) || (clim0.y - 5.0 * max(hEndRay, 0.0) < 2.0) || (clim0.y - 5.0 * max(h0, 0.0) < 2.0);
+            rayHasAeolian = (humidity < 0.44) || (clim0.y - 5.0 * max(refGroundKm, 0.0) < 4.0) || (surfTempC < 2.0);
+            rayHasSurfMist = (continentality < 0.48) && (clim0.y > -2.0) && (camVertical.w < 3.0);
         }
         if (rayHasMist)
         {
-            const float4 localMap = planetMap.SampleLevel(linearClamp, dMid, 0.0);
+            const float4 localMap = planetMap.SampleLevel(linearClamp, dRef, 0.0);
             rayHumid = smoothstep(0.30, 0.75, humidity);
-            rayTempW = smoothstep(-10.0, 4.0, tempC);
+            rayTempW = smoothstep(-10.0, 4.0, surfTempC);
             rayCoastalBase = (1.0 - continentality) * smoothstep(0.22, 0.60, humidity);
             rayMapWater = max(saturate((localMap.z - log2(600.0)) / log2(256.0)) * 0.55,
                               smoothstep(1.0, 10.0, localMap.y) * 0.70);
         }
     }
+#if defined(ATMOSPHERE_CLOUD_SHAFTS)
+    const float3 rayWindDirQ = CloudWeatherBackF(rayWindDirP);
+#endif
 #endif
     const float dt = (end - start) / steps;
     float3 light = 0.0;
@@ -448,12 +472,23 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
     for (uint i = 0; i < steps; ++i)
     {
         const float t = start + (i + 0.5) * dt;
+        const float tCam = shadow.rayStartKm + t;
         const float r = sqrt(max(0.0, r0 * r0 + t * (2.0 * r0 * mu + t)));
         const float h = HeightFrom(h0Term + t * (2.0 * r0 * mu + t), r);
         const float muS = clamp((r0 * muS0 + t * nu) / r, -1.0, 1.0);
         const float hB = HeightAlong(h0, mu, t + 0.5 * dt);
         const float groundM = GroundAlong(shadow, t), groundB = GroundAlong(shadow, t + 0.5 * dt);
         Medium m = MediumAlong(hA, h, hB, float3(groundA, groundM, groundB));
+#ifdef ATMOSPHERE_LOCAL_MIST
+        if (rayNeedClimate)
+        {
+            const float3 baseMieExt = m.mie * (1.0 / 0.9);
+            const float3 regMie = m.mie * rayMieScale * rayMieTint;
+            const float3 regMieExt = baseMieExt * rayMieScale * lerp(float3(1.0, 1.0, 1.0), rayMieTint, 0.65);
+            m.mie = regMie;
+            m.extinction += (regMieExt - baseMieExt);
+        }
+#endif
         float marginM, meshElevKm, meshWet;
         ShadowAndGroundAt(shadow, t, h, marginM, meshElevKm, meshWet);
         const float marginB = ShadowMargin(shadow, t + 0.5 * dt, hB);
@@ -461,21 +496,23 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         float cloudT = 1.0;
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
         // Crepuscular cloud sun shafts through boundary-layer haze & valley mist (skipped in high orbit / far rays).
-        [branch] if (shadow.cloudsOn && h < 3.6 && muS > 0.03 && t < 35.0 && camVertical.w < 18.0 && (lit > 0.01
+        [branch] if (shadow.cloudsOn && h < 3.8 && muS > 0.03 && tCam < 35.0 && camVertical.w < 18.0 && (lit > 0.01
 #ifdef ATMOSPHERE_LOCAL_MIST
-            || rayHasAeolian
+            || rayHasAeolian || (h < 2.45 && tCam > 0.22)
 #endif
             ))
         {
-            cloudT = CloudAirShaftT(shadow.weatherOriginKm + shadow.weatherViewQ * t, shadow.weatherSunQ, h, muS, dt);
+            cloudT = CloudAirShaftT(shadow.weatherOriginKm + shadow.weatherViewQ * t, shadow.weatherSunQ, h, muS, max(tCam * 0.16, 0.25));
             lit *= cloudT;
         }
 #endif
         float mistScat = 0.0;
         float3 aeoScat = 0.0;
+        float3 precipScat = 0.0;
+        float precipSnowFrac = 0.0;
 #ifdef ATMOSPHERE_LOCAL_MIST
         // Delicate translucent low-lying mist ribbon hugging humid valley floors, rivers & coasts (zero texture fetches).
-        if (rayHasMist && rayTempW > 0.01 && min(hA, min(h, hB)) < max(meshElevKm, 0.0) + 0.35 && t > 0.15)
+        if (rayHasMist && rayTempW > 0.01 && min(hA, min(h, hB)) < max(meshElevKm, 0.0) + 0.35 && tCam > 0.15)
         {
             const float mistFloorKm = max(meshElevKm, 0.0);
             const float valleyDepthKm = max(groundM - mistFloorKm, 0.0);
@@ -483,7 +520,7 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
             const float waterProx = max(smoothstep(0.04, 0.45, meshWet), rayMapWater);
             const float coastal = rayCoastalBase * smoothstep(0.18, 0.01, mistFloorKm);
             const float diurnal = lerp(0.20, 1.0, 1.0 - smoothstep(0.06, 0.42, muS));
-            const float nearFade = smoothstep(0.15, 0.95, t);
+            const float nearFade = smoothstep(0.15, 0.95, tCam);
             const float mistStrength = (1.0 - (1.0 - 0.55 * valley * rayHumid)
                                             * (1.0 - 0.65 * waterProx * (0.35 + 0.65 * rayHumid))
                                             * (1.0 - 0.30 * coastal)) * rayTempW * diurnal * nearFade;
@@ -499,7 +536,7 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         }
         // Macro volumetric boundary-layer aeolian veil (suspended desert dust, dry steppe haze, alpine spindrift):
         // smoothly driven by strong wind, orographic ridge speed-up, and aperiodic 400..1000 m billowing air masses.
-        if (rayHasAeolian && min(hA, min(h, hB)) < max(meshElevKm, 0.0) + 0.22 && meshElevKm > 0.002 && meshWet < 0.45 && t > 0.04)
+        if (rayHasAeolian && min(hA, min(h, hB)) < max(meshElevKm, 0.0) + 0.22 && meshElevKm > 0.002 && meshWet < 0.45 && tCam > 0.04)
         {
             const float floorKm = meshElevKm;
             const float promKm = floorKm - groundM;
@@ -537,7 +574,7 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
                     const float aboveB = max(hB - floorKm, 0.0);
                     const float aeoMean = 0.5 * (MeanDensity(aboveA, aboveM, aeoH) + MeanDensity(aboveM, aboveB, aeoH))
                                         * (1.0 - smoothstep(floorKm + 0.08, floorKm + 0.24, h));
-                    const float nearFade = smoothstep(0.04, 0.22, t);
+                    const float nearFade = smoothstep(0.04, 0.22, tCam);
                     const float aeoExt = 1.05 * matW * usedWind * lerp(macroMod, lerp(0.65, 1.25, smoothstep(0.34, 0.68, bMacro)), stormSnowVeil) * aeoMean * nearFade;
                     float3 aeoAlb = isSnowDom > 0.5
                         ? float3(0.95, 0.97, 1.00)
@@ -548,20 +585,72 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
                 }
             }
         }
+        // B4 — Luminous wind-driven coastal surf mist ribbon along breaking shorelines (0..45 m above shore).
+        if (rayHasSurfMist && min(hA, min(h, hB)) < max(meshElevKm, 0.0) + 0.08 && tCam > 0.03)
+        {
+            const float floorKm = max(meshElevKm, 0.0);
+            const float shoreBand = (1.0 - smoothstep(0.16, 0.46, rayCont))
+                                  * smoothstep(0.055, 0.004, floorKm)
+                                  * smoothstep(0.0002, 0.007, groundM + floorKm);
+            const float surfWind = smoothstep(3.2, 6.8, rayWind);
+            if (shoreBand * surfWind > 0.01)
+            {
+                const float surfH = lerp(0.012, 0.028, surfWind);
+                const float aboveA = max(hA - floorKm, 0.0);
+                const float aboveM = max(h  - floorKm, 0.0);
+                const float aboveB = max(hB - floorKm, 0.0);
+                const float surfMean = 0.5 * (MeanDensity(aboveA, aboveM, surfH) + MeanDensity(aboveM, aboveB, surfH))
+                                     * (1.0 - smoothstep(floorKm + 0.04, floorKm + 0.10, h));
+                const float surfExt = 0.52 * shoreBand * surfWind * surfMean * smoothstep(0.03, 0.18, tCam);
+                mistScat += 0.96 * surfExt;
+                m.extinction += surfExt;
+            }
+        }
+#ifdef ATMOSPHERE_CLOUD_SHAFTS
+        // A3 — Distant volumetric rain & snow precipitation curtains (and arid desert virga) beneath storm clouds.
+        // Strictly distant (tCam > 2.2 km) so close-range views never blur, and gently translucent with realistic
+        // water-droplet / ice-crystal scattering albedo (never soot-dark horizontal smudges).
+        if (shadow.cloudsOn && rayNeedClimate && h < 2.45 && tCam > 2.20 && tCam < 44.0 && camVertical.w < 18.0)
+        {
+            const float airTStep = raySeaTemp + raySeasonal - 6.5 * max(h, 0.0);
+            const float snowFrac = 1.0 - smoothstep(-1.5, 1.5, airTStep);
+            const float slantScale = lerp(clamp(rayWind / 7.5, 0.08, 0.55), clamp(rayWind / 2.2, 0.20, 1.25), snowFrac);
+            const float shaft = CloudPrecipShaft(shadow.weatherOriginKm + shadow.weatherViewQ * t, rayWindDirQ, h, slantScale, max(tCam * 0.16, 0.45));
+            if (shaft > 0.005)
+            {
+                // Virga: in hot arid desert air, rain curtains evaporate cleanly before touching the dry ground.
+                const float virgaArid = (1.0 - smoothstep(0.08, 0.24, rayClimateHum)) * smoothstep(10.0, 22.0, raySeaTemp)
+                                      * (1.0 - snowFrac);
+                const float groundFloor = max(meshElevKm, 0.0);
+                const float virgaFloor = groundFloor + 1.05 * virgaArid;
+                const float virgaFade = virgaArid > 0.01 ? smoothstep(virgaFloor - 0.18, virgaFloor + 0.52, h) : 1.0;
+                const float handoff = smoothstep(2.20, 6.00, tCam) * (1.0 - smoothstep(28.0, 44.0, tCam));
+                const float precipExt = lerp(0.068, 0.092, snowFrac) * shaft * virgaFade * handoff;
+                // Water drops & snow crystals have high single-scattering albedo: shadowed shafts read as soft cool
+                // silvery-grey veils under cloud bellies and glow warm silver where direct sunlight grazes them.
+                const float3 precipAlb = lerp(float3(0.82, 0.87, 0.93), float3(0.93, 0.96, 1.00), snowFrac);
+                precipScat = precipAlb * precipExt;
+                precipSnowFrac = snowFrac;
+                m.extinction += precipExt;
+            }
+        }
+#endif
 #endif
         hA = hB;
         marginA = marginB;
         groundA = groundB;
         float3 singlePhase = m.rayleigh * phaseR + m.mie * phaseM;
 #ifdef ATMOSPHERE_LOCAL_MIST
-        singlePhase += mistScat * phaseMist + aeoScat * phaseAeo;
+        singlePhase += mistScat * phaseMist + aeoScat * phaseAeo
+                     + precipScat * lerp(phaseRain, phaseAeo, precipSnowFrac);
 #endif
         float3 source = SunTransmittance(h, muS, groundM) * lit * singlePhase;
         if (withMultiScattering)
         {
             float3 multiPhase = m.rayleigh + m.mie * (1.0 - MIE_ASYMMETRY);
 #ifdef ATMOSPHERE_LOCAL_MIST
-            multiPhase += mistScat * (1.0 - 0.78) + aeoScat * lerp(0.24, 0.55, cloudT);
+            multiPhase += mistScat * (1.0 - 0.78) + aeoScat * lerp(0.24, 0.55, cloudT)
+                        + precipScat * lerp(0.56, 0.82, precipSnowFrac) * lerp(0.55, 1.0, cloudT);
 #endif
             // Van de Hulst similarity for the isotropic multiple-scattering source.
             source += MultiScattering(h, muS, groundM) * multiPhase;

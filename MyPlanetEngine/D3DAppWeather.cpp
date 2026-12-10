@@ -69,12 +69,37 @@ void D3DApp::UpdateLocalWeather(double dt, bool airless, double clearance, const
         return XMFLOAT4(float(Dot(v, faceX)), float(Dot(v, faceY)), float(Dot(v, faceZ)), float(w));
     };
     auto& frame = mWeatherVisuals;
-    const bool habitat = !airless && mWorldValid && Length(mCamPos - mWorldProbePos) < 250.0;
-    const bool weather = habitat && mCloudsOn && SurfaceAltitude(mCamPos) < 8200;
-    const double rain = weather ? mHabitat[2].x : 0;
-    const double snow = weather ? mHabitat[5].w : 0;
-    const double cloud = weather ? mHabitat[2].y : 0;
-    const double charge = weather ? mHabitat[5].z : 0;
+    const double probeDist = Length(mCamPos - mWorldProbePos);
+    const bool habitat = !airless && mWorldValid && probeDist < 250.0;
+    // Macro cloud weather varies over kilometres, not 250 m: keep it valid across flight steps and filter smoothly
+    // so flying forward never strobes the precipitation veil on/off and stopping never pops it in instantaneously.
+    const bool weather = !airless && mWorldWeatherValid && mCloudsOn && SurfaceAltitude(mCamPos) < 8200 && probeDist < 6000.0;
+    const float rawRain = weather ? mHabitat[2].x : 0.0f;
+    const float rawSnow = weather ? mHabitat[5].w : 0.0f;
+    const float rawCloud = weather ? mHabitat[2].y : 0.0f;
+    const float rawCloudExt = weather ? mHabitat[2].z : 0.0f;
+    const float rawCloudSunT = weather ? std::max(0.0f, std::min(1.0f, mHabitat[4].w)) : 1.0f;
+    const Vec3d camJump = mCamPos - mPrevCamPos;
+    const bool snapWeather = mSettings.Automated() || !mWeatherFilterValid || !mHistoryValid || Length(camJump) > 4000.0;
+    if (snapWeather) {
+        mSmoothRain = rawRain;
+        mSmoothSnow = rawSnow;
+        mSmoothCloud = rawCloud;
+        mSmoothCloudExt = rawCloudExt;
+        mSmoothCloudSunT = rawCloudSunT;
+        mWeatherFilterValid = weather || airless || !mCloudsOn || SurfaceAltitude(mCamPos) >= 8200;
+    } else {
+        const float alpha = 1.0f - std::exp(-float(dt) / 0.45f);
+        mSmoothRain += (rawRain - mSmoothRain) * alpha;
+        mSmoothSnow += (rawSnow - mSmoothSnow) * alpha;
+        mSmoothCloud += (rawCloud - mSmoothCloud) * alpha;
+        mSmoothCloudExt += (rawCloudExt - mSmoothCloudExt) * alpha;
+        mSmoothCloudSunT += (rawCloudSunT - mSmoothCloudSunT) * alpha;
+    }
+    const double rain = mSmoothRain;
+    const double snow = mSmoothSnow;
+    const double cloud = mSmoothCloud;
+    const double charge = weather ? mHabitat[5].z : 0.0;
     const double clock = mSettings.Automated() && mCine.empty() ? double(mFrameNumber)/60.0 : mClock;
     const double phase = clock - 4096.0 * std::floor(clock / 4096.0);
     const double windClock = mSettings.Automated() ? mWeatherTime : mWindTime;
@@ -140,7 +165,7 @@ void D3DApp::UpdateLocalWeather(double dt, bool airless, double clearance, const
     frame.visor = {mView == View::Walk ? 1.0f : 0.0f, mVisorCondensation, mVisorWater, float(cloud)};
     frame.airborne = {float(rain), float(leaves), float(streaks), float(phase)};
     frame.snowState = {float(snow), float(snowDryness), float(windGust), float(FlightDynamics::Clamp(surfaceDrift, 0.0, 1.0))};
-    frame.cloudExtinction = weather ? mHabitat[2].z : 0.0f;
+    frame.cloudExtinction = mSmoothCloudExt;
     if (airless || !mCloudsOn || SurfaceAltitude(mCamPos) > 16000 || Length(motion) > 12000) mStorm = {};
     mStorm.thunder = false;
     frame.lightning = {};
