@@ -262,6 +262,38 @@ float3 PlanetDirection(float3 p)
 
 #ifdef ATMOSPHERE_LOCAL_MIST
 #include "Climate.hlsli"
+
+// Aperiodic 3D integer-lattice value noise for macro wind-blown dust/spindrift billows (zero tiling at any scale).
+float AeoHash3i(int3 c, uint seed)
+{
+    uint h = (uint)(c.x + 0x40000000) * 0x9e3779b1u
+           ^ (uint)(c.y + 0x40000000) * 0x85ebca77u
+           ^ (uint)(c.z + 0x40000000) * 0xc2b2ae3du ^ seed;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return (float)(h & 0xffffu) * (1.0 / 65535.0);
+}
+
+float AeoNoise3i(float3 p, uint seed)
+{
+    const float3 fl = floor(p);
+    const int3 i = (int3)fl;
+    const float3 f = p - fl;
+    const float3 u = f * f * (3.0 - 2.0 * f);
+    const float n000 = AeoHash3i(i + int3(0, 0, 0), seed);
+    const float n100 = AeoHash3i(i + int3(1, 0, 0), seed);
+    const float n010 = AeoHash3i(i + int3(0, 1, 0), seed);
+    const float n110 = AeoHash3i(i + int3(1, 1, 0), seed);
+    const float n001 = AeoHash3i(i + int3(0, 0, 1), seed);
+    const float n101 = AeoHash3i(i + int3(1, 0, 1), seed);
+    const float n011 = AeoHash3i(i + int3(0, 1, 1), seed);
+    const float n111 = AeoHash3i(i + int3(1, 1, 1), seed);
+    return lerp(lerp(lerp(n000, n100, u.x), lerp(n010, n110, u.x), u.y),
+                lerp(lerp(n001, n101, u.x), lerp(n011, n111, u.x), u.y), u.z);
+}
 #endif
 
 float MiePhaseG(float nu, float g)
@@ -362,25 +394,51 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
     const float phaseR = RayleighPhase(nu), phaseM = MiePhase(nu);
 #ifdef ATMOSPHERE_LOCAL_MIST
     const float phaseMist = MiePhaseG(nu, 0.78);
+    // Dual-lobe energy-conserving phase for irregular snow crystals & mineral sand/dust grains:
+    // preserves strong forward-scattering backlight while keeping side-lit alpine spindrift luminous white (never grey).
+    const float phaseAeo  = 0.52 * MiePhaseG(nu, 0.68) + 0.48 * (1.0 / (4.0 * PI));
     // Hoist regional climate & map lookups ONCE per ray (climate varies over ~50 km) instead of 12x inside the loop.
     float rayHumid = 0.0, rayTempW = 0.0, rayCoastalBase = 0.0, rayMapWater = 0.0;
+    float rayClimateHum = 0.5, raySeaTemp = 15.0, raySeasonal = 0.0, rayWind = 0.0;
+    float3 rayWindDirP = float3(1.0, 0.0, 0.0);
     const float hEndRay = HeightAlong(h0, mu, end);
     const bool rayHasMist = shadow.on && erosionMode.w == 0u && min(h0, hEndRay) < 4.5 && end > start + 0.15;
-    [branch] if (rayHasMist)
+    const bool rayNeedClimate = shadow.on && erosionMode.w == 0u && min(h0, hEndRay) < 7.5 && end > start + 0.04;
+    bool rayHasAeolian = false;
+    [branch] if (rayNeedClimate)
     {
         const float tMid = start + 0.5 * min(end - start, 24.0);
         const float hMid = HeightAlong(h0, mu, tMid);
         const float3 dMid = PlanetDirection(shadow.origin + tMid * shadow.direction);
-        const float4 localMap = planetMap.SampleLevel(linearClamp, dMid, 0.0);
         const float4 clim0 = ClimateAt(linearClamp, dMid, 10000.0, 0);
+        const float4 clim1 = ClimateAt(linearClamp, dMid, 10000.0, 1);
         const float humidity = ClimateHumidity(clim0.x);
         const float tempC = clim0.y - 6.5 * max(hMid, 0.0);
-        const float continentality = ClimateAt(linearClamp, dMid, 10000.0, 1).z;
-        rayHumid = smoothstep(0.30, 0.75, humidity);
-        rayTempW = smoothstep(-10.0, 4.0, tempC);
-        rayCoastalBase = (1.0 - continentality) * smoothstep(0.22, 0.60, humidity);
-        rayMapWater = max(saturate((localMap.z - log2(600.0)) / log2(256.0)) * 0.55,
-                          smoothstep(1.0, 10.0, localMap.y) * 0.70);
+        const float continentality = clim1.z;
+        rayClimateHum = humidity;
+        raySeaTemp = clim0.y;
+        const float hemi = clamp(dMid.y / 0.07, -1.0, 1.0);
+        raySeasonal = planetSeason.z > 0.0 ? clim0.z * hemi * planetSeason.x : 0.0;
+        rayWind = length(clim1.xy);
+        if (rayWind > 3.2)
+        {
+            const float2 horiz = float2(-dMid.z, dMid.x);
+            const float hLen = length(horiz);
+            const float3 east = hLen > 1e-4 ? float3(horiz.x / hLen, 0.0, horiz.y / hLen) : float3(1.0, 0.0, 0.0);
+            const float3 north = cross(east, dMid);
+            rayWindDirP = normalize(clim1.x * east + clim1.y * north);
+            // Active macro boundary-layer dust/spindrift haze only where wind can loft arid sand, dry soil, or cold snow.
+            rayHasAeolian = (humidity < 0.44) || (clim0.y - 5.0 * max(hEndRay, 0.0) < 2.0) || (clim0.y - 5.0 * max(h0, 0.0) < 2.0);
+        }
+        if (rayHasMist)
+        {
+            const float4 localMap = planetMap.SampleLevel(linearClamp, dMid, 0.0);
+            rayHumid = smoothstep(0.30, 0.75, humidity);
+            rayTempW = smoothstep(-10.0, 4.0, tempC);
+            rayCoastalBase = (1.0 - continentality) * smoothstep(0.22, 0.60, humidity);
+            rayMapWater = max(saturate((localMap.z - log2(600.0)) / log2(256.0)) * 0.55,
+                              smoothstep(1.0, 10.0, localMap.y) * 0.70);
+        }
     }
 #endif
     const float dt = (end - start) / steps;
@@ -400,12 +458,21 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         ShadowAndGroundAt(shadow, t, h, marginM, meshElevKm, meshWet);
         const float marginB = ShadowMargin(shadow, t + 0.5 * dt, hB);
         float lit = 0.5 * (LitPart(marginA, marginM) + LitPart(marginM, marginB));
+        float cloudT = 1.0;
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
         // Crepuscular cloud sun shafts through boundary-layer haze & valley mist (skipped in high orbit / far rays).
-        [branch] if (shadow.cloudsOn && lit > 0.01 && h < 3.6 && muS > 0.03 && t < 35.0 && camVertical.w < 18.0)
-            lit *= CloudAirShaftT(shadow.weatherOriginKm + shadow.weatherViewQ * t, shadow.weatherSunQ, h, muS, dt);
+        [branch] if (shadow.cloudsOn && h < 3.6 && muS > 0.03 && t < 35.0 && camVertical.w < 18.0 && (lit > 0.01
+#ifdef ATMOSPHERE_LOCAL_MIST
+            || rayHasAeolian
+#endif
+            ))
+        {
+            cloudT = CloudAirShaftT(shadow.weatherOriginKm + shadow.weatherViewQ * t, shadow.weatherSunQ, h, muS, dt);
+            lit *= cloudT;
+        }
 #endif
         float mistScat = 0.0;
+        float3 aeoScat = 0.0;
 #ifdef ATMOSPHERE_LOCAL_MIST
         // Delicate translucent low-lying mist ribbon hugging humid valley floors, rivers & coasts (zero texture fetches).
         if (rayHasMist && rayTempW > 0.01 && min(hA, min(h, hB)) < max(meshElevKm, 0.0) + 0.35 && t > 0.15)
@@ -430,20 +497,71 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
             mistScat = 0.97 * mistExt;
             m.extinction += mistExt;
         }
+        // Macro volumetric boundary-layer aeolian veil (suspended desert dust, dry steppe haze, alpine spindrift):
+        // smoothly driven by strong wind, orographic ridge speed-up, and aperiodic 400..1000 m billowing air masses.
+        if (rayHasAeolian && min(hA, min(h, hB)) < max(meshElevKm, 0.0) + 0.22 && meshElevKm > 0.002 && meshWet < 0.45 && t > 0.04)
+        {
+            const float floorKm = meshElevKm;
+            const float promKm = floorKm - groundM;
+            const float ridgeSpeedUp = 1.0 + 0.45 * smoothstep(0.025, 0.26, promKm)
+                                     - 0.22 * smoothstep(-0.035, -0.25, promKm);
+            const float localWind = rayWind * ridgeSpeedUp;
+            const float overcastStep = 1.0 - cloudT;
+            const float windRamp = pow(smoothstep(4.2, 8.2, localWind), 1.35);
+            const float stormWindRamp = overcastStep * smoothstep(2.4, 5.8, localWind) * 0.34;
+            const float effWindRamp = max(windRamp, stormWindRamp);
+            if (effWindRamp > 0.005)
+            {
+                const float dryLand = smoothstep(0.002, 0.015, floorKm) * (1.0 - smoothstep(0.08, 0.42, meshWet));
+                const float tempG = raySeaTemp - 5.0 * floorKm;
+                const float airT = raySeaTemp + raySeasonal - 6.5 * floorKm;
+                const float snowW = (1.0 - smoothstep(-3.0, -0.5, tempG)) * smoothstep(2.0, -3.0, airT);
+                const float sandW = (1.0 - snowW) * (1.0 - smoothstep(0.08, 0.28, rayClimateHum)) * smoothstep(-0.5, 4.0, tempG);
+                const float soilW = (1.0 - snowW) * (1.0 - sandW * 0.72) * (1.0 - smoothstep(0.24, 0.44, rayClimateHum))
+                                  * smoothstep(-1.0, 4.0, tempG) * 0.68;
+                const float isSnowDom = (snowW >= sandW && snowW >= soilW) ? 1.0 : 0.0;
+                const float stormSnowVeil = isSnowDom * overcastStep;
+                const float matW = max(snowW, max(sandW, soilW)) * dryLand;
+                const float usedWind = lerp(windRamp, effWindRamp, isSnowDom);
+                if (matW > 0.01 && usedWind > 0.005)
+                {
+                    const float3 pFaceKm = shadow.origin + t * shadow.direction;
+                    const float3 pPlanetKm = pFaceKm.x * faceX.xyz + pFaceKm.y * faceY.xyz + pFaceKm.z * faceZ.xyz;
+                    const float3 pAdvKm = pPlanetKm - rayWindDirP * (localWind * 0.0012 * foliageWind.w);
+                    const float bMacro = 0.62 * AeoNoise3i(pAdvKm * (1.0 / 0.95), 0x13579bdfu)
+                                       + 0.38 * AeoNoise3i(pAdvKm * (1.0 / 0.38), 0x9e3779b1u);
+                    const float macroMod = lerp(0.25, 1.55, smoothstep(0.34, 0.68, bMacro));
+                    const float aeoH = lerp(lerp(0.018, 0.055, saturate((localWind - 4.2) / 4.5)), 0.095, stormSnowVeil);
+                    const float aboveA = max(hA - floorKm, 0.0);
+                    const float aboveM = max(h  - floorKm, 0.0);
+                    const float aboveB = max(hB - floorKm, 0.0);
+                    const float aeoMean = 0.5 * (MeanDensity(aboveA, aboveM, aeoH) + MeanDensity(aboveM, aboveB, aeoH))
+                                        * (1.0 - smoothstep(floorKm + 0.08, floorKm + 0.24, h));
+                    const float nearFade = smoothstep(0.04, 0.22, t);
+                    const float aeoExt = 1.05 * matW * usedWind * lerp(macroMod, lerp(0.65, 1.25, smoothstep(0.34, 0.68, bMacro)), stormSnowVeil) * aeoMean * nearFade;
+                    float3 aeoAlb = isSnowDom > 0.5
+                        ? float3(0.95, 0.97, 1.00)
+                        : (sandW >= soilW ? float3(0.92, 0.76, 0.52) : float3(0.76, 0.65, 0.50));
+                    aeoAlb = lerp(aeoAlb, aeoAlb * float3(0.78, 0.82, 0.88), overcastStep * 0.70);
+                    aeoScat = aeoAlb * aeoExt;
+                    m.extinction += aeoExt;
+                }
+            }
+        }
 #endif
         hA = hB;
         marginA = marginB;
         groundA = groundB;
         float3 singlePhase = m.rayleigh * phaseR + m.mie * phaseM;
 #ifdef ATMOSPHERE_LOCAL_MIST
-        singlePhase += mistScat * phaseMist;
+        singlePhase += mistScat * phaseMist + aeoScat * phaseAeo;
 #endif
         float3 source = SunTransmittance(h, muS, groundM) * lit * singlePhase;
         if (withMultiScattering)
         {
             float3 multiPhase = m.rayleigh + m.mie * (1.0 - MIE_ASYMMETRY);
 #ifdef ATMOSPHERE_LOCAL_MIST
-            multiPhase += mistScat * (1.0 - 0.78);
+            multiPhase += mistScat * (1.0 - 0.78) + aeoScat * lerp(0.24, 0.55, cloudT);
 #endif
             // Van de Hulst similarity for the isotropic multiple-scattering source.
             source += MultiScattering(h, muS, groundM) * multiPhase;

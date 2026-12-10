@@ -70,7 +70,8 @@ namespace
                              ForestColumnSrv = FoliageShadowSrv + 1, WaterGuardSrv = ForestColumnSrv + 1,
                              FoldSrv = WaterGuardSrv + 1, FoldCbv = FoldSrv + 1,
                              VisorEnvSrv = FoldCbv + 1, VisorWaterSrv = VisorEnvSrv + 2,
-                             VisorScatterSrv = VisorWaterSrv + 2, VisorWaterUav = VisorScatterSrv + 1, DescriptorCount = VisorWaterUav + 2 };
+                             VisorScatterSrv = VisorWaterSrv + 2, VisorWaterUav = VisorScatterSrv + 1,
+                             SceneDepthSrv = VisorWaterUav + 2, DescriptorCount = SceneDepthSrv + 1 };
     // Render target views: the back buffers, then the HDR image, the composite image, the two histories and the terrain's
     // sunlit part, for the clouds' shade.
     // Then the cloud temporal pass's fresh light and data, its two histories, light, data and offset each, and the light
@@ -1066,6 +1067,14 @@ bool D3DApp::InitDirect3D() {
     D3D12_DEPTH_STENCIL_VIEW_DESC depthView = {};
     depthView.Format = DXGI_FORMAT_D32_FLOAT; depthView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
     md3dDevice->CreateDepthStencilView(mDepthStencilBuffer.Get(), &depthView, mDsvHeap->GetCPUDescriptorHandleForHeapStart());
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC depthSrv = {};
+        depthSrv.Format = DXGI_FORMAT_R32_FLOAT;
+        depthSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        depthSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        depthSrv.Texture2D.MipLevels = 1;
+        md3dDevice->CreateShaderResourceView(mDepthStencilBuffer.Get(), &depthSrv, cpuDescriptor(SceneDepthSrv));
+    }
     if (mWaterSsrEnabled) {
         mWaterGuardWidth = UINT(std::ceil(mClientWidth * WaterGuardScaleX / WaterGuardStride));
         mWaterGuardHeight = UINT(std::ceil(mClientHeight * WaterGuardScaleY / WaterGuardStride));
@@ -1426,26 +1435,29 @@ bool D3DApp::InitDirect3D() {
         s.RasterizerState.SlopeScaledDepthBias = 1.6f;
         Check(md3dDevice->CreateGraphicsPipelineState(&s, IID_PPV_ARGS(&mOutcropShadowPSO)), "Outcrop shadow PSO creation failed.");
     }
-    // Stateless GPU ambient micro-life (soaring bird flocks & Komorebi pollen/leaves/sea spray).
+    // Stateless GPU ambient micro-life & soft-depth ground-hugging aeolian surface transport.
     {
         CD3DX12_DESCRIPTOR_RANGE ambLut(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1);
         CD3DX12_DESCRIPTOR_RANGE ambMap(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 29);
         CD3DX12_DESCRIPTOR_RANGE ambClim(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 20);
         CD3DX12_DESCRIPTOR_RANGE ambShad(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 55);
-        CD3DX12_ROOT_PARAMETER ambParams[6];
+        CD3DX12_DESCRIPTOR_RANGE ambDepth(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 53);
+        CD3DX12_ROOT_PARAMETER ambParams[8];
         ambParams[0].InitAsConstantBufferView(0);
         ambParams[1].InitAsShaderResourceView(0); // face vertex mesh
         ambParams[2].InitAsDescriptorTable(1, &ambLut);
         ambParams[3].InitAsDescriptorTable(1, &ambMap);
         ambParams[4].InitAsDescriptorTable(1, &ambClim);
         ambParams[5].InitAsDescriptorTable(1, &ambShad);
+        ambParams[6].InitAsConstants(4, 1); // ambientWeather: rain, snow, clearance, windGust
+        ambParams[7].InitAsDescriptorTable(1, &ambDepth, D3D12_SHADER_VISIBILITY_PIXEL); // scene depth SRV for soft particles
         const CD3DX12_STATIC_SAMPLER_DESC ambSamplers[2] = {
             linearClamp,
             CD3DX12_STATIC_SAMPLER_DESC(5, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
                 D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
                 0.0f, 1, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE)
         };
-        mAmbientRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(6, ambParams, 2, ambSamplers));
+        mAmbientRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(8, ambParams, 2, ambSamplers));
         ComPtr<ID3DBlob> birdVs = LoadShader(L"AmbientBirdsVS.cso"), birdPs = LoadShader(L"AmbientBirdsPS.cso");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC birdDesc = psoDesc;
         birdDesc.pRootSignature = mAmbientRoot.Get();
@@ -1460,6 +1472,8 @@ bool D3DApp::InitDirect3D() {
         partDesc.NumRenderTargets = 1;
         partDesc.RTVFormats[0] = HdrFormat;
         partDesc.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+        partDesc.DSVFormat = DXGI_FORMAT_UNKNOWN;
+        partDesc.DepthStencilState.DepthEnable = FALSE;
         partDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         auto& rt = partDesc.BlendState.RenderTarget[0];
         rt.BlendEnable = TRUE;
@@ -4383,9 +4397,17 @@ void D3DApp::Draw() {
         mCommandList->DrawInstanced(3, 1, 0, 0);
     }
     mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 19);
-    // Stateless GPU ambient particles (Komorebi pollen motes, drifting forest leaves, coastal sea spray, spindrift).
-    if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 120.0 && sunElevCam > -0.02) {
-        mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, &dsvHandle);
+    // Stateless GPU soft-depth wind transport (blowing snow, sand streamers, soil dust, surf mist) & micro-life.
+    if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 260.0) {
+        const float cloudSunT = (mCloudsOn && mWorldValid && Length(mCamPos - mWorldProbePos) < 250.0)
+            ? std::max(0.0f, std::min(1.0f, mHabitat[4].w)) : 1.0f;
+        const float ambWeather[4] = {
+            mWeatherVisuals.airborne.x, mWeatherVisuals.snowState.x, float(clearance), cloudSunT
+        };
+        const auto depthToRead = CD3DX12_RESOURCE_BARRIER::Transition(
+            mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        mCommandList->ResourceBarrier(1, &depthToRead);
+        mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, nullptr);
         mCommandList->RSSetViewports(1, &viewport);
         mCommandList->RSSetScissorRects(1, &scissor);
         mCommandList->SetDescriptorHeaps(1, shipHeaps);
@@ -4397,8 +4419,13 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(PlanetMapSrv));
         mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(TectonicSrv + 2));
         mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(FoliageShadowSrv));
+        mCommandList->SetGraphicsRoot32BitConstants(6, 4, ambWeather, 0);
+        mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(SceneDepthSrv));
         mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        mCommandList->DrawInstanced(6, 1536, 0, 0);
+        mCommandList->DrawInstanced(6, 16376, 0, 0);
+        const auto depthToWrite = CD3DX12_RESOURCE_BARRIER::Transition(
+            mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        mCommandList->ResourceBarrier(1, &depthToWrite);
     }
     // Physical optics, read from the composite and added by the tone map: stellar visibility reads the sky without it.
     const bool glareDrawn = mSettings.glare && mDiagnosticView == 0.0f;
@@ -4861,9 +4888,10 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
     swprintf_s(weather, L" | date %02d/%02d | meteo %.1f s %s x%.0f", PlanetYear::DayOfMonth(mYearDay), PlanetYear::Month(mYearDay), mWeatherTime, mWeatherPaused ? L"pause" : L"", mWeatherRate);
     wcscat_s(title, weather);
     if (!mTestLabel.empty()) {
-        wchar_t conditions[160];
-        swprintf_s(conditions, L" | champ %.1f deg, pluie %.0f %%, convection %.0f %%, feuilles %.0f %%, eclair %.0f %% | test : ",
-            ViewFov(), 100*mWeatherVisuals.airborne.x, mCloudsOn && mWorldValid ? 100*mHabitat[5].z : 0.0f,
+        wchar_t conditions[224];
+        swprintf_s(conditions, L" | champ %.1f deg, pluie %.0f %%, neige %.0f %%, surface %.0f %%, convection %.0f %%, feuilles %.0f %%, eclair %.0f %% | test : ",
+            ViewFov(), 100*mWeatherVisuals.airborne.x, 100*mWeatherVisuals.snowState.x, 100*mWeatherVisuals.snowState.w,
+            mCloudsOn && mWorldValid ? 100*mHabitat[5].z : 0.0f,
             100*mWeatherVisuals.airborne.y, 100*mWeatherVisuals.lightning.w);
         wcscat_s(title,conditions); wcscat_s(title,mTestLabel.c_str());
     }

@@ -13,6 +13,12 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Give a new pilot turn immediate priority over speech and pending tool calls. Keep an accepted flight manoeuvre active across conversational interruptions. During guidance, route mouse motion to the camera.
 - Manual takeover expires outstanding movement orders. Journal a visit on accepted touchdown in the body's frame and terrain seed. [AI flight computer](spec-ordinateur-bord.md)
 
+**Wind-driven surface transport and cold precipitation**
+
+- Split rain and snow continuously from seasonal air temperature and cloud water across the planet, never by fixed zones.
+- Gate near-field surface bursts and rising 3D puff clusters on aperiodic 3D gust packets and topographic crest drop-offs, while rendering distant and strong-wind transport as a volumetric boundary-layer veil in the atmosphere pass.
+- Attenuate surface-particle direct sunlight and sky scattering with real cloud-shadow transmittance and adapt drifting snow from sunlit clear-sky plumes to overcast blizzard squalls during active snowfall.
+
 **Vegetation across viewing scales**
 
 - Use the covered texels of the loaded plant bank and the projected area of procedural blades to derive the distant material.

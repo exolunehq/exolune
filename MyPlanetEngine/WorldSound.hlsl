@@ -34,14 +34,21 @@ void CSMain(uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (lane != 0) return;
     const float4 weather = WorldWeather(cloudCameraKm.xyz);
+    const double3 originQKm = CloudWeatherBackDP(cloudCameraKm.xyz, cloudWind.xy);
+    const double3 sunWorld = CloudNormalizeDP(cloudSun.xyz);
+    const double3 sunQ = CloudNormalizeDP(CloudWeatherBackDP(sunWorld, cloudWind.xy));
+    const float cloudSunT = cloudCameraKm.w > 0.5l ? CloudTraceShadow(originQKm, sunQ) : 1.0;
     const float4 climate = ClimateAt(materialSampler, (float3)observerUp, 0.5);
-    const float rain = LiquidPrecipitation(weather.x, climate.y - 6.5 * camVertical.w);
+    const float airTempC = SeasonalAirTemperatureC(climate.y, climate.z, (float)observerUp.y, camVertical.w);
+    const float rain = LiquidPrecipitation(weather.x, airTempC);
+    const float snow = SolidPrecipitation(weather.x, airTempC);
     habitat[2] = float4(rain, weather.yz, 0.0);
-    habitat[5] = float4(0.0, 0.0, weather.w, 0.0);
+    habitat[5] = float4(0.0, 0.0, weather.w, snow);
     if (e[0] <= 0.15 || waterDepth > 0.02) {
         habitat[0] = 0.0;
         habitat[1] = float4(0.0,ClimateHumidity(climate.x),climate.y,e[0]);
-        habitat[3] = habitat[4] = 0.0;
+        habitat[3] = 0.0;
+        habitat[4] = float4(0.0, 0.0, 0.0, cloudSunT);
         return; // submerged terrain is never a source of land vegetation or fauna
     }
     const float3 up = camVertical.xyz, normal = normalize(up+float3((e[2]-e[1])*0.5,(e[4]-e[3])*0.5,0));
@@ -64,6 +71,6 @@ void CSMain(uint lane : SV_GroupIndex) {
     habitat[1] = float4(cover,m.humidity,m.temperature,e[0]);
     habitat[2].w = m.beach;
     habitat[3] = float4(w.soil,w.grass,w.gravel,w.rock);
-    habitat[4] = float4(w.sand,w.snow,habitat[2].x,0.0);
+    habitat[4] = float4(w.sand,w.snow,habitat[2].x,cloudSunT);
     habitat[5].xy = float2(TreeLightCover(v), v.height);
 }

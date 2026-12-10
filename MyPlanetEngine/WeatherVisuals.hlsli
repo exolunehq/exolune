@@ -7,6 +7,7 @@ cbuffer WeatherVisualFrame : register(b1) {
     float4 lightning;      // camera to discharge in face axes (m), instantaneous brightness
     uint weatherSeed, weatherKind;
     float leafCeiling, cloudExtinction;
+    float4 snowState;      // falling snow, snow dryness [0 wet..1 dry powder], synchronized wind gust, reserved
 };
 struct WeatherParticle {
     float4 position : SV_Position;

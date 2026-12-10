@@ -30,7 +30,7 @@ WeatherParticle FlightStreak(float2 uv, uint id) {
                              i/(FLIGHT_GRID_SIDE*FLIGHT_GRID_SIDE)) - int(FLIGHT_GRID_SIDE/2u);
     const uint3 cell = asuint(anchorCell + eyeCell + offset);
     const uint seed = ParticleHash(cell.x*1597334677u ^ cell.y*3812015801u ^ cell.z*2798796415u ^ level*2246822519u);
-    const float amount = airborne.z*(1.0-0.85*smoothstep(0.02,0.88,airborne.x));
+    const float amount = airborne.z*(1.0-0.85*smoothstep(0.02,0.88,max(airborne.x,snowState.x)));
     const float present = smoothstep(0.0,0.13,amount-0.86*Unit(seed+1u));
     if (present*weight < 0.005) return o;
     const float3 jitter = float3(Unit(seed+5u),Unit(seed+13u),Unit(seed+29u));

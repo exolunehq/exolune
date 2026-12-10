@@ -1,0 +1,12 @@
+# Seed 0 — Itération 1 : chute de neige, transition pluie/neige, rideau neigeux, verrière et audio cohérent.
+# F1-F3 neige sur terre (à pied et en vol), F4-F5 même site janvier/juillet, F6 neige fondue (~0 C), F7 neige en mer, F8 nuit, F9-F10 témoins.
+Neige en montagne · à pied (hiver austral) | 740 -50.80 66.27 4 115 marche mois=7 | -12 95
+Tempête de neige · vol en cockpit (hiver) | 1780 -45.18 70.49 2 85 cockpit v=135 mois=7 | -10 105
+Neige boréale · plaine nord à pied | 120 50.45 -29.36 3 70 marche mois=1 | 12 -5
+Comparatif saison · même forêt en janvier (neige) | 280 46.23 -30.76 8 90 mois=1 | 10 0
+Comparatif saison · même forêt en avril (pluie + neige fondue) | 280 46.23 -30.76 8 90 mois=4 | 15 0
+Comparatif saison · même forêt en juillet (pluie) | 280 46.23 -30.76 8 90 mois=7 | 22 0
+Neige en mer arctique · passage rapide | 240 51.86 114.08 1 95 cockpit v=160 mois=1 | 12 145
+Neige de nuit sous les lunes · à pied | 740 -50.80 66.27 2 115 marche mois=7 | 35 -114
+Témoin sec · plateau neigeux dégagé (0 % neige) | 1640 -77.52 -130.61 5 60 marche mois=7 | -15 -100
+Témoin pluie tropicale · averse chaude (0 % neige) | 1000 -5.0977 -152.4023 2 131 cockpit v=155 | -8 -96

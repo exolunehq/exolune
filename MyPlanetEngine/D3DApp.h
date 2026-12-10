@@ -889,8 +889,9 @@ protected:
         XMFLOAT4 visor, airborne, observerMotion, lightning;
         UINT seed, kind;
         float leafCeiling, cloudExtinction;
+        XMFLOAT4 snowState; // falling snow, snow dryness [0..1], synchronized wind gust, reserved
     } mWeatherVisuals = {};
-    static_assert(sizeof(WeatherVisualFrame) == 20 * sizeof(float));
+    static_assert(sizeof(WeatherVisualFrame) == 24 * sizeof(float));
     struct Storm {
         Vec3d source = {};
         double chargeNeeded = 2.4, age = -1;

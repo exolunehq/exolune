@@ -388,6 +388,70 @@ int wmain(int argc,wchar_t** argv) {
             std::printf("Ship cues: flight time, vacuum, cockpit structure path and level pass.\n");
         }
         std::printf("Audio: six distinct banks, wet/dry contacts, mixed coatings, habitat, teleport reset and independent gains pass.\n");
+        {
+            WorldAudio weather; weather.Initialize(argv[1]);
+            auto measure = [&](const WorldSound& w, int blocks, double& rms, double& hfRatio, std::vector<float>* keep) {
+                double energy = 0, diffEnergy = 0;
+                float prevL = 0, prevR = 0;
+                for (int b = 0; b < blocks; ++b) {
+                    std::fill(std::begin(pcm), std::end(pcm), 0.0f);
+                    weather.Update(w, 0.02f); weather.Render(pcm, 960);
+                    for (unsigned f = 0; f < 960; ++f) {
+                        const float l = pcm[2 * f], r = pcm[2 * f + 1];
+                        Require(std::isfinite(l) && std::isfinite(r) && std::abs(l) < 1 && std::abs(r) < 1,
+                                "snow and wind weather audio stays finite and unclipped");
+                        if (b >= blocks / 2) {
+                            energy += l * l + r * r;
+                            const float dl = l - prevL, dr = r - prevR;
+                            diffEnergy += dl * dl + dr * dr;
+                        }
+                        prevL = l; prevR = r;
+                    }
+                    if (keep) keep->insert(keep->end(), std::begin(pcm), std::end(pcm));
+                }
+                const double samples = double(blocks - blocks / 2) * 1920.0;
+                rms = std::sqrt(energy / std::max(samples, 1.0));
+                hfRatio = diffEnergy / std::max(energy, 1e-12);
+            };
+            WorldSound rainSound; rainSound.presence = 1; rainSound.rain = 1; rainSound.wind = 0.08f;
+            WorldSound calmSnow; calmSnow.presence = 1; calmSnow.snow = 1; calmSnow.snowDryness = 0.85f; calmSnow.snowCover = 1; calmSnow.wind = 0.08f;
+            WorldSound gustLow; gustLow.presence = 1; gustLow.snow = 1; gustLow.snowDryness = 1; gustLow.snowCover = 1; gustLow.wind = 0.85f; gustLow.windGust = 0.62f;
+            WorldSound gustHigh = gustLow; gustHigh.windGust = 1.32f;
+            WorldSound vacuumSnow = gustHigh; vacuumSnow.presence = 0;
+            double rainRms = 0, rainHf = 0, snowRms = 0, snowHf = 0, lowRms = 0, lowHf = 0, highRms = 0, highHf = 0, vacRms = 0, vacHf = 0;
+            std::vector<float> audition;
+            measure(rainSound, 150, rainRms, rainHf, argc > 2 ? &audition : nullptr);
+            measure(calmSnow, 150, snowRms, snowHf, argc > 2 ? &audition : nullptr);
+            measure(gustLow, 150, lowRms, lowHf, argc > 2 ? &audition : nullptr);
+            measure(gustHigh, 150, highRms, highHf, argc > 2 ? &audition : nullptr);
+            measure(vacuumSnow, 80, vacRms, vacHf, nullptr);
+            Require(snowRms > 0.001 && snowRms < rainRms, "calm snowfall is audible yet quieter than heavy rain");
+            Require(snowHf < rainHf * 0.65, "snowfall hush is measurably softer in high frequencies than rain");
+            Require(highRms > lowRms * 1.35, "synchronized wind gusts modulate storm audio energy");
+            Require(vacRms < 1e-4, "vacuum silences snow and howling wind");
+            if (argc > 2) WriteAudition(std::wstring(argv[2]) + L"\\meteo-neige-vent.wav", audition);
+            std::printf("Weather audio: snow hush (rms %.4f vs rain %.4f, HF %.3f vs %.3f), gust swell (%.4f -> %.4f) and vacuum pass.\n",
+                        snowRms, rainRms, snowHf, rainHf, lowRms, highRms);
+
+            // Surface aeolian transport audio under clear sky (rain=0, snow=0): blowing sand/dust vs drifting ground snow.
+            WorldSound calmDry; calmDry.presence = 1; calmDry.wind = 0.25f; calmDry.windGust = 0.85f;
+            WorldSound sandDrift = calmDry; sandDrift.wind = 0.45f; sandDrift.windGust = 1.25f; sandDrift.surfaceSand = 0.90f;
+            WorldSound snowDrift = calmDry; snowDrift.wind = 0.45f; snowDrift.windGust = 1.25f; snowDrift.snowCover = 1.0f; snowDrift.surfaceSnow = 0.90f;
+            WorldSound vacSurface = sandDrift; vacSurface.presence = 0;
+            double calmRms = 0, calmHf = 0, sandRms = 0, sandHf = 0, driftRms = 0, driftHf = 0, vacSurfRms = 0, vacSurfHf = 0;
+            std::vector<float> surfAudition;
+            weather.Reset();
+            measure(calmDry, 120, calmRms, calmHf, argc > 2 ? &surfAudition : nullptr);
+            measure(sandDrift, 150, sandRms, sandHf, argc > 2 ? &surfAudition : nullptr);
+            measure(snowDrift, 150, driftRms, driftHf, argc > 2 ? &surfAudition : nullptr);
+            measure(vacSurface, 80, vacSurfRms, vacSurfHf, nullptr);
+            Require(sandRms > calmRms * 1.4 && driftRms > calmRms * 1.3, "blowing sand and drifting snow clearly enrich dry wind audio");
+            Require(sandHf > driftHf * 1.2, "dry sand saltation carries crisper high-frequency grain texture than hushed drifting snow");
+            Require(vacSurfRms < 1e-4, "vacuum silences surface saltation and spindrift audio");
+            if (argc > 2) WriteAudition(std::wstring(argv[2]) + L"\\surface-vent-sable-neige.wav", surfAudition);
+            std::printf("Surface wind audio: sand (rms %.4f, HF %.3f) vs snow spindrift (rms %.4f, HF %.3f) vs calm (%.4f) pass.\n",
+                        sandRms, sandHf, driftRms, driftHf, calmRms);
+        }
         ImmersionChecks(argv[1],argc>2?argv[2]:nullptr);
     }
     std::printf("Walking: idle, pace, diagonals, frame rates, steps, crouch, gravity, slopes, wall and water checks pass.\n");

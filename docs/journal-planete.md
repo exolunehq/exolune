@@ -2,6 +2,14 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-10 · Falling snow and wind-driven surface transport**
+
+- Seasonal temperature splits `WorldWeather` precipitation continuously between rain and snow (`-1.5` to `+1.5 °C`). Falling snow drives 18,432 wind-carried snowflakes, a bright snowfall curtain, windshield frost, visor melt moisture and damped snow-hush audio.
+- Shared spatial wind gusts (`WindGust.hlsli`) and topographic ridge exposure drive foliage motion, soft-depth 3D surface puffs (`sceneDepthTex`, `t53`), tangent-aligned near-field saltation grains and wind-synchronized granular sand/spindrift audio.
+- Local surface puffs lift and dissolve in 3D space only inside aperiodic 64–128 m gust pockets or off real dune lips and ridge crests. Strong wind and distant views transition to an aperiodic volumetric boundary-layer veil inside `Atmosphere.hlsli` (`ATMOSPHERE_LOCAL_MIST`).
+- `WorldSound.hlsl` samples `CloudTraceShadow` (`habitat[4].w`) so every surface particle shares the terrain's cloud shadow and active snowstorms replace sunlit clear-sky plumes with low, overcast-lit blizzard squall veils.
+- Release x64 and `tools/tests/check_walking.ps1` (including snow hush, gust swell and sand vs spindrift audio) pass. Native review routes: [Snow route](../tools/tests/2026-12-09-neige.txt) · [Surface wind route](../tools/tests/2026-12-09-surface-vent.txt). Milestone `jalon/neige-surface-vent-main-2026-12-10`.
+
 **2026-12-06 · Speed streaks in clear flight**
 
 - The pilot sees nearby world-space grains over dry terrain, through clear sky and in orbit. Streak density rises with translation from 2.5 m/s. The high-speed field cross-fades between cell sizes that double above 75 m/s.

@@ -66,7 +66,8 @@ void CSMain()
         return;
     }
     const float3 dir = normalize((float3)cloudCameraKm.xyz);
-    const float temperature = shipClimate.SampleLevel(linearClamp, float4(dir, 0.0), 0.0).y - 6.5 * altitudeKm;
+    const float4 climate = shipClimate.SampleLevel(linearClamp, float4(dir, 0.0), 0.0);
+    const float temperature = SeasonalAirTemperatureC(climate.y, climate.z, dir.y, altitudeKm);
     const float vacuum = ShipVacuum();
     const float cloudSun = cloudCameraKm.w > 0.5l && vacuum < 1.0
         ? CloudTraceShadow(cloudCameraKm.xyz, (double3)PlanetDirection(lightDir.xyz)) : 1.0;
@@ -79,19 +80,24 @@ void CSMain()
         return;
     }
     const float3 weather = vacuum < 1.0 ? WorldWeather(cloudCameraKm.xyz).xyz * (1.0 - vacuum) : 0.0;
-    const float rain=LiquidPrecipitation(weather.x, temperature), inCloud=weather.y, extinction=weather.z;
+    const float rain=LiquidPrecipitation(weather.x, temperature), snow=SolidPrecipitation(weather.x, temperature),
+                inCloud=weather.y, extinction=weather.z;
+    const float wetSnow = snow * smoothstep(-2.5, 1.0, temperature);
+    const float liquidDrops = max(rain, 0.25 * wetSnow);
     float4 s = shipResetWater != 0 ? 0.0 : weatherState[0]; // wet, rain, frost
     const float cold = saturate(-temperature / 10.0);
     // A cloud's droplets are caught the faster the ship goes through them (ShipWater.hlsli gathers them into drops). The
     // glass's wetness, which shows the fine beads (ShipGlass.hlsl), comes at once, within a quarter of a second of entering the
     // cloud; out of the water it goes in a quarter of a minute or so, a little faster in fast air.
     float catching = saturate(inCloud * 4.0) * (0.5 + saturate(air / 40.0));
-    s.x = saturate(s.x + dt * (6.0 * catching + 1.5 * rain) - dt * (0.04 + 0.0002 * min(air, 400.0) + 2.0 * ShipVacuum()) * (1.0 - max(inCloud, rain)));
-    s.y = lerp(s.y, rain, saturate(dt * 2.0));
-    // Frost needs water: in dry air, however cold, the glass stays clear.
-    s.z = saturate(s.z + dt * 0.08 * cold * (inCloud + 0.3 * s.x)
+    const float precipWet = max(rain, 0.35 * wetSnow);
+    s.x = saturate(s.x + dt * (6.0 * catching + 1.5 * rain + 0.35 * wetSnow)
+                       - dt * (0.04 + 0.0002 * min(air, 400.0) + 2.0 * ShipVacuum()) * (1.0 - max(inCloud, precipWet)));
+    s.y = lerp(s.y, liquidDrops, saturate(dt * 2.0));
+    // Frost needs moisture: in dry air, however cold, the glass stays clear. Cold snowfall slowly frosts exposed glazing.
+    s.z = saturate(s.z + dt * 0.08 * cold * (inCloud + 0.3 * s.x + 0.55 * snow * (0.45 + 0.55 * saturate(air / 45.0)))
                        - dt * (0.05 * saturate(temperature / 5.0) + 0.5 * vacuum + 1.2 * shipAirflow.w));
-    if (rain == 0.0 && s.y < 0.00001) s.y = 0.0;
+    if (liquidDrops == 0.0 && s.y < 0.00001) s.y = 0.0;
     // A forced state, for the captures (MYPLANETENGINE_VERRIERE): 1 rain, 2 in a cloud, 3 frost.
     float cloud = inCloud;
     if (vacuum < 1.0) {

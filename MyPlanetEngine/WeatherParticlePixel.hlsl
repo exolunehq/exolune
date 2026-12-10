@@ -34,7 +34,7 @@ float4 PSMain(WeatherParticle i) : SV_Target {
     const float sunHeight = dot(camVertical.xyz,lightDir.xyz);
     const float height = max(camVertical.w,0);
     const float3 sky = SkyIrradiance(height,sunHeight,0)/PI;
-    const float3 beam = SunTransmittance(height,sunHeight,0)*smoothstep(-0.02,0.12,sunHeight)*(1.0-0.76*airborne.x);
+    const float3 beam = SunTransmittance(height,sunHeight,0)*smoothstep(-0.02,0.12,sunHeight)*(1.0-0.76*max(airborne.x,snowState.x));
     const float x = abs(uv.x);
     float alpha;
     float3 light;
@@ -47,6 +47,20 @@ float4 PSMain(WeatherParticle i) : SV_Target {
         const float3 top = lerp(float3(0.12,0.18,0.035),float3(0.39,0.18,0.045),i.material.y*i.material.y);
         const float3 pigment = lerp(top,top*0.76+float3(0.14,0.15,0.075),smoothstep(-0.15,0.15,-i.material.w));
         light = (pigment + rib*float3(0.09,0.07,0.02)) * (sky + beam*(0.23+0.72*abs(i.material.z)) + 0.3*pulse);
+    } else if (weatherKind == 4) {
+        // Soft organic snowflake aggregate; stretches cleanly into a soft flight streak when speed is high.
+        const float angle = atan2(uv.y, uv.x);
+        const float clump = 1.0 + 0.14 * sin(angle * 3.0 + i.material.y * 12.566) * sin(angle * 2.0 - i.material.y * 7.5);
+        const float r2 = dot(uv, uv) * (clump * clump);
+        if (r2 > 1.0) discard;
+        const float profile = exp2(-2.2 * r2) * (1.0 - smoothstep(0.55, 1.0, r2));
+        alpha = i.material.x * i.material.w * profile * lerp(0.54, 0.88, i.material.y);
+        const float fwd = pow(i.material.z, 5.0);
+        const float glint = snowState.y * pow(i.material.z, 18.0)
+                          * smoothstep(0.72, 0.98, sin(airborne.w * 7.5 + i.material.y * 40.0));
+        // 3D snowflakes collect full-hemisphere sky scatter, reading brighter than the shadowed cloud base behind them.
+        light = (1.18 * sky + beam * (0.34 + 0.80 * fwd + 0.70 * glint)) * float3(0.96, 0.98, 1.0)
+              + STROKE_TINT * pulse * 0.70;
     } else {
         const float film = saturate(1.0-uv.y*uv.y)*(1.0-smoothstep(0.40,1.0,x));
         alpha = i.material.x*i.material.w*film*lerp(0.28,0.58,i.material.y);

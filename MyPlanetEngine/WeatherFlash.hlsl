@@ -15,22 +15,39 @@ float4 PSMain(float4 pixel : SV_Position) : SV_Target {
     const float vertical = dot(ray,camVertical.xyz);
     float transmission = 1.0;
     float3 rainLight = 0.0;
-    if (airborne.x > 0.015) {
-        // Nearby water in the air veils a distant ridge more than a tree in front of the observer.
+    if (airborne.x > 0.015 || snowState.x > 0.015) {
+        // Nearby precipitation veils a distant ridge more than a tree in front of the observer.
         // Stop at the cloud base along an upward ray. In-cloud extinction already belongs to the cloud pass.
         const float layer = max(120.0,2000.0-camVertical.w*1000.0);
         const float travel = min(scene.a == 0 ? 2400.0 : metres, min(2400.0,layer/max(vertical,0.01)));
         const float3 worldRay = faceX.xyz*ray.x + faceY.xyz*ray.y + faceZ.xyz*ray.z;
         const float3 site = detailAnchor.xyz*detailOrigin.w + detailOrigin.xyz + 0.62*travel*worldRay;
-        const float bands = 0.74 + 0.17*sin(dot(site,float3(0.0025,0.0011,-0.0022))+airborne.w*0.09817477)
-                                 + 0.09*sin(dot(site,float3(-0.0051,0.0027,0.0019))-airborne.w*0.19634954);
-        const float depth = airborne.x*airborne.x*travel*0.00059*bands/(1.0+0.12*cloudExtinction);
-        transmission = exp(-depth);
         const float sunHeight = dot(camVertical.xyz,lightDir.xyz);
         const float3 skylight = SkyIrradiance(max(camVertical.w,0),sunHeight,0)/PI;
         const float3 forwardSun = SunTransmittance(max(camVertical.w,0),sunHeight,0)*smoothstep(-0.015,0.12,sunHeight)
                                 * (0.035+0.13*pow(saturate(dot(ray,lightDir.xyz)),6.0));
-        rainLight = (1.0-transmission)*(skylight*0.78+forwardSun)*float3(0.88,0.94,1.0);
+        float depthRain = 0.0, depthSnow = 0.0;
+        float3 rainScat = 0.0, snowScat = 0.0;
+        if (airborne.x > 0.015) {
+            const float bands = 0.74 + 0.17*sin(dot(site,float3(0.0025,0.0011,-0.0022))+airborne.w*0.09817477)
+                                     + 0.09*sin(dot(site,float3(-0.0051,0.0027,0.0019))-airborne.w*0.19634954);
+            depthRain = airborne.x*airborne.x*travel*0.00059*bands/(1.0+0.12*cloudExtinction);
+            rainScat = (skylight*0.78+forwardSun)*float3(0.88,0.94,1.0);
+        }
+        if (snowState.x > 0.015) {
+            const float3 windWorld = faceX.xyz*foliageWind.x + faceY.xyz*foliageWind.y + faceZ.xyz*foliageWind.z;
+            const float3 snowSite = site - windWorld*(airborne.w*0.75);
+            const float squall = 0.72 + 0.18*sin(dot(snowSite,float3(0.0038,0.0017,-0.0031)))
+                                      + 0.10*sin(dot(snowSite,float3(-0.0079,0.0033,0.0042))+airborne.w*0.09817477);
+            // Snow falls far slower than rain for the same mass flux, giving stronger visibility reduction and brighter scatter.
+            const float snowK = lerp(0.00105, 0.00150, snowState.y);
+            depthSnow = snowState.x*snowState.x*travel*snowK*squall/(1.0+0.10*cloudExtinction);
+            snowScat = (skylight*0.94+forwardSun*1.25)*float3(0.95,0.97,1.0);
+        }
+        const float depthTotal = depthRain + depthSnow;
+        transmission = exp(-depthTotal);
+        const float3 veilScat = depthTotal > 1.e-6 ? (rainScat*depthRain + snowScat*depthSnow)/depthTotal : 0.0;
+        rainLight = (1.0-transmission)*veilScat;
     }
     if (lightning.w <= 0.001) return float4(rainLight,transmission);
     const float forward = saturate(dot(ray,lightning.xyz/max(range,1.0)));

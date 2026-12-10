@@ -353,7 +353,8 @@ std::string D3DApp::ReadComputerMap(const std::string& request) const {
         s << "},\"local_observation_status\":\"" << status << "\",\"local_observation\":";
         if (measured) {
             s << "{\"simulation_seconds\":" << mWorldMeasuredWeatherTime << ",\"altitude_m\":" << Length(mWorldMeasuredPos)-PlanetRadius
-              << ",\"rain_intensity_0_1\":" << mHabitat[2].x << ",\"cloud_droplets_0_1\":" << mHabitat[2].y
+              << ",\"rain_intensity_0_1\":" << mHabitat[2].x << ",\"snow_intensity_0_1\":" << mHabitat[5].w
+              << ",\"cloud_droplets_0_1\":" << mHabitat[2].y
               << ",\"extinction_per_km\":" << mHabitat[2].z << '}';
         } else s << "null";
     }

@@ -1,0 +1,12 @@
+# Seed 0 — Itération 2 : transport éolien au sol (sable, poussière de terre sèche, chasse-neige par ciel bleu, embruns) + neige.
+# Regarder en contre-jour rasant et écouter le souffle/grésillement synchronisé avec les rafales.
+Désert venté · rubans de sable à pied (5,7 m/s) | 110 14.59 32.17 4 150 marche | 10 92
+Désert venté · survol rasant (5,5 m/s) | 325 16.70 -57.48 8 155 | 10 5
+Terre sèche · poussière en steppe aride à pied (6,2 m/s) | 400 16.00 -56.78 4 155 marche | 2 8
+Plateau aride · poussière de terre en vol bas (6,2 m/s) | 450 16.00 -56.78 9 155 | 2 8
+Chasse-neige par ciel bleu · plateau froid à pied (6,5 m/s, 0 % chute) | 2260 -48.69 -35.33 4 10 marche mois=7 | -20 25
+Crête alpine · poudrerie par ciel bleu en vol bas (6,1 m/s) | 5620 -45.53 -35.33 10 15 mois=7 | -18 25
+Neige qui tombe + chasse-neige au sol (hiver austral) | 740 -50.80 66.27 4 115 marche mois=7 | -12 95
+Côte ventée · embruns et sable de plage (5,6 m/s) | 18 -13.89 25.84 3 40 marche | -8 80
+Témoin calme · désert sans vent (0,1 m/s -> 0 % poussière) | 320 29.36 59.59 4 120 marche | 12 10
+Témoin pluie chaude · averse tropicale (pluie coupe la poussière) | 1000 -5.0977 -152.4023 2 131 cockpit v=155 | -8 -96

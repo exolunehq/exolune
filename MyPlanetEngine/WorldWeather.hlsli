@@ -19,14 +19,29 @@ float4 WorldWeather(double3 positionKm) // precipitation, cloud droplets, extinc
     }
     const float extinction = 80.0 * density;
     const float cumulus = CloudSampleWeather(context.entryOffsetKm, context).g;
-    const float shower = smoothstep(0.6, 0.9, cumulus) * smoothstep(15.0, 60.0, depth);
+    // Convective showers (deep cumulus) plus stratiform/frontal/orographic precipitation (cyclone arms, shields, fronts).
+    const float convShower = smoothstep(0.60, 0.90, cumulus) * smoothstep(15.0, 60.0, depth);
+    const float frontal = smoothstep(0.32, 0.55, cumulus) * smoothstep(26.0, 72.0, depth) * 0.85;
+    const float shower = max(convShower, frontal);
     const float charge = smoothstep(0.72, 0.94, cumulus) * smoothstep(42.0, 96.0, depth);
     const float belowBase = 1.0 - smoothstep(CLOUD_LOW_BOTTOM_KM - 0.2, CLOUD_LOW_BOTTOM_KM + 0.2, h);
     return float4(shower * lerp(0.6, 1.0, belowBase), saturate(extinction / 20.0), extinction, charge);
 }
 
+float SeasonalAirTemperatureC(float annualSeaLevelC, float amplitudeC, float sinLat, float altitudeKm)
+{
+    const float hemisphere = clamp(sinLat / 0.07, -1.0, 1.0);
+    const float seasonal = planetSeason.z > 0.0 ? amplitudeC * hemisphere * planetSeason.x : 0.0;
+    return annualSeaLevelC + seasonal - 6.5 * max(altitudeKm, 0.0);
+}
+
 float LiquidPrecipitation(float precipitation, float temperatureC)
 {
-    return precipitation * smoothstep(-2.0, 1.0, temperatureC);
+    return precipitation * smoothstep(-1.5, 1.5, temperatureC);
+}
+
+float SolidPrecipitation(float precipitation, float temperatureC)
+{
+    return precipitation * (1.0 - smoothstep(-1.5, 1.5, temperatureC));
 }
 #endif

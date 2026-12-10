@@ -52,18 +52,42 @@ WeatherParticle VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
     }
 
     const bool leaf = weatherKind == 1;
-    const float period = leaf ? 32.0 : 64.0, life = leaf ? 4.0 : 2.0;
+    const bool snow = weatherKind == 4;
+    const bool farSnow = snow && ((id & 3u) == 3u || (id & 7u) == 5u); // ~62.5% near 16 m volume, ~37.5% mid 32 m volume
+    // Periods divide the 64 m planet detail anchor and lifetimes divide the 4096 s clock.
+    const float period = leaf ? 32.0 : snow ? (farSnow ? 32.0 : 16.0) : 64.0;
+    const float life = leaf ? 4.0 : snow ? 8.0 : 2.0;
     const uint slot = ParticleHash(id + weatherKind*17431u);
     const float cycle = airborne.w/life + Unit(slot);
     const float age = frac(cycle)*life;
     const uint seed = ParticleHash(slot + (uint(floor(cycle)) % uint(4096.0/life))*65537u);
     const float rnd = Unit(seed), phase = Unit(seed+5)*6.2831853;
     const float3 wind = foliageWind.xyz;
-    const float fall = leaf ? 0.72 : lerp(6.2,9.3,rnd);
-    float3 drift = 0.72*wind*WindTravel(foliageWind.w,age) - up*(age*fall);
-    const float tumble = phase + age*lerp(2.2,5.8,rnd);
-    const float3 side = normalize(cross(up,wind) + float3(0.0001,0,0));
-    if (leaf) drift += side * (0.68*sin(tumble)+0.19*sin(tumble*2.7)) + up*(0.34*sin(tumble*1.6));
+    const float3 windHoriz = wind - up * dot(wind, up);
+    const float windHorizLen = length(windHoriz);
+    const float3 refAxis = abs(up.y) < 0.85 ? float3(0, 1, 0) : float3(1, 0, 0);
+    const float3 fwdWind = windHorizLen > 1.e-3 ? windHoriz / windHorizLen : normalize(cross(up, refAxis));
+    const float3 side = normalize(cross(up, fwdWind));
+    const float dryness = snowState.y;
+    const float fall = leaf ? 0.72
+                     : snow ? lerp(lerp(1.55, 2.55, rnd), lerp(0.65, 1.30, rnd), dryness)
+                     : lerp(6.2, 9.3, rnd);
+    const float windCarry = snow ? lerp(0.78, 0.94, dryness) : 0.72;
+    float3 drift = windCarry*wind*WindTravel(foliageWind.w,age) - up*(age*fall);
+    const float flutterFreq = snow ? lerp(1.5, 3.1, rnd) : lerp(2.2, 5.8, rnd);
+    const float tumble = phase + age*flutterFreq;
+    float3 flutterVel = 0.0;
+    if (leaf) {
+        drift += side * (0.68*sin(tumble)+0.19*sin(tumble*2.7)) + up*(0.34*sin(tumble*1.6));
+    } else if (snow) {
+        const float swayAmp = lerp(0.16, 0.44, dryness) * (0.65 + 0.35 * Unit(seed+19u));
+        drift += side * (swayAmp * (sin(tumble) + 0.26 * sin(tumble*2.3 + phase)))
+               + fwdWind * (0.55 * swayAmp * cos(tumble*1.3 + phase))
+               + up * (0.18 * swayAmp * sin(tumble*1.7));
+        flutterVel = side * (swayAmp * flutterFreq * (cos(tumble) + 0.598 * cos(tumble*2.3 + phase)))
+                   - fwdWind * (0.715 * swayAmp * flutterFreq * sin(tumble*1.3 + phase))
+                   + up * (0.306 * swayAmp * flutterFreq * cos(tumble*1.7));
+    }
     const float3 worldDrift = faceX.xyz*drift.x + faceY.xyz*drift.y + faceZ.xyz*drift.z;
     // Both periods divide the planet detail anchor. Camera translation and rotation maintain parallax at metre scale.
     const float3 randomPosition = float3(Unit(seed+11), Unit(seed+23), Unit(seed+41));
@@ -71,8 +95,10 @@ WeatherParticle VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
     const float3 centre = float3(dot(localWorld,faceX.xyz),dot(localWorld,faceY.xyz),dot(localWorld,faceZ.xyz));
     const float distance = length(centre), z = dot(centre,camForward.xyz);
     if (z < 0.36 || distance > period*0.49) return o;
-    float visible = smoothstep(0.35,1.4,distance) * (1.0-smoothstep(0.40,0.49,distance/period));
-    visible *= smoothstep(0,0.08,age) * smoothstep(0,0.18,life-age);
+    float visible = farSnow
+        ? smoothstep(4.2, 7.6, distance) * (1.0 - smoothstep(12.2, 15.6, distance))
+        : smoothstep(0.55, 1.80, distance) * (1.0 - smoothstep(0.38, 0.49, distance/period));
+    visible *= smoothstep(0, snow ? 0.35 : 0.08, age) * smoothstep(0, snow ? 0.55 : 0.18, life-age);
     if (shipSphere.w > 0) visible *= smoothstep(shipSphere.w,shipSphere.w+1.0,length(centre-shipSphere.xyz));
     const float height = observerMotion.w + dot(centre,up);
     if (leaf) visible *= smoothstep(0.1,0.7,height)*(1.0-smoothstep(leafCeiling-1.0,leafCeiling+2.0,height));
@@ -87,6 +113,25 @@ WeatherParticle VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
         p = centre + span*(uv.x*halfLength) + blade*(uv.y*halfWidth);
         const float3 bladeNormal = normalize(cross(span,blade));
         o.material = float4(visible,rnd,dot(bladeNormal,lightDir.xyz),dot(bladeNormal,-centre/distance));
+    } else if (snow) {
+        const float3 ray = centre/distance;
+        const float3 airMotion = windCarry*wind*WindGust(foliageWind.w) - up*fall + flutterVel - observerMotion.xyz;
+        const float3 projected = airMotion - ray*dot(ray,airMotion);
+        const float speed = length(projected);
+        const float3 along = speed > 1.e-4 ? projected/speed : camUp.xyz;
+        const float3 across = normalize(cross(along,ray) + 1.e-7);
+        const float pixel = z*taa.w;
+        const float baseRadius = lerp(lerp(0.010, 0.018, rnd), lerp(0.007, 0.014, rnd), dryness);
+        const float radius = baseRadius * (farSnow ? 1.35 : 1.0);
+        const float width = max(radius, 0.92*pixel);
+        // Stay soft and fluffy on foot or hovering; elongate into translucent rushing streaks at flight speed.
+        const float flightStretch = smoothstep(8.0, 60.0, length(observerMotion.xyz));
+        const float shutter = lerp(0.0018, 0.0062, flightStretch) * lerp(0.85, 1.25, rnd);
+        const float stretch = min(speed*shutter, distance*0.048);
+        const float span = width + stretch;
+        const float motionDilution = pow(saturate(width / max(span, 1.e-5)), 0.68);
+        p = centre + along*(uv.x*span) + across*(uv.y*width);
+        o.material = float4(visible, rnd, saturate(dot(ray, lightDir.xyz)), sqrt(saturate(radius/width)) * motionDilution);
     } else {
         const float3 ray = centre/distance;
         const float3 airMotion = 0.72*wind*WindGust(foliageWind.w) - up*fall - observerMotion.xyz;
