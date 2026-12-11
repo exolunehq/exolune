@@ -102,8 +102,8 @@ float MeadowGroundHabitat(Materials m, float trees, float slope, float elevation
     return cover > 0.001 && !CityOccupied(facePoint) ? cover : 0.0;
 }
 
-float ApplyUnresolvedTufts(inout float3 ground,Materials m,float3 q,float pixel,float4 shares,float down,
-                           float resolved,float turf,float support,float3 facePoint) {
+float ApplyUnresolvedTuftsLeaf(inout float3 ground,Materials m,float3 q,float pixel,float4 shares,float down,
+                               float resolved,float turf,float support,float3 facePoint,bool hasLeaf,float3 cachedLeaf) {
     const float available=(1.0-resolved)*(1.0-turf)*support;
     if (available<=0.001 || dot(shares,1.0)<0.001 || CityOccupied(facePoint)) return 0.0;
     const float tangent=sqrt(saturate(1.0-down*down))/max(0.22,down);
@@ -113,20 +113,32 @@ float ApplyUnresolvedTufts(inout float3 ground,Materials m,float3 q,float pixel,
                                      (shape.x*shape.y)*(shape.x*shape.y)*tangent*tangent*tuftProjection[1]*tuftProjection[1]);
     const float total=dot(depth,1.0);
     const float cover=available*(1.0-exp(-total));
-    const float3 leaf=MeadowLeafAlbedo(m,q,pixel);
+    const float3 leaf=hasLeaf?cachedLeaf:MeadowLeafAlbedo(m,q,pixel);
     const float3 pigment=((depth.x+depth.y)*leaf+depth.z*TuftPigment(leaf,2,m.grassSeason)
                          +depth.w*TuftPigment(leaf,3,m.grassSeason))/max(total,1e-6);
     ground=lerp(ground,pigment,cover);
     return cover;
 }
 
-float ApplyMeadowTurf(inout float3 ground, Materials m, float3 q, float pixel, float habitat, float resolved)
+float ApplyUnresolvedTufts(inout float3 ground,Materials m,float3 q,float pixel,float4 shares,float down,
+                           float resolved,float turf,float support,float3 facePoint) {
+    return ApplyUnresolvedTuftsLeaf(ground,m,q,pixel,shares,down,resolved,turf,support,facePoint,false,0.0);
+}
+
+float ApplyMeadowTurfLeaf(inout float3 ground, Materials m, float3 q, float pixel, float habitat, float resolved, out float3 leaf)
 {
     const float cover = habitat * lerp(0.97, 0.70, resolved);
     const float grassDetail = clamp(dot(m.grass.color, float3(0.21, 0.72, 0.07)), 0.72, 1.28);
-    const float3 turf = MeadowLeafAlbedo(m, q, pixel) * lerp(1.0, grassDetail, 0.48) * lerp(0.96, 0.83, resolved);
+    leaf = MeadowLeafAlbedo(m, q, pixel);
+    const float3 turf = leaf * lerp(1.0, grassDetail, 0.48) * lerp(0.96, 0.83, resolved);
     ground = lerp(ground, turf, cover);
     return cover;
+}
+
+float ApplyMeadowTurf(inout float3 ground, Materials m, float3 q, float pixel, float habitat, float resolved)
+{
+    float3 leaf;
+    return ApplyMeadowTurfLeaf(ground, m, q, pixel, habitat, resolved, leaf);
 }
 #endif
 #endif

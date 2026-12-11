@@ -2,6 +2,7 @@
 #define TERRAIN_NORMALS_HLSLI
 #include "Mesh.hlsli"
 StructuredBuffer<FaceVertex> splineVertices : register(t4); // the mesh's vertices, the vertex shader's
+StructuredBuffer<float4> splinePos : register(t57);        // compact 16-byte (pos, elevation) for SplineNormal
 
 // Weights of the four coefficients at offsets -1 to 2 from a cell's first vertex, at the fraction t of the
 // cell; and their derivatives along the cell.
@@ -50,10 +51,10 @@ float3 SplineNormal(float3 chart, float corner, float3 up, out float3 surface, o
             const int u = (int)cell.x + x - 1;
             const uint id = rings ? (n + 1) * (n + 1) + (uint)(clamp(v, 1, (int)ringCount) - 1) * 4 * n + (uint)(u + 4 * n) % (4 * n)
                                   : (uint)clamp(v, 0, (int)n) * (n + 1) + (uint)clamp(u, 0, (int)n);
-            const FaceVertex c = splineVertices[id];
-            row += wu[x] * c.pos;
-            rowSlope += su[x] * c.pos;
-            rowElevation += wu[x] * c.elevation;
+            const float4 c = splinePos[id];
+            row += wu[x] * c.xyz;
+            rowSlope += su[x] * c.xyz;
+            rowElevation += wu[x] * c.w;
         }
         du += wv[y] * rowSlope;
         dv += sv[y] * row;
@@ -107,38 +108,52 @@ float3 FineNormal(float3 direction, out float weight, out float elevation, out f
     const float4 d = fineNormals[i + fineCells + 1].terrain, e = fineNormals[i + fineCells + 2].terrain;
     if (dot(a.xyz, a.xyz) * dot(b.xyz, b.xyz) * dot(d.xyz, d.xyz) * dot(e.xyz, e.xyz) == 0.0) // a point off screen
         return 0.0;
-    near = uint4(asuint(fineNormals[i].flow.w), asuint(fineNormals[i + 1].flow.w),
-                 asuint(fineNormals[i + fineCells + 1].flow.w), asuint(fineNormals[i + fineCells + 2].flow.w));
     const float4 wu = SplineWeights(t.x), wv = SplineWeights(t.y), su = SplineSlopes(t.x), sv = SplineSlopes(t.y);
     float height = 0.0;
     float2 slope = 0.0;
+    bool valid = true;
+#if !defined(PIXEL_DRY_RING) && !defined(PIXEL_DRY_SURFACE)
+    near = uint4(asuint(fineNormals[i].flow.w), asuint(fineNormals[i + 1].flow.w),
+                 asuint(fineNormals[i + fineCells + 1].flow.w), asuint(fineNormals[i + fineCells + 2].flow.w));
     float4 water = 0.0;
     float3 velocity = 0.0;
     float mobile = 0.0;
-    bool valid = true;
+#else
+    near = 0u;
+#endif
     [unroll] for (int y = 0; y < 4; ++y)
     {
-        float row = 0.0, rowSlope = 0.0, rowMobile = 0.0;
+        float row = 0.0, rowSlope = 0.0;
+#if !defined(PIXEL_DRY_RING) && !defined(PIXEL_DRY_SURFACE)
+        float rowMobile = 0.0;
         float4 rowWater = 0.0;
         float3 rowFlow = 0.0;
+#endif
         [unroll] for (int x = 0; x < 4; ++x)
         {
             const int2 tap = clamp(c + int2(x - 1, y - 1), 0, fineCells);
-            const FineSample field = fineNormals[tap.y * (fineCells + 1) + tap.x];
+            const uint tapIdx = tap.y * (fineCells + 1) + tap.x;
+#if !defined(PIXEL_DRY_RING) && !defined(PIXEL_DRY_SURFACE)
+            const FineSample field = fineNormals[tapIdx];
             const float4 sample = field.terrain;
+            rowWater += wu[x] * field.inland;
+            rowFlow += wu[x] * field.flow.xyz;
+            rowMobile += wu[x] * field.barMobility;
+#else
+            const float4 sample = fineNormals[tapIdx].terrain;
+#endif
             valid = valid && dot(sample.xyz, sample.xyz) > 0.0;
             // Derivative weights sum to zero; subtract a nearby height before accumulating them.
             row += wu[x] * (sample.w - a.w);
             rowSlope += su[x] * (sample.w - a.w);
-            rowWater += wu[x] * field.inland;
-            rowFlow += wu[x] * field.flow.xyz;
-            rowMobile += wu[x] * field.barMobility;
         }
         height += wv[y] * row;
         slope += float2(wv[y] * rowSlope, sv[y] * row);
+#if !defined(PIXEL_DRY_RING) && !defined(PIXEL_DRY_SURFACE)
         water += wv[y] * rowWater;
         velocity += wv[y] * rowFlow;
         mobile += wv[y] * rowMobile;
+#endif
     }
     const float4 mixed = lerp(lerp(a, b, t.x), lerp(d, e, t.x), t.y);
     elevation = valid ? a.w + height : mixed.w;
@@ -146,15 +161,27 @@ float3 FineNormal(float3 direction, out float weight, out float elevation, out f
     weight = ringParams.z * share;
     [branch] if (!valid)
     {
+#if !defined(PIXEL_DRY_RING) && !defined(PIXEL_DRY_SURFACE)
         const FineSample sa = fineNormals[i], sb = fineNormals[i + 1], sd = fineNormals[i + fineCells + 1], se = fineNormals[i + fineCells + 2];
         inland = lerp(lerp(sa.inland, sb.inland, t.x), lerp(sd.inland, se.inland, t.x), t.y);
         barMobility = lerp(lerp(sa.barMobility, sb.barMobility, t.x), lerp(sd.barMobility, se.barMobility, t.x), t.y);
         flow = lerp(lerp(sa.flow.xyz, sb.flow.xyz, t.x), lerp(sd.flow.xyz, se.flow.xyz, t.x), t.y);
+#else
+        inland = 0.0;
+        barMobility = 0.0;
+        flow = 0.0;
+#endif
         return normalize(mixed.xyz);
     }
+#if !defined(PIXEL_DRY_RING) && !defined(PIXEL_DRY_SURFACE)
     inland = water;
     flow = velocity;
     barMobility = mobile;
+#else
+    inland = 0.0;
+    flow = 0.0;
+    barMobility = 0.0;
+#endif
     slope /= FineGridCell();
     const float3 radial = float3(xy, faceParams.y);
     const float radius = length(radial);

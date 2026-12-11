@@ -56,10 +56,11 @@ float4 NoiseValueGradient(uint3 cell, float3 w)
 {
     const float3 u = w * w * w * (w * (w * 6.0 - 15.0) + 10.0);
     const float3 du = 30.0 * w * w * (w * (w - 2.0) + 1.0);
-    const float3 ga = LatticeRandom(cell), gb = LatticeRandom(cell + uint3(1, 0, 0));
-    const float3 gc = LatticeRandom(cell + uint3(0, 1, 0)), gd = LatticeRandom(cell + uint3(1, 1, 0));
-    const float3 ge = LatticeRandom(cell + uint3(0, 0, 1)), gf = LatticeRandom(cell + uint3(1, 0, 1));
-    const float3 gg = LatticeRandom(cell + uint3(0, 1, 1)), gh = LatticeRandom(cell + uint3(1, 1, 1));
+    float3 ga, gb, gc, gd, ge, gf, gg, gh;
+    ga = LatticeRandom(cell); gb = LatticeRandom(cell + uint3(1, 0, 0));
+    gc = LatticeRandom(cell + uint3(0, 1, 0)); gd = LatticeRandom(cell + uint3(1, 1, 0));
+    ge = LatticeRandom(cell + uint3(0, 0, 1)); gf = LatticeRandom(cell + uint3(1, 0, 1));
+    gg = LatticeRandom(cell + uint3(0, 1, 1)); gh = LatticeRandom(cell + uint3(1, 1, 1));
     const float va = dot(ga, w), vb = dot(gb, w - float3(1, 0, 0)), vc = dot(gc, w - float3(0, 1, 0));
     const float vd = dot(gd, w - float3(1, 1, 0)), ve = dot(ge, w - float3(0, 0, 1));
     const float vf = dot(gf, w - float3(1, 0, 1)), vg = dot(gg, w - float3(0, 1, 1)), vh = dot(gh, w - 1.0);
@@ -245,17 +246,21 @@ float TuftField(uint3 cell, float3 w, uint seed, out float3 gradient)
             for (int x = -1; x <= 1; ++x)
             {
                 const int3 o = int3(x, y, z);
-                const uint3 c = cell + (uint3)o + seed;
-                const float3 d = w - ((float3)o + 0.5 + 0.5 * LatticeRandom(c));
-                const float d2 = dot(d, d);
-                if (d2 < 1.69) // max radius^2 = 1.3^2: skip ~75% of second hashes
+                const float3 delta = max(max((float3)o - w, w - ((float3)o + 1.0)), 0.0);
+                if (dot(delta, delta) < 1.69) // cell-box lower bound on distance^2 before hashing
                 {
-                    const float2 shape = 0.5 + 0.5 * LatticeRandom(c + 0x51EDu).xy;
-                    const float radius = 0.6 + 0.7 * shape.x, height = 0.5 + 0.5 * shape.y;
-                    const float invR2 = 1.0 / (radius * radius);
-                    const float inside = max(0.0, 1.0 - d2 * invR2);
-                    sum += height * inside * inside;
-                    sumGradient -= 4.0 * height * inside * invR2 * d;
+                    const uint3 c = cell + (uint3)o + seed;
+                    const float3 d = w - ((float3)o + 0.5 + 0.5 * LatticeRandom(c));
+                    const float d2 = dot(d, d);
+                    if (d2 < 1.69) // max radius^2 = 1.3^2: skip ~75% of second hashes
+                    {
+                        const float2 shape = 0.5 + 0.5 * LatticeRandom(c + 0x51EDu).xy;
+                        const float radius = 0.6 + 0.7 * shape.x, height = 0.5 + 0.5 * shape.y;
+                        const float invR2 = 1.0 / (radius * radius);
+                        const float inside = max(0.0, 1.0 - d2 * invR2);
+                        sum += height * inside * inside;
+                        sumGradient -= 4.0 * height * inside * invR2 * d;
+                    }
                 }
             }
     const float e = exp(-sum);
@@ -1181,6 +1186,10 @@ float3 SeasonalGrassReflectance(float3 albedo, float anomaly)
     return lerp(albedo, pigment * brightness, abs(anomaly));
 }
 
+#ifdef PIXEL_SLOPE_LUT
+Texture2D<float4> slopeLut : register(t58);
+#endif
+
 // q: planet point from the anchor; up, normal, shoreNormal: face-local; sinLat: sine of the latitude; poleward: the
 // tangent direction towards the nearer pole, face-local; pixel: log2 of the pixel size (m); dqdx, dqdy: q's
 // steps from one pixel to the next (or across a mesh cell), for the textures' filtering; slopeSpread: how the
@@ -1189,7 +1198,7 @@ float3 SeasonalGrassReflectance(float3 albedo, float anomaly)
 Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, float3 shoreNormal, float sinLat, float3 poleward, float pixel,
                           float3 dqdx, float3 dqdy, float slopeSpread, float elevationSpread, float4 strata, float geologyKind = -2.0)
 {
-    const float3 regional = ClimateNoise(q, pixel);                              // the textures' variants, the hue
+    const float3 regional = ClimateNoise(q, pixel); // the textures' variants, the hue
     const float3 upPlanet = up.x * faceX.xyz + up.y * faceY.xyz + up.z * faceZ.xyz;
     const float4 climate = ClimateAt(materialSampler, upPlanet, exp2(pixel));      // the year's rain, temperature, seasons
     const float3 local = Fbm3(q, log2(8000.0), 0.0, pixel, 0.62, 23u);           // snow, rock, brightness
@@ -1242,8 +1251,27 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     // whole of it (CityGrade.hlsli). A 1:2 bank is soil and grass, not scree.
     const float groundSlope = meshSlope * (1.0 - 0.6 * CityBank(upPlanet, elevation));
     // On the same slopes, the snow's: shed past 1.0 to 1.7 (below).
+#ifdef PIXEL_SLOPE_LUT
+    float3 slopeShares;
+    [branch] if (limitShift <= 0.01 || slopeSigma < 0.005 * limitShift
+        || groundSlope + 2.23 * slopeSigma <= 0.43 * limitShift
+        || groundSlope - 2.23 * slopeSigma >= 1.7 * limitShift)
+    {
+        slopeShares = float3(smoothstep(0.65 * limitShift, 1.0 * limitShift, groundSlope),
+                             smoothstep(0.43 * limitShift, 0.75 * limitShift, groundSlope),
+                             smoothstep(1.0 * limitShift, 1.7 * limitShift, groundSlope));
+    }
+    else
+    {
+        const float invL = rcp(limitShift), s = groundSlope * invL, sig = slopeSigma * invL;
+        const float2 uv = float2((s / (s + 1.0) * 255.0 + 0.5) * (1.0 / 256.0),
+                                 (sig / (sig + 0.5) * 127.0 + 0.5) * (1.0 / 128.0));
+        slopeShares = slopeLut.SampleLevel(linearClamp, uv, 0).xyz;
+    }
+#else
     const float3 slopeShares = SlopeShares3(groundSlope, slopeSigma, float4(0.65, 1.0, 0.43, 0.75) * limitShift,
                                             float2(1.0, 1.7) * limitShift);
+#endif
     const float rockBase = slopeShares.x, screeBase = TEXTURE_DETAIL * slopeShares.y;
 #ifdef PIXEL_NEAR_DETAIL
     // The face photo's near detail (FACE_WARP, FACE_BANDS), here, before the textures, where few values are live: read
@@ -1267,6 +1295,12 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     // Sand: deserts and beaches, its ripples turned by a regional wind.
     // The shore's band (docs/recherche-cotes.md): heights of water up to the berm, scaled by the coast's exposure to
     // the waves (CoastExposure) and the open water offshore (CoastFetch).
+#if defined(PIXEL_DRY_RING) || defined(PIXEL_DRY_SURFACE)
+    const float marine = 0.0, beachBand = 0.0, wetBand = 0.0, beachBase = 0.0;
+    const float snowBase = (1.0 - SpreadStep(-3.0, -1.0, temperature, coldSigma)) * (1.0 - slopeShares.z);
+    const bool snowBlankets = snowBase >= 0.999 && (gHeightBlend <= 0.0 || rockBase <= 0.01 || rockBase >= 0.99);
+    const bool beachBlankets = false;
+#else
     const float shoreSigma = ShoreSpread(elevationSpread, meshSlope, pixel);
     const float shoreSlope = SlopeOf(dot(shoreNormal, up));
     float2 exposure = CoastExposure(local.y, pixel);
@@ -1298,6 +1332,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
         ? beachBand * SpreadStep(0.0, 3.0, temperature, coldSigma) * (1.0 - SlopeShare1(meshSlope, slopeSpread, BEACH_SLOPE))
         : 0.0;
     const bool beachBlankets = beachBase >= 0.999 && gHeightBlend <= 0.0;
+#endif
     const float sandAmount = TEXTURE_DETAIL * max((1.0 - SpreadStep(0.08, 0.30, humidity, localRain.y)) * SpreadStep(0.0, 4.0, temperature, coldSigma),
                                                   beachBase);
     float soilAmount = TEXTURE_DETAIL * saturate(1.0 - grassAmount - sandAmount);
@@ -1311,13 +1346,13 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
 #if !defined(NO_MATERIAL_TEXTURES)
     [branch] if (grassAmount > 0.01 && rockBase < 0.99 && !beachBlankets && readUnderSnow)
     {
-#ifdef PIXEL_FAR_TERRAIN
+#if defined(PIXEL_FAR_TERRAIN) || defined(PIXEL_MID_TERRAIN)
         grass = DetailBands(q, pixel, GRASS_BANDS.x, GRASS_BANDS.y, GRASS_BANDS.z, GRASS_BANDS.w, 0x6B3Du);
 #else
         grass = WithBands(GrassTexture(q, pixel), DetailBands(q, pixel, GRASS_BANDS.x, GRASS_BANDS.y, GRASS_BANDS.z, GRASS_BANDS.w, 0x6B3Du));
 #endif
     }
-#ifndef PIXEL_FAR_TERRAIN
+#if !defined(PIXEL_FAR_TERRAIN) && !defined(PIXEL_MID_TERRAIN)
     [branch] if (sandAmount > 0.01 && rockBase < 0.99 && readUnderSnow)
     {
         sand = GeneratedTexture(MATERIAL_SAND, SAND_TILE, MATERIAL_FINE + MATERIAL_SAND, q, dqdx, dqdy, normalPlanet, upPlanet, 8.0 * regional.z, false);
@@ -1351,7 +1386,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
         if (gStrataCell > 0.0)
             strata = PixelStrataShift(q) + float4(0.0, 0.0, 0.0, gStrataRaise);
         const float s = elevation - strata.w, ds = exp2(pixel);
-#ifndef PIXEL_FAR_TERRAIN
+#if !defined(PIXEL_FAR_TERRAIN) && !defined(PIXEL_MID_TERRAIN)
         if (ds < 0.25 * 23.0)
         {
             const float3 phase = 21.5 * Fbm3(q, log2(256.0), log2(32.0), pixel, 0.6, 61u); // about pi, deviation
@@ -1386,8 +1421,9 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     }
 #endif
 
-    // Coastal step 2 wrack & intertidal rock belts (skipped on >95% of inland pixels).
+    // Coastal step 2 wrack & intertidal rock belts (skipped on >95% of inland pixels and in PIXEL_DRY_RING / PIXEL_DRY_SURFACE).
     float wrack = 0.0, algae = 0.0, lichen = 0.0;
+#if !defined(PIXEL_DRY_RING) && !defined(PIXEL_DRY_SURFACE)
     [branch]
     if (elevation - 3.0 * shoreSigma < 3.5 * LICHEN_BELT.y && elevation + 3.0 * shoreSigma > -1.0)
     {
@@ -1398,7 +1434,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
           - ShoreBelow(WRACK_BELT.x * wrackScale, WRACK_BELT.z * wrackScale, exposure, elevation, shoreSigma, land));
         if (wrackBand > 0.001 && beachBase > 0.01)
         {
-#ifdef PIXEL_FAR_TERRAIN
+#if defined(PIXEL_FAR_TERRAIN) || defined(PIXEL_MID_TERRAIN)
             const float wn = 0.0;
 #else
             const float wn = Fbm1(q, log2(16.0), log2(0.5), pixel, 0.6, 0x61A3u);
@@ -1424,6 +1460,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
             }
         }
     }
+#endif
 
     // The borders compare the textures' true heights (m): a ripple of a few millimetres does not uncover the
     // rock in its trough, a rock bump of 20 cm does rise through the sand.
@@ -1504,7 +1541,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
         const float windPack = smoothstep(2.0, 9.0, windSpeed);
         snowCrust = smoothstep(-0.35, 1.35, 0.72 * crustMacro + 0.42 * crustLocal + 0.65 * warmCrust + SNOW_CRUST.z * windPack);
 
-#ifndef PIXEL_FAR_TERRAIN
+#if !defined(PIXEL_FAR_TERRAIN) && !defined(PIXEL_MID_TERRAIN)
         const float3 eastPlanet = normalize(cross(float3(0.0, 1.0, 0.0), upPlanet) + 1e-6);
         const float3 northPlanet = cross(upPlanet, eastPlanet);
         const float windFallbackAngle = 8.0 * regional.z;
@@ -1539,11 +1576,16 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     const float snowSlopeDamp = 1.0 - 0.25 * smoothstep(0.006, 0.06, exp2(pixel));
     m.snowSlope = TangentSlope(snowTexture.slope * snowSlopeDamp, normal);
     // On flat sand the slope cannot reconstruct the wash limit. The offshore sea supplies a physical lower bound.
+#if defined(PIXEL_DRY_RING) || defined(PIXEL_DRY_SURFACE)
+    m.sandyShore = 0.0;
+    m.shoreBands = 0.0;
+#else
     const float wash = max(max(exposure.x, 0.0) * wetTop, 0.85 * marine);
     const float berm = max(max(exposure.x, 0.0) * beachTop, 2.25 * marine);
     m.sandyShore = float4(wash, berm, marine * smoothstep(0.0, 3.0, temperature)
                                       * (1.0 - smoothstep(BEACH_SLOPE.x, BEACH_SLOPE.y, shoreSlope)), marine);
     m.shoreBands = float4(wetBand, wrack, algae, lichen);
+#endif
     return m;
 }
 

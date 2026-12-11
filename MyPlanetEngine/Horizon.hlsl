@@ -15,6 +15,10 @@
 
 RWStructuredBuffer<FaceVertex> verts : register(u0); // the terrain pass's output
 RWStructuredBuffer<float> heights : register(u1);    // compact 4-byte clamped elevation sidecar (NaN when culled)
+RWStructuredBuffer<uint2> faceShadow : register(u2); // compact 8-byte shadow sidecar (.x = asuint(shadow))
+RWStructuredBuffer<uint> cacheState : register(u4);
+RWStructuredBuffer<float4> outPlacement : register(u5);
+cbuffer MeshShift : register(b1) { float3 meshShiftDelta; uint meshShiftFlags; };
 
 // 8x8 spatial tile layout matching TerrainCompute.hlsl: all 32 lanes of a warp are compact 2D neighbours,
 // maximizing L1 cache locality and minimizing loop-length divergence across SunHorizon and SkyVisibility.
@@ -63,15 +67,19 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     float3 d;
     float r2, L;
     PlanePoint(xy, R, d, r2, L);
-    const float3 low = RelativePosition(d, r2, L, R, camAltitude, TERRAIN_MIN_HEIGHT);
-    const float3 high = low + d * (TERRAIN_MAX_HEIGHT - TERRAIN_MIN_HEIGHT);
+    const float3 low = RelativePosition(d, r2, L, R, camAltitude, hSelf);
+    const float3 high = low + d * max(TERRAIN_MAX_HEIGHT - hSelf, 0.0);
+    const bool reuseMesh = (meshShiftFlags & 1u) != 0u || camPlane.z > 0.0;
     if (!MaybeVisible(low, high, 0.0, 6.0 * cellSize))
     {
-        if (camPlane.z > 0.0)
+        if (reuseMesh)
         {
             verts[id].horizon = -1.5707964; // as TerrainCompute.hlsl leaves it
+            outPlacement[id].y = -1.5707964;
             verts[id].shadow = 0.0;
             verts[id].skyVis = 1.0;
+            faceShadow[id].x = 0u;
+            cacheState[id] = 0u;
         }
         return;
     }
@@ -79,9 +87,38 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     const float3 vPos = verts[id].pos;
     const float3 vDir = verts[id].dir;
     const float vElev = verts[id].elevation;
-    float shadow;
-    verts[id].horizon = SunHorizon(heights, xy, vPos, vDir, hSelf, shadow);
-    verts[id].shadow = shadow;
+    const float hPad = 6.0 * cellSize;
+    const float3 groundHigh = vElev < 0.0 ? vPos + vDir * (-vElev + waveAxisX.w) : vPos;
+    bool needHorizon = MaybeVisible(vPos, groundHigh, 0.0, hPad);
+    if (!needHorizon && camForward.w > 0.5)
+    {
+        const float fwd = dot(vPos, camForward.xyz);
+        const float guardDist = 4300.0 + hPad;
+        if (fwd > -hPad && dot(vPos, vPos) < guardDist * guardDist)
+        {
+            const float z = max(fwd, 0.0);
+            needHorizon = abs(dot(vPos, camRight.xyz)) <= 1.65 * camRight.w * z + hPad
+                       && abs(dot(vPos, camUp.xyz)) <= 2.25 * camUp.w * z + hPad;
+        }
+    }
+    const bool sameSun = (meshShiftFlags & 2u) != 0u;
+    uint state = reuseMesh ? cacheState[id] : 0u;
+    if (!sameSun) state &= ~3u;
+    const bool haveSun = needHorizon ? ((state & 2u) != 0u) : ((state & 1u) != 0u);
+    if (!haveSun)
+    {
+        float shadow = hSelf;
+#ifdef AIRLESS_SURFACE
+        const float computedH = needHorizon ? SunHorizon(heights, xy, vPos, vDir, hSelf, shadow, true) : -1.5707964;
+#else
+        const float computedH = SunHorizon(heights, xy, vPos, vDir, hSelf, shadow, needHorizon);
+#endif
+        verts[id].horizon = computedH;
+        outPlacement[id].y = computedH;
+        verts[id].shadow = shadow;
+        faceShadow[id].x = asuint(shadow);
+        state |= needHorizon ? 3u : 1u;
+    }
 #ifdef AIRLESS_SURFACE
     verts[id].skyVis = 1.0;
 #else
@@ -102,14 +139,25 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
         }
         if (needSkyVis)
         {
-            float unusedCell;
-            const uint4 nb = cellSize >= 0.50 ? MeshNeighbours(id, unusedCell) : uint4(0u, 0u, 0u, 0u);
-            verts[id].skyVis = SkyVisibility(verts, heights, xy, vPos, vDir, hSelf, nb, cellSize);
+            if ((state & 4u) == 0u)
+            {
+                float unusedCell;
+                const uint4 nb = cellSize >= 0.50 ? MeshNeighbours(id, unusedCell) : uint4(0u, 0u, 0u, 0u);
+                verts[id].skyVis = SkyVisibility(verts, heights, xy, vPos, vDir, hSelf, nb, cellSize);
+                state |= 4u;
+            }
         }
         else
+        {
             verts[id].skyVis = 1.0;
+            state &= ~4u;
+        }
     }
     else
+    {
         verts[id].skyVis = 1.0;
+        state &= ~4u;
+    }
 #endif
+    cacheState[id] = state;
 }

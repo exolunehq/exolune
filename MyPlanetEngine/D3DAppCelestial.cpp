@@ -116,7 +116,7 @@ void D3DApp::PlaceMoonCamera(double latitude,double longitude,double pitchDown,d
     const double ground=mMoonSurface.Height(MoonVec(up));
     mCamPos=mMoonCentre+up*(mMoonSurface.radius+ground+clearance);
     mGroundHeight=ground;mOceanElevation=-1000;
-    mHistoryValid=mCloudHistoryValid=false;mTerrainKept=false;mWaveReset=true;
+    mHistoryValid=mCloudHistoryValid=false;mTerrainKept=false;mWaveReset=true;++mTeleportGen;
     ResetFlightContact();
 }
 void D3DApp::MoonFlightContact(const FlightPose& before) {

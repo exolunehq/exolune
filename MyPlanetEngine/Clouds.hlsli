@@ -1280,19 +1280,26 @@ CloudPixel CloudTracePixel(float4 scene, float2 pixel, float2 size, bool withClo
     const double sceneDepthKm = scene.a > 0.0 ? (double)scene.a : 0.0l;
     const bool cloudsOn = cloudCameraKm.w > 0.5l && withClouds;
     // The night's key light (CloudMarch): the brightest moon over the camera, seen from Exolune.
-    float brightest = 0.0;
-    [unroll]
-    for (uint moon = 0u; moon < 3u; ++moon)
+    gCloudMoonLight = 0.0;
+    gCloudMoonMuCamera = 0.0;
+    gCloudMoonQ = float3(0.0, 1.0, 0.0);
+    [branch]
+    if (cloudsOn && (camVertical.w >= 20.0 || dot(camVertical.xyz, lightDir.xyz) <= 0.12))
     {
-        const float3 direction = MoonDirectionFrom(moon, camVertical.xyz * PLANET_RADIUS_KM);
-        const float muCamera = dot(direction, camVertical.xyz);
-        const float weight = dot(Moonlight(moon), CELESTIAL_LUMA) * saturate(muCamera + 0.2);
-        if (weight > brightest)
+        float brightest = 0.0;
+        [unroll]
+        for (uint moon = 0u; moon < 3u; ++moon)
         {
-            brightest = weight;
-            gCloudMoonLight = Moonlight(moon);
-            gCloudMoonMuCamera = muCamera;
-            gCloudMoonQ = (float3)CloudNormalizeDP(CloudWeatherBackDP((double3)CelestialWorld(direction), windSinCos));
+            const float3 direction = MoonDirectionFrom(moon, camVertical.xyz * PLANET_RADIUS_KM);
+            const float muCamera = dot(direction, camVertical.xyz);
+            const float weight = dot(Moonlight(moon), CELESTIAL_LUMA) * saturate(muCamera + 0.2);
+            if (weight > brightest)
+            {
+                brightest = weight;
+                gCloudMoonLight = Moonlight(moon);
+                gCloudMoonMuCamera = muCamera;
+                gCloudMoonQ = (float3)CloudNormalizeDP(CloudWeatherBackDP((double3)CelestialWorld(direction), windSinCos));
+            }
         }
     }
 
@@ -1333,7 +1340,8 @@ float3 CloudBeyond(float3 transmission)
 }
 
 // The atmosphere over the scene with the clouds at their distance, at the pixel's centre.
-float4 CloudComposite(float4 scene, float2 pixel, float2 size, CloudPixel clouds, out float4 skyTransport)
+float4 CloudComposite(float4 scene, float2 pixel, float2 size, CloudPixel clouds, out float4 skyTransport,
+                      float3 preloadedSunRGB = 0.0, bool hasSunRGB = false)
 {
     skyTransport=0.0;
     if (abs(taa.y - CLOUD_OPACITY_VIEW) < 0.5)
@@ -1351,7 +1359,7 @@ float4 CloudComposite(float4 scene, float2 pixel, float2 size, CloudPixel clouds
     {
         // The solar attachment is half precision. Bound the removed light by
         // the full surface radiance, and preserve scene exactly when T is 1.
-        const float3 sunRGB = sunPart.Load(int3(pixel, 0)).rgb;
+        const float3 sunRGB = hasSunRGB ? preloadedSunRGB : sunPart.Load(int3(pixel, 0)).rgb;
         surfaceSceneRgb = scene.rgb - min(max(sunRGB, 0.0), max(scene.rgb, 0.0))
             * (1.0 - clouds.surfaceShadowT);
     }

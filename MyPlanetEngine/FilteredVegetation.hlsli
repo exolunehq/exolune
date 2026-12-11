@@ -6,29 +6,29 @@ struct OpticalLayer { float4 sun,sky; };
 struct FilteredStand { OpticalLayer trees,shrubs,herbs; };
 
 // Premultiplied linear transfer and projected area. All three axes interpolate inside a pool.
-OpticalLayer SamplePlantPoolAt(uint pool,float row,float phase,float elevation) {
+OpticalLayer SamplePlantPoolAt(uint pool,float row,float phase,float elevation,bool needSun=true) {
     const float z=((2u*pool)*OPTICS_ELEVATIONS+0.5+elevation*(OPTICS_ELEVATIONS-1))/OPTICS_DEPTH;
     const float3 uv=float3((0.5+(0.5+0.5*phase)*(OPTICS_PHASES-1))/OPTICS_PHASES,(row+0.5)/3.0,z);
     const float3 skyStep=float3(0,0,float(OPTICS_ELEVATIONS)/OPTICS_DEPTH);
     OpticalLayer o;
-    o.sun=vegetationOptics.SampleLevel(linearClamp,uv,0);
+    o.sun=needSun?vegetationOptics.SampleLevel(linearClamp,uv,0):0.0;
     o.sky=vegetationOptics.SampleLevel(linearClamp,uv+skyStep,0);
     return o;
 }
-void AccumulatePool(inout OpticalLayer layer,uint pool,float row,float2 season,float angle,float weight) {
+void AccumulatePool(inout OpticalLayer layer,uint pool,float row,float2 season,float angle,float weight,bool needSun=true) {
     [branch] if (weight>0.0001) {
-        OpticalLayer contribution=SamplePlantPoolAt(pool,row,season.x>0.0?season.x:-season.y,angle);
+        OpticalLayer contribution=SamplePlantPoolAt(pool,row,season.x>0.0?season.x:-season.y,angle,needSun);
         // Each source follows one habit. In a mixed pool both seasonal departures add to the annual mean.
         [branch] if (min(season.x,season.y)>0.0) {
-            const OpticalLayer dry=SamplePlantPoolAt(pool,row,-season.y,angle);
-            const OpticalLayer annual=SamplePlantPoolAt(pool,row,0.0,angle);
+            const OpticalLayer dry=SamplePlantPoolAt(pool,row,-season.y,angle,needSun);
+            const OpticalLayer annual=SamplePlantPoolAt(pool,row,0.0,angle,needSun);
             contribution.sun+=dry.sun-annual.sun; contribution.sky+=dry.sky-annual.sky;
         }
         layer.sun+=weight*contribution.sun; layer.sky+=weight*contribution.sky;
     }
 }
 FilteredStand FilterStand(Materials m,Vegetation v,float3 up,float elevation,float footprint,float down,
-                          bool needTrees = true, bool needShrubs = true) {
+                          bool needTrees = true, bool needShrubs = true, bool needTreeSun = true, bool needShrubSun = true) {
     FilteredStand o=(FilteredStand)0;
     if (VegetationAbsent() || v.able<=0.0) return o;
     const float angle=asin(saturate(down))*(2.0/3.14159265);
@@ -54,18 +54,18 @@ FilteredStand FilterStand(Materials m,Vegetation v,float3 up,float elevation,flo
             // Dryland baseline roles are identical in all regional rows.
             const float regional=(i==1u || i==2u)?0.0:recruitment;
             if (trees && treeWeight[i]>0.0001) {
-                AccumulatePool(o.trees,i,0,season,angle,treeWeight[i]*(1.0-regional));
-                if (regional>0.0001) AccumulatePool(o.trees,i,region,season,angle,treeWeight[i]*regional);
+                AccumulatePool(o.trees,i,0,season,angle,treeWeight[i]*(1.0-regional),needTreeSun);
+                if (regional>0.0001) AccumulatePool(o.trees,i,region,season,angle,treeWeight[i]*regional,needTreeSun);
             }
             if (shrubs && family[i]>0.0001) {
-                AccumulatePool(o.shrubs,i+OPTICS_FAMILIES,0,season,angle,family[i]*(1.0-regional));
-                if (regional>0.0001) AccumulatePool(o.shrubs,i+OPTICS_FAMILIES,region,season,angle,family[i]*regional);
+                AccumulatePool(o.shrubs,i+OPTICS_FAMILIES,0,season,angle,family[i]*(1.0-regional),needShrubSun);
+                if (regional>0.0001) AccumulatePool(o.shrubs,i+OPTICS_FAMILIES,region,season,angle,family[i]*regional,needShrubSun);
             }
         }
         if (trees) {
             const float dryW=broad*(family[1]+family[2])*recruitDry;
             if (dryW>0.0001) AccumulatePool(o.trees,dry.x>dry.y?OPTICS_MAQUIS:OPTICS_MONSOON,
-                1.0+smoothstep(-0.18,0.18,m.regional.x),season,angle,dryW);
+                1.0+smoothstep(-0.18,0.18,m.regional.x),season,angle,dryW,needTreeSun);
             const float treeArea = ColdProjectedArea(ColdWoodyShape(m.coldCover, false), down);
             o.trees.sun *= treeArea; o.trees.sky *= treeArea;
         }

@@ -68,6 +68,9 @@ float2 SampleFoliageShadow(float3 pos, float3 normal, float3 sunDir, bool isLeaf
 
     const float4 c0 = mul(float4(pos, 1.0), foliageSunShadow[0]);
     const float edge0 = max(abs(c0.x), abs(c0.y));
+    if (edge0 < 0.84 && c0.z > 0.0 && c0.z < 1.0)
+        return float2(SampleFoliageCascade(pos, normal, sunDir, isLeaf, 0u), distFade);
+
     const float4 c1 = mul(float4(pos, 1.0), foliageSunShadow[1]);
     const float edge1 = max(abs(c1.x), abs(c1.y));
     if (edge1 >= 0.98 || c1.z <= 0.0 || c1.z >= 1.0)
@@ -77,11 +80,7 @@ float2 SampleFoliageShadow(float3 pos, float3 normal, float3 sunDir, bool isLeaf
     const float weight = distFade * borderFade;
 
     float shadowT;
-    if (edge0 < 0.84 && c0.z > 0.0 && c0.z < 1.0)
-    {
-        shadowT = SampleFoliageCascade(pos, normal, sunDir, isLeaf, 0u);
-    }
-    else if (edge0 < 0.96 && c0.z > 0.0 && c0.z < 1.0)
+    if (edge0 < 0.96 && c0.z > 0.0 && c0.z < 1.0)
     {
         const float t0 = SampleFoliageCascade(pos, normal, sunDir, isLeaf, 0u);
         const float t1 = SampleFoliageCascade(pos, normal, sunDir, isLeaf, 1u);

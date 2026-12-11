@@ -19,7 +19,11 @@
 Texture3D<float4> transmittanceLut   : register(t1); // transmittance to the top of the atmosphere
 Texture3D<float4> multiScatteringLut : register(t2); // multiple scattering, per unit sun illuminance
 Texture3D<float4> skyIrradianceLut   : register(t3); // sky light on a horizontal ground, sun included
+#ifdef ATMOSPHERE_COMPACT_SHADOW
+StructuredBuffer<uint2> shadowMeshCompact : register(t9); // compact 8-byte (shadow, half elev, half waterCov)
+#else
 StructuredBuffer<FaceVertex> shadowMesh : register(t9); // the mesh, with its shadow heights (Horizon.hlsl)
+#endif
 SamplerState linearClamp : register(s0);
 
 static const float BOTTOM = PLANET_RADIUS_KM;
@@ -332,17 +336,38 @@ void ShadowAndGroundAt(ShadowRay ray, float t, float h, out float margin, out fl
     uint4 ids;
     float2 f;
     if (!MeshCell(p.xy * (1000.0 * BOTTOM / p.z), ids, f)) { margin = h + 1.0; return; }
+#ifdef ATMOSPHERE_COMPACT_SHADOW
+    const uint2 sa = shadowMeshCompact[ids.x], sb = shadowMeshCompact[ids.y];
+    const uint2 sc = shadowMeshCompact[ids.z], sd = shadowMeshCompact[ids.w];
+    margin = h - Bilinear(float4(asfloat(sa.x), asfloat(sb.x), asfloat(sc.x), asfloat(sd.x)), f) / 1000.0;
+    meshElevKm = Bilinear(float4(f16tof32(sa.y & 0xFFFFu), f16tof32(sb.y & 0xFFFFu),
+                                 f16tof32(sc.y & 0xFFFFu), f16tof32(sd.y & 0xFFFFu)), f) / 1000.0;
+    meshWet = Bilinear(float4(f16tof32(sa.y >> 16u), f16tof32(sb.y >> 16u),
+                              f16tof32(sc.y >> 16u), f16tof32(sd.y >> 16u)), f);
+#else
     const FaceVertex va = shadowMesh[ids.x], vb = shadowMesh[ids.y], vc = shadowMesh[ids.z], vd = shadowMesh[ids.w];
     margin = h - Bilinear(float4(va.shadow, vb.shadow, vc.shadow, vd.shadow), f) / 1000.0;
     meshElevKm = Bilinear(max(float4(va.elevation, vb.elevation, vc.elevation, vd.elevation), 0.0), f) / 1000.0;
     meshWet = Bilinear(float4(va.waterCoverage, vb.waterCoverage, vc.waterCoverage, vd.waterCoverage), f);
+#endif
 }
 
 float ShadowMargin(ShadowRay ray, float t, float h)
 {
+#ifdef ATMOSPHERE_COMPACT_SHADOW
+    if (!ray.on || erosionMode.w != 0u) return 1.0;
+    if (h > MAX_TERRAIN_HEIGHT / 1000.0) return h;
+    const float3 p = ray.origin + t * ray.direction;
+    uint4 ids;
+    float2 f;
+    if (!MeshCell(p.xy * (1000.0 * BOTTOM / p.z), ids, f)) return h + 1.0;
+    return h - Bilinear(float4(asfloat(shadowMeshCompact[ids.x].x), asfloat(shadowMeshCompact[ids.y].x),
+                               asfloat(shadowMeshCompact[ids.z].x), asfloat(shadowMeshCompact[ids.w].x)), f) / 1000.0;
+#else
     float margin, elevKm, wet;
     ShadowAndGroundAt(ray, t, h, margin, elevKm, wet);
     return margin;
+#endif
 }
 
 // The tables' air is the same everywhere: the haze's ground of the slice being computed (km).
@@ -413,7 +438,7 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
     float rayMieScale = 1.0;
     float3 rayMieTint = float3(1.0, 1.0, 1.0);
     float3 rayWindDirP = float3(1.0, 0.0, 0.0);
-    const bool rayHasMist = shadow.on && erosionMode.w == 0u && camVertical.w < 12.0;
+    const bool rayHasMist = shadow.on && erosionMode.w == 0u && camVertical.w < 12.0 && (shadow.rayStartKm + end > 0.15);
     const bool rayNeedClimate = shadow.on && erosionMode.w == 0u && camVertical.w < 60.0;
     bool rayHasAeolian = false;
     bool rayHasSurfMist = false;
@@ -475,10 +500,21 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
     // Short surface rays (e.g. 10..500 m in forests) span < 0.02 optical depth: fewer steps preserve
     // atmospheric radiance and relief shadow edges while eliminating redundant per-step fetches.
     const float raySpan = end - start;
-    if (shadow.on && !hasCloud && steps == 12u)
+    if (shadow.on && steps == 12u)
     {
-        if (raySpan < 0.15) steps = 4u;
-        else if (raySpan < 0.50) steps = 6u;
+        if (!hasCloud)
+        {
+            if (raySpan < 0.06) steps = 1u;
+            else if (raySpan < 0.25) steps = 2u;
+            else if (raySpan < 0.80) steps = 4u;
+            else if (raySpan < 2.50) steps = 6u;
+            else if (raySpan < 8.00) steps = 8u;
+        }
+        else
+        {
+            if (raySpan < 1.50) steps = 6u;
+            else if (raySpan < 6.00) steps = 8u;
+        }
     }
     const float dt = raySpan / steps;
     uint cloudStepK = 0xffffffffu;
@@ -490,10 +526,14 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         cloudSplitF = saturate((clampedKm - (start + cloudStepK * dt)) / max(dt, 1.0e-6));
     }
     float3 light = 0.0;
-    const bool constGround = shadow.on && raySpan < 2.0;
+    const bool constGround = shadow.on && raySpan < 4.0;
     const float groundConst = constGround ? GroundAlong(shadow, 0.5 * (start + end)) : 0.0;
     float hA = HeightAlong(h0, mu, start), marginA = ShadowMargin(shadow, start, hA);
-    float groundA = constGround ? groundConst : GroundAlong(shadow, start);
+    float groundA = constGround ? groundConst : (hA > GROUND_MAX_KM + HAZE_TOP_KM + 12.0 * HAZE_TOP_WIDTH_KM ? 0.0 : GroundAlong(shadow, start));
+#ifndef ATMOSPHERE_TABLE
+    const float maxMoonFlux = shadow.on ? max(dot(Moonlight(0), 1.0), max(dot(Moonlight(1), 1.0), dot(Moonlight(2), 1.0))) : 0.0;
+    const bool anyActiveMoon = shadow.on && maxMoonFlux > 0.0;
+#endif
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
     float lastShaftT = -1e9;
     float cachedCloudT = 1.0;
@@ -507,8 +547,9 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         const float h = HeightFrom(h0Term + t * (2.0 * r0 * mu + t), r);
         const float muS = clamp((r0 * muS0 + t * nu) / r, -1.0, 1.0);
         const float hB = HeightAlong(h0, mu, t + 0.5 * dt);
-        const float groundM = constGround ? groundConst : GroundAlong(shadow, t);
-        const float groundB = constGround ? groundConst : GroundAlong(shadow, t + 0.5 * dt);
+        const bool skipHighGround = !constGround && (min(hA, min(h, hB)) > GROUND_MAX_KM + HAZE_TOP_KM + 12.0 * HAZE_TOP_WIDTH_KM) && muS > 0.05;
+        const float groundB = constGround ? groundConst : (skipHighGround ? 0.0 : GroundAlong(shadow, t + 0.5 * dt));
+        const float groundM = constGround ? groundConst : (skipHighGround ? 0.0 : 0.5 * (groundA + groundB));
         Medium m = MediumAlong(hA, h, hB, float3(groundA, groundM, groundB));
 #ifdef ATMOSPHERE_LOCAL_MIST
         if (rayNeedClimate)
@@ -520,10 +561,26 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
             m.extinction += (regMieExt - baseMieExt);
         }
 #endif
-        float marginM, meshElevKm, meshWet;
-        ShadowAndGroundAt(shadow, t, h, marginM, meshElevKm, meshWet);
+        float marginM, meshElevKm = 0.0, meshWet = 0.0;
         const float marginB = ShadowMargin(shadow, t + 0.5 * dt, hB);
-        float lit = 0.5 * (LitPart(marginA, marginM) + LitPart(marginM, marginB));
+        float lit;
+#ifdef ATMOSPHERE_LOCAL_MIST
+        if (rayHasMist || rayHasAeolian)
+        {
+            ShadowAndGroundAt(shadow, t, h, marginM, meshElevKm, meshWet);
+            lit = 0.5 * (LitPart(marginA, marginM) + LitPart(marginM, marginB));
+        }
+        else
+#endif
+        if (steps <= 2u && raySpan < 0.25)
+        {
+            lit = LitPart(marginA, marginB);
+        }
+        else
+        {
+            marginM = ShadowMargin(shadow, t, h);
+            lit = 0.5 * (LitPart(marginA, marginM) + LitPart(marginM, marginB));
+        }
         float cloudT = 1.0;
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
         // Crepuscular cloud sun shafts through boundary-layer haze & valley mist (skipped in high orbit / far rays).
@@ -696,7 +753,7 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         source *= SUN_ILLUMINANCE;
 #ifndef ATMOSPHERE_TABLE
         // Secondary sources scatter through this same air; skipped in daylight when < 1e-6 of sunlight.
-        if (shadow.on) {
+        if (anyActiveMoon && !(muS > 0.05 && maxMoonFlux < 1.0e-6 * SUN_ILLUMINANCE.y * muS)) {
             const float dayRef = muS > 0.05 ? SUN_ILLUMINANCE.y * muS : 0.0;
             const float3 view=normalize(shadow.direction);
             const float3 up=normalize(shadow.origin+view*t);

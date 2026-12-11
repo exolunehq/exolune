@@ -11,6 +11,9 @@ struct VOut {
     float4 position:SV_POSITION; float3 ray:TEXCOORD0; nointerpolation uint instance:TEXCOORD1;
     nointerpolation float4 azTrig:TEXCOORD2; nointerpolation float4 elTrig:TEXCOORD3;
     nointerpolation uint4 viewIndex:TEXCOORD4; nointerpolation float2 viewBlend:TEXCOORD5;
+    nointerpolation float4 sunTransVis:TEXCOORD6; nointerpolation float4 skyIrrMu:TEXCOORD7;
+    nointerpolation float3 colourVarMul:TEXCOORD8; nointerpolation float3 localSun:TEXCOORD9;
+    nointerpolation float3 plantUp:TEXCOORD10; nointerpolation float3 plantScale:TEXCOORD11;
 };
 
 // Une projection dont le support coupe le plan proche ne possède pas de borne finie en NDC.
@@ -65,8 +68,10 @@ VOut VSMain(uint vertex:SV_VertexID,uint id:SV_InstanceID) {
     sincos(1.57079632679*e1/max(viewsY-1,1),se1,ce1);
     float4 azTrig=float4(sa0,ca0,sa1,ca1), elTrig=float4(se0,ce0,se1,ce1);
     uint4 viewIndex=uint4(a0,a1,e0,e1); float2 viewBlend=frac(float2(az,el));
+    float4 viewW=float4((1-viewBlend.x)*(1-viewBlend.y),viewBlend.x*(1-viewBlend.y),(1-viewBlend.x)*viewBlend.y,viewBlend.x*viewBlend.y);
     float4 centre=base+0.5*y;
     [unroll] for (uint v=0; v<4; ++v) {
+        if (viewW[v]<=1e-6) continue;
         float sa=(v&1) ? sa1 : sa0, ca=(v&1) ? ca1 : ca0;
         float se=(v&2) ? se1 : se0, ce=(v&2) ? ce1 : ce0;
         float4 right=radius*(ca*x-sa*z);
@@ -110,5 +115,19 @@ VOut VSMain(uint vertex:SV_VertexID,uint id:SV_InstanceID) {
     result.azTrig=azTrig; result.elTrig=elTrig; // Both states share the same camera directions and draw command. Only the atlas slice changes.
     if ((flags&GROUND_FLOWER_FLAG)!=0u && FlowerClosed(o.axisY.y)) viewIndex.zw+=viewsY;
     result.viewIndex=viewIndex; result.viewBlend=viewBlend;
-    result.instance=id; return result;
+    result.instance=id;
+    const float strength=saturate(volumeParams.x);
+    const float muS=dot(up,lightDir.xyz), h=max(o.elevation,0.0)/1000.0;
+    const float haze=RegionalGround(PlanetDirection(up));
+    const float valleyVis=1.0-0.18*saturate((haze-h)/0.30);
+    result.sunTransVis=float4(SunTransmittance(h,muS,haze),valleyVis);
+    result.skyIrrMu=float4(SkyIrradiance(h,muS,haze),muS);
+    uint hash=o.seed ^ 0xd32a9b5du; hash^=hash>>16; hash*=0x7feb352du; hash^=hash>>15;
+    const float variation=(((hash&65535u)/65535.0)*2.0-1.0)*min(max(volumeParams.y,0.09),0.11)*strength;
+    const float valVar=((((hash>>16)&65535u)/65535.0)*2.0-1.0)*0.08*strength;
+    result.colourVarMul=float3(1.0+variation,1.0+0.35*variation,1.0-0.55*variation)*(1.0+valVar);
+    result.localSun=normalize(ToLocalVector(lightDir.xyz,o));
+    result.plantUp=up;
+    result.plantScale=scale;
+    return result;
 }

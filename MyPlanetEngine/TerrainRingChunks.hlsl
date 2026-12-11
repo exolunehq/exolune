@@ -4,10 +4,14 @@
 //   Bucket 0: contour && near && !cornice  -> mTerrainShadeNearPSO
 //   Bucket 1: contour && !near && !cornice -> mTerrainShadePSO
 //   Bucket 2: !contour && near && !cornice -> mTerrainShadeScreenNearPSO
-//   Bucket 3: !contour && !near && !far && !cornice -> mTerrainShadeScreenPSO
+//   Bucket 3: !contour && !near && !mid && !far && !dry && !cornice -> mTerrainShadeScreenPSO
 //   Bucket 4: !contour && far && !cornice  -> mTerrainShadeFarPSO
 //   Bucket 5: contour && cornice           -> corniceShade (PATCHLIST, ONLY chunks with active cliff cornice/fold!)
 //   Bucket 6: !contour && cornice          -> corniceScreen (PATCHLIST, ONLY chunks with active cliff cornice/fold!)
+//   Bucket 7: !contour && dry && !mid && !far && !cornice -> mTerrainShadeDryPSO
+//   Bucket 8: !contour && mid && !far && !cornice         -> mTerrainShadeMidPSO
+//   Bucket 9: !contour && drySurface && near && !cornice  -> mTerrainShadeDryNearPSO
+//   Bucket 10: !contour && drySurface && !near && !mid && !far && !dry && !cornice -> mTerrainShadeDryScreenPSO
 #include "Planet.hlsli"
 #include "PlanetSettings.hlsli"
 #include "HabitatReview.hlsli"
@@ -23,8 +27,8 @@ cbuffer RingChunkSettings : register(b1)
 };
 
 StructuredBuffer<FaceVertex> verts : register(t0);
-RWByteAddressBuffer ringArgs : register(u0);   // 7 buckets * MAX_RING_CHUNKS * 20 bytes
-RWByteAddressBuffer ringCounts : register(u1); // 7 uints
+RWByteAddressBuffer ringArgs : register(u0);   // 9 buckets * MAX_RING_CHUNKS * 20 bytes
+RWByteAddressBuffer ringCounts : register(u1); // 9 uints
 
 static const uint  CHUNKS_PER_RING = 24u; // 768 quads / 32 quads per chunk
 static const uint  MAX_RING_CHUNKS = 2048u * 12u; // max disjoint same-bucket runs per ring = 12
@@ -48,7 +52,7 @@ groupshared float4 gOuterPosE[129];
 groupshared float4 gOuterMeta[129];
 groupshared uint   gInnerCornice[129];
 groupshared uint   gOuterCornice[129];
-groupshared uint   gChunkFlags[CHUNKS_PER_RING];   // bit 0: anyVisible, bit 1: anyContour, bit 2: anyCornice
+groupshared uint   gChunkFlags[CHUNKS_PER_RING];   // bit 0: anyVisible, bit 1: anyContour, bit 2: anyCornice, bit 3: anyNotDry
 groupshared uint   gChunkMinDist[CHUNKS_PER_RING]; // IEEE-754 bits of min non-negative distance
 
 void EmitRun(uint bucket, uint startIndex, uint indexCount)
@@ -80,6 +84,9 @@ void CSMain(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
     const bool filterBank = ((uint)(taa.z + 0.5) & SHORE_FILTER_FLAG) != 0u;
     const bool rivers = EROSION_RAVINES && EROSION_RIVERS && erosionMode.x >= 2u;
     const bool mayUnresolve = ringCell > CREASE_MIN_CELL;
+    const float ringInnerHalfWidth = faceParams.x * pow(ringParams.y, (float)r);
+    const bool ringBeyondFine = ringInnerHalfWidth > 1.22 * faceParams.x;
+    const float dryDistLimit = max(nearDistLimit, max(250.0, foliageShadowInfo.w + 20.0));
     const float bankReach = 40.0 + 2.5 * ringCell;
     const float band = 3.0 * (rivers ? lerp(CONTOUR_CHANNEL_BAND.x, CONTOUR_CHANNEL_BAND.z,
                                             smoothstep(CONTOUR_CHANNEL_BAND.y, CONTOUR_CHANNEL_BAND.w, ringCell)) : 1.0) * ringCell;
@@ -125,6 +132,8 @@ void CSMain(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
 
         bool contour = false;
         bool hasCornice = false;
+        bool notDry = true;
+        bool notDrySurface = true;
         float qMinDist = 1.0e30;
         if (vis)
         {
@@ -171,6 +180,11 @@ void CSMain(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                    || (mayUnresolve && ((!(wLo >= band) && !(wHi <= -band))
                                      || (xHi > 0.0 && xLo < 1.0)
                                      || (eLo < 3.0 * heightBand && eHi > -3.0 * heightBand)));
+            const float shoreLimit = max(50.0, 4.0 * heightBand + 20.0);
+            notDrySurface = contour || hasCornice
+                         || eLo <= shoreLimit || xHi > 0.0 || wLo < max(bankReach, band) || mobile > 0.0;
+            notDry = notDrySurface || !ringBeyondFine
+                  || qMinDist < dryDistLimit || (qMinDist * taa.w < 0.05);
         }
 
         const uint chunk = (pass << 2u) + (tid >> 5u);
@@ -178,7 +192,9 @@ void CSMain(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         {
             const uint wf = (WaveActiveAnyTrue(vis) ? 1u : 0u)
                           | (WaveActiveAnyTrue(contour) ? 2u : 0u)
-                          | (WaveActiveAnyTrue(hasCornice) ? 4u : 0u);
+                          | (WaveActiveAnyTrue(hasCornice) ? 4u : 0u)
+                          | (WaveActiveAnyTrue(vis && notDry) ? 8u : 0u)
+                          | (WaveActiveAnyTrue(vis && notDrySurface) ? 16u : 0u);
             const float wm = WaveActiveMin(qMinDist);
             if (WaveIsFirstLane())
             {
@@ -190,7 +206,7 @@ void CSMain(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         {
             if (vis)
             {
-                InterlockedOr(gChunkFlags[chunk], 1u | (contour ? 2u : 0u) | (hasCornice ? 4u : 0u));
+                InterlockedOr(gChunkFlags[chunk], 1u | (contour ? 2u : 0u) | (hasCornice ? 4u : 0u) | (notDry ? 8u : 0u) | (notDrySurface ? 16u : 0u));
                 InterlockedMin(gChunkMinDist[chunk], asuint(qMinDist));
             }
         }
@@ -219,9 +235,15 @@ void CSMain(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                 else if (anyContour)
                     bkt = (minDist < nearDistLimit) ? 0u : 1u;
                 else if (minDist < nearDistLimit)
-                    bkt = 2u;
+                    bkt = ((flags & 16u) == 0u) ? 9u : 2u;
                 else if (minDist >= 10000.0 && minDist * taa.w >= 44.0)
                     bkt = 4u;
+                else if (minDist >= 2000.0 && minDist * taa.w >= 8.5)
+                    bkt = 8u;
+                else if ((flags & 8u) == 0u)
+                    bkt = 7u;
+                else if ((flags & 16u) == 0u)
+                    bkt = 10u;
                 else
                     bkt = 3u;
             }

@@ -14,6 +14,11 @@
 
 RWStructuredBuffer<FaceVertex> outVerts : register(u0);
 RWStructuredBuffer<float> outHeights : register(u1); // compact 4-byte clamped elevation sidecar (NaN when culled)
+RWStructuredBuffer<uint2> outFaceShadow : register(u2); // compact 8-byte (shadow, half elev, half waterCov)
+RWStructuredBuffer<float4> outSplinePos : register(u3); // compact 16-byte (pos, elevation) for SplineNormal
+RWStructuredBuffer<uint> outCacheState : register(u4);
+RWStructuredBuffer<float4> outPlacement : register(u5); // compact 16-byte (clampedElev, horizon, waterLevel, 0) for placement
+cbuffer MeshShift : register(b1) { float3 meshShiftDelta; uint meshShiftFlags; };
 
 [numthreads(64, 1, 1)]
 void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
@@ -105,6 +110,10 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
         {
             const float nanVal = asfloat(0x7fc00000u);
             outHeights[id] = nanVal;
+            outFaceShadow[id] = uint2(0u, 0u);
+            outSplinePos[id] = float4(nanVal.xxx, 0.0);
+            outCacheState[id] = 0u;
+            outPlacement[id] = float4(nanVal, -1.5707964, 0.0, 0.0);
             if (id < faceVertexCount)
             {
                 FaceVertex hidden = (FaceVertex)0;
@@ -128,12 +137,24 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
         none.pos = nanVal.xxx;
         outVerts[id] = none;
         outHeights[id] = nanVal;
+        outFaceShadow[id] = uint2(0u, 0u);
+        outSplinePos[id] = float4(nanVal.xxx, 0.0);
+        outCacheState[id] = 0u;
+        outPlacement[id] = float4(nanVal, -1.5707964, 0.0, 0.0);
         return;
     }
 #endif
-    // The mesh is the previous frame's (D3DApp::Draw, camPlane.z): a vertex computed then has the same terrain.
-    if (camPlane.z > 0.0 && !nadirOnly && (asuint(outVerts[id].pos.x) & 0x7fffffffu) <= 0x7f800000u)
+    // The mesh is the previous frame's or an anchored shift (D3DApp::Draw): keep computed terrain and translate only cam-relative pos.
+    const bool reuseMesh = (meshShiftFlags & 1u) != 0u || camPlane.z > 0.0;
+    if (!probe && reuseMesh && !nadirOnly && (asuint(outVerts[id].pos.x) & 0x7fffffffu) <= 0x7f800000u)
+    {
+        if (any(meshShiftDelta != 0.0))
+        {
+            outVerts[id].pos -= meshShiftDelta;
+            outSplinePos[id].xyz -= meshShiftDelta;
+        }
         return;
+    }
 
     // Octave filtering: the cell size on the unit sphere (tangential, the largest) bounds the noise frequency.
     gMaxFrequency = L / (MESH_BAND_LIMIT * cellSize);
@@ -171,4 +192,13 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     v.skyVis = 1.0;
     outVerts[id] = v;
     outHeights[id] = max(v.elevation, TERRAIN_MIN_HEIGHT);
+    outFaceShadow[id] = uint2(0u, f32tof16(max(v.elevation, 0.0)) | (f32tof16(saturate(v.waterCoverage)) << 16u));
+    outSplinePos[id] = float4(v.pos, v.elevation);
+    outCacheState[id] = 0u;
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+    const float placeElev = (v.corniceSite >> 31) != 0u ? v.corniceOffset : v.elevation;
+#else
+    const float placeElev = v.elevation;
+#endif
+    outPlacement[id] = float4(max(placeElev, TERRAIN_MIN_HEIGHT), -1.5707964, v.water.w, 0.0);
 }

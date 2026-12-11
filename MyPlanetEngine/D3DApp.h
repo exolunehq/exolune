@@ -318,6 +318,9 @@ protected:
     ComPtr<ID3D12PipelineState> mAirlessObjectCandidatesPSO,mAirlessObjectPlacementPSO,mAirlessObjectPSO;
     ComPtr<ID3D12PipelineState> mTerrainShadeScreenPSO; // the same under a full screen relief, without its contour
     ComPtr<ID3D12PipelineState> mTerrainShadeFarPSO;    // far terrain (>= 44 m footprint, >= 10 km): no close-up textures/near flora
+    ComPtr<ID3D12PipelineState> mTerrainShadeMidPSO;    // mid terrain (>= 8.5 m footprint, >= 2 km): keeps RockSurface/water/crowns
+    ComPtr<ID3D12PipelineState> mTerrainShadeDryPSO;    // dry inland rings (fineWeight=0, sea=0, outside foliage/char shadows)
+    ComPtr<ID3D12PipelineState> mTerrainShadeDryNearPSO, mTerrainShadeDryScreenPSO; // dry inland near/screen terrain (sea=0, inland=0)
     // Both near the ground, with the rock's near detail (PixelShaderNear.hlsl): under NearDetailClearance (m) above it,
     // where its pixels come under 25 cm; higher up its code, never run, cost up to 0.1 ms.
     ComPtr<ID3D12PipelineState> mTerrainShadeNearPSO, mTerrainShadeScreenNearPSO;
@@ -446,6 +449,13 @@ protected:
     ObjGroundKey mObjGroundKey = {};
     UINT mObjGroundParity = 0;
     bool mObjGroundReset = true;
+    struct PlantCacheKey {
+        float seasonX, seasonY, seasonZ, seasonW, cityEnabled;
+        UINT surfaceFlags, taaBits, activeMoon;
+        UINT erosionMode[3];
+    };
+    PlantCacheKey mPlantCacheKey = {};
+    bool mPlantCacheKeyValid = false;
 
     Glare mGlare; // the lens's glare over the composite image, with MYPLANETENGINE_GLARE
     Adaptation mAdaptation; // the eye's local adaptation, a pyramid of the image's light read by the tone map
@@ -460,6 +470,7 @@ protected:
 
     // Atmosphere tables, computed once at startup: transmittance, multiple scattering, sky irradiance.
     ComPtr<ID3D12Resource> mAtmosphereLuts[3];
+    ComPtr<ID3D12Resource> mSlopeLut;
     // The clouds (Clouds.hlsli): their weather turns east with the wind on one shared clock, independent of the camera
     // and of the render count; paused at startup at MYPLANETENGINE_WEATHER_TIME, 0 by default (Space, V: x5).
     double mWeatherTime = 0.0, mWeatherRate = 1.0, mWindTime = 0.0;
@@ -505,6 +516,10 @@ protected:
     FrameConstants* mNadirConstants = nullptr;   // in a flight (round 8)
     ComPtr<ID3D12Resource> mFaceVertexBuffer; // written by the compute shader, then its horizon and shadow height
     ComPtr<ID3D12Resource> mFaceHeightBuffer; // compact 4-byte clamped elevation sidecar for Horizon.hlsl (NaN when culled)
+    ComPtr<ID3D12Resource> mFaceShadowBuffer; // compact 8-byte (shadow, half elev, half waterCov) for AtmospherePass
+    ComPtr<ID3D12Resource> mFaceSplinePos;    // compact 16-byte (pos, elevation) for SplineNormal
+    ComPtr<ID3D12Resource> mFacePlacement;    // compact 16-byte (clampedElev, horizon, waterLevel, 0) for placement
+    ComPtr<ID3D12Resource> mFaceCacheState;   // per-vertex horizon/skyVis cache flags (bit0=shadow, bit1=horizon, bit2=skyVis)
     ComPtr<ID3D12PipelineState> mHorizonPSO; // the march toward the sun: horizon and shadow height (Horizon.hlsl)
     ComPtr<ID3D12Resource> mFinePositions; // the fine grid: positions and elevations
     ComPtr<ID3D12Resource> mFineNormals;   // its normals, read by the pixel shader
@@ -518,7 +533,7 @@ protected:
     ComPtr<ID3D12Resource> mContourCellLists, mContourCellArgs, mContourCellArgsStart;
     static const UINT RingChunksPerRing = RingVertexCount / 64; // max disjoint same-bucket runs per ring (768/32/2 = 12)
     static const UINT MaxRingChunks = MaxRings * RingChunksPerRing;
-    static const UINT RingChunkBuckets = 7;
+    static const UINT RingChunkBuckets = 11;
     ComPtr<ID3D12Resource> mRingChunkArgs, mRingChunkCounts, mRingChunkCountsZero;
     D3D12_INDEX_BUFFER_VIEW mContourCellView = {};
     // Temporal 2x2-quad-aligned terrain reuse (TerrainTemporalReproject.hlsl).
@@ -630,7 +645,7 @@ protected:
                              SinkRatio, GapPixels, TuftsPlaced, TuftArguments, TuftInstances, PlantsPlaced = 21, PlantInstances = 23,
                              PlantFloating = 27, PlantGap, PlantsCoarse, PlantCoarseInstances = 31,
                              DeadwoodPlaced = COUNT_DEADWOOD, DeadwoodArguments = DEADWOOD_ARGUMENTS,
-                             OutcropsPlaced = COUNT_OUTCROPS, OutcropArguments = OUTCROP_ARGUMENTS, ObjectCounters = TUFT_PREP_DISPATCH + 3 };
+                             OutcropsPlaced = COUNT_OUTCROPS, OutcropArguments = OUTCROP_ARGUMENTS, ObjectCounters = PLANT_SCRATCH_COUNT + 1 };
     static constexpr float ObjectsView = 13.0f; // the objects' diagnostic view, MYPLANETENGINE_VIEW=objects
     static constexpr float HeightView = 25.0f;  // the height seen over the ground, then the distance: every object drawn
     ComPtr<ID3D12RootSignature> mObjectRootSignature, mTuftPrepRoot;
@@ -644,7 +659,7 @@ protected:
     ComPtr<ID3D12PipelineState> mOutcropPSO, mOutcropShadowPSO;
     ComPtr<ID3D12CommandSignature> mObjectCommandSignature;
     ComPtr<ID3D12Resource> mObjectInstances;
-    ComPtr<ID3D12Resource> mTuftPrepBuffer;
+    ComPtr<ID3D12Resource> mTuftPrepBuffer, mTuftLodIds, mTuftLodArgs, mTuftLodArgsReset;
     ComPtr<ID3D12Resource> mObjectCounters;
     ComPtr<ID3D12Resource> mObjectCandidates;    // the first pass's list
     ComPtr<ID3D12Resource> mObjectDispatch;      // the second pass's dispatch, then the candidates' count
@@ -746,6 +761,7 @@ protected:
         bool batchReset = false;
         bool batchSample = false;
         UINT teleportGen = 0;
+        UINT64 plantSeq = 0;
         Vec3d worldProbePos = {};
         double worldProbeWeatherTime = 0.0;
         LARGE_INTEGER cpuMarks[5] = {};
@@ -754,6 +770,7 @@ protected:
     UINT mFrameSlot = 0;
     UINT mTeleportGen = 0;
     bool mRanPlantPlacement = false;
+    UINT64 mNextPlantSeq = 0, mPlantPlacementSeq = 0, mRetiredPlantSeq = 0;
     void ReadBatch();
     UINT BatchCaptureFrame() const;
     bool BeginBatchFrame();
@@ -843,6 +860,16 @@ protected:
     double mMeshOuterSpan = 0.0;
     double mMeshHalfWidth = 0.0;
     UINT mMeshRingCount = 0;
+    bool mMeshAnchorValid = false;
+    bool mMeshAnchorFullScreen = false;
+    UINT mMeshAnchorTeleportGen = 0;
+    UINT mMeshAnchorErosionMode = 0;
+    UINT mConsecutiveMeshRebuilds = 0;
+    float mMeshAnchorFineWeight = 0.0f;
+    float mMeshAnchorWave = 0.0f;
+    float mMeshAnchorCityPads = 0.0f;
+    double mPrevMeshCamPlaneX = 0.0, mPrevMeshCamPlaneY = 0.0, mPrevMeshCamHeight = 0.0;
+    XMFLOAT3 mPrevMeshSunDir = { 0.0f, 0.0f, 0.0f };
     bool mLooking = false;
     POINT mLastMouse = {};
 

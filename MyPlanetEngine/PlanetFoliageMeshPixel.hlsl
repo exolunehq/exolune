@@ -69,9 +69,13 @@ Result PSMain(VOut i) {
     float2 duvdx=ddx(i.uv), duvdy=ddy(i.uv);
     ObjectInstance o=plants[i.instance];
     const bool wood=(reserved&(1u<<(uint)i.material))==0u;
-    const float footprint=max(length(ddx(i.barkPosition)),length(ddy(i.barkPosition)));
-    const float2 bark=wood?BarkBands(i.barkPosition,footprint):0.0;
-    const float2 barkDerivative=float2(ddx(bark.x),ddy(bark.x));
+    float footprint=0.0;
+    float2 bark=0.0, barkDerivative=0.0;
+    [branch] if (wood) {
+        footprint=max(length(ddx(i.barkPosition)),length(ddy(i.barkPosition)));
+        bark=BarkBands(i.barkPosition,footprint);
+        barkDerivative=float2(ddx(bark.x),ddy(bark.x));
+    }
     if (i.lodCoverage.x>0.0 || i.lodCoverage.y<1.0) {
         float r=FoliageCoverageSample(i.position.xy,o.seed,1u);
         if (r<i.lodCoverage.x || r>=i.lodCoverage.y) discard;
@@ -88,6 +92,7 @@ Result PSMain(VOut i) {
     // Curved cutout leaves need subpixel coverage at their edges, not a
     // binary outline. Depth and material passes use the same seed and frame.
     ClipFoliageCoverage(i.position.xy,saturate((colour.a-0.5)/alphaWidth+0.5),o);
+    const float3 plantUp=PlantUp(o), plantScale=Scale(o), invScale=1.0/plantScale, plantZ=cross(o.axisX,plantUp);
     if (!wood && o.axisY.z<0.0) colour.rgb=TreeLeafPigment(colour.rgb,DrawTreeSeason(o.axisY.z));
     if (GameVegetation() && species<SHRUB && i.rootBlend>0.0)
         colour.rgb=lerp(colour.rgb,PlantGroundColour(o),0.72*saturate(i.rootBlend));
@@ -99,14 +104,16 @@ Result PSMain(VOut i) {
         const float dryLum=lerp(luminance,max(luminance*1.38,0.16),dry);
         colour.rgb=lerp(colour.rgb,dryLum*float3(1.38,1.12,0.58),green*dry);
     }
-    if ((flags&1u)==0) return OutputVolume(colour.rgb,i.normal,i.pos,o,i.localHeight,false,1,1,0,i.visibility0,i.visibility1);
+    if ((flags&1u)==0) return OutputVolume(colour.rgb,i.normal,i.pos,o,i.localHeight,false,1,1,0,i.visibility0,i.visibility1,plantUp,plantZ,invScale);
     float3 normalMap=meshNormal.SampleGrad(meshAnisotropicWrap,uv,duvdx,duvdy).xyz;
     float3 mask=meshMask.SampleGrad(meshAnisotropicWrap,uv,duvdx,duvdy).xyz;
     float3 normal;
     if (wood) {
         normal=MaterialNormal(i.normal,normalMap,i.pos,dpdx,dpdy,duvdx,duvdy,1.0);
     } else {
-        const float3 crownDir=FoliageCrownNormal(i.pos,o);
+        const float3 relPos=i.pos-o.pos;
+        const float3 localP=float3(dot(relPos,o.axisX),dot(relPos,plantUp),dot(relPos,plantZ))*invScale;
+        const float3 crownDir=FoliageCrownNormalLocal(localP,o.axisX,plantUp,plantZ,invScale,o);
         const float3 leafNormal=LeafMaterialNormal(i.normal,crownDir,normalMap,dpdx,dpdy,duvdx,duvdy,0.55);
         const float crownShare=GroundPlant(o) ? 0.32 : 0.46;
         normal=normalize(lerp(leafNormal,crownDir,crownShare));
@@ -119,12 +126,11 @@ Result PSMain(VOut i) {
             const float base=1.0-smoothstep(0.08,0.85,max(0.0,i.barkPosition.y));
             const float habitat=PlantMoss(o)*MossShelter(DrawTreeCover(o.axisY.z))*base*PlanetFoliageStoredWindShare(o);
             const MossMaterial moss=LocalMoss(i.barkPosition,footprint,habitat,0.24*i.rootBlend);
-            const float3 up=PlantUp(o), side=o.axisX, across=cross(side,up);
-            const float3 slope=moss.slope.x*side+moss.slope.y*up+moss.slope.z*across;
+            const float3 slope=moss.slope.x*o.axisX+moss.slope.y*plantUp+moss.slope.z*plantZ;
             normal=normalize(normal-moss.weight*(slope-normal*dot(slope,normal)));
             colour.rgb=lerp(colour.rgb,moss.albedo,moss.weight);
             mask.y=lerp(mask.y,0.96,moss.weight);
         }
     }
-    return OutputVolume(colour.rgb,normal,i.pos,o,i.localHeight,true,mask.x,mask.y,mask.z,i.visibility0,i.visibility1);
+    return OutputVolume(colour.rgb,normal,i.pos,o,i.localHeight,true,mask.x,mask.y,mask.z,i.visibility0,i.visibility1,plantUp,plantZ,invScale);
 }

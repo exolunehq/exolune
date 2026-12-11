@@ -83,6 +83,9 @@ void D3DApp::QueueWalkGround() {
     if (mView==View::Walk && mWalkPatchValid && !NearMoon(mWalkFoot) && Length(newCentre-mWalkPatchCentre)<.45
         && std::abs(anchor-mWalkPatchAnchor)<.35) return;
     mWalkPatchAnchor=anchor;
+#else
+    // Reuse the 4 m x 4 m (9x9 @ 0.5 m) walking patch while the walker stays inside its central 0.9 m square.
+    if (mView==View::Walk && mWalkPatchValid && !NearMoon(mWalkFoot) && Length(newCentre-mWalkPatchCentre)<.45) return;
 #endif
     mWalkPatchCentre=newCentre;
     Vec3d east=Cross(kNorth,up);
@@ -298,7 +301,7 @@ void D3DApp::ToggleWalking() {
         SetView(mWalkReturnView);
         if (mView==View::Free) { mCamPos=mWalkReturnPos; mCamForward=mWalkReturnForward; mCamUp=mWalkReturnUp; }
         else UpdateShip(0);
-        mWaveReset=true; mGroundHeight=0; mWorldValid=mWorldWeatherValid=mWeatherFilterValid=mWorldPending=false; mAudio.ResetWorld();
+        mWaveReset=true; ++mTeleportGen; mGroundHeight=0; mWorldValid=mWorldWeatherValid=mWeatherFilterValid=mWorldPending=false; mAudio.ResetWorld();
         return;
     }
     if (TransportInView() && !mTransport.CanWalk()) {
@@ -315,6 +318,7 @@ void D3DApp::ToggleWalking() {
         mWalkFoot=centre+Normalize(up*radius+exit)*radius;
     }
     // One query on disembarkation prevents a frame underground after a descent from orbit.
+    WaitForPreviousFrame();
     Check(mCommandAllocator->Reset(),"Walking allocator reset failed.");
     Check(mCommandList->Reset(mCommandAllocator.Get(),nullptr),"Walking list reset failed.");
     QueueWalkGround();
@@ -345,9 +349,9 @@ void D3DApp::ToggleWalking() {
     if (Length(forward)<1e-6) forward=mWalkPatchY;
     mCamForward=Normalize(forward);
     SetView(View::Walk); mCamUp=up; mCamPos=mWalkFoot+up*mWalker.eye;
-    mWalkPatchValid=true; mWalkJump=false; mWaveReset=true;
+    mWalkPatchValid=true; mWalkJump=false; mWaveReset=true; ++mTeleportGen;
     mGroundHeight=h; mOceanElevation=float(h); mWorldPending=mWorldValid=mWorldWeatherValid=mWeatherFilterValid=false; mAudio.ResetWorld();
-    mHistoryValid=mCloudHistoryValid=false; mPlanetPlantPlacement.Reset();
+    mHistoryValid=mTerrainHistoryValid=mCloudHistoryValid=false; mPlanetPlantPlacement.Reset();
 }
 
 FootContact D3DApp::CurrentFootContact() const {
@@ -421,7 +425,7 @@ void D3DApp::QueueWorldSound() {
         const double altitude = Length(mCamPos) - PlanetRadius;
         if(mDiagnosticView>0.5f || (altitude-mGroundHeight>96 && (!mCloudsOn || altitude>8000))) return;
         if(mWorldValid && mFrameNumber%6u!=0u && Length(mCamPos-mWorldProbePos)<0.01) return;
-    } else if(mWorldValid && mClock<mWorldNextProbe && Length(mCamPos-mWorldProbePos)<120.0) return;
+    } else if(mWorldValid && mClock<mWorldNextProbe && Length(mCamPos-mWorldProbePos)<(mView==View::Walk?0.35:120.0)) return;
     ID3D12DescriptorHeap* heaps[]={mSrvHeap.Get()}; mCommandList->SetDescriptorHeaps(1,heaps);
     mCommandList->SetComputeRootSignature(mWorldSoundRoot.Get()); mCommandList->SetPipelineState(mWorldSoundPSO.Get());
     mCommandList->SetComputeRootConstantBufferView(0,mConstantBuffer->GetGPUVirtualAddress());
@@ -435,7 +439,7 @@ void D3DApp::QueueWorldSound() {
     barrier=CD3DX12_RESOURCE_BARRIER::Transition(mWorldSound.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     mCommandList->ResourceBarrier(1,&barrier); mWorldPending=true; mWorldProbePos=mCamPos;
     mWorldProbeWeatherTime = mWeatherTime;
-    mWorldNextProbe=mClock+(mView==View::Walk?0.0:0.1); // resolve small surface patches at walking speed
+    mWorldNextProbe=mClock+0.1; // 10 Hz idle refresh; walking probes immediately every 0.35 m
 }
 
 void D3DApp::ReadWorldSound(UINT slot) {

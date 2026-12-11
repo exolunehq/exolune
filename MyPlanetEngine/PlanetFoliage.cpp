@@ -793,7 +793,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         impostorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,7,32), shadowRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,55);
     CD3DX12_ROOT_PARAMETER gp[13]; gp[0].InitAsConstantBufferView(0); gp[1].InitAsShaderResourceView(0);
     gp[2].InitAsShaderResourceView(30); gp[3].InitAsConstants(sizeof(Settings)/4,1);
-    gp[4].InitAsDescriptorTable(1,&lutRange,D3D12_SHADER_VISIBILITY_PIXEL); gp[5].InitAsDescriptorTable(1,&mapRange,D3D12_SHADER_VISIBILITY_PIXEL);
+    gp[4].InitAsDescriptorTable(1,&lutRange,D3D12_SHADER_VISIBILITY_ALL); gp[5].InitAsDescriptorTable(1,&mapRange,D3D12_SHADER_VISIBILITY_ALL);
     gp[6].InitAsDescriptorTable(1,&impostorRange,D3D12_SHADER_VISIBILITY_PIXEL);
     gp[7].InitAsShaderResourceView(39,0,D3D12_SHADER_VISIBILITY_VERTEX);
     gp[8].InitAsShaderResourceView(41,0,D3D12_SHADER_VISIBILITY_VERTEX);

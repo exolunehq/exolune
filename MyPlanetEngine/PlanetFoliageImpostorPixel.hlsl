@@ -5,6 +5,9 @@ struct VOut {
     noperspective centroid float4 position : SV_POSITION; float3 ray : TEXCOORD0; nointerpolation uint instance : TEXCOORD1;
     nointerpolation float4 azTrig:TEXCOORD2; nointerpolation float4 elTrig:TEXCOORD3;
     nointerpolation uint4 viewIndex:TEXCOORD4; nointerpolation float2 viewBlend:TEXCOORD5;
+    nointerpolation float4 sunTransVis:TEXCOORD6; nointerpolation float4 skyIrrMu:TEXCOORD7;
+    nointerpolation float3 colourVarMul:TEXCOORD8; nointerpolation float3 localSun:TEXCOORD9;
+    nointerpolation float3 plantUp:TEXCOORD10; nointerpolation float3 plantScale:TEXCOORD11;
 };
 Texture2DArray<float4> impostorColour : register(t32);
 Texture2DArray<float4> impostorNormalDepth : register(t33);
@@ -48,19 +51,19 @@ Result PSMain(VOut input) {
     const bool reflection=camForward.w<0.0;
     ClipCrownAdmission(input.position.xy,i);
     if (!reflection) Transition(input.position.xy, i, false);
-    const float3 plantUp = PlantUp(i), plantSide = i.axisX, plantZ = cross(plantSide, plantUp), plantScale = Scale(i);
+    const float3 plantUp = input.plantUp, plantSide = i.axisX, plantZ = cross(plantSide, plantUp), plantScale = input.plantScale;
     const float3 invScale = 1.0 / plantScale;
     float3 origin = float3(dot(-i.pos, plantSide), dot(-i.pos, plantUp), dot(-i.pos, plantZ)) * invScale;
     float3 ray = normalize(float3(dot(input.ray, plantSide), dot(input.ray, plantUp), dot(input.ray, plantZ)) * invScale);
     uint a0=input.viewIndex.x, a1=input.viewIndex.y, e0=input.viewIndex.z, e1=input.viewIndex.w;
     float2 f = input.viewBlend;
+    float4 w = float4((1-f.x)*(1-f.y), f.x*(1-f.y), (1-f.x)*f.y, f.x*f.y);
     ViewSample samples[4];
     SampleColour(a0,e0,input.azTrig.x,input.azTrig.y,input.elTrig.x,input.elTrig.y,origin,ray,samples[0]);
     SampleColour(a1,e0,input.azTrig.z,input.azTrig.w,input.elTrig.x,input.elTrig.y,origin,ray,samples[1]);
     SampleColour(a0,e1,input.azTrig.x,input.azTrig.y,input.elTrig.z,input.elTrig.w,origin,ray,samples[2]);
     SampleColour(a1,e1,input.azTrig.z,input.azTrig.w,input.elTrig.z,input.elTrig.w,origin,ray,samples[3]);
     float4 c[4]={samples[0].color,samples[1].color,samples[2].color,samples[3].color};
-    float4 w = float4((1-f.x)*(1-f.y), f.x*(1-f.y), (1-f.x)*f.y, f.x*f.y);
     float4 covered = w * float4(c[0].a,c[1].a,c[2].a,c[3].a);
     float alpha = dot(covered, 1.0); clip(alpha - FOLIAGE_PROXY_ALPHA_MIN);
     // Une vue proche peut soutenir une silhouette absente des autres vues.
@@ -104,7 +107,8 @@ Result PSMain(VOut input) {
     const float coherence=saturate(length(norm)/alpha);
     float3 worldNorm = plantSide*(norm.x*invScale.x) + plantUp*(norm.y*invScale.y) + plantZ*(norm.z*invScale.z);
     worldNorm = dot(worldNorm, worldNorm) > 1e-12 ? normalize(worldNorm) : plantUp;
-    Result result=OutputVolume(colour, worldNorm, surfacePos, i, hitLocal.y, false,1,1,0,visibility0,visibility1,coherence);
+    Result result=OutputVolume(colour, worldNorm, surfacePos, i, hitLocal.y, false,1,1,0,visibility0,visibility1,coherence,
+                               input.sunTransVis,input.skyIrrMu,input.colourVarMul,input.localSun,plantUp,hitLocal,plantZ,invScale);
     if (reflection) clip(1.0-result.depth);
     return result;
 }

@@ -5,15 +5,16 @@
 // The individual tree/shrub lists retain their donor's visibility and detail budget.
 // Return that donor's view and cover while sampling the displaced canopy only once.
 void WoodlandTerrainHandoff(float3 q, float pixel, Materials m, float height, float grade, float3 viewPoint,
-                            float3 localUp, inout Vegetation v, inout float3 sourceView)
+                            float3 localUp, inout Vegetation v, inout float3 sourceView, out float layoutStrength)
 {
     float density=1.0;
     float3 offset=0.0;
+    layoutStrength=0.0;
     [branch] if (((uint)detailAnchor.w & WOODLAND_LAYOUT_FLAG) != 0u && GeneratedVegetationBank()) {
-        const float strength=WoodlandLayoutStrength(DrylandCrownHabitat(m,v),m,v,grade);
-        [branch] if (abs(strength)>=0.002) {
+        layoutStrength=WoodlandLayoutStrength(DrylandCrownHabitat(m,v),m,v,grade);
+        [branch] if (abs(layoutStrength)>=0.002) {
             const float3 up=normalize((float3)detailAnchor.xyz*detailOrigin.w+q);
-            offset=WoodlandTransport(q-up*height,up,strength,pixel,true,density);
+            offset=WoodlandTransport(q-up*height,up,layoutStrength,pixel,true,density);
         }
     }
     WoodsAt(q+offset,pixel,v);
@@ -25,6 +26,13 @@ void WoodlandTerrainHandoff(float3 q, float pixel, Materials m, float height, fl
         sourceView.x=length(source);
         sourceView.y=saturate(-dot(source,localUp)/max(sourceView.x,1e-4));
     }
+}
+
+void WoodlandTerrainHandoff(float3 q, float pixel, Materials m, float height, float grade, float3 viewPoint,
+                            float3 localUp, inout Vegetation v, inout float3 sourceView)
+{
+    float unusedStrength;
+    WoodlandTerrainHandoff(q,pixel,m,height,grade,viewPoint,localUp,v,sourceView,unusedStrength);
 }
 
 // A displaced stand sets the mean number of stems, not the local shade on soil between

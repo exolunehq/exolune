@@ -98,6 +98,7 @@ void D3DApp::ApplyCityWalking() {
     // A moon's surface already carries its bank's grading (Airless::MoonGrades): only Exolune's probe is natural.
     if(!city||city!=&mCity)return;
     const Anchor k=AnchorOf(*city);
+    if(Dot(Normalize(mWalkPatchCentre-centre),k.up)<0.9999)return;
     const Vec3d origin=centre+k.up*double(city->Radius());
     for(int y=0;y<WalkTerrain::Side;++y)for(int x=0;x<WalkTerrain::Side;++x){
         const Vec3d point=mWalkPatchCentre+mWalkPatchX*((x-WalkTerrain::Side/2)*WalkTerrain::Cell)+mWalkPatchY*((y-WalkTerrain::Side/2)*WalkTerrain::Cell);
@@ -112,7 +113,9 @@ void D3DApp::ConstrainCityWalking(Vec3d& next) {
     Vec3d centre;City* city=CityAt(mWalkFoot,centre);
     if(!city)return;
     const Anchor k=AnchorOf(*city);const double radius=city->Radius();
-    const Vec3d origin=k.up*radius,old=mWalkFoot-centre-origin,wanted=next*radius-origin;
+    const Vec3d footUp=Normalize(mWalkFoot-centre);
+    if(Dot(footUp,k.up)<0.9999)return;
+    const Vec3d origin=k.up*radius,old=footUp*radius-origin,wanted=next*radius-origin;
     double x=Dot(wanted,k.east),y=Dot(wanted,k.north);
     if(!city->ResolveMovement(Dot(old,k.east),Dot(old,k.north),x,y,mWalker.elevation))return;
     next=Normalize(origin+k.east*x+k.north*y);

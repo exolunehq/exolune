@@ -29,6 +29,7 @@
 #endif
 
 StructuredBuffer<FaceVertex> mesh : register(t0);         // the mesh as drawn
+StructuredBuffer<float4> facePlacement : register(t3);   // compact 16-byte (clampedElev, horizon, waterLevel, 0)
 RWStructuredBuffer<ObjectInstance> instances : register(u0);
 RWByteAddressBuffer counters : register(u1);              // the indirect draw's arguments, then the measures
 
@@ -85,7 +86,8 @@ float MeshCell(float2 xy)
 
 // The elevation the mesh draws at the face-plane point xy: the triangle over it, as the index buffer splits the cells
 // (D3DApp.cpp), interpolated; max(e, 0) as its vertices are placed. False off the mesh, or by a culled vertex.
-bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out float3 normal, out float waterLevel, bool grassRoot)
+bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out float3 normal, out float waterLevel,
+                     bool grassRoot = false, bool needNormal = false)
 {
     elevation = 0.0;
     waterLevel = 0.0;
@@ -143,6 +145,20 @@ bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out floa
         }
         bary.x = 1.0 - bary.y - bary.z;
     }
+    if (!grassRoot && !needNormal)
+    {
+        [unroll]
+        for (int k = 0; k < 3; ++k)
+        {
+            const float4 p = facePlacement[ids[k]];
+            if ((asuint(p.x) & 0x7fffffffu) > 0x7f800000u) // culled: NaN
+                return false;
+            elevation += bary[k] * p.x;
+            horizon += bary[k] * p.y;
+            waterLevel += bary[k] * p.z;
+        }
+        return true;
+    }
     float3 corners[3];
     [unroll]
     for (int k = 0; k < 3; ++k)
@@ -172,11 +188,6 @@ bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out floa
     normal = normalize(cross(corners[1] - corners[0], corners[2] - corners[0]));
     normal *= normal.z < 0.0 ? -1.0 : 1.0; // up, roughly: the face's z
     return true;
-}
-
-bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out float3 normal, out float waterLevel)
-{
-    return MeshElevationAt(xy, elevation, horizon, normal, waterLevel, false);
 }
 
 bool MeshElevationAt(float2 xy, out float elevation, out float horizon, out float3 normal)
@@ -471,11 +482,11 @@ RWByteAddressBuffer dispatch : register(u3);      // the second pass's group cou
 // slot, compacted in order afterwards (PlanetPlantPlacement).
 RWStructuredBuffer<uint4> stableTileRecords : register(u4);
 RWStructuredBuffer<uint2> stableValues : register(u5);
-RWStructuredBuffer<ObjectInstance> stablePlantScratch : register(u6);
+RWStructuredBuffer<PlantScratchEntry> stablePlantScratch : register(u6);
 RWStructuredBuffer<uint2> stableMasks : register(u7);
-RWStructuredBuffer<uint4> groundRead : register(u8);   // the tiles' exact ground: last frame's, this frame's
-RWStructuredBuffer<uint4> groundWrite : register(u9);
-RWByteAddressBuffer groundClaims : register(u10);
+RWStructuredBuffer<uint4> tileCache : register(u8);     // persistent tile ground + habitat (128K * 8 slots * 14 uint4s)
+RWStructuredBuffer<uint4> plantCache : register(u9);    // persistent plant/transport exact ground (256K * 8 slots * 2 uint4s)
+globallycoherent RWByteAddressBuffer cacheFrames : register(u10); // per-slot last-used frame (0..TILE_SLOTS-1 tiles, TILE_SLOTS.. plants)
 #include "PlantPlacement.hlsli"
 #elif !defined(AIRLESS_SURFACE)
 RWByteAddressBuffer meadowRoots : register(u4); // review-only tail of the object buffer
@@ -594,7 +605,7 @@ uint WriteMeadowRoots(Candidate k, float3 pos, float3 upLocal, float elevation, 
             const float3 centred = pos + offset + float3(camPlane.xy, faceParams.y + faceParams.z);
             float height, horizon, water;
             float3 normal;
-            if (MeshElevationAt(faceParams.y * centred.xy / centred.z, height, horizon, normal, water, true)
+            if (MeshElevationAt(faceParams.y * centred.xy / centred.z, height, horizon, normal, water, true, true)
                 && height > max(0.0, water) + 0.025 && dot(normal, upLocal) > 0.84)
             {
                 offset += upLocal * (height - elevation);
@@ -614,16 +625,34 @@ uint WriteMeadowRoots(Candidate k, float3 pos, float3 upLocal, float elevation, 
 }
 #endif
 
+#ifdef PLANET_STABLE_PLANTS
+groupshared uint gPlantBlockVisible;
+groupshared float3 gPlantWoodlandSweep;
+groupshared float gPlantWoodlandPad;
+#endif
+
 [numthreads(8, 8, 1)]
-void CullMain(uint3 id : SV_DispatchThreadID)
+void CullMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
 {
-    const uint plane = id.z % planeCount, slice = sliceBase + id.z / planeCount;
+    const uint sliceBaseId = sliceBase & 0xFFu;
+    const uint plane = id.z % planeCount, slice = sliceBaseId + id.z / planeCount;
 #ifdef PLANET_STABLE_PLANTS
     // All threads in this variant are plant tiles; larger octaves precede smaller ones within activeSlices.
-    const uint activePlantSlices = 7u - (sliceBase - PLANT_SLICE);
+    const uint activePlantSlices = 7u - (sliceBaseId - PLANT_SLICE);
     const uint tileIndex = ((((activePlantSlices - 1u) - id.z / planeCount) * planeCount + plane) * 512u + id.y) * 512u + id.x;
     stableValues[tileIndex] = uint2(0, 0);
-    CullPlantTile(id, slice, plane);
+    if (threadInGroup == 0u)
+    {
+        float3 blockSweep = 0.0;
+        float blockPad = 0.0;
+        gPlantBlockVisible = PlantBlockVisible(groupId.xy, slice, plane, blockSweep, blockPad);
+        gPlantWoodlandSweep = blockSweep;
+        gPlantWoodlandPad = blockPad;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (gPlantBlockVisible == 0u)
+        return;
+    CullPlantTile(id, slice, plane, gPlantWoodlandSweep, gPlantWoodlandPad);
     return;
 #endif
     const uint kind = SliceClass(slice);
@@ -712,7 +741,7 @@ ByteAddressBuffer candidateCount : register(t2);
 void GroundMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
 {
     LoadGradients(threadInGroup, 64); // before any return: every thread must reach the barrier
-    if (id.x >= min(candidateCount.Load(12), CANDIDATES))
+    if (id.x >= min(candidateCount.Load(12), PLANT_MISS_CAPACITY))
         return;
     PlantGroundJob(candidates.Load4(32u * id.x), candidates.Load4(32u * id.x + 16u));
 }
@@ -722,8 +751,13 @@ void GroundMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupInd
 void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
 {
     LoadGradients(threadInGroup, 64); // before any return: every thread must reach the barrier
+#ifdef PLANET_STABLE_PLANTS
+    if (id.x >= min(candidateCount.Load(12), PLANT_TILE_CAPACITY))
+        return;
+#else
     if (id.x >= min(candidateCount.Load(12), CANDIDATES))
         return;
+#endif
     const uint4 record = candidates.Load4(16 * id.x);
 #ifdef PLANET_STABLE_PLANTS
     const bool isPass2 = record.w != 0u;

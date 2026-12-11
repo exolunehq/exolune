@@ -13,6 +13,8 @@ ByteAddressBuffer tuftData : register(t0);
 StructuredBuffer<FaceVertex> objectGround : register(t4);
 ByteAddressBuffer objectCounters : register(t5);
 RWStructuredBuffer<TuftPrepData> outTuftPrep : register(u0);
+RWStructuredBuffer<uint> outTuftIds : register(u1);
+RWByteAddressBuffer outTuftLodArgs : register(u2);
 
 static const uint TUFT_INSTANCES_OFFSET = 17u * 4u; // TUFT_ARGUMENTS + 1u in ObjectPlacement.hlsl
 
@@ -67,6 +69,11 @@ void CSMain(uint id : SV_DispatchThreadID)
     prep.sunTransScat = float4(sunTrans, transport.sunScatter);
 
     const float dist = length(o.pos);
+    const bool farLod = (dist >= 42.0) && (o.burial >= 0.0);
+    uint lodSlot;
+    outTuftLodArgs.InterlockedAdd(farLod ? 24u : 4u, 1u, lodSlot);
+    if (lodSlot < CLASS_CAPACITY)
+        outTuftIds[(farLod ? CLASS_CAPACITY : 0u) + lodSlot] = id;
     const float distFade = 1.0 - smoothstep(48.0, 82.0, dist);
     if (distFade > 0.0)
     {

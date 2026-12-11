@@ -11,6 +11,7 @@ static const unsigned int COUNT_OUTCROPS = 46, OUTCROP_ARGUMENTS = 47;
 static const unsigned int PLANT_CLASSIFY_DISPATCH = OUTCROP_ARGUMENTS + 5;
 static const unsigned int MEADOW_GROUPS_DRAWN = PLANT_CLASSIFY_DISPATCH + 3;
 static const unsigned int TUFT_PREP_DISPATCH = MEADOW_GROUPS_DRAWN + 1;
+static const unsigned int PLANT_SCRATCH_COUNT = TUFT_PREP_DISPATCH + 3;
 static const unsigned int MEADOW_GROUP_BLADES = 4, MEADOW_GROUPS = TUFT_BLADES / MEADOW_GROUP_BLADES;
 static const unsigned int MEADOW_SHAPES = 4;
 static const unsigned int MEADOW_SUPPORT_BASE = 4 * CLASS_CAPACITY + DEADWOOD_CAPACITY + OUTCROP_CAPACITY;

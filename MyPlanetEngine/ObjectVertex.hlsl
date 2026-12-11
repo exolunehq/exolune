@@ -18,6 +18,7 @@
 // The same root descriptor points at the tuft class. The optional tail stores one packed offset per group.
 ByteAddressBuffer tuftData : register(t0);
 StructuredBuffer<TuftPrepData> tuftPrep : register(t7);
+StructuredBuffer<uint> tuftIds : register(t57);
 ObjectInstance LoadTuft(uint instanceId)
 {
     const uint start = instanceId * 64u;
@@ -39,6 +40,7 @@ StructuredBuffer<ShapeVertex> shapes : register(t8);       // the class's shapes
 ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
 #ifdef OBJECT_IS_TUFT
+    instanceId = tuftIds[instanceId];
     ObjectInstance o = LoadTuft(instanceId);
     float2 tuftShape = 1.0;
     if (((uint)detailAnchor.w & COLD_HABITAT_FLAG) != 0u) {

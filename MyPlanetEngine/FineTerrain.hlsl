@@ -8,6 +8,7 @@
 #include "Mesh.hlsli"
 
 RWStructuredBuffer<FineSample> outFine : register(u0); // position/elevation and the same evaluation's inland water
+cbuffer MeshShift : register(b1) { float3 meshShiftDelta; uint meshShiftFlags; };
 
 // Under a full screen relief, a pixel reads this grid only where one of its 4 x 4 screen texels misses the sea-level
 // sphere (PixelShader.hlsl, ScreenNormal): near the limb. The band holds those texels (about 5 pixels, 8 kept), the
@@ -67,9 +68,13 @@ void CSMain(uint3 threadId : SV_DispatchThreadID, uint threadInGroup : SV_GroupI
         outFine[id].terrain = nanTerrain;
         return;
     }
-    // The mesh is the previous frame's (D3DApp::Draw, camPlane.z): a point computed then has the same terrain.
-    if (camPlane.z > 0.0 && (asuint(outFine[id].terrain.x) & 0x7fffffffu) <= 0x7f800000u)
+    // The mesh is the previous frame's or an anchored shift (D3DApp::Draw): translate kept fine samples cleanly.
+    if (((meshShiftFlags & 1u) != 0u || camPlane.z > 0.0) && (asuint(outFine[id].terrain.x) & 0x7fffffffu) <= 0x7f800000u)
+    {
+        if (any(meshShiftDelta != 0.0))
+            outFine[id].terrain.xyz -= meshShiftDelta;
         return;
+    }
     // erosionMode.y: the screen relief covers every pixel at full weight (D3DApp::Draw).
     if (erosionMode.y != 0u)
     {

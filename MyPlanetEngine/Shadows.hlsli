@@ -32,7 +32,7 @@ bool MeshHeight(SHADOW_HEIGHTS heights, float2 xy, out float height)
     return true;
 }
 
-float SunHorizon(SHADOW_HEIGHTS heights, float2 xy, float3 p, float3 up, float h, out float shadow)
+float SunHorizon(SHADOW_HEIGHTS heights, float2 xy, float3 p, float3 up, float h, out float shadow, bool needHorizon = true)
 {
     const float R = faceParams.y, camAltitude = faceParams.z, n = faceParams.w;
     const float3 sun = lightDir.xyz;
@@ -44,11 +44,35 @@ float SunHorizon(SHADOW_HEIGHTS heights, float2 xy, float3 p, float3 up, float h
     shadow = h;
     float2 way = R * sun.xy - sun.z * xy;
     if (dot(way, way) < 1e-12 * R * R)
-        return asin(horizon);
+        return needHorizon ? asin(horizon) : -1.5707964;
     way = normalize(way);
     const float minU = max(0.50, abs(h) * 2.5e-4);
     const float invN2 = 2.0 / n;
     float u = max(invN2 * max(faceParams.x, SquareRadius(MeshChartPoint(xy))), minU);
+    if (needHorizon)
+    {
+        [loop]
+        for (uint k = 0; k < 1024; ++k)
+        {
+            const float2 at = xy + u * way;
+            const float2 chart = MeshChartPoint(at);
+            float e;
+            if (!MeshHeight(heights, chart, e))
+                break;
+            float3 d;
+            float r2, L;
+            PlanePoint(at, R, d, r2, L);
+            const float3 q = RelativePosition(d, r2, L, R, camAltitude, e) - p;
+            const float3 top = q + d * (TERRAIN_MAX_HEIGHT - e);
+            horizon = max(horizon, dot(q, up) * rsqrt(dot(q, q)));
+            rise = max(rise, dot(q, across));
+            if (dot(top, up) * rsqrt(dot(top, top)) < max(horizon, lowerLimb) && dot(top, across) < rise)
+                break;
+            u += max(max(invN2 * max(faceParams.x, SquareRadius(chart)), 0.25 * minU), HORIZON_STEP * u);
+        }
+        shadow = h + rise / max(1.0 - sinSun * sinSun, 1e-6);
+        return asin(horizon);
+    }
     [loop]
     for (uint k = 0; k < 1024; ++k)
     {
@@ -62,14 +86,13 @@ float SunHorizon(SHADOW_HEIGHTS heights, float2 xy, float3 p, float3 up, float h
         PlanePoint(at, R, d, r2, L);
         const float3 q = RelativePosition(d, r2, L, R, camAltitude, e) - p;
         const float3 top = q + d * (TERRAIN_MAX_HEIGHT - e);
-        horizon = max(horizon, dot(q, up) * rsqrt(dot(q, q)));
         rise = max(rise, dot(q, across));
-        if (dot(top, up) * rsqrt(dot(top, top)) < max(horizon, lowerLimb) && dot(top, across) < rise)
+        if (dot(top, across) < rise)
             break;
         u += max(max(invN2 * max(faceParams.x, SquareRadius(chart)), 0.25 * minU), HORIZON_STEP * u);
     }
     shadow = h + rise / max(1.0 - sinSun * sinSun, 1e-6);
-    return asin(horizon);
+    return -1.5707964;
 }
 
 bool MeshHeightValid(SHADOW_HEIGHTS heights, float2 xy, out float height)

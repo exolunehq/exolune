@@ -160,6 +160,7 @@ float PresenceField(float3 q, float pixel, uint seed, float widest, float thresh
     const float norm = widest == PRESENCE_SCALES.x ? 0.5 * sqrt((1.0 - gain * gain) / (1.0 - pow(gain, 2.0 * count)))
                                                    : (1.0 - gain) / (1.0 - pow(gain,count));
     const float invOneMinusGain = rcp(1.0 - gain);
+    const float endAmp = loopEnd >= first ? pow(gain, (float)(loopEnd - first + 1)) : 0.0;
     float sum = 0.0, amplitude = 1.0;
     [loop]
     for (int j = first; j <= loopEnd; ++j)
@@ -173,7 +174,7 @@ float PresenceField(float3 q, float pixel, uint seed, float widest, float thresh
         const int rem = loopEnd - j;
         if (rem <= 0)
             break;
-        const float tail = amplitude * (1.0 - pow(gain, (float)rem)) * invOneMinusGain;
+        const float tail = (amplitude - endAmp) * invOneMinusGain;
         if (abs(sum * norm - threshold) > 1.01 * NOISE3_BOUND * tail * norm + reach)
             break;
     }
@@ -255,15 +256,12 @@ void ApplyTropicalTreeLight(float2 climate, inout Vegetation v)
 }
 
 // Fast slab tree cover only: skips edge (regionSigma.y/patchSigma.y), shrubs, and shade light fields.
-void PlacedTreesOnlyAt(float3 q, float pixel, Materials m, float height, float grade, inout Vegetation v)
+void PlacedTreesOnlyAt(float3 q, float pixel, Materials m, float height, float grade, inout Vegetation v, float preLayoutStrength)
 {
     float density = 1.0;
-    [branch] if (((uint)detailAnchor.w & WOODLAND_LAYOUT_FLAG) != 0u && GeneratedVegetationBank()) {
-        const float strength = WoodlandLayoutStrength(DrylandCrownHabitat(m,v),m,v,grade);
-        [branch] if (abs(strength) >= 0.002) {
-            const float3 up = normalize((float3)detailAnchor.xyz * detailOrigin.w + q);
-            q += WoodlandTransport(q-up*height,up,strength,pixel,true,density);
-        }
+    [branch] if (abs(preLayoutStrength) >= 0.002) {
+        const float3 up = normalize((float3)detailAnchor.xyz * detailOrigin.w + q);
+        q += WoodlandTransport(q-up*height,up,preLayoutStrength,pixel,true,density);
     }
     const float3 direction = normalize((float3)detailAnchor.xyz * detailOrigin.w + q);
     const float drainage = planetMap.SampleLevel(materialSampler, direction, MapLevel(direction, max(16000.0, exp2(pixel)))).z;
@@ -279,6 +277,14 @@ void PlacedTreesOnlyAt(float3 q, float pixel, Materials m, float height, float g
     v.stand = v.wood * Presence(patch, patchSigma, stands, drive);
     v.layoutDensity = density;
     v.tropical = TropicalStand(TropicalFormationClimate(m,v),v.stand);
+}
+
+void PlacedTreesOnlyAt(float3 q, float pixel, Materials m, float height, float grade, inout Vegetation v)
+{
+    float strength = 0.0;
+    if (((uint)detailAnchor.w & WOODLAND_LAYOUT_FLAG) != 0u && GeneratedVegetationBank())
+        strength = WoodlandLayoutStrength(DrylandCrownHabitat(m, v), m, v, grade);
+    PlacedTreesOnlyAt(q, pixel, m, height, grade, v, strength);
 }
 
 void PlacedWoodsAt(float3 q, float pixel, Materials m, float height, float grade, inout Vegetation v)

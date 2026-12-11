@@ -15,8 +15,12 @@ void PlanetPlantPlacement::Initialize(ID3D12Device* device,ID3D12RootSignature* 
     mBlockSums=Buffer(device,UINT64(blocks)*8); mBlockOffsets=Buffer(device,UINT64(blocks)*8);
     mSuperSums=Buffer(device,UINT64(super)*8); mSuperOffsets=Buffer(device,UINT64(super)*8); mTotals=Buffer(device,8);
     mTiles=Buffer(device,UINT64(TileCapacity)*16); mTileDispatch=Buffer(device,16);
-    mMasks=Buffer(device,UINT64(TileCapacity)*8); mScratch=Buffer(device,UINT64(TileCapacity)*16*64);
-    mGround=Buffer(device,UINT64(GroundSlots)*2*32); mGroundClaims=Buffer(device,UINT64(GroundSlots)*4); mGroundZero=Buffer(device,UINT64(GroundSlots)*32); // committed: zeroed
+    mMasks=Buffer(device,UINT64(TileCapacity)*8); mScratch=Buffer(device,UINT64(ScratchCapacity)*ScratchEntryBytes);
+    const UINT64 tileBytes = UINT64(TileSlots) * TileStrideU4 * 16;
+    const UINT64 plantBytes = UINT64(PlantSlots) * PlantStrideU4 * 16;
+    const UINT64 frameBytes = UINT64(TileSlots + PlantSlots) * 4;
+    mTileCache=Buffer(device,tileBytes); mPlantCache=Buffer(device,plantBytes);
+    mCacheFrames=Buffer(device,frameBytes); mCacheZero=Buffer(device,ZeroChunkBytes); // committed: zeroed
     mMisses=Buffer(device,UINT64(MissCapacity)*32); mMissArgs=Buffer(device,512);
     mMissArgsReset=CreateBuffer(device,512,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     {
@@ -60,7 +64,7 @@ void PlanetPlantPlacement::Scan(ID3D12GraphicsCommandList* list,UINT length) {
 }
 
 void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignature* objectRoot,ID3D12CommandSignature* dispatchSignature,
-    D3D12_GPU_VIRTUAL_ADDRESS frame,ID3D12Resource* mesh,ID3D12Resource* instances,ID3D12Resource* counters,
+    D3D12_GPU_VIRTUAL_ADDRESS frame,ID3D12Resource* mesh,ID3D12Resource* facePlacement,ID3D12Resource* instances,ID3D12Resource* counters,
     D3D12_GPU_DESCRIPTOR_HANDLE materials,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE tectonics,
     const void* placementConstants,UINT constantWords,UINT planes,UINT activeSlices,D3D12_GPU_DESCRIPTOR_HANDLE foldTable,
     ID3D12QueryHeap* tsHeap,UINT tsBase) {
@@ -68,40 +72,62 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     if (activeSlices == 0) { for (UINT i=0;i<7;++i) stamp(i); return; }
     const UINT tileCount=512*512*activeSlices*planes;
 
+    UINT packedPlacement[32]={};
+    if (constantWords>32 || constantWords<16) throw std::runtime_error("Invalid plant placement constants layout.");
+    memcpy(packedPlacement,placementConstants,size_t(constantWords)*sizeof(UINT));
     auto bindObject=[&](bool heavy) {
         list->SetComputeRootSignature(objectRoot); list->SetComputeRootConstantBufferView(0,frame);
         list->SetComputeRootShaderResourceView(1,mesh->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(2,instances->GetGPUVirtualAddress());
         list->SetComputeRootUnorderedAccessView(3,counters->GetGPUVirtualAddress()); list->SetComputeRootDescriptorTable(4,materials);
-        list->SetComputeRoot32BitConstants(5,constantWords,placementConstants,0);
+        list->SetComputeRoot32BitConstants(5,constantWords,packedPlacement,0);
         list->SetComputeRootUnorderedAccessView(6,mRecords->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(7,mValues->GetGPUVirtualAddress());
         if (heavy) { list->SetComputeRootShaderResourceView(8,mTiles->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(9,mTileDispatch->GetGPUVirtualAddress()); }
         list->SetComputeRootDescriptorTable(10,planetMap); list->SetComputeRootDescriptorTable(18,tectonics);
-        if (foldTable.ptr) list->SetComputeRootDescriptorTable(19,foldTable);
+        if (foldTable.ptr) {
+            list->SetComputeRootDescriptorTable(19,foldTable);
+            list->SetComputeRootShaderResourceView(20,facePlacement->GetGPUVirtualAddress());
+        } else {
+            list->SetComputeRootShaderResourceView(19,facePlacement->GetGPUVirtualAddress());
+        }
         list->SetComputeRootUnorderedAccessView(11,mRecords->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(12,mValues->GetGPUVirtualAddress());
         list->SetComputeRootUnorderedAccessView(13,mScratch->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(14,mMasks->GetGPUVirtualAddress());
     };
-    // The light pass reads the kept ground, last frame's, and lists the tiles without one (u2, u3: PlanetPlantGround).
-    const UINT64 groundTable=UINT64(GroundSlots)*32;
+    // Persistent split caches bound at u8 (tileCache), u9 (plantCache), u10 (cacheFrames).
     auto bindGround=[&]() {
-        list->SetComputeRootUnorderedAccessView(15,mGround->GetGPUVirtualAddress()+groundTable*mGroundParity);
-        list->SetComputeRootUnorderedAccessView(16,mGround->GetGPUVirtualAddress()+groundTable*(mGroundParity^1u));
-        list->SetComputeRootUnorderedAccessView(17,mGroundClaims->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(15,mTileCache->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(16,mPlantCache->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(17,mCacheFrames->GetGPUVirtualAddress());
     };
-    { // Invalidate habitat and ground together before the first reader after a reset.
-        const UINT barriers=mGroundReset ? 3u : 2u;
-        const D3D12_RESOURCE_BARRIER toCopy[3]={
-            CD3DX12_RESOURCE_BARRIER::Transition(mGroundClaims.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST),
-            CD3DX12_RESOURCE_BARRIER::Transition(mGroundZero.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE),
-            CD3DX12_RESOURCE_BARRIER::Transition(mGround.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST) };
-        list->ResourceBarrier(barriers,toCopy); list->CopyBufferRegion(mGroundClaims.Get(),0,mGroundZero.Get(),0,UINT64(GroundSlots)*4);
-        if (mGroundReset) for (UINT64 half=0;half<2;++half) list->CopyBufferRegion(mGround.Get(),half*groundTable,mGroundZero.Get(),0,groundTable);
-        const D3D12_RESOURCE_BARRIER toWrite[3]={
-            CD3DX12_RESOURCE_BARRIER::Transition(mGroundClaims.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-            CD3DX12_RESOURCE_BARRIER::Transition(mGroundZero.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-            CD3DX12_RESOURCE_BARRIER::Transition(mGround.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
-        list->ResourceBarrier(barriers,toWrite);
+    if (mCacheFrame >= 0x007FFFFFu) mGroundReset = true;
+    if (mGroundReset) { // Zero persistent caches only on explicit reset or 24-bit frame counter wrap.
+        const UINT64 tileBytes = UINT64(TileSlots) * TileStrideU4 * 16;
+        const UINT64 plantBytes = UINT64(PlantSlots) * PlantStrideU4 * 16;
+        const UINT64 frameBytes = UINT64(TileSlots + PlantSlots) * 4;
+        const D3D12_RESOURCE_BARRIER toCopy[4]={
+            CD3DX12_RESOURCE_BARRIER::Transition(mTileCache.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST),
+            CD3DX12_RESOURCE_BARRIER::Transition(mPlantCache.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST),
+            CD3DX12_RESOURCE_BARRIER::Transition(mCacheFrames.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST),
+            CD3DX12_RESOURCE_BARRIER::Transition(mCacheZero.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE) };
+        list->ResourceBarrier(4,toCopy);
+        auto zeroBuf=[&](ID3D12Resource* dst,UINT64 bytes) {
+            for (UINT64 off=0; off<bytes; off+=ZeroChunkBytes) {
+                const UINT64 chunk = (bytes - off < ZeroChunkBytes) ? (bytes - off) : ZeroChunkBytes;
+                list->CopyBufferRegion(dst,off,mCacheZero.Get(),0,chunk);
+            }
+        };
+        zeroBuf(mTileCache.Get(),tileBytes);
+        zeroBuf(mPlantCache.Get(),plantBytes);
+        zeroBuf(mCacheFrames.Get(),frameBytes);
+        const D3D12_RESOURCE_BARRIER toWrite[4]={
+            CD3DX12_RESOURCE_BARRIER::Transition(mTileCache.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+            CD3DX12_RESOURCE_BARRIER::Transition(mPlantCache.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+            CD3DX12_RESOURCE_BARRIER::Transition(mCacheFrames.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+            CD3DX12_RESOURCE_BARRIER::Transition(mCacheZero.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+        list->ResourceBarrier(4,toWrite);
+        mCacheFrame = 1;
         mGroundReset=false;
     }
+    packedPlacement[15] = (packedPlacement[15] & 0xFFu) | (mCacheFrame << 8u);
     {
         auto toCopy=CD3DX12_RESOURCE_BARRIER::Transition(mMissArgs.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST);
         list->ResourceBarrier(1,&toCopy); list->CopyBufferRegion(mMissArgs.Get(),0,mMissArgsReset.Get(),0,512);
@@ -163,14 +189,15 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     list->ResourceBarrier(5,beforeProbe);
     list->SetComputeRootShaderResourceView(8,mMisses->GetGPUVirtualAddress());
     list->SetComputeRootShaderResourceView(9,mMissArgs->GetGPUVirtualAddress());
-    list->SetComputeRootUnorderedAccessView(11,mTiles->GetGPUVirtualAddress()); // unused in probe & Pass 2; avoids SRV/UAV aliasing on mRecords
+    list->SetComputeRootUnorderedAccessView(6,mTiles->GetGPUVirtualAddress());
+    list->SetComputeRootUnorderedAccessView(7,mTileDispatch->GetGPUVirtualAddress());
+    list->SetComputeRootUnorderedAccessView(11,mTiles->GetGPUVirtualAddress()); // unused in probe & Pass 2; avoids SRV/UAV aliasing on mMisses/mMissArgs/mRecords
     list->SetPipelineState(mGroundPass.Get());
     list->ExecuteIndirect(dispatchSignature,1,mMissArgs.Get(),0,nullptr,0); Barrier(list);
     list->SetComputeRootShaderResourceView(8,mRecords->GetGPUVirtualAddress());
     list->SetComputeRootShaderResourceView(9,mMissArgs->GetGPUVirtualAddress()+256);
     list->SetPipelineState(mPlacement.Get());
     list->ExecuteIndirect(dispatchSignature,1,mMissArgs.Get(),256,nullptr,0); Barrier(list);
-    mGroundParity^=1u;
     stamp(5);
     const D3D12_RESOURCE_BARRIER afterHeavy[3]={
         CD3DX12_RESOURCE_BARRIER::Transition(mRecords.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
@@ -181,7 +208,8 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     list->SetComputeRootSignature(mCompactRoot.Get());
     ID3D12Resource* scatterResources[6]={mMasks.Get(),mScratch.Get(),instances,mOffsets.Get(),mTotals.Get(),counters};
     for (UINT i=0;i<6;++i) list->SetComputeRootUnorderedAccessView(i,scatterResources[i]->GetGPUVirtualAddress());
-    const UINT scatterSettings[2]={TileCapacity,SourceCapacity}; list->SetComputeRoot32BitConstants(8,2,scatterSettings,0);
-    list->SetPipelineState(mScatter.Get()); list->Dispatch((TileCapacity+255)/256,1,1); Barrier(list);
+    const UINT scatterSettings[2]={ScratchCapacity,SourceCapacity}; list->SetComputeRoot32BitConstants(8,2,scatterSettings,0);
+    list->SetPipelineState(mScatter.Get()); list->Dispatch((ScratchCapacity+255)/256,1,1); Barrier(list);
+    ++mCacheFrame;
     stamp(6);
 }

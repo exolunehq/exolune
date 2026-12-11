@@ -1,7 +1,9 @@
-// Classifies every visible face cell into three indirect draw lists for terrain shading (D3DApp::Draw):
+// Classifies every visible face cell into four indirect draw lists for terrain shading (D3DApp::Draw):
 //   List 0 (shadePso):  cells where a pixel may refine its water/coast contour or mobile riverbank
-//   List 1 (screenPso): non-contour face cells within mid range (no contour-refinement code)
+//   List 1 (screenPso): non-contour wet/coastal face cells within mid range
 //   List 2 (farPso):    non-contour face cells far away (minDist >= 10 km and minDist * taa.w >= 44 m -> PixelShaderFar)
+//   List 3 (midPso):    non-contour face cells at mid distance (minDist >= 2 km and minDist * taa.w >= 8.5 m -> PixelShaderMid)
+//   List 4 (dryScreen): non-contour dry inland face cells within mid range (PixelShaderDryNear / PixelShaderDryScreen)
 // Rings stay in contiguous mIndexBufferView order so vertex-cache and L1/L2 locality are preserved.
 #include "Planet.hlsli"
 #include "PlanetSettings.hlsli"
@@ -11,8 +13,8 @@
 
 StructuredBuffer<FaceVertex> verts : register(t0);  // the mesh as drawn
 StructuredBuffer<FineSample> fine : register(t1);   // the fine grid as the pixels read it (FineNormals.hlsl)
-RWByteAddressBuffer lists : register(u0);           // three contiguous index lists, each of stride 6 * n * n
-RWByteAddressBuffer args : register(u1);            // three indexed draws' arguments, 20 bytes each
+RWByteAddressBuffer lists : register(u0);           // five contiguous index lists, each of stride 6 * n * n
+RWByteAddressBuffer args : register(u1);            // five indexed draws' arguments, 20 bytes each
 
 // ElevationSpread of SlopeSpread (Materials.hlsli) per roughness and metre of cell, at most: 0.37 x OCTAVE_SLOPE.
 static const float SPREAD_SLOPE = 0.37 * 0.16;
@@ -28,8 +30,9 @@ groupshared float4 gFineTile[FINE_TILE_MAX * FINE_TILE_MAX];
 groupshared uint gTileNeedFine;
 
 // Conservative contour test for a face cell (i, j), reading FineSample data from tile-shared cache when available.
-bool MayRefineFace(uint i, uint j, uint n, int2 tileStart, int2 tileSize, bool cachedFine)
+bool MayRefineFace(uint i, uint j, uint n, int2 tileStart, int2 tileSize, bool cachedFine, out bool dryCell)
 {
+    dryCell = false;
     const uint sub = (uint)ringParams.w, cells = n * sub;
     const float faceCell = 2.0 * faceParams.x / n, fineCell = FineGridCell();
     const float2 lo = (float2(i, j) / n * 2.0 - 1.0) * faceParams.x;
@@ -131,6 +134,8 @@ bool MayRefineFace(uint i, uint j, uint n, int2 tileStart, int2 tileSize, bool c
     const float slopeBand = 2.0 * step * sampleCell / fineCell, placed = 2.0 * bend;
     const float band2 = fineOnly ? placed : max(slopeBand, placed);
     const float heightBand = max(spread, band2) + 0.02 * sampleCell + 2.0;
+    const float shoreLimit = max(50.0, 4.0 * heightBand + 20.0);
+    dryCell = (eLo > shoreLimit) && (xHi <= 0.0) && (wLo >= max(bankReach, band)) && (mobile <= 0.0);
     return eLo < 3.0 * heightBand && eHi > -3.0 * heightBand;
 }
 
@@ -200,11 +205,13 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint tid :
 
     bool whole = false;
     bool farCell = false;
+    bool midCell = false;
+    bool dryCell = false;
     if (visible)
     {
         whole = true;
         [branch] if (screenRelief.z <= 0.0)
-            whole = MayRefineFace(i, j, n, tileStart, tileSize, cachedFine);
+            whole = MayRefineFace(i, j, n, tileStart, tileSize, cachedFine, dryCell);
         if (!whole)
         {
             float minCornerDist = 1e30;
@@ -214,31 +221,38 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint tid :
             if (!nan3) minCornerDist = min(minCornerDist, length(p3));
             const float minDist = minCornerDist - 0.75 * (2.0 * faceParams.x / (float)n);
             farCell = minDist >= 10000.0 && minDist * taa.w >= 44.0;
+            midCell = !farCell && minDist >= 2000.0 && minDist * taa.w >= 8.5;
         }
     }
 
     const bool list0 = visible && whole;
-    const bool list1 = visible && !whole && !farCell;
+    const bool list1 = visible && !whole && !farCell && !midCell && !dryCell;
     const bool list2 = visible && !whole && farCell;
+    const bool list3 = visible && !whole && midCell;
+    const bool list4 = visible && !whole && !farCell && !midCell && dryCell;
 
-    const uint c0 = WaveActiveCountBits(list0), c1 = WaveActiveCountBits(list1), c2 = WaveActiveCountBits(list2);
-    const uint r0 = WavePrefixCountBits(list0), r1 = WavePrefixCountBits(list1), r2 = WavePrefixCountBits(list2);
-    uint b0 = 0u, b1 = 0u, b2 = 0u;
+    const uint c0 = WaveActiveCountBits(list0), c1 = WaveActiveCountBits(list1), c2 = WaveActiveCountBits(list2), c3 = WaveActiveCountBits(list3), c4 = WaveActiveCountBits(list4);
+    const uint r0 = WavePrefixCountBits(list0), r1 = WavePrefixCountBits(list1), r2 = WavePrefixCountBits(list2), r3 = WavePrefixCountBits(list3), r4 = WavePrefixCountBits(list4);
+    uint b0 = 0u, b1 = 0u, b2 = 0u, b3 = 0u, b4 = 0u;
     if (WaveIsFirstLane())
     {
         if (c0 > 0u) args.InterlockedAdd(0,  6u * c0, b0);
         if (c1 > 0u) args.InterlockedAdd(20, 6u * c1, b1);
         if (c2 > 0u) args.InterlockedAdd(40, 6u * c2, b2);
+        if (c3 > 0u) args.InterlockedAdd(60, 6u * c3, b3);
+        if (c4 > 0u) args.InterlockedAdd(80, 6u * c4, b4);
     }
     b0 = WaveReadLaneFirst(b0);
     b1 = WaveReadLaneFirst(b1);
     b2 = WaveReadLaneFirst(b2);
+    b3 = WaveReadLaneFirst(b3);
+    b4 = WaveReadLaneFirst(b4);
     if (!visible)
         return;
 
     const uint listStride = 6u * faceCells;
-    const uint localAt = list0 ? (b0 + 6u * r0) : (list1 ? (b1 + 6u * r1) : (b2 + 6u * r2));
-    const uint at = (list0 ? 0u : (list1 ? listStride : 2u * listStride)) + localAt;
+    const uint localAt = list0 ? (b0 + 6u * r0) : (list1 ? (b1 + 6u * r1) : (list2 ? (b2 + 6u * r2) : (list3 ? (b3 + 6u * r3) : (b4 + 6u * r4))));
+    const uint at = (list0 ? 0u : (list1 ? listStride : (list2 ? 2u * listStride : (list3 ? 3u * listStride : 4u * listStride)))) + localAt;
     lists.Store3(4u * at, tri0);
     lists.Store3(4u * (at + 3u), tri1);
 }

@@ -394,16 +394,31 @@ bool City::Surface(double x,double y,double current,double& height) const {
 
 bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation) const {
     if(!mReady)return false;
-    auto inside=[](double x,double y,const Placement& p,const Model& m){
-        const auto& q=p.instance.originYaw;const double c=cos(q.w),s=sin(q.w),dx=x-q.x,dy=y-q.y;
-        const double u=c*dx+s*dy,v=-s*dx+c*dy;
-        return u>m.lo.x-.30&&u<m.hi.x+.30&&v>m.lo.y-.30&&v<m.hi.y+.30;
+    const double minX=std::min(fromX,x),maxX=std::max(fromX,x),minY=std::min(fromY,y),maxY=std::max(fromY,y);
+    if(maxX<mBoundsLo.x-250.0||minX>mBoundsHi.x+250.0||maxY<mBoundsLo.y-250.0||minY>mBoundsHi.y+250.0)return false;
+    struct Hull { double qx,qy,c,s,loX,hiX,loY,hiY; };
+    std::vector<Hull> nearby;
+    for(const auto& p:mPlacements){
+        const auto& m=mModels[p.model];
+        const auto& q=p.instance.originYaw;
+        if(Ground(m.name)||m.hi.z-m.lo.z<6||elevation>q.z+m.hi.z+.1||elevation+1.8<q.z+m.lo.z)continue;
+        const double r=std::hypot(std::max(fabs(double(m.lo.x)),fabs(double(m.hi.x)))+.35,
+                                  std::max(fabs(double(m.lo.y)),fabs(double(m.hi.y)))+.35);
+        if(q.x+r<minX||q.x-r>maxX||q.y+r<minY||q.y-r>maxY)continue;
+        const double c=cos(double(q.w)),s=sin(double(q.w));
+        const double loX=m.lo.x-.30,hiX=m.hi.x+.30,loY=m.lo.y-.30,hiY=m.hi.y+.30;
+        const double fx=fromX-q.x,fy=fromY-q.y,fu=c*fx+s*fy,fv=-s*fx+c*fy;
+        if(fu>loX&&fu<hiX&&fv>loY&&fv<hiY)continue; // exterior-only conservative hull
+        nearby.push_back({q.x,q.y,c,s,loX,hiX,loY,hiY});
+    }
+    if(nearby.empty())return false;
+    auto blocked=[&](double px,double py){
+        for(const auto& h:nearby){
+            const double ddx=px-h.qx,ddy=py-h.qy,u=h.c*ddx+h.s*ddy,v=-h.s*ddx+h.c*ddy;
+            if(u>h.loX&&u<h.hiX&&v>h.loY&&v<h.hiY)return true;
+        }
+        return false;
     };
-    auto blocked=[&](double px,double py){for(const auto& p:mPlacements){const auto& m=mModels[p.model];
-        if(Ground(m.name)||m.hi.z-m.lo.z<6||elevation>p.instance.originYaw.z+m.hi.z+.1||elevation+1.8<p.instance.originYaw.z+m.lo.z)continue;
-        // Exterior-only conservative hull. A teleport inside a hull can leave it.
-        if(!inside(fromX,fromY,p,m)&&inside(px,py,p,m))return true;
-    }return false;};
     const double dx=x-fromX,dy=y-fromY;const int steps=std::min(256,std::max(1,int(ceil(std::hypot(dx,dy)/.15))));
     double px=fromX,py=fromY;bool hit=false;
     for(int k=0;k<steps;++k){const double nx=px+dx/steps,ny=py+dy/steps;

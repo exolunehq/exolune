@@ -32,6 +32,15 @@ struct ObjectInstance
     uint   seed;      // its shape and stretch
 };
 
+// Compact appended plant scratch entry (PlanetPlantPlacement::ScratchEntryBytes = 80).
+// meta bits: [0..18] tileIndex (0..524287), [19..22] subCell (0..15), [23] coarse, [24] fromPass2.
+struct PlantScratchEntry
+{
+    ObjectInstance inst;
+    uint meta;
+    uint3 pad;
+};
+
 // A shape's vertex, its foot at y = 0, its width about 1: a rock, an icosphere of 642 vertices cut by random planes; a
 // grass tuft, 40 curved 3-segment blades of 7 vertices across 16 botanical variants (meadow swards, reeds, tussock,
 // woodland ferns, wildflowers, boreal floor cover); deadwood, 384-vertex fallen nurse logs, hollow stumps & branches.

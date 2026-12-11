@@ -241,7 +241,8 @@ void D3DApp::GoToTest(size_t index) {
     mHabitatAfter = t.habitatAfter;
     mShoreReview = t.shore;
     mBiomeReview = t.biome;
-    mHistoryValid = false;
+    ++mTeleportGen;
+    mHistoryValid = mTerrainHistoryValid = mCloudHistoryValid = false;
     mPlanetPlantPlacement.Reset();
     mTestLabel = t.label;
     if(!mSettings.Automated() && !mFlightTake.Connected())SetForegroundWindow(mhMainWnd);

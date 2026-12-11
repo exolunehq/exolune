@@ -2,7 +2,7 @@
 #include "Objects.hlsli"
 #ifdef PLANET_PLANT_SCATTER
 RWStructuredBuffer<uint2> masks : register(u0);
-RWStructuredBuffer<ObjectInstance> scratch : register(u1);
+RWStructuredBuffer<PlantScratchEntry> scratch : register(u1);
 RWStructuredBuffer<ObjectInstance> instances : register(u2);
 RWStructuredBuffer<uint2> offsets : register(u3);
 RWStructuredBuffer<uint2> totals : register(u4);
@@ -31,6 +31,7 @@ void CompactTiles(uint id : SV_DispatchThreadID) {
 }
 [numthreads(256,1,1)]
 void ClearPlants(uint id : SV_DispatchThreadID) {
+    if (id==0) counters.Store(PLANT_SCRATCH_COUNT*4u, 0u);
     if (id<length) { values[id]=uint2(0,0); masks[id]=uint2(0,0); }
 }
 #else
@@ -44,18 +45,22 @@ void ScatterPlants(uint id : SV_DispatchThreadID) {
         counters.Store3(PLANT_CLASSIFY_DISPATCH*4, uint3((live+63u)/64u,1,1));
         counters.Store(38*4,total.x-min(total.x,capacity)); counters.Store(39*4,total.y-min(total.y,capacity));
     }
-    if (id>=length) return;
-    uint2 mask=masks[id], base=offsets[id];
-    [unroll] for (uint i=0;i<16;++i) {
-        uint bit=1u<<i, before=bit-1u;
-        if ((mask.x&bit)!=0) {
-            uint slot=base.x+countbits(mask.x&before);
-            if (slot<capacity) instances[2*capacity+slot]=scratch[id*16+i];
-        }
-        if ((mask.y&bit)!=0) {
-            uint slot=base.y+countbits(mask.y&before);
-            if (slot<capacity) instances[3*capacity+slot]=scratch[id*16+i];
-        }
-    }
+    const uint count = min(counters.Load(PLANT_SCRATCH_COUNT*4u), length);
+    if (id>=count) return;
+    const PlantScratchEntry e = scratch[id];
+    const uint tileId = e.meta & 0x7FFFFu;
+    const uint subCell = (e.meta >> 19u) & 15u;
+    const bool coarse = ((e.meta >> 23u) & 1u) != 0u;
+    const bool fromPass2 = ((e.meta >> 24u) & 1u) != 0u;
+    const uint2 maskRaw = masks[tileId];
+    const bool tileUsedPass2 = (maskRaw.x & 0x10000u) != 0u;
+    if (fromPass2 != tileUsedPass2) return;
+    const uint m = coarse ? (maskRaw.y & 0xFFFFu) : (maskRaw.x & 0xFFFFu);
+    const uint bit = 1u << subCell;
+    if ((m & bit) == 0u) return;
+    const uint before = bit - 1u;
+    const uint2 base = offsets[tileId];
+    const uint slot = (coarse ? base.y : base.x) + countbits(m & before);
+    if (slot < capacity) instances[(coarse ? 3u : 2u) * capacity + slot] = e.inst;
 }
 #endif

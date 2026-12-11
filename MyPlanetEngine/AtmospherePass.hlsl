@@ -4,6 +4,7 @@
 // compile from this file (CloudsTemporal.hlsli).
 #define ATMOSPHERE_LOCAL_MIST
 #define ATMOSPHERE_CLOUD_SHAFTS
+#define ATMOSPHERE_COMPACT_SHADOW
 #include "Planet.hlsli"
 #include "CloudBindings.hlsli"
 #include "Atmosphere.hlsli"

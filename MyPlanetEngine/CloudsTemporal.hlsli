@@ -303,6 +303,14 @@ bool CloudTemporalShadowHistory(float2 prevPixel, float prevDistanceKm, float2 s
     shadowT = -1.0;
     if (!CloudTemporalInside(prevPixel, size))
         return false;
+    if (all(abs(prevPixel - floor(prevPixel) - 0.5) < 0.01))
+    {
+        const float4 tapData = cloudHistory1.Load(int3(int2(prevPixel), 0));
+        if (tapData.z < 0.0 || !CloudTemporalSameEnd(prevDistanceKm, tapData.y, 0.02))
+            return false;
+        shadowT = tapData.z;
+        return true;
+    }
     int2 base;
     float4 weights;
     CloudTemporalFootprint(prevPixel, base, weights);
@@ -590,6 +598,8 @@ CloudResolveOutput PSCloudResolve(float4 position : SV_POSITION)
     float4 light = float4(0.0, 0.0, 0.0, 1.0);
     float depthKm = 0.0, spreadKm = 0.0, shadowT = -1.0, driftPx = 0.0, cloudEnd = rayEnd;
     bool traceClouds = false, traceShadow = false;
+    float3 sunRGB = 0.0;
+    bool hasSunRGB = false;
     if (((float)cloudCameraKm.w) > 0.5)
     {
         const bool fresh = all(pixel % CLOUD_TEMPORAL_TILE == offset);
@@ -664,7 +674,8 @@ CloudResolveOutput PSCloudResolve(float4 position : SV_POSITION)
                 traceClouds = true; // after a jump, or drifted above the gate: traced
         }
 
-        const float3 sunRGB = sunPart.Load(int3(pixel, 0)).rgb;
+        sunRGB = sunPart.Load(int3(pixel, 0)).rgb;
+        hasSunRGB = true;
         if (rayEnd > 0.0 && max(sunRGB.r, max(sunRGB.g, sunRGB.b)) > 1.0e-6)
         {
             if (fresh)
@@ -732,7 +743,7 @@ CloudResolveOutput PSCloudResolve(float4 position : SV_POSITION)
     clouds.depthSpreadKm = spreadKm;
     clouds.surfaceShadowT = shadowT >= 0.0 ? shadowT : 1.0;
     CloudResolveOutput output;
-    output.composite = PreserveOceanMotion(CloudComposite(cloudScene, position.xy, size, clouds, output.skyTransport), scene.a);
+    output.composite = PreserveOceanMotion(CloudComposite(cloudScene, position.xy, size, clouds, output.skyTransport, sunRGB, hasSunRGB), scene.a);
     output.history0 = light;
     output.history1 = float4(depthKm, rayEnd, shadowT, cloudEnd);
     output.history2 = float2(spreadKm, driftPx);
