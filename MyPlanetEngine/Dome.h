@@ -58,12 +58,13 @@ public:
         desc.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
         Check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&mGlassPSO)), "Dome glass PSO creation failed.");
         static_assert(sizeof(Constants) <= 256, "One constant buffer view per dome.");
-        mBuffer = CreateBuffer(device, 256 * Count, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        mBuffer = CreateBuffer(device, 256 * Count * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
         Check(mBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mConstants)), "Dome constants map failed.");
     }
 
     static constexpr UINT Count = 2;
-    Constants& Frame(UINT dome) { return *reinterpret_cast<Constants*>(reinterpret_cast<char*>(mConstants) + 256 * dome); }
+    void SetFrameSlot(UINT slot) { mFrameSlot = slot & 1u; }
+    Constants& Frame(UINT dome) { return *reinterpret_cast<Constants*>(reinterpret_cast<char*>(mConstants) + 256 * (mFrameSlot * Count + dome)); }
 
     // Into the scene's two targets and its depth, bound by the caller.
     void DrawSteel(ID3D12GraphicsCommandList* list, UINT dome) const {
@@ -85,7 +86,7 @@ private:
     void Bind(ID3D12GraphicsCommandList* list, ID3D12PipelineState* pso, UINT dome) const {
         list->SetGraphicsRootSignature(mSignature.Get());
         list->SetPipelineState(pso);
-        list->SetGraphicsRootConstantBufferView(0, mBuffer->GetGPUVirtualAddress() + 256 * dome);
+        list->SetGraphicsRootConstantBufferView(0, mBuffer->GetGPUVirtualAddress() + 256 * (mFrameSlot * Count + dome));
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list->IASetVertexBuffers(0, 0, nullptr);
     }
@@ -97,4 +98,5 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mSteelPSO, mGlassPSO;
     Microsoft::WRL::ComPtr<ID3D12Resource> mBuffer;
     Constants* mConstants = nullptr;
+    UINT mFrameSlot = 0;
 };

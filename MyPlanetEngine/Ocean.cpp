@@ -2,6 +2,7 @@
 #include "GpuHelpers.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 #include <vector>
 using namespace DirectX;
@@ -21,22 +22,23 @@ D3D12_GPU_DESCRIPTOR_HANDLE Ocean::Gpu(UINT index) const {
 }
 void Ocean::Initialize(ID3D12Device* device,ID3D12DescriptorHeap* heap,UINT descriptorBase) {
     mDevice=device;mHeap=heap;mBase=descriptorBase;mStride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    mConstantsBuffer=CreateBuffer(device,512,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    mConstantsBuffer=CreateBuffer(device,1024,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     D3D12_RANGE empty={0,0};
-    Check(mConstantsBuffer->Map(0,&empty,reinterpret_cast<void**>(&mConstants)),"Ocean constants mapping failed.");
-    *mConstants={};
-    mConstants->lengths={1103.0f,113.1f,11.57f,1.183f};
-    float* lengths=&mConstants->lengths.x;float* kmin=&mConstants->kmin.x;float* kmax=&mConstants->kmax.x;
+    Check(mConstantsBuffer->Map(0,&empty,reinterpret_cast<void**>(&mConstantsBase)),"Ocean constants mapping failed.");
+    mCpuConstants={};
+    mCpuConstants.lengths={1103.0f,113.1f,11.57f,1.183f};
+    float* lengths=&mCpuConstants.lengths.x;float* kmin=&mCpuConstants.kmin.x;float* kmax=&mCpuConstants.kmax.x;
     for(UINT c=0;c<Cascades;++c) {
         kmin[c]=c==0?XM_PI/lengths[c]:2.0f*XM_PI*6.0f/lengths[c];
         kmax[c]=c+1<Cascades?2.0f*XM_PI*6.0f/lengths[c+1]:XM_PI*N/lengths[c]*0.98f;
     }
-    mConstants->settings={1.25f,0.0012f,600.0f,1.0f};
-    mConstants->foamParams={0.68f,2.0f,1.0f,0.22f};
+    mCpuConstants.settings={1.25f,0.0012f,600.0f,1.0f};
+    mCpuConstants.foamParams={0.68f,2.0f,1.0f,0.22f};
     SetWind(12.0f,70.0f,1.8f);
+    for(UINT s=0;s<2;++s) std::memcpy(mConstantsBase+s*512,&mCpuConstants,sizeof(mCpuConstants));
     mHeight=CreateBuffer(device,16,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    mHeightReadback=CreateBuffer(device,16,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
-    D3D12_RANGE heightRange={0,16};
+    mHeightReadback=CreateBuffer(device,32,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_RANGE heightRange={0,32};
     Check(mHeightReadback->Map(0,&heightRange,reinterpret_cast<void**>(&mHeightValues)),"Ocean height readback failed.");
     const UINT64 bytes=UINT64(Cascades)*N*N*sizeof(XMFLOAT4);
     mH0=CreateBuffer(device,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
@@ -94,17 +96,21 @@ void Ocean::Initialize(ID3D12Device* device,ID3D12DescriptorHeap* heap,UINT desc
     pipeline(L"OceanFoam.cso",mFoamUpdate);pipeline(L"OceanMipSingle.cso",mMipSingle);
     pipeline(L"OceanCameraHeight.cso",mCameraHeight);
 }
+void Ocean::RetireSlot(UINT slot) {
+    if(!mHeightValues) return;
+    const float v=mHeightValues[slot&1u].x;
+    if(std::isfinite(v)) { mLastSurfaceHeight=std::max(-64.0f,std::min(64.0f,v)); mHeightValid=true; }
+}
 float Ocean::SurfaceHeight() const {
-    if(mFirst || !mHeightValues || !std::isfinite(mHeightValues->x)) return 0.0f;
-    return std::max(-64.0f,std::min(64.0f,mHeightValues->x));
+    return mHeightValid ? mLastSurfaceHeight : 0.0f;
 }
 void Ocean::SetWind(float speed,float degrees,float hs) {
     speed=std::max(0.0f,std::min(45.0f,speed));hs=std::max(0.0f,std::min(12.0f,hs));
     float angle=XMConvertToRadians(degrees);
-    if(mConstants->wind.x!=speed || mConstants->wind.y!=angle || mConstants->swell.x!=hs) mSpectrumDirty=true;
-    mConstants->wind={speed,angle,90000.0f,3.3f};
+    if(mCpuConstants.wind.x!=speed || mCpuConstants.wind.y!=angle || mCpuConstants.swell.x!=hs) mSpectrumDirty=true;
+    mCpuConstants.wind={speed,angle,90000.0f,3.3f};
     float k=2.0f*XM_PI/120.0f;
-    mConstants->swell={hs,angle-XMConvertToRadians(24.0f),std::sqrt(9.81f*k),48.0f};
+    mCpuConstants.swell={hs,angle-XMConvertToRadians(24.0f),std::sqrt(9.81f*k),48.0f};
 }
 void Ocean::TransitionMip(ID3D12GraphicsCommandList* cmd,UINT image,UINT mip,D3D12_RESOURCE_STATES before,D3D12_RESOURCE_STATES after) {
     auto& img=mImages[image];std::vector<D3D12_RESOURCE_BARRIER> barriers(img.layers);
@@ -129,23 +135,24 @@ void Ocean::Mipmaps(ID3D12GraphicsCommandList* cmd,UINT group) {
 }
 void Ocean::Update(ID3D12GraphicsCommandList* cmd,double x,double y,double time,float dt,bool reset,float elevation) {
     reset=reset||mFirst||mSpectrumDirty;
-    mConstants->time={float(std::fmod(time,600.0)),std::max(0.0f,std::min(dt,0.1f)),1.0f,0};
-    const float* lengths=&mConstants->lengths.x;
-    for(UINT c=0;c<Cascades;++c) mConstants->origin[c]={Fraction(x/lengths[c]),Fraction(y/lengths[c]),0,0};
+    mCpuConstants.time={float(std::fmod(time,600.0)),std::max(0.0f,std::min(dt,0.1f)),1.0f,0};
+    const float* lengths=&mCpuConstants.lengths.x;
+    for(UINT c=0;c<Cascades;++c) mCpuConstants.origin[c]={Fraction(x/lengths[c]),Fraction(y/lengths[c]),0,0};
     const float sizes[2]={128.0f,1024.0f};
     for(UINT l=0;l<2;++l) {
         double ts=sizes[l]/FoamN;int cx=int(std::floor(x/ts)),cy=int(std::floor(y/ts));
-        mConstants->foamOrigin[l]={Fraction(x/sizes[l]),Fraction(y/sizes[l]),float(ts),sizes[l]};
-        mConstants->foamGrid[l]={float((x/ts-std::floor(x/ts))*ts),float((y/ts-std::floor(y/ts))*ts),0,0};
-        mConstants->foamSnap[l]={cx,cy,mSnap[l].x,mSnap[l].y};mSnap[l]={cx,cy};
+        mCpuConstants.foamOrigin[l]={Fraction(x/sizes[l]),Fraction(y/sizes[l]),float(ts),sizes[l]};
+        mCpuConstants.foamGrid[l]={float((x/ts-std::floor(x/ts))*ts),float((y/ts-std::floor(y/ts))*ts),0,0};
+        mCpuConstants.foamSnap[l]={cx,cy,mSnap[l].x,mSnap[l].y};mSnap[l]={cx,cy};
     }
-    double ca=std::cos(mConstants->wind.y),sa=std::sin(mConstants->wind.y);
-    double driftX=0.03*mConstants->wind.x*ca*time,driftY=0.03*mConstants->wind.x*sa*time;
-    mConstants->poreOrigin={Fraction((x-driftX)*0.23),Fraction((y-driftY)*0.23),
+    double ca=std::cos(mCpuConstants.wind.y),sa=std::sin(mCpuConstants.wind.y);
+    double driftX=0.03*mCpuConstants.wind.x*ca*time,driftY=0.03*mCpuConstants.wind.x*sa*time;
+    mCpuConstants.poreOrigin={Fraction((x-driftX)*0.23),Fraction((y-driftY)*0.23),
         Fraction((x-driftX)*0.71+0.37),Fraction((y-driftY)*0.71+0.71)};
-    mConstants->streakOrigin={Fraction((x*ca+y*sa)*0.035),Fraction((-x*sa+y*ca)*0.11),0,0};
+    mCpuConstants.streakOrigin={Fraction((x*ca+y*sa)*0.035),Fraction((-x*sa+y*ca)*0.11),0,0};
     UINT destination=1-mActive;
-    mConstants->render={float(destination),1.0f,reset?1.0f:0.0f,elevation};
+    mCpuConstants.render={float(destination),1.0f,reset?1.0f:0.0f,elevation};
+    std::memcpy(mConstantsBase+size_t(mFrameSlot)*512,&mCpuConstants,sizeof(mCpuConstants));
     ID3D12DescriptorHeap* heaps[]={mHeap};cmd->SetDescriptorHeaps(1,heaps);
     cmd->SetComputeRootSignature(mRoot.Get());
     cmd->SetComputeRootConstantBufferView(0,ConstantsAddress());
@@ -199,7 +206,7 @@ void Ocean::Update(ID3D12GraphicsCommandList* cmd,double x,double y,double time,
     cmd->SetComputeRootUnorderedAccessView(3,mHeight->GetGPUVirtualAddress());
     cmd->Dispatch(1,1,1);
     Transition(cmd,mHeight.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
-    cmd->CopyBufferRegion(mHeightReadback.Get(),0,mHeight.Get(),0,16);
+    cmd->CopyBufferRegion(mHeightReadback.Get(),UINT64(mFrameSlot)*16,mHeight.Get(),0,16);
     Transition(cmd,mHeight.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     mFirst=false;
 }

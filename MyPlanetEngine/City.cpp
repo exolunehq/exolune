@@ -157,10 +157,12 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     mIndices=upload(indices.data(),indices.size()*4,D3D12_RESOURCE_STATE_INDEX_BUFFER);
     mMaterials=upload(materialData.data(),materialData.size()*16,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     mIndexView={mIndices->GetGPUVirtualAddress(),UINT(indices.size()*4),DXGI_FORMAT_R32_UINT};
-    mInstances=CreateBuffer(device,size_t(mCapacity)*sizeof(Instance),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-    mConstants=CreateBuffer(device,256,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-    CD3DX12_RANGE noRead(0,0);Check(mInstances->Map(0,&noRead,reinterpret_cast<void**>(&mInstanceData)),"City instance mapping failed.");
-    Check(mConstants->Map(0,&noRead,reinterpret_cast<void**>(&mFrame)),"City constant mapping failed.");*mFrame={};
+    mInstances=CreateBuffer(device,size_t(mCapacity)*sizeof(Instance)*2,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    mConstants=CreateBuffer(device,512,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    CD3DX12_RANGE noRead(0,0);Check(mInstances->Map(0,&noRead,reinterpret_cast<void**>(&mInstanceBase)),"City instance mapping failed.");
+    Check(mConstants->Map(0,&noRead,reinterpret_cast<void**>(&mFrameBase)),"City constant mapping failed.");
+    mInstanceData=mInstanceBase;mFrame=reinterpret_cast<Frame*>(mFrameBase);
+    *reinterpret_cast<Frame*>(mFrameBase)={};*reinterpret_cast<Frame*>(mFrameBase+256)={};
     const UINT stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     auto cpu=heap->GetCPUDescriptorHandleForHeapStart();cpu.ptr+=SIZE_T(base)*stride;
     mTable=heap->GetGPUDescriptorHandleForHeapStart();mTable.ptr+=UINT64(base)*stride;
@@ -323,9 +325,10 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
 }
 
 void City::Bind(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame){
+    const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
     cmd->SetGraphicsRootSignature(mRoot.Get());cmd->SetGraphicsRootConstantBufferView(0,frame);
-    cmd->SetGraphicsRootConstantBufferView(1,mConstants->GetGPUVirtualAddress());cmd->SetGraphicsRootShaderResourceView(2,mVertices->GetGPUVirtualAddress());
-    cmd->SetGraphicsRootShaderResourceView(3,mInstances->GetGPUVirtualAddress());cmd->SetGraphicsRootShaderResourceView(4,mMaterials->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootConstantBufferView(1,mConstants->GetGPUVirtualAddress()+UINT64(mFrameSlot)*256);cmd->SetGraphicsRootShaderResourceView(2,mVertices->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootShaderResourceView(3,instBase);cmd->SetGraphicsRootShaderResourceView(4,mMaterials->GetGPUVirtualAddress());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);cmd->IASetIndexBuffer(&mIndexView);
 }
 
@@ -335,8 +338,9 @@ void City::DrawShadows(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS 
     auto depth=mDsv->GetCPUDescriptorHandleForHeapStart();cmd->OMSetRenderTargets(0,nullptr,FALSE,&depth);cmd->ClearDepthStencilView(depth,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
     CD3DX12_VIEWPORT viewport(0.0f,0.0f,float(ShadowSize),float(ShadowSize));CD3DX12_RECT rect(0,0,ShadowSize,ShadowSize);
     cmd->RSSetViewports(1,&viewport);cmd->RSSetScissorRects(1,&rect);Bind(cmd,frame);cmd->SetPipelineState(mShadowPso.Get());
+    const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
     for(const auto& batch:mShadowBatches){const auto& lod=mModels[batch.model].levels[batch.level];
-        cmd->SetGraphicsRootShaderResourceView(3,mInstances->GetGPUVirtualAddress()+UINT64(batch.first)*sizeof(Instance));
+        cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(batch.first)*sizeof(Instance));
         cmd->DrawIndexedInstanced(lod.count,batch.count,lod.first,0,0);}
     auto b=CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);cmd->ResourceBarrier(1,&b);mShadowReadable=true;
 }
@@ -347,8 +351,9 @@ void City::Draw(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame,D
     cmd->SetGraphicsRootDescriptorTable(8,mImageTable);cmd->SetGraphicsRootDescriptorTable(9,charShadow);
     // SV_InstanceID starts at zero in Direct3D even with StartInstanceLocation.
     // Vertex pulling therefore offsets the SRV, not the input-assembler stream.
+    const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
     for(const auto& b:mBatches){const auto& l=mModels[b.model].levels[b.level];
-        cmd->SetGraphicsRootShaderResourceView(3,mInstances->GetGPUVirtualAddress()+UINT64(b.first)*sizeof(Instance));
+        cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(b.first)*sizeof(Instance));
         cmd->DrawIndexedInstanced(l.count,b.count,l.first,0,0);}
 }
 

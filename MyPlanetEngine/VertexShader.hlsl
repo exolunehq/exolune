@@ -38,6 +38,13 @@ bool MeshSurface(float2 xy, out float3 p)
 PSInput VSMain(uint id : SV_VertexID)
 {
     const FaceVertex v = verts[id];
+    if ((asuint(v.pos.x) & 0x7fffffffu) > 0x7f800000u)
+    {
+        PSInput culled = (PSInput)0;
+        culled.position = float4(v.pos, 1.0);
+        culled.pos = v.pos;
+        return culled;
+    }
     const uint n = (uint)faceParams.w;
     const uint ringCount = (uint)ringParams.x;
     const uint faceCount = (n + 1) * (n + 1);
@@ -66,68 +73,72 @@ PSInput VSMain(uint id : SV_VertexID)
     if (dot(unit, v.dir) < 0.0)
         unit = -unit;
 
-    // Both fixed baselines use the vertex's coordinates on the face plane.
-    const float2 xy = MeshPlanePoint(id < faceCount ? (float2(id % (n + 1), id / (n + 1)) / n * 2.0 - 1.0) * faceParams.x
-                    : BorderPoint((id - faceCount) % (4 * n), n) * faceParams.x * pow(ringParams.y, (float)((id - faceCount) / (4 * n) + 1)));
-
-    // Minimum lighting-normal baseline: at high altitude (e.g. 5 km -> float32 ULP ~0.5 mm) and very low clearance
-    // (0.3 m -> cellSize ~5 mm), differentiating elevation over 1-2 cells turns float rounding steps into +-6-12 deg
-    // fake normal noise that boils at grazing sun. Blending to a 0.5 m half-baseline (1 m span, 99% of the 13.5 m
-    // finest relief octave) cuts elevation-ULP slope noise by >100x with zero change above ~32 m altitude.
-    if (cellSize < 0.50)
+    // Both fixed baselines use the vertex's coordinates on the face plane; skip completely on far rings (>= SHORE_BASELINE).
+    float3 decision = unit;
+    float3 shore = unit;
+    if (cellSize < SHORE_BASELINE)
     {
-        float3 px, mx, py, my;
-        if (MeshSurface(xy + float2(0.50, 0.0), px) && MeshSurface(xy - float2(0.50, 0.0), mx)
-            && MeshSurface(xy + float2(0.0, 0.50), py) && MeshSurface(xy - float2(0.0, 0.50), my))
+        const float2 xy = MeshPlanePoint(id < faceCount ? (float2(id % (n + 1), id / (n + 1)) / n * 2.0 - 1.0) * faceParams.x
+                        : BorderPoint((id - faceCount) % (4 * n), n) * faceParams.x * pow(ringParams.y, (float)((id - faceCount) / (4 * n) + 1)));
+
+        // Minimum lighting-normal baseline: at high altitude (e.g. 5 km -> float32 ULP ~0.5 mm) and very low clearance
+        // (0.3 m -> cellSize ~5 mm), differentiating elevation over 1-2 cells turns float rounding steps into +-6-12 deg
+        // fake normal noise that boils at grazing sun. Blending to a 0.5 m half-baseline (1 m span, 99% of the 13.5 m
+        // finest relief octave) cuts elevation-ULP slope noise by >100x with zero change above ~32 m altitude.
+        if (cellSize < 0.50)
         {
-            const float3 across = cross(px - mx, py - my);
-            const float aLen2 = dot(across, across);
-            if (aLen2 > 0.0)
+            float3 px, mx, py, my;
+            if (MeshSurface(xy + float2(0.50, 0.0), px) && MeshSurface(xy - float2(0.50, 0.0), mx)
+                && MeshSurface(xy + float2(0.0, 0.50), py) && MeshSurface(xy - float2(0.0, 0.50), my))
             {
-                const float3 smoothUnit = across * rsqrt(aLen2) * (dot(across, v.dir) < 0.0 ? -1.0 : 1.0);
-                unit = normalize(lerp(unit, smoothUnit, smoothstep(0.50, 0.20, cellSize)));
+                const float3 across = cross(px - mx, py - my);
+                const float aLen2 = dot(across, across);
+                if (aLen2 > 0.0)
+                {
+                    const float3 smoothUnit = across * rsqrt(aLen2) * (dot(across, v.dir) < 0.0 ? -1.0 : 1.0);
+                    unit = normalize(lerp(unit, smoothUnit, smoothstep(0.50, 0.20, cellSize)));
+                }
+            }
+        }
+
+        // The materials' normal (docs/principes.md, the decisions see the relief's forms at any height): across
+        // DECISION_BASELINE either way where the cells are finer, read on the mesh's surface; the vertices' own elsewhere.
+        decision = unit;
+        if (cellSize < DECISION_BASELINE)
+        {
+            float3 px, mx, py, my; // the surface DECISION_BASELINE away along the face plane's x and y, each way
+            if (MeshSurface(xy + float2(DECISION_BASELINE, 0.0), px) && MeshSurface(xy - float2(DECISION_BASELINE, 0.0), mx)
+                && MeshSurface(xy + float2(0.0, DECISION_BASELINE), py) && MeshSurface(xy - float2(0.0, DECISION_BASELINE), my))
+            {
+                const float3 across = cross(px - mx, py - my);
+                const float length2 = dot(across, across);
+                if (length2 > 0.0)
+                    decision = across * rsqrt(length2) * (dot(across, v.dir) < 0.0 ? -1.0 : 1.0);
+            }
+        }
+
+        // The shore's normal follows the beach's scale: across SHORE_BASELINE either way where the cells are finer,
+        // read on the mesh's surface; the vertices' own elsewhere, or when a surface point is missing.
+        shore = unit;
+        {
+            float3 px, mx, py, my; // the surface SHORE_BASELINE away along the face plane's x and y, each way
+            if (MeshSurface(xy + float2(SHORE_BASELINE, 0.0), px) && MeshSurface(xy - float2(SHORE_BASELINE, 0.0), mx)
+                && MeshSurface(xy + float2(0.0, SHORE_BASELINE), py) && MeshSurface(xy - float2(0.0, SHORE_BASELINE), my))
+            {
+                const float3 across = cross(px - mx, py - my);
+                const float length2 = dot(across, across);
+                if (length2 > 0.0)
+                    shore = across * rsqrt(length2) * (dot(across, v.dir) < 0.0 ? -1.0 : 1.0);
             }
         }
     }
 
-    // The materials' normal (docs/principes.md, the decisions see the relief's forms at any height): across
-    // DECISION_BASELINE either way where the cells are finer, read on the mesh's surface; the vertices' own elsewhere.
-    float3 decision = unit;
-    if (cellSize < DECISION_BASELINE)
-    {
-        float3 px, mx, py, my; // the surface DECISION_BASELINE away along the face plane's x and y, each way
-        if (MeshSurface(xy + float2(DECISION_BASELINE, 0.0), px) && MeshSurface(xy - float2(DECISION_BASELINE, 0.0), mx)
-            && MeshSurface(xy + float2(0.0, DECISION_BASELINE), py) && MeshSurface(xy - float2(0.0, DECISION_BASELINE), my))
-        {
-            const float3 across = cross(px - mx, py - my);
-            const float length2 = dot(across, across);
-            if (length2 > 0.0)
-                decision = across * rsqrt(length2) * (dot(across, v.dir) < 0.0 ? -1.0 : 1.0);
-        }
-    }
-
-    // The shore's normal follows the beach's scale: across SHORE_BASELINE either way where the cells are finer,
-    // read on the mesh's surface; the vertices' own elsewhere, or when a surface point is missing.
-    float3 shore = unit;
-    if (cellSize < SHORE_BASELINE)
-    {
-        float3 px, mx, py, my; // the surface SHORE_BASELINE away along the face plane's x and y, each way
-        if (MeshSurface(xy + float2(SHORE_BASELINE, 0.0), px) && MeshSurface(xy - float2(SHORE_BASELINE, 0.0), mx)
-            && MeshSurface(xy + float2(0.0, SHORE_BASELINE), py) && MeshSurface(xy - float2(0.0, SHORE_BASELINE), my))
-        {
-            const float3 across = cross(px - mx, py - my);
-            const float length2 = dot(across, across);
-            if (length2 > 0.0)
-                shore = across * rsqrt(length2) * (dot(across, v.dir) < 0.0 ? -1.0 : 1.0);
-        }
-    }
-
-    const float2 rest=float2(dot(v.pos,waveAxisX.xyz),dot(v.pos,waveAxisY.xyz));
-    float3 displacement=0.0;
+    const precise float2 rest=float2(dot(v.pos,waveAxisX.xyz),dot(v.pos,waveAxisY.xyz));
+    precise float3 displacement=0.0;
     if(erosionMode.w==0u && v.elevation<0.0 && v.water.w<=0.0) displacement=OceanGeometry(rest,cellSize,v.elevation);
-    float3 horizontal=waveAxisX.xyz*displacement.x+waveAxisY.xyz*displacement.z;
+    precise float3 horizontal=waveAxisX.xyz*displacement.x+waveAxisY.xyz*displacement.z;
     horizontal-=dot(horizontal,v.dir)*v.dir;
-    float3 renderPos=v.pos+v.dir*displacement.y+horizontal;
+    precise float3 renderPos=v.pos+v.dir*displacement.y+horizontal;
     PSInput output;
     output.seaParam=rest;
     output.seaHeight=displacement.y;
@@ -176,7 +187,8 @@ PSInput VSMain(uint id : SV_VertexID)
                                              output.inland.x, cellSize);
     renderPos += v.dir * output.shingleHeight;
 #endif
-    output.position = mul(float4(renderPos, 1.0), viewProj);
+    precise float4 clipPos = mul(float4(renderPos, 1.0), viewProj);
+    output.position = clipPos;
     output.pos = renderPos;
     output.horizon = float2(v.horizon, v.skyVis);
     return output;

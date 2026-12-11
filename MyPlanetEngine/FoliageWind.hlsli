@@ -66,21 +66,74 @@ void AnimateGrassTuft(float3 instancePos, float3 upFace, float canopy, uint seed
     windCrest = saturate(wf.crest * min(effForce * 1.15, 1.35));
 }
 
+// Fast path consuming per-tuft precomputed WindField from TuftPrep.hlsl (zero EvaluateWindField per vertex).
+void AnimateGrassTuftPrepared(float4 windDirForce, float4 windCrossTf, float4 windScalars,
+                              float3 upFace, uint seed, uint bladeSeed, float rise,
+                              float physHeight, float3 localVertPos, inout float3 pos, inout float3 normal,
+                              inout float3 macroAxisY, out float windCrest) {
+    windCrest = 0.0;
+    const float effForce = windDirForce.w;
+    if (effForce <= 1e-4 || rise <= 1e-4)
+        return;
+
+    uint hTuft = seed * 0x9e3779b9u;
+    hTuft ^= hTuft >> 16;
+    const float tuftPhase = (hTuft & 65535u) / 65536.0;
+
+    uint hBlade = bladeSeed * 0x85ebca6bu;
+    hBlade ^= hBlade >> 13;
+    hBlade *= 0xc2b2ae35u;
+    hBlade ^= hBlade >> 16;
+    const float bladePhase = (hBlade & 65535u) / 65536.0;
+    const float stiffness = lerp(0.74, 1.28, ((hBlade >> 16) & 255u) / 255.0);
+    const float tf = windCrossTf.w;
+    const float gust = windScalars.x;
+    const float basePush = windScalars.y;
+    const float curl = windScalars.z;
+
+    const float bend = rise * rise;
+    const float tipFlex = rise * rise * rise;
+    const float flutter = (0.70 * WindWave(tf * 1.55 + bladePhase * 9.0 + tuftPhase * 3.0)
+                         + 0.30 * WindWave(tf * 2.85 + bladePhase * 15.0 + localVertPos.x * 2.2))
+                        * (0.04 + 0.16 * gust);
+    const float push = effForce * stiffness * (basePush + flutter * (0.50 + 0.65 * rise));
+    const float lateral = effForce * stiffness * (0.13 * curl + 0.07 * gust * WindWave(tf * 1.20 + bladePhase * 7.0 + tuftPhase * 4.0));
+
+    const float3 dir = windDirForce.xyz;
+    const float3 crossDir = windCrossTf.xyz;
+    const float3 horiz = (dir * push + crossDir * lateral) * physHeight * (0.76 * bend + 0.24 * tipFlex);
+    const float horizLen = length(horiz);
+    const float maxHoriz = 0.84 * physHeight * bend;
+    const float3 clampedHoriz = horizLen > maxHoriz ? horiz * (maxHoriz / horizLen) : horiz;
+    const float drop = min(dot(clampedHoriz, clampedHoriz) / max(1.80 * physHeight, 0.08), 0.48 * physHeight * bend);
+    pos += clampedHoriz - upFace * drop;
+
+    const float3 tiltDir = dir * (push * 0.82) + crossDir * (lateral * 0.70);
+    normal = normalize(normal - upFace * (rise * dot(normal, tiltDir) * 0.82) + tiltDir * (0.36 * rise));
+    macroAxisY = normalize(macroAxisY + tiltDir * (0.52 * rise));
+    windCrest = windScalars.w;
+}
+
 #ifdef PLANET_FOLIAGE_LOD_HLSLI
 // Three-tier hierarchical skeletal wind for near foliage meshes (and synchronized shadow casters):
 //   Tier 3: Individual leaf-card petiole flutter & torsional shimmer around authored _LEAF_PIVOT (extra.leaf.xyz)
 //   Tier 2: Independent branch/shoot rotational sway around authored _WIND_PIVOT (extra.shoot.xyz)
 //   Tier 1: Arc-length trunk & crown heave driven by quadratic aerodynamic drag from Exolune's climate wind.
 // Both mesh and shadow passes execute identical math; all motion reaches zero before the mesh/impostor relay.
-void AnimateFoliageWeighted(ObjectInstance o, float localHeight, bool leaf,
-                            float3 shootPivotLocal, float shootWeight,
-                            float3 leafPivotLocal, float leafWeight,
-                            float sourcePhase, inout float3 position, inout float3 normal) {
+struct FoliageMeshWind {
+    float4 dirForce;  // xyz: wf.dir, w: wf.force
+    float4 crossFreq; // xyz: wf.crossDir, w: wf.freq
+    float4 waves;     // x: wf.gust, y: wf.ripple, z: wf.curl, w: reserved
+};
+
+void AnimateFoliageWithField(ObjectInstance o, WindField wf, float localHeight, bool leaf,
+                             float3 shootPivotLocal, float shootWeight,
+                             float3 leafPivotLocal, float leafWeight,
+                             float sourcePhase, inout float3 position, inout float3 normal) {
     const uint kind = (o.seed >> 3) & 3u;
     const float visible = PlanetFoliageStoredWindShare(o);
     if (visible <= 0.0) return;
     const float3 up = PlantUp(o);
-    const WindField wf = EvaluateWindField(o.pos, up, foliageWind.w);
     const bool isGroundHerb = GameVegetation() && GroundPlant(o);
     // Ground herbs and understory shrubs benefit from canopy shelter just like procedural grass.
     const float canopyShelter = (isGroundHerb || kind == SHRUB) ? lerp(1.0, 0.28, saturate(DrawTreeCover(o.axisY.z))) : 1.0;
@@ -155,6 +208,34 @@ void AnimateFoliageWeighted(ObjectInstance o, float localHeight, bool leaf,
     const float drop = min(dot(bendVec, bendVec) / max(2.0 * physicalHeight, 0.25), 0.26 * physicalHeight * height * height);
     position += bendVec - up * drop;
     normal = normalize(normal - up * (1.85 * height * amplitude * dot(normal, wf.dir)));
+}
+
+void AnimateFoliageWeightedPrepared(ObjectInstance o, FoliageMeshWind mw, float localHeight, bool leaf,
+                                    float3 shootPivotLocal, float shootWeight,
+                                    float3 leafPivotLocal, float leafWeight,
+                                    float sourcePhase, inout float3 position, inout float3 normal) {
+    WindField wf = (WindField)0;
+    wf.dir = mw.dirForce.xyz;
+    wf.force = mw.dirForce.w;
+    wf.crossDir = mw.crossFreq.xyz;
+    wf.freq = mw.crossFreq.w;
+    wf.gust = mw.waves.x;
+    wf.ripple = mw.waves.y;
+    wf.curl = mw.waves.z;
+    AnimateFoliageWithField(o, wf, localHeight, leaf, shootPivotLocal, shootWeight, leafPivotLocal, leafWeight, sourcePhase, position, normal);
+}
+
+void AnimateFoliagePrepared(ObjectInstance o, FoliageMeshWind mw, float localHeight, bool leaf, inout float3 position, inout float3 normal) {
+    AnimateFoliageWeightedPrepared(o, mw, localHeight, leaf, float3(0, 0, 0), 0.0, float3(0, 0, 0), 0.0, 0.0, position, normal);
+}
+
+void AnimateFoliageWeighted(ObjectInstance o, float localHeight, bool leaf,
+                            float3 shootPivotLocal, float shootWeight,
+                            float3 leafPivotLocal, float leafWeight,
+                            float sourcePhase, inout float3 position, inout float3 normal) {
+    if (PlanetFoliageStoredWindShare(o) <= 0.0) return;
+    const WindField wf = EvaluateWindField(o.pos, PlantUp(o), foliageWind.w);
+    AnimateFoliageWithField(o, wf, localHeight, leaf, shootPivotLocal, shootWeight, leafPivotLocal, leafWeight, sourcePhase, position, normal);
 }
 
 void AnimateFoliage(ObjectInstance o, float localHeight, bool leaf, inout float3 position, inout float3 normal) {

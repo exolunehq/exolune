@@ -371,7 +371,8 @@ float LitPart(float a, float b)
 // stopped on the ground before maxDistance. The sun's light scattered once is cut where the relief hides the sun
 // (shadow); the sky's, scattered more, stays.
 float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDistance, uint steps,
-                           bool withMultiScattering, ShadowRay shadow, out float3 transmittance, out bool hitsGround)
+                           bool withMultiScattering, ShadowRay shadow, out float3 transmittance, out bool hitsGround,
+                           bool hasCloud = false, float cloudKm = 0.0, float3 cloudLight = 0.0, float3 cloudBeyondT = 1.0)
 {
     transmittance = 1.0;
     hitsGround = false;
@@ -379,7 +380,10 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
     const float h0Term = h0 * (2.0 * BOTTOM + h0); // r0^2 - R^2
     const float topDisc = r0 * r0 * (mu * mu - 1.0) + TOP * TOP;
     if (topDisc < 0.0)
+    {
+        if (hasCloud) { transmittance = cloudBeyondT; return cloudLight; }
         return 0.0; // passes beside the atmosphere
+    }
     const float start = h0 > ATMOSPHERE_HEIGHT_KM ? max(0.0, -r0 * mu - sqrt(topDisc)) : 0.0;
     float end = min(maxDistance, -r0 * mu + sqrt(topDisc));
     const float groundDisc = r0 * r0 * mu * mu - h0Term;
@@ -390,7 +394,10 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         end = min(end, ground);
     }
     if (end <= start)
+    {
+        if (hasCloud) { transmittance = cloudBeyondT; return cloudLight; }
         return 0.0;
+    }
 
     const float phaseR = RayleighPhase(nu), phaseM = MiePhase(nu);
 #ifdef ATMOSPHERE_LOCAL_MIST
@@ -465,9 +472,32 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
     const float3 rayWindDirQ = CloudWeatherBackF(rayWindDirP);
 #endif
 #endif
-    const float dt = (end - start) / steps;
+    // Short surface rays (e.g. 10..500 m in forests) span < 0.02 optical depth: fewer steps preserve
+    // atmospheric radiance and relief shadow edges while eliminating redundant per-step fetches.
+    const float raySpan = end - start;
+    if (shadow.on && !hasCloud && steps == 12u)
+    {
+        if (raySpan < 0.15) steps = 4u;
+        else if (raySpan < 0.50) steps = 6u;
+    }
+    const float dt = raySpan / steps;
+    uint cloudStepK = 0xffffffffu;
+    float cloudSplitF = 0.0;
+    if (hasCloud && dt > 0.0)
+    {
+        const float clampedKm = clamp(cloudKm, start, end);
+        cloudStepK = (uint)min(floor((clampedKm - start) / dt), (float)(steps - 1u));
+        cloudSplitF = saturate((clampedKm - (start + cloudStepK * dt)) / max(dt, 1.0e-6));
+    }
     float3 light = 0.0;
-    float hA = HeightAlong(h0, mu, start), marginA = ShadowMargin(shadow, start, hA), groundA = GroundAlong(shadow, start);
+    const bool constGround = shadow.on && raySpan < 2.0;
+    const float groundConst = constGround ? GroundAlong(shadow, 0.5 * (start + end)) : 0.0;
+    float hA = HeightAlong(h0, mu, start), marginA = ShadowMargin(shadow, start, hA);
+    float groundA = constGround ? groundConst : GroundAlong(shadow, start);
+#ifdef ATMOSPHERE_CLOUD_SHAFTS
+    float lastShaftT = -1e9;
+    float cachedCloudT = 1.0;
+#endif
     [loop]
     for (uint i = 0; i < steps; ++i)
     {
@@ -477,7 +507,8 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         const float h = HeightFrom(h0Term + t * (2.0 * r0 * mu + t), r);
         const float muS = clamp((r0 * muS0 + t * nu) / r, -1.0, 1.0);
         const float hB = HeightAlong(h0, mu, t + 0.5 * dt);
-        const float groundM = GroundAlong(shadow, t), groundB = GroundAlong(shadow, t + 0.5 * dt);
+        const float groundM = constGround ? groundConst : GroundAlong(shadow, t);
+        const float groundB = constGround ? groundConst : GroundAlong(shadow, t + 0.5 * dt);
         Medium m = MediumAlong(hA, h, hB, float3(groundA, groundM, groundB));
 #ifdef ATMOSPHERE_LOCAL_MIST
         if (rayNeedClimate)
@@ -496,13 +527,19 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         float cloudT = 1.0;
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
         // Crepuscular cloud sun shafts through boundary-layer haze & valley mist (skipped in high orbit / far rays).
+        // Refresh at most every 0.25 km along the ray: the 3.2 km deck shape mip is >= 500 m wide.
         [branch] if (shadow.cloudsOn && h < 3.8 && muS > 0.03 && tCam < 35.0 && camVertical.w < 18.0 && (lit > 0.01
 #ifdef ATMOSPHERE_LOCAL_MIST
             || rayHasAeolian || (h < 2.45 && tCam > 0.22)
 #endif
             ))
         {
-            cloudT = CloudAirShaftT(shadow.weatherOriginKm + shadow.weatherViewQ * t, shadow.weatherSunQ, h, muS, max(tCam * 0.16, 0.25));
+            if (t - lastShaftT >= 0.25)
+            {
+                cachedCloudT = CloudAirShaftT(shadow.weatherOriginKm + shadow.weatherViewQ * t, shadow.weatherSunQ, h, muS, max(tCam * 0.16, 0.25));
+                lastShaftT = t;
+            }
+            cloudT = cachedCloudT;
             lit *= cloudT;
         }
 #endif
@@ -636,6 +673,7 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         }
 #endif
 #endif
+        const float prevH = hA;
         hA = hB;
         marginA = marginB;
         groundA = groundB;
@@ -676,15 +714,34 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
 #endif
         // Finite emission layer at 86--98 km; analytic step average prevents a skipped orbital limb.
         if (withMultiScattering) {
-            const float previousHeight=HeightAlong(h0,mu,t-.5*dt);
-            const float lo=min(previousHeight,hB), hi=max(previousHeight,hB);
+            const float lo=min(prevH,hB), hi=max(prevH,hB);
             const float fraction=hi-lo>1e-4?saturate((min(hi,98.0)-max(lo,86.0))/(hi-lo))
                 :(h>86.0 && h<98.0?1.0:0.0);
             source+=float3(.65,1.0,.75)*(3.8e-9/12.0)*fraction;
         }
         const float3 stepTransmittance = exp(-m.extinction * dt);
-        light += transmittance * (source - source * stepTransmittance) / max(m.extinction, 1e-9);
-        transmittance *= stepTransmittance;
+        const float3 stepLight = (source - source * stepTransmittance) / max(m.extinction, 1e-9);
+        if (i == cloudStepK)
+        {
+            // Partition optical path analytically at cloudKm so a faint cloud margin reproduces unsplit air exactly.
+            const float3 clampedStepT = max(stepTransmittance, 1.0e-6);
+            const float3 frontT = pow(clampedStepT, cloudSplitF);
+            const float3 backT = pow(clampedStepT, 1.0 - cloudSplitF);
+            const float3 hasTau = step(1.0e-4, 1.0 - stepTransmittance);
+            const float3 frontShare = lerp(cloudSplitF.xxx, (1.0 - frontT) / max(1.0 - stepTransmittance, 1.0e-6), hasTau);
+            const float3 backShare = lerp((1.0 - cloudSplitF).xxx, (1.0 - backT) / max(1.0 - stepTransmittance, 1.0e-6), hasTau);
+            light += transmittance * (stepLight * frontShare);
+            transmittance *= frontT;
+            light += transmittance * cloudLight;
+            transmittance *= cloudBeyondT;
+            light += transmittance * (stepLight * backShare);
+            transmittance *= backT;
+        }
+        else
+        {
+            light += transmittance * stepLight;
+            transmittance *= stepTransmittance;
+        }
     }
     return light;
 }

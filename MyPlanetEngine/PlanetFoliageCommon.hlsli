@@ -278,9 +278,10 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
     // Soften baked coarse intra-plant sun occlusion where real branch/canopy shadow map is active.
     sunVisibility=lerp(sunVisibility,sqrt(max(sunVisibility,0.0)),fShadow.y*0.5);
     const float3 sunTrans=SunTransmittance(h,muS,haze);
+    const float3 skyIrr=SkyIrradiance(h,muS,haze);
     const float3 sunBeam=SUN_ILLUMINANCE*sunTrans*standSun.x;
     const float3 sun=sunBeam*directVis, sunStat=sunBeam*canopyLight.direct;
-    const float3 sky=SkyIrradiance(h,muS,haze)*ForestSkyTransmission(canopyLight), ground=sunStat*saturate(muS)+sky;
+    const float3 sky=skyIrr*ForestSkyTransmission(canopyLight), ground=sunStat*saturate(muS)+sky;
     float3 view=normalize(-position);
 #if defined(PLANET_FOLIAGE_IMPOSTOR)
     // L'imposteur : sa normale est la moyenne des feuilles qu'il couvre, de longueur k. Renormalisée, elle tourne vers la
@@ -333,7 +334,7 @@ Result OutputVolume(float3 colour,float3 normal,float3 position,ObjectInstance o
         const float meanSky=lerp(1.0,0.17+0.83*saturate((visibility0.x-0.28)/0.72),strength);
         const float3 response=float3(CrownBeamGain(leaf,0),CrownBeamGain(leaf,1),CrownBeamGain(leaf,2));
         const float3 smallSun=seasonalColour/PI*sunBeam*standSun.y*meanBeam*response;
-        const float3 smallSky=seasonalColour/PI*SkyIrradiance(h,muS,haze)*meanSky*CrownSkyGain(clamp(measuredUp,-1.0,1.0));
+        const float3 smallSky=seasonalColour/PI*skyIrr*meanSky*CrownSkyGain(clamp(measuredUp,-1.0,1.0));
         const float small=1.0-smoothstep(4.0,18.0,crownPixels);
         solar=lerp(solar,smallSun,small); radiance=lerp(radiance,smallSun+smallSky,small);
     }

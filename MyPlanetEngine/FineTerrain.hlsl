@@ -54,17 +54,17 @@ void CSMain(uint3 threadId : SV_DispatchThreadID, uint threadInGroup : SV_GroupI
     float3 d;
     float r2, L;
     PlanePoint(xy, R, d, r2, L);
-    FineSample missing = (FineSample)0;
-    missing.terrain = asfloat(0x7fc00000u).xxxx; // NaN: off screen
+    const float4 nanTerrain = asfloat(0x7fc00000u).xxxx; // NaN: off screen
     // Retain the spline stencils and the wide material probes used by FineCoverNormal.
     float margin = 6.0 * cellSize;
 #ifndef AIRLESS_SURFACE
     margin = max(margin, SHORE_BASELINE + 3.0 * cellSize);
 #endif
-    if (!MaybeVisible(RelativePosition(d, r2, L, R, camAltitude, TERRAIN_MIN_HEIGHT),
-                      RelativePosition(d, r2, L, R, camAltitude, TERRAIN_MAX_HEIGHT), 0.0, margin))
+    const float3 low = RelativePosition(d, r2, L, R, camAltitude, TERRAIN_MIN_HEIGHT);
+    const float3 high = low + d * (TERRAIN_MAX_HEIGHT - TERRAIN_MIN_HEIGHT);
+    if (!MaybeVisible(low, high, 0.0, margin))
     {
-        outFine[id] = missing;
+        outFine[id].terrain = nanTerrain;
         return;
     }
     // The mesh is the previous frame's (D3DApp::Draw, camPlane.z): a point computed then has the same terrain.
@@ -75,7 +75,7 @@ void CSMain(uint3 threadId : SV_DispatchThreadID, uint threadInGroup : SV_GroupI
     {
         if (!FineNearLimb(d, r2, L, R, camAltitude, cellSize))
         {
-            outFine[id] = missing;
+            outFine[id].terrain = nanTerrain;
             return;
         }
         // The rivers at the reading texel's footprint, as the screen relief's (ScreenBandwidth): 2 footprints.

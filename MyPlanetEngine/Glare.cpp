@@ -5,13 +5,15 @@
 
 using Microsoft::WRL::ComPtr;
 
-void Glare::Initialize(ID3D12Device* device, UINT width, UINT height, DXGI_FORMAT format, ID3D12Resource* composite) {
+void Glare::Initialize(ID3D12Device* device, UINT width, UINT height, DXGI_FORMAT format,
+                       D3D12_CPU_DESCRIPTOR_HANDLE srvCpu, D3D12_GPU_DESCRIPTOR_HANDLE srvGpu, UINT srvStep) {
     mWidth = width;
     mHeight = height;
     mFormat = format;
-    mComposite = composite;
+    mSrvGpuBase = srvGpu;
+    mSrvSize = srvStep;
     mLevels = 0;
-    for (UINT side = std::min(width, height); side > 1; side /= 2) ++mLevels;
+    for (UINT side = std::min(width, height); side > 1 && mLevels < MaxLevels; side /= 2) ++mLevels;
 
     CD3DX12_HEAP_PROPERTIES heapProps(D3D12_HEAP_TYPE_DEFAULT);
     const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Tex2D(format, width / 2, height / 2, 1,
@@ -20,9 +22,6 @@ void Glare::Initialize(ID3D12Device* device, UINT width, UINT height, DXGI_FORMA
         nullptr, IID_PPV_ARGS(&mGlare)), "Glare creation failed.");
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, mLevels };
     Check(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&mRtvHeap)), "Glare RTV heap creation failed.");
-    heapDesc = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, mLevels + 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE };
-    Check(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&mSrvHeap)), "Glare SRV heap creation failed.");
-    mSrvSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     mRtvSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     for (UINT i = 0; i < mLevels; ++i) {
         D3D12_RENDER_TARGET_VIEW_DESC rtv = {};
@@ -38,10 +37,8 @@ void Glare::Initialize(ID3D12Device* device, UINT width, UINT height, DXGI_FORMA
         srv.Texture2D.MostDetailedMip = i;
         srv.Texture2D.MipLevels = 1;
         device->CreateShaderResourceView(mGlare.Get(), &srv,
-            CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), i, mSrvSize));
+            CD3DX12_CPU_DESCRIPTOR_HANDLE(srvCpu, i, mSrvSize));
     }
-    device->CreateShaderResourceView(composite, nullptr,
-        CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), mLevels, mSrvSize));
 
     // Signature: the pass's constants (the target's texel, whether it is the last pass), its source.
     CD3DX12_DESCRIPTOR_RANGE source(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);
@@ -88,10 +85,10 @@ void Glare::Release(ID3D12GraphicsCommandList* list) {
     list->ResourceBarrier(1, &b);
 }
 
-// Down the levels, then up again; the composite image is only read.
-void Glare::Draw(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap) {
-    auto pass = [&](ID3D12PipelineState* pso, D3D12_CPU_DESCRIPTOR_HANDLE target, UINT width, UINT height, UINT source,
-                    float apply) {
+// Down the levels, then up again; compositeSrv is already in PIXEL_SHADER_RESOURCE on the active descriptor heap.
+void Glare::Draw(ID3D12GraphicsCommandList* list, D3D12_GPU_DESCRIPTOR_HANDLE compositeSrv) {
+    auto pass = [&](ID3D12PipelineState* pso, D3D12_CPU_DESCRIPTOR_HANDLE target, UINT width, UINT height,
+                    D3D12_GPU_DESCRIPTOR_HANDLE source, float apply) {
         const float constants[3] = { 1.0f / width, 1.0f / height, apply };
         const CD3DX12_VIEWPORT viewport(0.0f, 0.0f, float(width), float(height));
         const CD3DX12_RECT scissor(0, 0, LONG(width), LONG(height));
@@ -100,38 +97,34 @@ void Glare::Draw(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap) {
         list->OMSetRenderTargets(1, &target, FALSE, nullptr);
         list->SetPipelineState(pso);
         list->SetGraphicsRoot32BitConstants(0, 3, constants, 0);
-        list->SetGraphicsRootDescriptorTable(1,
-            CD3DX12_GPU_DESCRIPTOR_HANDLE(mSrvHeap->GetGPUDescriptorHandleForHeapStart(), source, mSrvSize));
+        list->SetGraphicsRootDescriptorTable(1, source);
         list->DrawInstanced(3, 1, 0, 0);
     };
     auto level = [&](UINT i) {
         return CD3DX12_CPU_DESCRIPTOR_HANDLE(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), i, mRtvSize);
+    };
+    auto mipSrv = [&](UINT i) {
+        return CD3DX12_GPU_DESCRIPTOR_HANDLE(mSrvGpuBase, i, mSrvSize);
     };
     auto barrier = [&](ID3D12Resource* resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to, UINT subresource) {
         const auto b = CD3DX12_RESOURCE_BARRIER::Transition(resource, from, to, subresource);
         list->ResourceBarrier(1, &b);
     };
     const auto rt = D3D12_RESOURCE_STATE_RENDER_TARGET, read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    const UINT all = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, w = mWidth / 2, h = mHeight / 2;
+    const UINT w = mWidth / 2, h = mHeight / 2;
 
-    ID3D12DescriptorHeap* glareHeap[] = { mSrvHeap.Get() };
-    list->SetDescriptorHeaps(1, glareHeap);
     list->SetGraphicsRootSignature(mRootSignature.Get());
-    barrier(mComposite.Get(), rt, read, all);
     for (UINT i = 0; i < mLevels; ++i) { // down: from the composite, then from the previous level
-        pass(mDownPSO.Get(), level(i), std::max(w >> i, 1u), std::max(h >> i, 1u), i == 0 ? mLevels : i - 1, 0.0f);
+        pass(mDownPSO.Get(), level(i), std::max(w >> i, 1u), std::max(h >> i, 1u), i == 0 ? compositeSrv : mipSrv(i - 1), 0.0f);
         barrier(mGlare.Get(), rt, read, i);
     }
     for (UINT i = mLevels - 1; i-- > 0;) { // up: each level adds the coarser one, summed so far
         barrier(mGlare.Get(), read, rt, i);
-        pass(mUpPSO.Get(), level(i), std::max(w >> i, 1u), std::max(h >> i, 1u), i + 1, 0.0f);
+        pass(mUpPSO.Get(), level(i), std::max(w >> i, 1u), std::max(h >> i, 1u), mipSrv(i + 1), 0.0f);
         barrier(mGlare.Get(), rt, read, i);
     }
-    barrier(mComposite.Get(), read, rt, all);
     const CD3DX12_VIEWPORT viewport(0.0f, 0.0f, float(mWidth), float(mHeight)); // the full image again for what follows
     const CD3DX12_RECT scissor(0, 0, LONG(mWidth), LONG(mHeight));
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
-    ID3D12DescriptorHeap* mainHeap[] = { heap };
-    list->SetDescriptorHeaps(1, mainHeap);
 }

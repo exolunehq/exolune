@@ -107,20 +107,11 @@ Output PSMain(float4 position : SV_POSITION)
     float shipCoverage = opaqueOverlay ? 1.0 : 0.0;
     [branch] if (!opaqueOverlay && shipSphere.w > 0.0)
         shipCoverage = surfaceSun.Load(int3(pixel, 0)).a > 0.5 ? 1.0 : 0.0;
-    float3 low = current.rgb, high = current.rgb;
-    [unroll] for (int dy = -1; dy <= 1; ++dy)
-    [unroll] for (int dx = -1; dx <= 1; ++dx)
-    {
-        const int3 q = int3(clamp(pixel + int2(dx, dy), int2(0, 0), int2(size) - 1), 0);
-        const float4 layer = glass.Load(q);
-        const float3 c = opaqueOverlay && layer.a < 0.0 ? layer.rgb : composite.Load(q).rgb;
-        low = min(low, c);
-        high = max(high, c);
-    }
-
     float3 color = current.rgb;
-    if (taa.x < 1.0 && current.a >= 0.0)
+    [branch] if (taa.x < 1.0 && current.a >= 0.0)
     {
+        float3 pastRgb = 0.0;
+        bool hasPast = false;
         const float2 vel = velocity.Load(int3(pixel, 0));
         if (vel.x > -5.0)
         {
@@ -128,8 +119,10 @@ Output PSMain(float4 position : SV_POSITION)
             if (vel.x > -3.0)
             {
                 const float2 uv = position.xy / size + vel;
-                if (all(uv >= 0.0) && all(uv <= 1.0))
-                    color = lerp(clamp(history.SampleLevel(linearClamp, uv, 0.0).rgb, low, high), current.rgb, taa.x);
+                if (all(uv >= 0.0) && all(uv <= 1.0)) {
+                    pastRgb = history.SampleLevel(linearClamp, uv, 0.0).rgb;
+                    hasPast = true;
+                }
             }
         }
         else
@@ -143,9 +136,41 @@ Output PSMain(float4 position : SV_POSITION)
                 const float4 past = history.SampleLevel(linearClamp, uv, 0.0);
                 // Fractional coverage means the bilinear colour spans the old silhouette.
                 // Both the newly uncovered world and the moving hull need a clean first sample.
-                if (past.a == shipCoverage)
-                    color = lerp(clamp(past.rgb, low, high), current.rgb, taa.x);
+                if (past.a == shipCoverage) {
+                    pastRgb = past.rgb;
+                    hasPast = true;
+                }
             }
+        }
+        if (hasPast)
+        {
+            float3 low = current.rgb, high = current.rgb;
+            if (opaqueOverlay)
+            {
+                [unroll] for (int dy = -1; dy <= 1; ++dy)
+                [unroll] for (int dx = -1; dx <= 1; ++dx)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    const int3 q = int3(clamp(pixel + int2(dx, dy), int2(0, 0), int2(size) - 1), 0);
+                    const float4 layer = glass.Load(q);
+                    const float3 c = layer.a < 0.0 ? layer.rgb : composite.Load(q).rgb;
+                    low = min(low, c);
+                    high = max(high, c);
+                }
+            }
+            else
+            {
+                [unroll] for (int dy = -1; dy <= 1; ++dy)
+                [unroll] for (int dx = -1; dx <= 1; ++dx)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    const int3 q = int3(clamp(pixel + int2(dx, dy), int2(0, 0), int2(size) - 1), 0);
+                    const float3 c = composite.Load(q).rgb;
+                    low = min(low, c);
+                    high = max(high, c);
+                }
+            }
+            color = lerp(clamp(pastRgb, low, high), current.rgb, taa.x);
         }
     }
 
@@ -164,8 +189,8 @@ Output PSMain(float4 position : SV_POSITION)
         1e-12));
     // The reconstruction must respect the sky weight used to build the meter. Otherwise its
     // fallback sample amplifies the first trace of air at the outer limb by up to 15 stops.
-    const float sceneExposure=opaqueOverlay?exposure:exposure*exp2(
-        LocalMeterWeight(current.a,pixelStops)*LocalAdaptation(position.xy/size,pixelStops));
+    const float meterW = opaqueOverlay ? 0.0 : LocalMeterWeight(current.a, pixelStops);
+    const float sceneExposure = meterW > 0.0 ? exposure * exp2(meterW * LocalAdaptation(position.xy / size, pixelStops)) : exposure;
     const float3 starlight=opaqueOverlay?0.0:celestial.Load(int3(pixel,0)).rgb*clamp(exposure,SKY_EYE_EXPOSURE,2000000.0);
     const float3 foreground=RodVision(color*(1.0-glare.a),sceneExposure)*sceneExposure+glare.rgb*exposure;
     // For a source S on visible foreground B, B + S*S/(B+S) is at least as

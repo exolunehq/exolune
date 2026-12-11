@@ -27,6 +27,8 @@ public:
     void Initialize(ID3D12Device*, ID3D12GraphicsCommandList*, ID3D12CommandSignature* dispatch, const std::wstring& root, DXGI_FORMAT hdr, DXGI_FORMAT sun,
                     DXGI_FORMAT depth, D3D12_CPU_DESCRIPTOR_HANDLE impostorCpu, D3D12_GPU_DESCRIPTOR_HANDLE impostorGpu, D3D12_CPU_DESCRIPTOR_HANDLE opticsCpu, int testLod=-1);
     void ReleaseUploads() { mUploads.clear(); }
+    void SetFrameSlot(UINT slot) { mFrameSlot = slot & 1u; }
+    void ClearStats();
     void Classify(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
                   ID3D12Resource* sourceInstances, ID3D12Resource* sourceCounters, D3D12_GPU_VIRTUAL_ADDRESS forestColumns, D3D12_GPU_DESCRIPTOR_HANDLE climate);
     void DrawShadows(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame, UINT cascade);
@@ -38,14 +40,14 @@ public:
               D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow);
     void DrawOccluders(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
                        D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
-                       D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow);
+                       D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow, ID3D12QueryHeap* tsHeap = nullptr, UINT tsDepthEnd = 0);
     void CullOccluded(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
                       D3D12_GPU_DESCRIPTOR_HANDLE hiZ, UINT width, UINT height, UINT mips,
                       UINT viewportWidth, UINT viewportHeight);
     void DrawRemaining(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,
                        D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
                        D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow);
-    void ReadStats(); // only after the frame's fence
+    void ReadStats(UINT slot = 0); // only after that slot's fence
     std::wstring StatsText() const;
     void SaveStats(const std::wstring& capture, double placement, double draw, double total,
                    const std::vector<Sample>& samples) const;
@@ -91,11 +93,13 @@ private:
     UINT mModelCount = 14;
     std::vector<std::string> mModelNames;
     bool mHiZFrame = false;
+    bool mHiZSlot[2] = {};
+    UINT mFrameSlot = 0;
     Model mModel[MaxModels];
     D3D12_GPU_DESCRIPTOR_HANDLE mImpostorTables[MaxModels][FOLIAGE_MESH_LODS] = {};
-    Resource mQueues, mArguments, mReset, mReadback, mQuadIndices;
-    Resource mMeshOrder,mLevelCounts;
-    Resource mVisibility, mCullModels, mCullStats, mCullReadback;
+    Resource mQueues, mArguments, mReset, mReadback[2], mQuadIndices;
+    Resource mMeshOrder,mMeshWind,mLevelCounts;
+    Resource mVisibility, mCullModels, mCullStats, mCullReadback[2];
     D3D12_INDEX_BUFFER_VIEW mQuadView = {};
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mClassifyRoot, mDrawRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mClassifyPso, mFinalizePso, mScatterPso, mProxyPso;
@@ -107,7 +111,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mCullClearPso, mCullPso, mCullCountPso;
     void DrawRepresentation(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS,
                             D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE,
-                            D3D12_GPU_DESCRIPTOR_HANDLE, UINT rep, bool masked);
+                            D3D12_GPU_DESCRIPTOR_HANDLE, UINT rep, bool masked,
+                            ID3D12QueryHeap* tsHeap = nullptr, UINT tsDepthEnd = 0);
     std::vector<Resource> mUploads;
     UINT mStats[36] = {}, mModelStats[2 * MaxModels] = {};
     UINT mLevelStats[MaxModels*FOLIAGE_MESH_LODS]={};

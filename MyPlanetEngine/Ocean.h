@@ -14,10 +14,12 @@ public:
     static constexpr UINT DescriptorCount = 256;
     static constexpr UINT N = 256, Cascades = 4, Mips = 9, FoamN = 512, FoamMips = 10;
     void Initialize(ID3D12Device*, ID3D12DescriptorHeap*, UINT descriptorBase);
+    void SetFrameSlot(UINT slot) { mFrameSlot = slot & 1u; }
+    void RetireSlot(UINT slot);
     void Update(ID3D12GraphicsCommandList*, double originX, double originY, double time, float dt, bool reset, float elevation);
     float SurfaceHeight() const;
     void SetWind(float speed, float directionDegrees, float swellHs);
-    D3D12_GPU_VIRTUAL_ADDRESS ConstantsAddress() const { return mConstantsBuffer->GetGPUVirtualAddress(); }
+    D3D12_GPU_VIRTUAL_ADDRESS ConstantsAddress() const { return mConstantsBuffer->GetGPUVirtualAddress() + UINT64(mFrameSlot) * 512; }
 private:
     using Resource = Microsoft::WRL::ComPtr<ID3D12Resource>;
     struct Constants {
@@ -29,10 +31,13 @@ private:
     struct Image { Resource resource; UINT size, layers, mips; };
     ID3D12Device* mDevice = nullptr;
     ID3D12DescriptorHeap* mHeap = nullptr;
-    UINT mBase = 0, mStride = 0, mActive = 0;
+    UINT mBase = 0, mStride = 0, mActive = 0, mFrameSlot = 0;
     Resource mConstantsBuffer, mH0, mSpectrum[2], mRows[2], mHeight, mHeightReadback;
     DirectX::XMFLOAT4* mHeightValues=nullptr;
-    Constants* mConstants = nullptr;
+    char* mConstantsBase = nullptr;
+    Constants mCpuConstants = {};
+    float mLastSurfaceHeight = 0.0f;
+    bool mHeightValid = false;
     Image mImages[6]; // displacement, derivatives, slope moments, pores, foam ping 0 and 1
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mInit, mEvolve, mFftRows, mFftColumns,

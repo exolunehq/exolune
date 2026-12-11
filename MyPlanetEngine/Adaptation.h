@@ -14,21 +14,24 @@
 class Adaptation {
 public:
     static const DXGI_FORMAT Format = DXGI_FORMAT_R16G16_FLOAT; // the weighted sum of stops, the sum of weights
-    void Initialize(ID3D12Device* device, UINT width, UINT height);
+    static const UINT MaxLevels = 6;
+    void Initialize(ID3D12Device* device, UINT width, UINT height,
+                    D3D12_CPU_DESCRIPTOR_HANDLE srvCpu, D3D12_GPU_DESCRIPTOR_HANDLE srvGpu, UINT srvStep);
     // The first level, a render target for the seed pass, and its size.
     D3D12_CPU_DESCRIPTOR_HANDLE SeedTarget() const;
     UINT SeedWidth() const { return mSeedWidth; }
     UINT SeedHeight() const { return mSeedHeight; }
-    // Averages each level from the previous one; leaves the pyramid readable, the full screen's viewport and `heap` bound.
-    void Downsample(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap);
+    // Averages each level from the previous one on the already-bound main descriptor heap; restores full-screen viewport.
+    void Downsample(ID3D12GraphicsCommandList* list);
     // Back to render targets, after the tone map.
     void Release(ID3D12GraphicsCommandList* list);
     // The whole pyramid, as a shader resource in another heap (the tone map's t9).
     void CreateSrv(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination) const;
 private:
     Microsoft::WRL::ComPtr<ID3D12Resource> mPyramid;
-    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mSrvHeap, mRtvHeap;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mRtvHeap;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mRootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mDownPSO;
+    D3D12_GPU_DESCRIPTOR_HANDLE mSrvGpuBase = {};
     UINT mLevels = 0, mWidth = 0, mHeight = 0, mSeedWidth = 0, mSeedHeight = 0, mSrvSize = 0, mRtvSize = 0;
 };

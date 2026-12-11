@@ -134,6 +134,18 @@ struct OutcropPixel
     nointerpolation uint   variant    : TEXCOORD8;
 };
 
+// Per-tuft precomputed lighting & wind field (TuftPrep.hlsl): computed once per instance
+// instead of 576x in TuftVertex and millions of times in TuftPixel.
+struct TuftPrepData
+{
+    float4 beamSkyVis;    // xyz: beam, w: skyVis
+    float4 skyDirect;     // xyz: sky, w: transport.direct
+    float4 sunTransScat;  // xyz: sunTrans, w: transport.sunScatter
+    float4 windDirForce;  // xyz: wf.dir, w: effForce (wf.force * shelter * distFade)
+    float4 windCrossTf;   // xyz: wf.crossDir, w: foliageWind.w * wf.freq
+    float4 windScalars;   // x: wf.gust, y: windBasePush, z: wf.curl, w: windCrest
+};
+
 // From the object vertex shader to its pixels.
 struct ObjectPixel
 {
@@ -152,6 +164,9 @@ struct ObjectPixel
     nointerpolation float moss : TEXCOORD9;
     float shade : TEXCOORD10;                 // raw vertex shade / material tag (seedheads, blossoms, split heartwood)
     nointerpolation uint variant : TEXCOORD11;
+#ifdef OBJECT_IS_TUFT
+    nointerpolation uint instanceId : TEXCOORD12;
+#endif
 };
 
 #endif

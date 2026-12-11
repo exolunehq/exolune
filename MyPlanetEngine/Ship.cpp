@@ -684,11 +684,12 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
         if (k % 2 == 0) device->CreateShaderResourceView(map.Get(), &srv, Cpu(SunPair + k / 2));
     }
 
-    mConstantsBuffer = CreateBuffer(device, (sizeof(Constants) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+    mConstantsStride = (sizeof(Constants) + 255) & ~255u;
+    mConstantsBuffer = CreateBuffer(device, UINT64(mConstantsStride) * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     const CD3DX12_RANGE noRead(0, 0);
-    Check(mConstantsBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mConstants)), "Ship constants map failed.");
-    mTwinConstantsBuffer = CreateBuffer(device, (sizeof(Constants) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    Check(mTwinConstantsBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mTwinConstants)), "Ship twin constants map failed.");
+    Check(mConstantsBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mConstantsBase)), "Ship constants map failed.");
+    mTwinConstantsBuffer = CreateBuffer(device, UINT64(mConstantsStride) * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+    Check(mTwinConstantsBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mTwinConstantsBase)), "Ship twin constants map failed.");
     *mConstants = {};
     mConstants->shockBounds = shockBounds;
     mConstants->options.z = float(mProfile.model);
@@ -699,6 +700,11 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
     std::copy_n(mNozzles, _countof(mNozzles), mConstants->nozzles);
     std::copy(mPorts.begin(), mPorts.end(), mConstants->ports);
     for (auto& pose : mConstants->pose) XMStoreFloat4x4(&pose, XMMatrixIdentity());
+    *mTwinConstants = *mConstants;
+    for (UINT s = 0; s < 2; ++s) {
+        std::memcpy(mConstantsBase + size_t(s) * mConstantsStride, mConstants, sizeof(Constants));
+        std::memcpy(mTwinConstantsBase + size_t(s) * mConstantsStride, mTwinConstants, sizeof(Constants));
+    }
 
     // One root signature for every pass: frame constants (b0), the ship's (b3), the draw's (b2), its vertices and
     // materials, the atmosphere tables, the climate map, the planet map, the images and shadow maps, the weather state,
@@ -869,10 +875,17 @@ void Ship::SetTwinPose(const TransportEquipment& state)
 
 void Ship::Bind(ID3D12GraphicsCommandList* list, const Tables& t, bool compute, bool twin) const
 {
+    const UINT idx = twin ? 1u : 0u;
+    if (!mUploaded[idx]) {
+        std::memcpy((twin ? mTwinConstantsBase : mConstantsBase) + size_t(mFrameSlot) * mConstantsStride,
+            twin ? mTwinConstants : mConstants, sizeof(Constants));
+        mUploaded[idx] = true;
+    }
+    const UINT64 slotOffset = UINT64(mFrameSlot) * mConstantsStride;
     if (compute) {
         list->SetComputeRootSignature(mRoot.Get());
         list->SetComputeRootConstantBufferView(0, t.frame);
-        list->SetComputeRootConstantBufferView(1, mConstantsBuffer->GetGPUVirtualAddress());
+        list->SetComputeRootConstantBufferView(1, mConstantsBuffer->GetGPUVirtualAddress() + slotOffset);
         list->SetComputeRootShaderResourceView(3, mVertices->GetGPUVirtualAddress());
         list->SetComputeRootShaderResourceView(4, mMaterials->GetGPUVirtualAddress());
         list->SetComputeRootDescriptorTable(5, t.luts);
@@ -889,7 +902,7 @@ void Ship::Bind(ID3D12GraphicsCommandList* list, const Tables& t, bool compute, 
     }
     list->SetGraphicsRootSignature(mRoot.Get());
     list->SetGraphicsRootConstantBufferView(0, t.frame);
-    list->SetGraphicsRootConstantBufferView(1, (twin ? mTwinConstantsBuffer : mConstantsBuffer)->GetGPUVirtualAddress());
+    list->SetGraphicsRootConstantBufferView(1, (twin ? mTwinConstantsBuffer : mConstantsBuffer)->GetGPUVirtualAddress() + slotOffset);
     list->SetGraphicsRootShaderResourceView(3, mVertices->GetGPUVirtualAddress());
     list->SetGraphicsRootShaderResourceView(4, mMaterials->GetGPUVirtualAddress());
     list->SetGraphicsRootDescriptorTable(5, t.luts);

@@ -13,19 +13,23 @@
 
 class Glare {
 public:
+    static const UINT MaxLevels = 14; // up to 16384 px screen side
     // One level per octave of angle, from half the screen down to a pixel or two.
-    void Initialize(ID3D12Device* device, UINT width, UINT height, DXGI_FORMAT format, ID3D12Resource* composite);
-    // From the composite image, a render target before and after; `heap`, the frame's descriptor heap, is bound again.
+    // Places per-level SRVs directly in the caller's shader-visible descriptor heap at [srvCpu, srvGpu].
+    void Initialize(ID3D12Device* device, UINT width, UINT height, DXGI_FORMAT format,
+                    D3D12_CPU_DESCRIPTOR_HANDLE srvCpu, D3D12_GPU_DESCRIPTOR_HANDLE srvGpu, UINT srvStep);
+    // Reads compositeSrv (already in PIXEL_SHADER_RESOURCE) using the already-bound main descriptor heap.
     // The levels are left readable for the tone map; Release returns them to render targets after it.
-    void Draw(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap);
+    void Draw(ID3D12GraphicsCommandList* list, D3D12_GPU_DESCRIPTOR_HANDLE compositeSrv);
     void Release(ID3D12GraphicsCommandList* list);
     // The finest level, summed with all coarser ones, as a shader resource in another heap (the tone map's t8).
     void CreateSummedSrv(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE destination) const;
 private:
-    Microsoft::WRL::ComPtr<ID3D12Resource> mGlare, mComposite;
-    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mSrvHeap, mRtvHeap;
+    Microsoft::WRL::ComPtr<ID3D12Resource> mGlare;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mRtvHeap;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mRootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mDownPSO, mUpPSO;
+    D3D12_GPU_DESCRIPTOR_HANDLE mSrvGpuBase = {};
     UINT mLevels = 0, mWidth = 0, mHeight = 0, mSrvSize = 0, mRtvSize = 0;
     DXGI_FORMAT mFormat = DXGI_FORMAT_UNKNOWN;
 };

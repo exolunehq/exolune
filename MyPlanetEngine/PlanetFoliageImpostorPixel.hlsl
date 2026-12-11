@@ -31,9 +31,9 @@ void SampleColour(uint az, uint el, float sa, float ca, float se, float ce, floa
         sample.color.rgb = accum.rgb / accum.a;
     }
 }
-void SampleAux(ViewSample sample, out float3 normal, out float distance, out float4 vis0, out float4 vis1) {
+void SampleAux(ViewSample sample, float weight, out float3 normal, out float distance, out float4 vis0, out float4 vis1) {
     normal=0; distance=0; vis0=0; vis1=0;
-    if (sample.color.a > 1e-6) {
+    if (weight > 1e-6 && sample.color.a > 1e-6) {
         float4 nd=impostorNormalDepth.SampleLevel(linearClamp,sample.location,sample.lod);
         normal=nd.xyz/sample.color.a;
         distance=sample.t+(nd.w/sample.color.a)/sample.denominator;
@@ -48,7 +48,10 @@ Result PSMain(VOut input) {
     const bool reflection=camForward.w<0.0;
     ClipCrownAdmission(input.position.xy,i);
     if (!reflection) Transition(input.position.xy, i, false);
-    float3 origin = ToLocalVector(-i.pos, i), ray = normalize(ToLocalVector(input.ray, i));
+    const float3 plantUp = PlantUp(i), plantSide = i.axisX, plantZ = cross(plantSide, plantUp), plantScale = Scale(i);
+    const float3 invScale = 1.0 / plantScale;
+    float3 origin = float3(dot(-i.pos, plantSide), dot(-i.pos, plantUp), dot(-i.pos, plantZ)) * invScale;
+    float3 ray = normalize(float3(dot(input.ray, plantSide), dot(input.ray, plantUp), dot(input.ray, plantZ)) * invScale);
     uint a0=input.viewIndex.x, a1=input.viewIndex.y, e0=input.viewIndex.z, e1=input.viewIndex.w;
     float2 f = input.viewBlend;
     ViewSample samples[4];
@@ -71,19 +74,20 @@ Result PSMain(VOut input) {
     if (reflection) clip(coverage-0.5);
     else ClipFoliageCoverage(input.position.xy,coverage,i);
     float4 vis0[4], vis1[4]; float3 n[4]; float d[4];
-    SampleAux(samples[0],n[0],d[0],vis0[0],vis1[0]); SampleAux(samples[1],n[1],d[1],vis0[1],vis1[1]);
-    SampleAux(samples[2],n[2],d[2],vis0[2],vis1[2]); SampleAux(samples[3],n[3],d[3],vis0[3],vis1[3]);
+    SampleAux(samples[0],covered.x,n[0],d[0],vis0[0],vis1[0]); SampleAux(samples[1],covered.y,n[1],d[1],vis0[1],vis1[1]);
+    SampleAux(samples[2],covered.z,n[2],d[2],vis0[2],vis1[2]); SampleAux(samples[3],covered.w,n[3],d[3],vis0[3],vis1[3]);
     float3 colour = (c[0].rgb*covered.x+c[1].rgb*covered.y+c[2].rgb*covered.z+c[3].rgb*covered.w) / alpha;
     float3 norm = n[0]*covered.x+n[1]*covered.y+n[2]*covered.z+n[3]*covered.w;
     float distance = dot(covered, float4(d[0],d[1],d[2],d[3])) / alpha;
     if (reflection) clip(distance-1e-5);
-    float3 surfacePos = ToWorld(origin + ray * distance, i);
+    const float3 hitLocal = origin + ray * distance;
+    float3 surfacePos = i.pos + plantSide*(hitLocal.x*plantScale.x) + plantUp*(hitLocal.y*plantScale.y) + plantZ*(hitLocal.z*plantScale.z);
     float4 visibility0=(vis0[0]*covered.x+vis0[1]*covered.y+vis0[2]*covered.z+vis0[3]*covered.w)/alpha;
     float4 visibility1=(vis1[0]*covered.x+vis1[1]*covered.y+vis1[2]*covered.z+vis1[3]*covered.w)/alpha;
     if (i.axisY.z<0.0) {
         const float state=DrawTreeSeason(i.axisY.z);
         const float3 extent=max(boundsMax-boundsMin,0.001);
-        const float3 relative=(origin+ray*distance-boundsMin)/extent;
+        const float3 relative=(hitLocal-boundsMin)/extent;
         const float leaf=(flags&8u)!=0u ? saturate(visibility1.w)
             : smoothstep(0.20,0.55,relative.y)*smoothstep(-0.005,0.035,colour.g-colour.r);
         const float loss=TreeLeafLoss(state);
@@ -98,7 +102,9 @@ Result PSMain(VOut input) {
     }
     // La cohérence des normales des feuilles couvertes : 1 pour une seule feuille, vers 0 quand elles se dispersent.
     const float coherence=saturate(length(norm)/alpha);
-    Result result=OutputVolume(colour, DirectionWorld(norm, i), surfacePos, i, (origin + ray * distance).y, false,1,1,0,visibility0,visibility1,coherence);
+    float3 worldNorm = plantSide*(norm.x*invScale.x) + plantUp*(norm.y*invScale.y) + plantZ*(norm.z*invScale.z);
+    worldNorm = dot(worldNorm, worldNorm) > 1e-12 ? normalize(worldNorm) : plantUp;
+    Result result=OutputVolume(colour, worldNorm, surfacePos, i, hitLocal.y, false,1,1,0,visibility0,visibility1,coherence);
     if (reflection) clip(1.0-result.depth);
     return result;
 }

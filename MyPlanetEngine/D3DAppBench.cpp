@@ -127,7 +127,11 @@ bool D3DApp::BeginBatchFrame() {
             mWeatherTime = std::max(job.weatherTime, 0.0) - motion[2] * left;
         }
         if (mBatchFrame == 0 || mBatchFrame == BatchSettle)
+        {
             mHistoryValid = false;
+            mTerrainHistoryValid = false;
+            mTerrainTemporalFrame = 0;
+        }
         ++mBatchFrame;
     }
     return true;
@@ -135,23 +139,25 @@ bool D3DApp::BeginBatchFrame() {
 
 // The batch's measures, as the frame ends: the CPU's (D3DApp.h, PerfPasses), then every pass's summed over the job's
 // samples, after the settling and the plants' warm-up.
-void D3DApp::SumBatchTimes(const LARGE_INTEGER (&cpuMarks)[5], bool usePlantHiZ) {
+void D3DApp::SumBatchTimes(const SlotMeta& meta) {
     if (mSettings.batch) {
         auto cpuMs = [&](LARGE_INTEGER a, LARGE_INTEGER b) { return 1000.0 * double(b.QuadPart - a.QuadPart) / mFrequency.QuadPart; };
-        for (UINT i = 0; i < 4; ++i) mPerfLast[PerfGpu + i] = cpuMs(cpuMarks[i], cpuMarks[i + 1]);
-        mPerfLast[PerfGpu + 4] = mPerfPresent.QuadPart ? cpuMs(mPerfPresent, cpuMarks[3]) : 0.0;
-        mPerfPresent = cpuMarks[3];
+        for (UINT i = 0; i < 4; ++i) mPerfLast[PerfGpu + i] = cpuMs(meta.cpuMarks[i], meta.cpuMarks[i + 1]);
+        mPerfLast[PerfGpu + 4] = mPerfPresent.QuadPart ? cpuMs(mPerfPresent, meta.cpuMarks[3]) : 0.0;
+        mPerfPresent = meta.cpuMarks[3];
     }
-    if (mPlanetFoliage.Enabled() && !mBatch.empty() && mBatchFrame > BatchSettle + mSettings.foliageWarm)
-        mPlanetFoliageSamples.push_back({ mFoliagePlaceMs, mFoliageDrawMs, mFrameGpuMs, mPlantPlacementMs, mHiZBuildMs, mHiZCullMs, usePlantHiZ });
-    if (!mBatch.empty() && mBatchFrame == 1) {
+    if (mPlanetFoliage.Enabled() && meta.isBatch && meta.batchSample)
+        mPlanetFoliageSamples.push_back({ mFoliagePlaceMs, mFoliageDrawMs, mFrameGpuMs, mPlantPlacementMs, mHiZBuildMs, mHiZCullMs, meta.usePlantHiZ });
+    if (meta.isBatch && meta.batchReset) {
         std::fill_n(mPerfSum, PerfPasses, 0.0);
+        std::fill_n(mSubperfSum, SubperfCount, 0.0);
         mPerfFrames = 0;
         mPerfSamples.clear();
         mPerfSamples.reserve(mSettings.foliageSamples);
     }
-    if (!mBatch.empty() && mBatchFrame > BatchSettle + mSettings.foliageWarm) {
+    if (meta.isBatch && meta.batchSample) {
         for (UINT i = 0; i < PerfPasses; ++i) mPerfSum[i] += mPerfLast[i];
+        for (UINT i = 0; i < SubperfCount; ++i) mSubperfSum[i] += mSubperfLast[i];
         std::array<double, PerfPasses + 11> row;
         std::copy_n(mPerfLast, PerfPasses, row.begin());
         row[PerfPasses] = mPerfScreenLast;
@@ -249,6 +255,26 @@ void D3DApp::SaveCapture(bool batchCapture, UINT trembleIndex) {
             if (_wfopen_s(&f, (path + L".perf").c_str(), L"wb") == 0 && f) {
                 for (UINT i = 0; i < PerfPasses; ++i) fprintf(f, "%.4f ", mPerfSum[i] / std::max(mPerfFrames, 1u));
                 fprintf(f, "%u\n", mPerfFrames);
+                fclose(f);
+            }
+            if (_wfopen_s(&f, (path + L".subperf.json").c_str(), L"wb") == 0 && f) {
+                static const char* kSubNames[SubperfCount] = {
+                    "mesh_primary", "mesh_nadir_extra", "terrain_fold", "terrain_horizon_only",
+                    "obj_forest_build", "obj_candidates", "obj_placement",
+                    "plant_clear", "plant_cull", "plant_scan1", "plant_compact_clear", "plant_ground_miss", "plant_heavy", "plant_scan2_scatter",
+                    "shad_other", "shad_foliage_c0", "shad_obj_c0", "shad_c1", "opaque_pre_terrain", "terrain_depth",
+                    "draw_rocks", "draw_tufts", "draw_deadwood", "draw_outcrops",
+                    "foliage_mesh_depth", "foliage_mesh_shade", "foliage_hiz_build", "foliage_hiz_cull", "foliage_impostors",
+                    "terrain_contour_sort", "terrain_rings_shade", "terrain_face_contour", "terrain_face_fast",
+                    "aux_chars_birds_cel", "aux_contacts", "aux_water_ssr",
+                    "cloud_half", "cloud_trace", "cloud_resolve",
+                    "post_particles", "post_glare", "post_galaxy", "post_stars", "post_overlay_weather", "post_adaptation", "post_tonemap"
+                };
+                const double inv = 1.0 / double(std::max(mPerfFrames, 1u));
+                fprintf(f, "{\n");
+                for (UINT i = 0; i < SubperfCount; ++i)
+                    fprintf(f, "  \"%s\": %.4f%s\n", kSubNames[i], mSubperfSum[i] * inv, i + 1 < SubperfCount ? "," : "");
+                fprintf(f, "}\n");
                 fclose(f);
             }
             // Keep every measured frame: an average conceals stalls. Buffer in memory; write only after sampling.

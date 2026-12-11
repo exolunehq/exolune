@@ -68,18 +68,25 @@ namespace
                              WaterSsrUav = WaterSsrSrv + 2,
                              FoliageShadowSrv = WaterSsrUav + 2,
                              ForestColumnSrv = FoliageShadowSrv + 1, WaterGuardSrv = ForestColumnSrv + 1,
-                             FoldSrv = WaterGuardSrv + 1, FoldCbv = FoldSrv + 1,
-                             VisorEnvSrv = FoldCbv + 1, VisorWaterSrv = VisorEnvSrv + 2,
+                             FoldSrv = WaterGuardSrv + 1,
+                             VisorEnvSrv = FoldSrv + 4, VisorWaterSrv = VisorEnvSrv + 2,
                              VisorScatterSrv = VisorWaterSrv + 2, VisorWaterUav = VisorScatterSrv + 1,
-                             SceneDepthSrv = VisorWaterUav + 2, DescriptorCount = SceneDepthSrv + 1 };
+                             SceneDepthSrv = VisorWaterUav + 2,
+                             TerrainTemporalSrv = SceneDepthSrv + 1,
+                             GlareMipSrv = TerrainTemporalSrv + 14,
+                             AdaptationMipSrv = GlareMipSrv + Glare::MaxLevels,
+                             GalaxyCubeSrv = AdaptationMipSrv + Adaptation::MaxLevels,
+                             GalaxyCubeUav = GalaxyCubeSrv + 1,
+                             DescriptorCount = GalaxyCubeUav + 1 };
     // Render target views: the back buffers, then the HDR image, the composite image, the two histories and the terrain's
     // sunlit part, for the clouds' shade.
     // Then the cloud temporal pass's fresh light and data, its two histories, light, data and offset each, and the light
     // and data of its drifted pixels.
-    enum RenderTarget : UINT { HdrRtv = 2, CompositeRtv = 3, HistoryRtv = 4, SunRtv = 6, CloudFreshRtv = 7,
-                               CloudHistoryRtv = 9, CloudHalfRtv = 15, SkyTransportRtv = 17, CelestialRtv = 18,
-                               VelocityRtv = 19, WaterGuardRtv = 20, WaterGuardSunRtv = 21,
-                               VisorEnvRtv = WaterGuardSunRtv + 1, VisorScatterRtv = VisorEnvRtv + 2, RtvCount = VisorScatterRtv + 1 };
+    enum RenderTarget : UINT { HdrRtv = 3, CompositeRtv = 4, HistoryRtv = 5, SunRtv = 7, CloudFreshRtv = 8,
+                               CloudHistoryRtv = 10, CloudHalfRtv = 16, SkyTransportRtv = 18, CelestialRtv = 19,
+                               VelocityRtv = 20, WaterGuardRtv = 21, WaterGuardSunRtv = 22,
+                               VisorEnvRtv = WaterGuardSunRtv + 1, VisorScatterRtv = VisorEnvRtv + 2,
+                               TerrainMetaRtv = VisorScatterRtv + 1, RtvCount = TerrainMetaRtv + 2 };
     // Must match Atmosphere.hlsli: each table's size, and its slices for the haze's ground, GROUND_SLICES.
     const UINT kLutSizes[3][2] = { { 256, 64 }, { 32, 32 }, { 64, 16 } }, kLutGroundSlices = 25;
 
@@ -800,6 +807,7 @@ bool D3DApp::InitDirect3D() {
     D3D12_RENDER_TARGET_VIEW_DESC srgbView = {};
     srgbView.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     srgbView.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    static_assert(HdrRtv == FrameCount, "HdrRtv must immediately follow swapchain backbuffers.");
     CD3DX12_CPU_DESCRIPTOR_HANDLE rtvHandle(mRtvHeap->GetCPUDescriptorHandleForHeapStart());
     for (UINT i = 0; i < FrameCount; i++) {
         mSwapChain->GetBuffer(i, IID_PPV_ARGS(&mRenderTargets[i]));
@@ -1052,7 +1060,7 @@ bool D3DApp::InitDirect3D() {
 
     // Depth buffer, reversed Z: 1 at the near plane, 0 at the far plane, cleared to 0.
     D3D12_DESCRIPTOR_HEAP_DESC dsvHeapDesc = {};
-    dsvHeapDesc.NumDescriptors = 2;
+    dsvHeapDesc.NumDescriptors = 3;
     dsvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
     Check(md3dDevice->CreateDescriptorHeap(&dsvHeapDesc, IID_PPV_ARGS(&mDsvHeap)), "DSV heap creation failed.");
 
@@ -1074,6 +1082,53 @@ bool D3DApp::InitDirect3D() {
         depthSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         depthSrv.Texture2D.MipLevels = 1;
         md3dDevice->CreateShaderResourceView(mDepthStencilBuffer.Get(), &depthSrv, cpuDescriptor(SceneDepthSrv));
+
+        // Temporal 2x2-quad-aligned terrain reuse resources (TerrainTemporalReproject.hlsl).
+        mTerrainFullMode = GetEnvironmentVariableW(L"MYPLANETENGINE_TERRAIN_FULL", nullptr, 0) != 0;
+        const auto depthCopyDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_TYPELESS, mClientWidth, mClientHeight, 1, 1);
+        for (UINT i = 0; i < 2; ++i) {
+            Check(md3dDevice->CreateCommittedResource(&depthHeapProps, D3D12_HEAP_FLAG_NONE, &depthCopyDesc,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&mTerrainDepthCopy[i])),
+                "Terrain depth copy creation failed.");
+        }
+        Check(md3dDevice->CreateCommittedResource(&depthHeapProps, D3D12_HEAP_FLAG_NONE, &depthCopyDesc,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&mPrevVisibleDepth)),
+            "Previous visible depth creation failed.");
+        Check(md3dDevice->CreateCommittedResource(&depthHeapProps, D3D12_HEAP_FLAG_NONE, &depthDesc,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear, IID_PPV_ARGS(&mTerrainShadeDepth)),
+            "Terrain shade depth creation failed.");
+        const UINT dsvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        md3dDevice->CreateDepthStencilView(mTerrainShadeDepth.Get(), &depthView,
+            CD3DX12_CPU_DESCRIPTOR_HANDLE(mDsvHeap->GetCPUDescriptorHandleForHeapStart(), 2, dsvStep));
+        const auto histHdrDesc = CD3DX12_RESOURCE_DESC::Tex2D(HdrFormat, mClientWidth, mClientHeight, 1, 1);
+        Check(md3dDevice->CreateCommittedResource(&hdrHeapProps, D3D12_HEAP_FLAG_NONE, &histHdrDesc,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&mTerrainHistoryHdr)),
+            "Terrain history HDR creation failed.");
+        const auto histSunDesc = CD3DX12_RESOURCE_DESC::Tex2D(SunFormat, mClientWidth, mClientHeight, 1, 1);
+        Check(md3dDevice->CreateCommittedResource(&hdrHeapProps, D3D12_HEAP_FLAG_NONE, &histSunDesc,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&mTerrainHistorySun)),
+            "Terrain history sun creation failed.");
+        const auto metaDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R16_FLOAT, mClientWidth, mClientHeight,
+            1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        D3D12_CLEAR_VALUE metaClear = {};
+        metaClear.Format = DXGI_FORMAT_R16_FLOAT;
+        for (UINT i = 0; i < 2; ++i) {
+            Check(md3dDevice->CreateCommittedResource(&hdrHeapProps, D3D12_HEAP_FLAG_NONE, &metaDesc,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &metaClear, IID_PPV_ARGS(&mTerrainHistoryMeta[i])),
+                "Terrain temporal meta creation failed.");
+            md3dDevice->CreateRenderTargetView(mTerrainHistoryMeta[i].Get(), nullptr,
+                CD3DX12_CPU_DESCRIPTOR_HANDLE(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), TerrainMetaRtv + i, mRtvDescriptorSize));
+        }
+        for (UINT read = 0; read < 2; ++read) {
+            const UINT base = TerrainTemporalSrv + 7 * read;
+            md3dDevice->CreateShaderResourceView(mDepthStencilBuffer.Get(), &depthSrv, cpuDescriptor(base + 0));
+            md3dDevice->CreateShaderResourceView(mTerrainDepthCopy[1 - read].Get(), &depthSrv, cpuDescriptor(base + 1));
+            md3dDevice->CreateShaderResourceView(mPrevVisibleDepth.Get(), &depthSrv, cpuDescriptor(base + 2));
+            md3dDevice->CreateShaderResourceView(mTerrainDepthCopy[read].Get(), &depthSrv, cpuDescriptor(base + 3));
+            md3dDevice->CreateShaderResourceView(mTerrainHistoryHdr.Get(), nullptr, cpuDescriptor(base + 4));
+            md3dDevice->CreateShaderResourceView(mTerrainHistorySun.Get(), nullptr, cpuDescriptor(base + 5));
+            md3dDevice->CreateShaderResourceView(mTerrainHistoryMeta[read].Get(), nullptr, cpuDescriptor(base + 6));
+        }
     }
     if (mWaterSsrEnabled) {
         mWaterGuardWidth = UINT(std::ceil(mClientWidth * WaterGuardScaleX / WaterGuardStride));
@@ -1100,8 +1155,10 @@ bool D3DApp::InitDirect3D() {
                 md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV)));
     }
 
-    Check(md3dDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&mCommandAllocator)),
-        "Command allocator creation failed.");
+    for (UINT s = 0; s < InFlightCount; ++s)
+        Check(md3dDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&mCommandAllocators[s])),
+            "Command allocator creation failed.");
+    mCommandAllocator = mCommandAllocators[0];
     Check(md3dDevice->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, mCommandAllocator.Get(), nullptr,
         IID_PPV_ARGS(&mCommandList)), "Command list creation failed.");
     mCommandList->Close();
@@ -1143,7 +1200,7 @@ bool D3DApp::InitDirect3D() {
     params[2].InitAsDescriptorTable(1, &lutRange, D3D12_SHADER_VISIBILITY_PIXEL);
     params[3].InitAsShaderResourceView(4, 0, D3D12_SHADER_VISIBILITY_PIXEL);
     params[4].InitAsDescriptorTable(1, &materialRange); // terrain height and surface shading
-    params[5].InitAsShaderResourceView(7, 0, D3D12_SHADER_VISIBILITY_PIXEL); // the fine grid's normals
+    params[5].InitAsShaderResourceView(7, 0, D3D12_SHADER_VISIBILITY_ALL); // the fine grid's normals, or TuftPrepData for tufts
     params[6].InitAsShaderResourceView(8, 0, D3D12_SHADER_VISIBILITY_VERTEX); // the objects' shapes
     params[7].InitAsDescriptorTable(1, &planetMapRange);
     params[8].InitAsConstantBufferView(1);
@@ -1161,14 +1218,19 @@ bool D3DApp::InitDirect3D() {
 #if TERRAIN_FOLD_REVIEW
     mFoldGraphicsRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(_countof(params),params,5,samplers));
 #endif
-    // Terrain compute: frame constants, its output (UAV), the tectonic map the relief reads (Relief.hlsli).
+    // Terrain compute: frame constants, its output (UAV u0), the tectonic map (Relief.hlsli), and compact 4-byte height sidecar (UAV u1).
+    CD3DX12_ROOT_PARAMETER terrainComputeParams[4];
+    terrainComputeParams[0].InitAsConstantBufferView(0);
+    terrainComputeParams[1].InitAsUnorderedAccessView(0);
+    terrainComputeParams[2].InitAsDescriptorTable(2, tectonicRanges);
+    terrainComputeParams[3].InitAsUnorderedAccessView(1);
+    mComputeRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(4, terrainComputeParams, 1, &samplers[3]));
     CD3DX12_ROOT_PARAMETER computeParams[5];
     computeParams[0].InitAsConstantBufferView(0);
     computeParams[1].InitAsUnorderedAccessView(0);
     computeParams[2].InitAsDescriptorTable(2, tectonicRanges);
     computeParams[3].InitAsConstantBufferView(3);
     computeParams[4].InitAsShaderResourceView(96);
-    mComputeRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(3, computeParams, 1, &samplers[3]));
     // Both the flight chart and the optional fold pass supply a structured probe buffer at t96.
     mTerrainProbeRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(_countof(computeParams),computeParams,1,&samplers[3]));
     CD3DX12_ROOT_PARAMETER screenParams[8];
@@ -1222,7 +1284,7 @@ bool D3DApp::InitDirect3D() {
     CD3DX12_DESCRIPTOR_RANGE cloudRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 24); // t24..t27
     CD3DX12_DESCRIPTOR_RANGE temporalRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 7, 44); // t44..t50
     CD3DX12_DESCRIPTOR_RANGE postClimateRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 20); // t20: local valley mist climate
-    CD3DX12_ROOT_PARAMETER postParams[9];
+    CD3DX12_ROOT_PARAMETER postParams[13];
     postParams[0].InitAsConstantBufferView(0);
     postParams[1].InitAsDescriptorTable(1, &postRange, D3D12_SHADER_VISIBILITY_PIXEL);
     postParams[2].InitAsShaderResourceView(9, 0, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -1232,11 +1294,15 @@ bool D3DApp::InitDirect3D() {
     postParams[6].InitAsDescriptorTable(1, &planetMapRange, D3D12_SHADER_VISIBILITY_PIXEL);
     postParams[7].InitAsDescriptorTable(1, &temporalRange, D3D12_SHADER_VISIBILITY_PIXEL);
     postParams[8].InitAsDescriptorTable(1, &postClimateRange, D3D12_SHADER_VISIBILITY_PIXEL);
+    postParams[9].InitAsUnorderedAccessView(0, 0, D3D12_SHADER_VISIBILITY_PIXEL);  // u0: cloudFallbackList
+    postParams[10].InitAsUnorderedAccessView(1, 0, D3D12_SHADER_VISIBILITY_PIXEL); // u1: cloudFallbackArgs
+    postParams[11].InitAsShaderResourceView(55, 0, D3D12_SHADER_VISIBILITY_VERTEX); // t55: cloudFallbackList (VS)
+    postParams[12].InitAsConstants(2, 2, 0, D3D12_SHADER_VISIBILITY_VERTEX);       // b2: invScreenSize (VS)
     const CD3DX12_STATIC_SAMPLER_DESC postSamplers[3] = {
         linearClamp, CD3DX12_STATIC_SAMPLER_DESC(2, D3D12_FILTER_MIN_MAG_MIP_LINEAR),
         CD3DX12_STATIC_SAMPLER_DESC(3, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP) };
-    mPostRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(9, postParams, 3, postSamplers));
+    mPostRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(13, postParams, 3, postSamplers));
     // Temporal smoothing and tone map: frame constants, the composite image, the previous result, the atmosphere
     // tables (the exposure's daylight).
     CD3DX12_DESCRIPTOR_RANGE compositeRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0), historyRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4),
@@ -1265,7 +1331,8 @@ bool D3DApp::InitDirect3D() {
     CD3DX12_DESCRIPTOR_RANGE skyTransportRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4);
     CD3DX12_DESCRIPTOR_RANGE lunarRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,8);
     CD3DX12_DESCRIPTOR_RANGE distantPlanetRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),distantClimateRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,20);
-    CD3DX12_ROOT_PARAMETER celestialParams[7];
+    CD3DX12_DESCRIPTOR_RANGE galaxyCubeRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 5);
+    CD3DX12_ROOT_PARAMETER celestialParams[8];
     celestialParams[0].InitAsConstantBufferView(0);
     celestialParams[1].InitAsDescriptorTable(1, &compositeRange);
     celestialParams[2].InitAsDescriptorTable(1, &skyTransportRange);
@@ -1273,9 +1340,10 @@ bool D3DApp::InitDirect3D() {
     celestialParams[4].InitAsConstants(2,4,0,D3D12_SHADER_VISIBILITY_PIXEL);
     celestialParams[5].InitAsDescriptorTable(1,&distantPlanetRange,D3D12_SHADER_VISIBILITY_PIXEL);
     celestialParams[6].InitAsDescriptorTable(1,&distantClimateRange,D3D12_SHADER_VISIBILITY_PIXEL);
+    celestialParams[7].InitAsDescriptorTable(1,&galaxyCubeRange,D3D12_SHADER_VISIBILITY_PIXEL);
     const CD3DX12_STATIC_SAMPLER_DESC lunarSampler(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,
         D3D12_TEXTURE_ADDRESS_MODE_WRAP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
-    mCelestialRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(7, celestialParams, 1, &lunarSampler));
+    mCelestialRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(8, celestialParams, 1, &lunarSampler));
     // Atmosphere tables: the ones already computed, and the three outputs.
     CD3DX12_DESCRIPTOR_RANGE lutUavRange(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 3, 0); // u0..u2
     CD3DX12_ROOT_PARAMETER lutParams[2];
@@ -1325,11 +1393,14 @@ bool D3DApp::InitDirect3D() {
     // The terrain's costly pixels run once per pixel it shows (docs/optimisation.md, round 2): its depth first, with the
     // same vertex shader, then its colour after the plants, on the depth it wrote, not over itself nor under the plants.
     {
+        ComPtr<ID3DBlob> depthVs = LoadShader(L"VertexShaderDepth.cso");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC depthDesc = psoDesc;
         depthDesc.PS = {};
         depthDesc.NumRenderTargets = 0;
         depthDesc.RTVFormats[0] = depthDesc.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
-        Check(md3dDevice->CreateGraphicsPipelineState(&depthDesc, IID_PPV_ARGS(&mTerrainDepthPSO)), "Terrain depth PSO creation failed.");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC plainDepthDesc = depthDesc;
+        plainDepthDesc.VS = CD3DX12_SHADER_BYTECODE(depthVs.Get());
+        Check(md3dDevice->CreateGraphicsPipelineState(&plainDepthDesc, IID_PPV_ARGS(&mTerrainDepthPSO)), "Terrain depth PSO creation failed.");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC shadeDesc = psoDesc;
         shadeDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
         shadeDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
@@ -1338,6 +1409,10 @@ bool D3DApp::InitDirect3D() {
         shadeDesc.PS = CD3DX12_SHADER_BYTECODE(screenPs.Get());
         Check(md3dDevice->CreateGraphicsPipelineState(&shadeDesc, IID_PPV_ARGS(&mTerrainShadeScreenPSO)),
             "Terrain screen shade PSO creation failed.");
+        ComPtr<ID3DBlob> farPs = LoadShader(L"PixelShaderFar.cso");
+        shadeDesc.PS = CD3DX12_SHADER_BYTECODE(farPs.Get());
+        Check(md3dDevice->CreateGraphicsPipelineState(&shadeDesc, IID_PPV_ARGS(&mTerrainShadeFarPSO)),
+            "Terrain far shade PSO creation failed.");
         ComPtr<ID3DBlob> nearPs = LoadShader(L"PixelShaderNear.cso"), screenNearPs = LoadShader(L"PixelShaderScreenNear.cso");
         shadeDesc.PS = CD3DX12_SHADER_BYTECODE(nearPs.Get());
         Check(md3dDevice->CreateGraphicsPipelineState(&shadeDesc, IID_PPV_ARGS(&mTerrainShadeNearPSO)),
@@ -1345,6 +1420,7 @@ bool D3DApp::InitDirect3D() {
         shadeDesc.PS = CD3DX12_SHADER_BYTECODE(screenNearPs.Get());
         Check(md3dDevice->CreateGraphicsPipelineState(&shadeDesc, IID_PPV_ARGS(&mTerrainShadeScreenNearPSO)),
             "Terrain screen near shade PSO creation failed.");
+#if TERRAIN_CORNICE_RADIAL || TERRAIN_FOLD_REVIEW
         const auto hull = LoadShader(L"TerrainCorniceHull.cso"), domain = LoadShader(L"TerrainCorniceDomain.cso");
         const auto cornicePipeline = [&](D3D12_GRAPHICS_PIPELINE_STATE_DESC desc, ComPtr<ID3D12PipelineState>& state) {
 #if TERRAIN_FOLD_REVIEW
@@ -1366,6 +1442,7 @@ bool D3DApp::InitDirect3D() {
         auto wire = psoDesc;
         wire.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
         cornicePipeline(wire, mCorniceWirePSO);
+#endif
     }
     { // Same topology, resources and depth/shading schedule; only the physical surface program differs.
         auto lunar=psoDesc;
@@ -1377,10 +1454,17 @@ bool D3DApp::InitDirect3D() {
         Check(md3dDevice->CreateGraphicsPipelineState(&lunar,IID_PPV_ARGS(&mAirlessWirePSO)),"Impact wireframe failed.");
         lunar.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;lunar.PS={};lunar.NumRenderTargets=0;
         lunar.RTVFormats[0]=lunar.RTVFormats[1]=DXGI_FORMAT_UNKNOWN;
+        ComPtr<ID3DBlob> airlessDepthVs = LoadShader(L"VertexShaderDepth.cso");
+        lunar.VS = CD3DX12_SHADER_BYTECODE(airlessDepthVs.Get());
         Check(md3dDevice->CreateGraphicsPipelineState(&lunar,IID_PPV_ARGS(&mAirlessDepthPSO)),"Impact surface depth failed.");
     }
-    psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
-    Check(md3dDevice->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&mWirePSO)), "Wireframe PSO creation failed.");
+    {
+        auto wire = psoDesc;
+        ComPtr<ID3DBlob> wirePs = LoadShader(L"PixelShaderWire.cso");
+        wire.PS = CD3DX12_SHADER_BYTECODE(wirePs.Get());
+        wire.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
+        Check(md3dDevice->CreateGraphicsPipelineState(&wire, IID_PPV_ARGS(&mWirePSO)), "Wireframe PSO creation failed.");
+    }
     // The objects: the terrain's signature, their instances in place of its vertices (t0), their shapes at t8.
     ComPtr<ID3DBlob> objectVs = LoadShader(L"ObjectVertex.cso"), objectPs = LoadShader(L"ObjectPixel.cso");
     psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -1548,6 +1632,9 @@ bool D3DApp::InitDirect3D() {
     if (mSettings.cloudTemporal) {
         ComPtr<ID3DBlob> tracePs = LoadShader(L"CloudTrace.cso");
         ComPtr<ID3DBlob> resolvePs = LoadShader(L"CloudResolve.cso");
+        ComPtr<ID3DBlob> resolveFullPs = LoadShader(L"CloudResolveFull.cso");
+        ComPtr<ID3DBlob> fallbackVs = LoadShader(L"CloudFallbackVS.cso");
+        ComPtr<ID3DBlob> fallbackPs = LoadShader(L"CloudFallbackPS.cso");
         ComPtr<ID3DBlob> halfPs = LoadShader(L"CloudTraceHalf.cso");
         postDesc.PS = CD3DX12_SHADER_BYTECODE(tracePs.Get());
         postDesc.NumRenderTargets = 2;
@@ -1567,6 +1654,15 @@ bool D3DApp::InitDirect3D() {
         postDesc.RTVFormats[4] = HdrFormat;
         Check(md3dDevice->CreateGraphicsPipelineState(&postDesc, IID_PPV_ARGS(&mCloudResolvePSO)),
             "Cloud resolve PSO creation failed.");
+        postDesc.PS = CD3DX12_SHADER_BYTECODE(resolveFullPs.Get());
+        Check(md3dDevice->CreateGraphicsPipelineState(&postDesc, IID_PPV_ARGS(&mCloudResolveFullPSO)),
+            "Cloud resolve full PSO creation failed.");
+        auto fallbackDesc = postDesc;
+        fallbackDesc.VS = CD3DX12_SHADER_BYTECODE(fallbackVs.Get());
+        fallbackDesc.PS = CD3DX12_SHADER_BYTECODE(fallbackPs.Get());
+        fallbackDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+        Check(md3dDevice->CreateGraphicsPipelineState(&fallbackDesc, IID_PPV_ARGS(&mCloudFallbackPSO)),
+            "Cloud fallback PSO creation failed.");
         postDesc.RTVFormats[2] = postDesc.RTVFormats[3] = postDesc.RTVFormats[4] = DXGI_FORMAT_UNKNOWN;
     }
     postDesc.pRootSignature = mResolveRootSignature.Get();
@@ -1575,6 +1671,28 @@ bool D3DApp::InitDirect3D() {
     postDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     postDesc.RTVFormats[1] = HdrFormat;
     Check(md3dDevice->CreateGraphicsPipelineState(&postDesc, IID_PPV_ARGS(&mToneMapPSO)), "Tone map PSO creation failed.");
+    {
+        CD3DX12_DESCRIPTOR_RANGE ttRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 7, 0); // t0..t6
+        CD3DX12_ROOT_PARAMETER ttParams[3];
+        ttParams[0].InitAsConstantBufferView(0);
+        ttParams[1].InitAsConstants(8, 1, 0, D3D12_SHADER_VISIBILITY_PIXEL);
+        ttParams[2].InitAsDescriptorTable(1, &ttRange, D3D12_SHADER_VISIBILITY_PIXEL);
+        mTerrainTemporalRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(3, ttParams, 1, &linearClamp));
+        const auto ttPs = LoadShader(L"TerrainTemporalReproject.cso");
+        auto ttDesc = postDesc;
+        ttDesc.pRootSignature = mTerrainTemporalRoot.Get();
+        ttDesc.PS = CD3DX12_SHADER_BYTECODE(ttPs.Get());
+        ttDesc.NumRenderTargets = 3;
+        ttDesc.RTVFormats[0] = HdrFormat;
+        ttDesc.RTVFormats[1] = SunFormat;
+        ttDesc.RTVFormats[2] = DXGI_FORMAT_R16_FLOAT;
+        ttDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        ttDesc.DepthStencilState.DepthEnable = TRUE;
+        ttDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        ttDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        Check(md3dDevice->CreateGraphicsPipelineState(&ttDesc, IID_PPV_ARGS(&mTerrainTemporalPSO)),
+            "Terrain temporal reproject PSO creation failed.");
+    }
     CreateWeatherPipelines(postDesc);
     {
         auto desc = postDesc;
@@ -1637,10 +1755,13 @@ bool D3DApp::InitDirect3D() {
         blend.SrcBlendAlpha = D3D12_BLEND_ONE; blend.DestBlendAlpha = D3D12_BLEND_ZERO; blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         Check(md3dDevice->CreateGraphicsPipelineState(&postDesc, IID_PPV_ARGS(&mStarsPSO)), "Stellar pipeline creation failed.");
     }
-    if (mSettings.glare) mGlare.Initialize(md3dDevice.Get(), mClientWidth, mClientHeight, HdrFormat, mComposite.Get());
     {   // The tone map's t8: the summed glare, or a null view that reads zero when no glare was drawn this frame.
         const UINT srvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-        const CD3DX12_CPU_DESCRIPTOR_HANDLE first(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), GlareSrv, srvStep);
+        const auto heapStart = mSrvHeap->GetCPUDescriptorHandleForHeapStart();
+        if (mSettings.glare)
+            mGlare.Initialize(md3dDevice.Get(), mClientWidth, mClientHeight, HdrFormat,
+                CD3DX12_CPU_DESCRIPTOR_HANDLE(heapStart, GlareMipSrv, srvStep), GpuDescriptor(GlareMipSrv), srvStep);
+        const CD3DX12_CPU_DESCRIPTOR_HANDLE first(heapStart, GlareSrv, srvStep);
         D3D12_SHADER_RESOURCE_VIEW_DESC none = {};
         none.Format = HdrFormat;
         none.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -1649,8 +1770,25 @@ bool D3DApp::InitDirect3D() {
         md3dDevice->CreateShaderResourceView(nullptr, &none, CD3DX12_CPU_DESCRIPTOR_HANDLE(first, 1, srvStep));
         if (mSettings.glare) mGlare.CreateSummedSrv(md3dDevice.Get(), first);
         else md3dDevice->CreateShaderResourceView(nullptr, &none, first);
-        mAdaptation.Initialize(md3dDevice.Get(), mClientWidth, mClientHeight);
+        mAdaptation.Initialize(md3dDevice.Get(), mClientWidth, mClientHeight,
+            CD3DX12_CPU_DESCRIPTOR_HANDLE(heapStart, AdaptationMipSrv, srvStep), GpuDescriptor(AdaptationMipSrv), srvStep);
         mAdaptation.CreateSrv(md3dDevice.Get(), CD3DX12_CPU_DESCRIPTOR_HANDLE(first, AdaptationSrv - GlareSrv, srvStep));
+    }
+    {   // Per-tuft precomputation (TuftPrep.hlsl): once per grass tuft instead of 576x in VS and millions of times in PS.
+        CD3DX12_ROOT_PARAMETER tpParams[7];
+        tpParams[0].InitAsConstantBufferView(0);
+        tpParams[1].InitAsShaderResourceView(0);
+        tpParams[2].InitAsShaderResourceView(4);
+        tpParams[3].InitAsShaderResourceView(5);
+        tpParams[4].InitAsDescriptorTable(1, &lutRange);
+        tpParams[5].InitAsDescriptorTable(1, &planetMapRange);
+        tpParams[6].InitAsUnorderedAccessView(0);
+        mTuftPrepRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(7, tpParams, 1, &linearClamp));
+        const auto tpCs = LoadShader(L"TuftPrep.cso");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC tpDesc = {};
+        tpDesc.pRootSignature = mTuftPrepRoot.Get();
+        tpDesc.CS = CD3DX12_SHADER_BYTECODE(tpCs.Get());
+        Check(md3dDevice->CreateComputePipelineState(&tpDesc, IID_PPV_ARGS(&mTuftPrepPSO)), "TuftPrep PSO creation failed.");
     }
 
     D3D12_COMPUTE_PIPELINE_STATE_DESC computeDesc = {};
@@ -1695,6 +1833,18 @@ bool D3DApp::InitDirect3D() {
         cellsDesc.pRootSignature = mContourCellsRootSignature.Get();
         cellsDesc.CS = CD3DX12_SHADER_BYTECODE(cellsCs.Get());
         Check(md3dDevice->CreateComputePipelineState(&cellsDesc, IID_PPV_ARGS(&mContourCellsPSO)), "Contour cells PSO creation failed.");
+        CD3DX12_ROOT_PARAMETER rcParams[5];
+        rcParams[0].InitAsConstantBufferView(0);
+        rcParams[1].InitAsConstants(4, 1);
+        rcParams[2].InitAsShaderResourceView(0);
+        rcParams[3].InitAsUnorderedAccessView(0);
+        rcParams[4].InitAsUnorderedAccessView(1);
+        mRingChunksRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(5, rcParams));
+        ComPtr<ID3DBlob> rcCs = LoadShader(L"TerrainRingChunks.cso");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC rcDesc = {};
+        rcDesc.pRootSignature = mRingChunksRoot.Get();
+        rcDesc.CS = CD3DX12_SHADER_BYTECODE(rcCs.Get());
+        Check(md3dDevice->CreateComputePipelineState(&rcDesc, IID_PPV_ARGS(&mRingChunksPSO)), "Ring chunks PSO creation failed.");
     }
     ComPtr<ID3DBlob> screenReliefCs = LoadShader(L"ScreenRelief.cso"); // the terrain compute's signature
     computeDesc.pRootSignature = mScreenRootSignature.Get();
@@ -1743,6 +1893,11 @@ bool D3DApp::InitDirect3D() {
     signatureDesc.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS);
     Check(md3dDevice->CreateCommandSignature(&signatureDesc, nullptr, IID_PPV_ARGS(&mObjectDispatchSignature)),
         "Command signature creation failed.");
+    // Indirect non-indexed POINTLIST draw for deferred cloud fallback pixels.
+    drawArgument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+    signatureDesc.ByteStride = sizeof(D3D12_DRAW_ARGUMENTS);
+    Check(md3dDevice->CreateCommandSignature(&signatureDesc, nullptr, IID_PPV_ARGS(&mCloudFallbackSignature)),
+        "Cloud fallback command signature creation failed.");
 
     ComPtr<ID3DBlob> generatorCs = LoadShader(L"MaterialGenerator.cso");
     D3D12_COMPUTE_PIPELINE_STATE_DESC generatorDesc = {};
@@ -1762,15 +1917,29 @@ bool D3DApp::InitDirect3D() {
     }
 
     // Buffers.
-    mConstantBuffer = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ);
     CD3DX12_RANGE noRead(0, 0);
-    mConstantBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mConstants));
-    if (mWaterSsrEnabled) {
-        mWaterGuardFrame = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
+    for (UINT s = 0; s < InFlightCount; ++s) {
+        mConstantBuffers[s] = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ);
-        Check(mWaterGuardFrame->Map(0, &noRead, reinterpret_cast<void**>(&mWaterGuardConstants)),
-            "Mapping the water reflection camera failed.");
+        mConstantBuffers[s]->Map(0, &noRead, reinterpret_cast<void**>(&mConstantSlots[s]));
+        mNadirConstantBuffers[s] = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ);
+        mNadirConstantBuffers[s]->Map(0, &noRead, reinterpret_cast<void**>(&mNadirConstantSlots[s]));
+        mCloudConstantBuffers[s] = CreateBuffer(md3dDevice.Get(), (sizeof(CloudFrame) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ);
+        mCloudConstantBuffers[s]->Map(0, &noRead, reinterpret_cast<void**>(&mCloudConstantSlots[s]));
+        mShipCloudConstantBuffers[s] = CreateBuffer(md3dDevice.Get(), (sizeof(CloudFrame) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ);
+        Check(mShipCloudConstantBuffers[s]->Map(0, &noRead, reinterpret_cast<void**>(&mShipCloudConstantSlots[s])), "Ship weather constants map failed.");
+        mReadbackBuffers[s] = CreateBuffer(md3dDevice.Get(), sizeof(FaceVertex), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    }
+    if (mWaterSsrEnabled) {
+        for (UINT s = 0; s < InFlightCount; ++s) {
+            mWaterGuardFrames[s] = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
+                D3D12_RESOURCE_STATE_GENERIC_READ);
+            Check(mWaterGuardFrames[s]->Map(0, &noRead, reinterpret_cast<void**>(&mWaterGuardConstantSlots[s])),
+                "Mapping the water reflection camera failed.");
+        }
         mWaterGuardDemand = CreateBuffer(md3dDevice.Get(), 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT, D3D12_HEAP_TYPE_DEFAULT,
             D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         mWaterGuardZero = CreateBuffer(md3dDevice.Get(), sizeof(UINT64), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -1784,29 +1953,21 @@ bool D3DApp::InitDirect3D() {
 #include "ReliefGradients.inl"
 #undef RELIEF_GRADIENT
     };
-    std::memcpy(mConstants->reliefGradients, reliefGradients, sizeof(reliefGradients));
-    mNadirConstantBuffer = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ);
-    mNadirConstantBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mNadirConstants));
-    mCloudConstantBuffer = CreateBuffer(md3dDevice.Get(), (sizeof(CloudFrame) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ);
-    mCloudConstantBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mCloudConstants));
-    mShipCloudConstantBuffer = CreateBuffer(md3dDevice.Get(), (sizeof(CloudFrame) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ);
-    Check(mShipCloudConstantBuffer->Map(0, &noRead, reinterpret_cast<void**>(&mShipCloudConstants)), "Ship weather constants map failed.");
+    std::memcpy(mCpuConstants.reliefGradients, reliefGradients, sizeof(reliefGradients));
+    for (UINT s = 0; s < InFlightCount; ++s)
+        std::memcpy(mConstantSlots[s], &mCpuConstants, sizeof(FrameConstants));
 
     mFaceVertexBuffer = CreateBuffer(md3dDevice.Get(), sizeof(FaceVertex) * (MaxVertexCount + 1), D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    mReadbackBuffer = CreateBuffer(md3dDevice.Get(), sizeof(FaceVertex), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    mFaceHeightBuffer = CreateBuffer(md3dDevice.Get(), sizeof(float) * (MaxVertexCount + 1), D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
 #if TERRAIN_FOLD_REVIEW
     const UINT foldSide=TERRAIN_FOLD_GRID_CELLS+1;
     const UINT foldElements=foldSide*foldSide*TERRAIN_FOLD_GRID_LEVELS;
     const UINT foldCbBytes=(sizeof(FoldFrame)+255)&~255;
     mFoldAtlas=CreateBuffer(md3dDevice.Get(),20ull*foldElements,D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    mFoldGridBuffer=CreateBuffer(md3dDevice.Get(),foldCbBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-    Check(mFoldGridBuffer->Map(0,&noRead,reinterpret_cast<void**>(&mFoldGrid)),"Terrain fold grid map failed.");
-    *mFoldGrid={};
+    mLastFoldGrid={};
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC foldSrv={};
         foldSrv.ViewDimension=D3D12_SRV_DIMENSION_BUFFER;
@@ -1814,11 +1975,17 @@ bool D3DApp::InitDirect3D() {
         foldSrv.Format=DXGI_FORMAT_UNKNOWN;
         foldSrv.Buffer.NumElements=foldElements;
         foldSrv.Buffer.StructureByteStride=20;
-        md3dDevice->CreateShaderResourceView(mFoldAtlas.Get(),&foldSrv,cpuDescriptor(FoldSrv));
-        D3D12_CONSTANT_BUFFER_VIEW_DESC foldCbv={mFoldGridBuffer->GetGPUVirtualAddress(),foldCbBytes};
-        md3dDevice->CreateConstantBufferView(&foldCbv,cpuDescriptor(FoldCbv));
+        for (UINT s = 0; s < InFlightCount; ++s) {
+            mFoldGridBuffers[s]=CreateBuffer(md3dDevice.Get(),foldCbBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+            Check(mFoldGridBuffers[s]->Map(0,&noRead,reinterpret_cast<void**>(&mFoldGridSlots[s])),"Terrain fold grid map failed.");
+            *mFoldGridSlots[s]={};
+            md3dDevice->CreateShaderResourceView(mFoldAtlas.Get(),&foldSrv,cpuDescriptor(FoldSrv + 2 * s));
+            D3D12_CONSTANT_BUFFER_VIEW_DESC foldCbv={mFoldGridBuffers[s]->GetGPUVirtualAddress(),foldCbBytes};
+            md3dDevice->CreateConstantBufferView(&foldCbv,cpuDescriptor(FoldSrv + 2 * s + 1));
+        }
     }
 #endif
+    SelectFrameSlot(0);
     mFinePositions = CreateBuffer(md3dDevice.Get(), FineSampleBytes * FineVertexCount, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mFineNormals = CreateBuffer(md3dDevice.Get(), FineSampleBytes * FineVertexCount, D3D12_HEAP_TYPE_DEFAULT,
@@ -1826,21 +1993,49 @@ bool D3DApp::InitDirect3D() {
     mScreenPositions = CreateBuffer(md3dDevice.Get(), ScreenSampleBytes * ScreenReliefMaxTexels, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     {
-        // The face's cells in two lists (TerrainContourCells.hlsl): room for every cell in each, and the two draws'
-        // arguments, reset every frame from their starting values: no index yet, the second list from 6 n^2.
-        const UINT faceIndices = 6 * FaceCells * FaceCells;
-        mContourCellLists = CreateBuffer(md3dDevice.Get(), UINT64(2) * faceIndices * sizeof(UINT), D3D12_HEAP_TYPE_DEFAULT,
+        // Face cell classification (TerrainContourCells.hlsl): 3 indirect draw lists
+        // (0: contour/shadePso, 1: mid/screenPso, 2: far/farPso). Rings stay in contiguous mIndexBufferView order.
+        const UINT listStride = 6 * FaceCells * FaceCells;
+        mContourCellLists = CreateBuffer(md3dDevice.Get(), UINT64(3) * listStride * sizeof(UINT), D3D12_HEAP_TYPE_DEFAULT,
             D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        mContourCellView = { mContourCellLists->GetGPUVirtualAddress(), 2 * faceIndices * UINT(sizeof(UINT)), DXGI_FORMAT_R32_UINT };
-        mContourCellArgs = CreateBuffer(md3dDevice.Get(), 2 * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_HEAP_TYPE_DEFAULT,
+        mContourCellView = { mContourCellLists->GetGPUVirtualAddress(), 3 * listStride * UINT(sizeof(UINT)), DXGI_FORMAT_R32_UINT };
+        mContourCellArgs = CreateBuffer(md3dDevice.Get(), 3 * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_HEAP_TYPE_DEFAULT,
             D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        mContourCellArgsStart = CreateBuffer(md3dDevice.Get(), 2 * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_HEAP_TYPE_UPLOAD,
+        mContourCellArgsStart = CreateBuffer(md3dDevice.Get(), 3 * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ);
-        const D3D12_DRAW_INDEXED_ARGUMENTS start[2] = { { 0, 1, 0, 0, 0 }, { 0, 1, faceIndices, 0, 0 } };
+        const D3D12_DRAW_INDEXED_ARGUMENTS start[3] = {
+            { 0, 1, 0, 0, 0 },
+            { 0, 1, listStride, 0, 0 },
+            { 0, 1, 2 * listStride, 0, 0 }
+        };
         void* bytes = nullptr;
         mContourCellArgsStart->Map(0, &noRead, &bytes);
         memcpy(bytes, start, sizeof(start));
         mContourCellArgsStart->Unmap(0, nullptr);
+        static_assert(RingVertexCount % 64 == 0, "RingVertexCount must divide evenly into 64-quad chunks.");
+        mRingChunkArgs = CreateBuffer(md3dDevice.Get(), UINT64(RingChunkBuckets) * MaxRingChunks * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS),
+            D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        mRingChunkCounts = CreateBuffer(md3dDevice.Get(), RingChunkBuckets * sizeof(UINT),
+            D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        mRingChunkCountsZero = CreateBuffer(md3dDevice.Get(), RingChunkBuckets * sizeof(UINT),
+            D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        void* z = nullptr;
+        mRingChunkCountsZero->Map(0, &noRead, &z);
+        memset(z, 0, RingChunkBuckets * sizeof(UINT));
+        mRingChunkCountsZero->Unmap(0, nullptr);
+    }
+    if (mSettings.cloudTemporal) {
+        mCloudFallbackList = CreateBuffer(md3dDevice.Get(), UINT64(CloudFallbackCapacity) * 32u, D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        mCloudFallbackArgs = CreateBuffer(md3dDevice.Get(), sizeof(D3D12_DRAW_ARGUMENTS), D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        mCloudFallbackArgsStart = CreateBuffer(md3dDevice.Get(), sizeof(D3D12_DRAW_ARGUMENTS), D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ);
+        const D3D12_DRAW_ARGUMENTS start = { 0, 1, 0, 0 };
+        void* bytes = nullptr;
+        mCloudFallbackArgsStart->Map(0, &noRead, &bytes);
+        memcpy(bytes, &start, sizeof(start));
+        mCloudFallbackArgsStart->Unmap(0, nullptr);
     }
 
     if (!mSettings.capturePath.empty() && GetEnvironmentVariableW(L"MYPLANETENGINE_SCREEN_DUMP", nullptr, 0))
@@ -1854,16 +2049,26 @@ bool D3DApp::InitDirect3D() {
     const UINT instanceSlots = ObjectCapacity + (mGrassReviewRoute ? ObjectClassCapacity : 0u);
     mObjectInstances = CreateBuffer(md3dDevice.Get(), sizeof(ObjectInstance) * instanceSlots, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mTuftPrepBuffer = CreateBuffer(md3dDevice.Get(), UINT64(96) * ObjectClassCapacity, D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mObjectCounters = CreateBuffer(md3dDevice.Get(), ObjectCounters * sizeof(UINT), D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mObjectCandidates = CreateBuffer(md3dDevice.Get(), 16 * ObjectCandidates, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mObjectDispatch = CreateBuffer(md3dDevice.Get(), 4 * sizeof(UINT), D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mObjGround = CreateBuffer(md3dDevice.Get(), UINT64(ObjGroundSlots) * 2 * 32, D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mObjGroundClaims = CreateBuffer(md3dDevice.Get(), UINT64(ObjGroundSlots) * 4, D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mObjGroundZero = CreateBuffer(md3dDevice.Get(), UINT64(ObjGroundSlots) * 32, D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mObjectCountersReset = CreateBuffer(md3dDevice.Get(), (ObjectCounters + 4) * sizeof(UINT), D3D12_HEAP_TYPE_UPLOAD,
         D3D12_RESOURCE_STATE_GENERIC_READ);
-    mObjectReadback = CreateBuffer(md3dDevice.Get(), ObjectCounters * sizeof(UINT), D3D12_HEAP_TYPE_READBACK,
-        D3D12_RESOURCE_STATE_COPY_DEST);
+    for (UINT s = 0; s < InFlightCount; ++s)
+        mObjectReadbacks[s] = CreateBuffer(md3dDevice.Get(), ObjectCounters * sizeof(UINT), D3D12_HEAP_TYPE_READBACK,
+            D3D12_RESOURCE_STATE_COPY_DEST);
+    mObjectReadback = mObjectReadbacks[0];
     // MYPLANETENGINE_OBJECT_LIST, in batch mode: the objects of each capture, for the pop measure (tools/banc_objets.py).
     if (mSettings.batch && (mSettings.objectCensus || mSettings.objectList))
         mObjectInstancesReadback = CreateBuffer(md3dDevice.Get(), sizeof(ObjectInstance) * ObjectCapacity, D3D12_HEAP_TYPE_READBACK,
@@ -1929,6 +2134,7 @@ bool D3DApp::InitDirect3D() {
         reset[DeadwoodArguments + 2] = woodFirstIndex;
         reset[OutcropArguments] = UINT(outcropIndices.size());
         reset[OutcropArguments + 2] = outcropFirstIndex;
+        reset[TUFT_PREP_DISPATCH + 1] = reset[TUFT_PREP_DISPATCH + 2] = 1; // indirect dispatch for TuftPrep: (0, 1, 1)
         reset[ObjectCounters + 1] = reset[ObjectCounters + 2] = 1; // the dispatch: no group, 1, 1; no candidate
         mObjectCountersReset->Unmap(0, nullptr);
     }
@@ -1936,9 +2142,11 @@ bool D3DApp::InitDirect3D() {
     // GPU timestamps.
     D3D12_QUERY_HEAP_DESC queryDesc = {};
     queryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
-    queryDesc.Count = ScreenTimestampCount;
+    queryDesc.Count = InFlightCount * ScreenTimestampCount;
     Check(md3dDevice->CreateQueryHeap(&queryDesc, IID_PPV_ARGS(&mTimestampHeap)), "Timestamp heap creation failed.");
-    mTimestampBuffer = CreateBuffer(md3dDevice.Get(), queryDesc.Count * sizeof(UINT64), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    for (UINT s = 0; s < InFlightCount; ++s)
+        mTimestampBuffers[s] = CreateBuffer(md3dDevice.Get(), ScreenTimestampCount * sizeof(UINT64), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    mTimestampBuffer = mTimestampBuffers[0];
     mCommandQueue->GetTimestampFrequency(&mTimestampFrequency);
 
     if (mSettings.Automated() || !mSettings.flightVideo.empty()) {
@@ -2121,6 +2329,48 @@ bool D3DApp::InitDirect3D() {
         mCommandList->ResourceBarrier(1, &toRead);
     }
 
+    // Galactic sky cubemap, baked once at startup (512x512x6 RGBA16F, scaled by 1e8 for full FP16 precision).
+    ComPtr<ID3D12RootSignature> galaxyBakeRoot;
+    ComPtr<ID3D12PipelineState> galaxyBakePSO;
+    {
+        const UINT galaxySide = 512;
+        CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
+        const CD3DX12_RESOURCE_DESC cubeDesc = CD3DX12_RESOURCE_DESC::Tex2D(
+            DXGI_FORMAT_R16G16B16A16_FLOAT, galaxySide, galaxySide, 6, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        Check(md3dDevice->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &cubeDesc,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&mGalaxyCube)), "Galaxy cubemap creation failed.");
+        const UINT srvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
+        uav.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+        uav.Texture2DArray.ArraySize = 6;
+        md3dDevice->CreateUnorderedAccessView(mGalaxyCube.Get(), nullptr, &uav,
+            CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), GalaxyCubeUav, srvStep));
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
+        srv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.TextureCube.MipLevels = 1;
+        md3dDevice->CreateShaderResourceView(mGalaxyCube.Get(), &srv,
+            CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), GalaxyCubeSrv, srvStep));
+        CD3DX12_DESCRIPTOR_RANGE uavRange(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0);
+        CD3DX12_ROOT_PARAMETER p;
+        p.InitAsDescriptorTable(1, &uavRange);
+        galaxyBakeRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(1, &p));
+        const auto bakeCs = LoadShader(L"CelestialGalaxyBake.cso");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {};
+        desc.pRootSignature = galaxyBakeRoot.Get();
+        desc.CS = CD3DX12_SHADER_BYTECODE(bakeCs.Get());
+        Check(md3dDevice->CreateComputePipelineState(&desc, IID_PPV_ARGS(&galaxyBakePSO)), "Galaxy bake PSO creation failed.");
+        mCommandList->SetComputeRootSignature(galaxyBakeRoot.Get());
+        mCommandList->SetPipelineState(galaxyBakePSO.Get());
+        mCommandList->SetComputeRootDescriptorTable(0, gpuDescriptor(GalaxyCubeUav));
+        mCommandList->Dispatch(galaxySide / 8, galaxySide / 8, 6);
+        const auto cubeToRead = CD3DX12_RESOURCE_BARRIER::Transition(
+            mGalaxyCube.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        mCommandList->ResourceBarrier(1, &cubeToRead);
+    }
+
     // Close-up materials, once: mip 0 from the recipes, then each mip from the previous one.
     mCommandList->SetComputeRootSignature(generatorRootSignature.Get());
     mCommandList->SetPipelineState(generatorPSO.Get());
@@ -2213,6 +2463,33 @@ bool D3DApp::InitDirect3D() {
     InitializeFlightContact();
     if (ExportContactColumns()) PostQuitMessage(0);
     return true;
+}
+
+ID3D12PipelineState* D3DApp::EnsureDiagnosticTerrainPSO() {
+    if (!mTerrainDiagnosticPSO) {
+        ComPtr<ID3DBlob> vs = LoadShader(L"VertexShader.cso");
+        ComPtr<ID3DBlob> diagPs = LoadShader(L"PixelShaderDiagnostic.cso");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+        desc.pRootSignature = mRootSignature.Get();
+        desc.VS = CD3DX12_SHADER_BYTECODE(vs.Get());
+        desc.PS = CD3DX12_SHADER_BYTECODE(diagPs.Get());
+        desc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        desc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+        desc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        desc.SampleMask = UINT_MAX;
+        desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        desc.NumRenderTargets = 2;
+        desc.RTVFormats[0] = HdrFormat;
+        desc.RTVFormats[1] = SunFormat;
+        desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        desc.SampleDesc.Count = 1;
+        Check(md3dDevice->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&mTerrainDiagnosticPSO)),
+            "Terrain diagnostic PSO creation failed.");
+    }
+    return mTerrainDiagnosticPSO.Get();
 }
 
 // The planet map (PlanetMap.h, PlanetMap.hlsli), once: the relief's elevation on the GPU, read back, drained on the
@@ -2806,15 +3083,16 @@ void D3DApp::ApplyLocalContacts()
 
 void D3DApp::DrawWaterGuard(UINT ringCount)
 {
-    *mWaterGuardConstants = *mConstants;
-    mWaterGuardConstants->camRight.w *= WaterGuardScaleX;
-    mWaterGuardConstants->camUp.w *= WaterGuardScaleY;
-    mWaterGuardConstants->camForward.w = -1.0f;
-    mWaterGuardConstants->taa.w *= WaterGuardStride;
+    FrameConstants wg = mCpuConstants;
+    wg.camRight.w *= WaterGuardScaleX;
+    wg.camUp.w *= WaterGuardScaleY;
+    wg.camForward.w = -1.0f;
+    wg.taa.w *= WaterGuardStride;
     for (UINT column = 0; column < 4; ++column) {
-        mWaterGuardConstants->viewProj.m[0][column] /= WaterGuardScaleX;
-        mWaterGuardConstants->viewProj.m[1][column] /= WaterGuardScaleY;
+        wg.viewProj.m[0][column] /= WaterGuardScaleX;
+        wg.viewProj.m[1][column] /= WaterGuardScaleY;
     }
+    std::memcpy(mWaterGuardConstants, &wg, sizeof(wg));
     const auto frame = mWaterGuardFrame->GetGPUVirtualAddress();
     const auto writable = CD3DX12_RESOURCE_BARRIER::Transition(mWaterGuardColor.Get(),
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -2851,7 +3129,8 @@ void D3DApp::DrawWaterGuard(UINT ringCount)
     const UINT steps = std::min(ringCount / WaterGuardStride, (lastRing + WaterGuardStride - 1) / WaterGuardStride);
     const UINT cells = FaceCells / WaterGuardStride;
     mCommandList->DrawIndexedInstanced(6 * (cells * cells + steps * (RingVertexCount / WaterGuardStride)), 1, 0, 0, 0);
-    mPlanetFoliage.DrawWaterReflection(mCommandList.Get(), frame, GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
+    if (mRanPlantPlacement)
+        mPlanetFoliage.DrawWaterReflection(mCommandList.Get(), frame, GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
     mCommandList->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
     const auto readable = CD3DX12_RESOURCE_BARRIER::Transition(mWaterGuardColor.Get(),
         D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -2923,28 +3202,19 @@ void D3DApp::Draw() {
     QueryPerformanceCounter(&cpuMarks[0]);
     ++mFrameNumber;
     const bool trembleTest = !mSettings.tremblePath.empty() && mFrameNumber > TrembleWarmup;
-
-    // Terrain height under the camera, written by the previous frame (the CPU waits for every frame).
-    FaceVertex* nadir = nullptr;
-    CD3DX12_RANGE readRange(0, sizeof(FaceVertex));
-    if (SUCCEEDED(mReadbackBuffer->Map(0, &readRange, reinterpret_cast<void**>(&nadir)))) {
-        // A teleport invalidates the previous frame's nadir as well as the cached CPU height.
-        if (!NearMoon(mCamPos) && !mMeshFrozen && !trembleTest && !mWaveReset && std::isfinite(nadir->elevation)) {
-            mGroundHeight = std::max({0.0, (double)nadir->elevation, (double)nadir->water.w});
-            mOceanElevation=nadir->elevation;
-#if TERRAIN_FOLD_REVIEW
-            mFoldRoughness=nadir->roughness;
-#endif
-        }
-        CD3DX12_RANGE noWrite(0, 0);
-        mReadbackBuffer->Unmap(0, &noWrite);
+    const UINT slot = mFrameSlot;
+    if (mWaveReset) ++mTeleportGen; // teleport outside Draw invalidates any in-flight nadir readbacks
+    if (mSlots[slot].pending) {
+        WaitForSlot(slot);
+        RetireSlot(slot);
     }
+    SelectFrameSlot(slot);
 
     if (!BeginBatchFrame() || !BeginCineFrame()) return;
     ReadFlightContact();
     ReadWalkGround();
-    ReadWorldSound();
     if (mStartWalking) {
+        WaitForPreviousFrame();
         mStartWalking = false; ToggleWalking();
     }
 
@@ -3037,7 +3307,7 @@ void D3DApp::Draw() {
     const double foldClearanceFade=foldActive?(1.0-smooth(650.0,900.0,clearance)):0.0;
     TerrainFoldGrid::BodyChart foldChart=TerrainFoldGrid::Chart(up);
     if (mFoldAtlasValid) {
-        const TerrainFoldGrid::BodyChart prior={mFoldGrid->chart.x,mFoldGrid->chart.y};
+        const TerrainFoldGrid::BodyChart prior={mLastFoldGrid.chart.x,mLastFoldGrid.chart.y};
         const double axis[3]={up.x,up.y,up.z};
         if (prior.sign*axis[prior.axis]>.82*std::abs(axis[foldChart.axis])) foldChart=prior;
     }
@@ -3239,6 +3509,10 @@ void D3DApp::Draw() {
     // Temporal smoothing: from the current face frame, camera at the origin, to the previous frame's clip
     // space. Rotation between the two face frames, and the camera's move, both computed in double.
     const Vec3d move = mCamPos - mPrevCamPos;
+    const XMFLOAT3 terrainCamMove = { (float)Dot(faceX, move), (float)Dot(faceY, move), (float)Dot(faceZ, move) };
+    const double terrainMoveMax = std::max(5000.0, 0.25 * std::max(clearance, 1000.0));
+    const bool terrainTemporalAllowed = mHistoryValid && mTerrainHistoryValid && !mTerrainFullMode
+        && Dot(Normalize(mSunDir), mPrevTerrainSunDir) > 0.999999 && Length(move) < terrainMoveMax;
     const Vec3d axes[3] = { faceX, faceY, faceZ };
     XMFLOAT4X4 toPrevious = {};
     for (int i = 0; i < 3; ++i)
@@ -3551,20 +3825,21 @@ void D3DApp::Draw() {
     mConstants->nadir[2] = faceZ.z;
     mConstants->nadir[3] = airless?double(mMoonSurface.seed):0.0;
 #if TERRAIN_FOLD_REVIEW
-    const FoldFrame previousFold=*mFoldGrid;
+    const FoldFrame previousFold=mLastFoldGrid;
     const bool sameGrade=mFoldGrade.north.w==mCityGrade.north.w && (mCityGrade.north.w<=.5f
         || std::memcmp(&mFoldGrade,&mCityGrade,sizeof(mCityGrade))==0);
     const bool keepFold=foldActive && mFoldAtlasValid && foldChart.axis==previousFold.chart.x
         && foldChart.sign==previousFold.chart.y && mFoldErosion==mErosionMode && sameGrade;
     bool fillFold=foldActive && !keepFold;
-    mFoldGrid->chart={foldChart.axis,foldChart.sign,foldActive?1:0,keepFold?1:0};
-    mFoldGrid->eye[0]=chartX; mFoldGrid->eye[1]=chartY; mFoldGrid->eye[2]=foldClearanceFade; mFoldGrid->eye[3]=0.0;
+    mLastFoldGrid.chart={foldChart.axis,foldChart.sign,foldActive?1:0,keepFold?1:0};
+    mLastFoldGrid.eye[0]=chartX; mLastFoldGrid.eye[1]=chartY; mLastFoldGrid.eye[2]=foldClearanceFade; mLastFoldGrid.eye[3]=0.0;
     for (unsigned level=0;level<TERRAIN_FOLD_GRID_LEVELS;++level) {
         const int x=TerrainFoldGrid::Origin(chartX,level), y=TerrainFoldGrid::Origin(chartY,level);
         const XMINT4& old=previousFold.origin[level];
-        mFoldGrid->origin[level]={x,y,old.x,old.y};
+        mLastFoldGrid.origin[level]={x,y,old.x,old.y};
         fillFold|=foldActive && (x!=old.x || y!=old.y);
     }
+    *mFoldGrid=mLastFoldGrid;
     if (!sameGrade) mFoldGrade=mCityGrade;
     mFoldErosion=mErosionMode; mFoldAtlasValid=foldActive;
 #endif
@@ -3581,7 +3856,7 @@ void D3DApp::Draw() {
     bool sameMesh = mTerrainKept && std::memcmp(&terrainInputs, &mTerrainInputs, offsetof(TerrainInputs, lightDir)) == 0;
     bool sameTerrain = sameMesh && std::memcmp(&terrainInputs, &mTerrainInputs, sizeof(TerrainInputs)) == 0;
 #if TERRAIN_FOLD_REVIEW
-    if (fillFold || previousFold.chart.z!=mFoldGrid->chart.z
+    if (fillFold || previousFold.chart.z!=mLastFoldGrid.chart.z
         || (foldActive && (previousFold.eye[0]!=chartX || previousFold.eye[1]!=chartY || previousFold.eye[2]!=foldClearanceFade))) sameMesh=sameTerrain=false;
 #endif
     mTerrainInputs = terrainInputs;
@@ -3597,6 +3872,9 @@ void D3DApp::Draw() {
     mTerrainPairs = latticePairs;
     mConstants->camPlane.z = sameMesh ? 1.0f : 0.0f;
 
+    std::memcpy(mConstantSlots[slot], &mCpuConstants, sizeof(FrameConstants));
+    std::memcpy(mCloudConstantSlots[slot], &mCpuCloudConstants, sizeof(CloudFrame));
+
     QueryPerformanceCounter(&cpuMarks[1]);
     mCommandAllocator->Reset();
     mCommandList->Reset(mCommandAllocator.Get(), nullptr);
@@ -3605,13 +3883,24 @@ void D3DApp::Draw() {
         if (mGpuBreadcrumbs) mCommandList->SetMarker(0, label, UINT((wcslen(label) + 1) * sizeof(wchar_t)));
     };
     if (mView==View::Walk) QueueWalkGround();
+    mWorldPending = false;
     QueueWorldSound();
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+    const bool worldQueued = mWorldPending;
+    mWorldPending = false;
+    const UINT qBase = slot * ScreenTimestampCount;
+    auto endQuery = [&](UINT q) {
+        mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + q);
+    };
+    auto subStamp = [&](UINT q) {
+        if (mSettings.batch) endQuery(q);
+    };
+    mRanPlantPlacement = false;
+    endQuery(0);
 
     const double oceanStep=!mCine.empty()?1.0/mCineFps:mSettings.Automated()?1.0/60.0:dt;
-    mCommandList->EndQuery(mTimestampHeap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6);
+    endQuery(6);
     if(earthDetailed)mOcean->Update(mCommandList.Get(),mWaveOrigin[0],mWaveOrigin[1],mSeaTime,float(oceanStep*mSeaTimeRate),oceanReset,mOceanElevation);
-    mCommandList->EndQuery(mTimestampHeap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,7);
+    endQuery(7);
 
     // 1. Compute: elevations of the whole mesh, every frame its inputs change. Buffers are back to COMMON after each frame.
     if(surfaceDetailed) {
@@ -3626,26 +3915,32 @@ void D3DApp::Draw() {
     mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
     mCommandList->SetComputeRootUnorderedAccessView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
     mCommandList->SetComputeRootDescriptorTable(2, GpuDescriptor(TectonicSrv));
+    mCommandList->SetComputeRootUnorderedAccessView(3, mFaceHeightBuffer->GetGPUVirtualAddress());
     // By 8 x 8 tiles of vertices (TerrainCompute.hlsl): the face's grid, then its rings by 8; 4 n vertices a ring.
     static_assert(FaceCells % 2 == 0, "the rings' tiles take 8 of their 4 n vertices");
     const UINT meshGroups = ((FaceCells + 8) / 8) * ((FaceCells + 8) / 8) + ((ringCount + 7) / 8) * (FaceCells / 2);
     if (!sameTerrain) mCommandList->Dispatch(meshGroups + 1, 1, 1);
+    subStamp(68);
     if (latticePairs) {
-        // The exact shader fills the centre and nadir samples left by the pairs.
-        std::memcpy(mNadirConstants, mConstants, sizeof(FrameConstants));
-        mNadirConstants->camPlane.z = 1.0f;
-        auto pairsWritten = CD3DX12_RESOURCE_BARRIER::UAV(mFaceVertexBuffer.Get());
-        mCommandList->ResourceBarrier(1, &pairsWritten);
+        // The exact shader fills only the centre and nadir samples left by the pairs (1 group, 2 active threads).
+        std::memcpy(mNadirConstants, &mCpuConstants, sizeof(FrameConstants));
+        mNadirConstants->camPlane.z = 2.0f;
+        const D3D12_RESOURCE_BARRIER pairsWritten[2] = {
+            CD3DX12_RESOURCE_BARRIER::UAV(mFaceVertexBuffer.Get()),
+            CD3DX12_RESOURCE_BARRIER::UAV(mFaceHeightBuffer.Get()) };
+        mCommandList->ResourceBarrier(2, pairsWritten);
         mCommandList->SetPipelineState(mComputePSO.Get());
         mCommandList->SetComputeRootConstantBufferView(0, mNadirConstantBuffer->GetGPUVirtualAddress());
-        mCommandList->Dispatch(meshGroups + 1, 1, 1);
+        mCommandList->Dispatch(1, 1, 1);
         mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
     }
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 35);
+    endQuery(35);
     // The march toward the sun, into the same vertices: the terrain's horizon, for its cast shadow, and the shadow height,
     // for the air (Shadows.hlsli).
-    auto terrainWritten = CD3DX12_RESOURCE_BARRIER::UAV(mFaceVertexBuffer.Get());
-    mCommandList->ResourceBarrier(1, &terrainWritten);
+    const D3D12_RESOURCE_BARRIER terrainWritten[2] = {
+        CD3DX12_RESOURCE_BARRIER::UAV(mFaceVertexBuffer.Get()),
+        CD3DX12_RESOURCE_BARRIER::UAV(mFaceHeightBuffer.Get()) };
+    mCommandList->ResourceBarrier(2, terrainWritten);
 #if TERRAIN_FOLD_REVIEW
     if (foldActive && !sameTerrain && faceCell>0) {
         mCommandList->SetComputeRootSignature(mTerrainProbeRoot.Get());
@@ -3669,20 +3964,22 @@ void D3DApp::Draw() {
         mCommandList->SetPipelineState(mTerrainFoldPSO.Get());
         mCommandList->Dispatch(std::min(groups, TERRAIN_FOLD_GROUPS_PER_ROW),
             (groups + TERRAIN_FOLD_GROUPS_PER_ROW - 1) / TERRAIN_FOLD_GROUPS_PER_ROW, 1);
-        mCommandList->ResourceBarrier(1, &terrainWritten);
+        mCommandList->ResourceBarrier(1, &terrainWritten[0]);
         mCommandList->SetComputeRootSignature(mComputeRootSignature.Get());
         mCommandList->SetComputeRootConstantBufferView(0,mConstantBuffer->GetGPUVirtualAddress());
         mCommandList->SetComputeRootUnorderedAccessView(1,mFaceVertexBuffer->GetGPUVirtualAddress());
         mCommandList->SetComputeRootDescriptorTable(2,GpuDescriptor(TectonicSrv));
+        mCommandList->SetComputeRootUnorderedAccessView(3,mFaceHeightBuffer->GetGPUVirtualAddress());
     }
 #endif
+    subStamp(69);
     mCommandList->SetPipelineState(airless?mAirlessHorizonPSO.Get():mHorizonPSO.Get());
-    if (!sameTerrain) mCommandList->Dispatch((vertexCount + 63) / 64, 1, 1);
+    if (!sameTerrain) mCommandList->Dispatch(meshGroups, 1, 1);
     auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(mFaceVertexBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     mCommandList->ResourceBarrier(1, &toRead);
 
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 36);
+    endQuery(36);
     // The fine grid (docs/spec-rendu-lointain.md, step 2): positions, then normals, away from the ground only.
     if (fineWeight > 0.0f)
     {
@@ -3694,7 +3991,7 @@ void D3DApp::Draw() {
         mCommandList->SetComputeRootUnorderedAccessView(1, mFinePositions->GetGPUVirtualAddress());
         // By 8 x 8 tiles of samples (FineTerrain.hlsl).
         if (!sameTerrain) mCommandList->Dispatch((FaceCells * FineSubdivision + 8) / 8, (FaceCells * FineSubdivision + 8) / 8, 1);
-        mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 37);
+        endQuery(37);
         auto fineToRead = CD3DX12_RESOURCE_BARRIER::Transition(mFinePositions.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         auto normalsToWrite = CD3DX12_RESOURCE_BARRIER::Transition(mFineNormals.Get(), D3D12_RESOURCE_STATE_COMMON,
@@ -3711,11 +4008,11 @@ void D3DApp::Draw() {
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         mCommandList->ResourceBarrier(1, &normalsToRead);
     }
-    else mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 37);
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 38);
+    else endQuery(37);
+    endQuery(38);
     // Ground, river geometry and finish retain the same two physical ray queries in smaller kernels.
     gpuStage(L"Screen relief");
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 22);
+    endQuery(22);
     {
         const UINT across = (UINT)mConstants->screenRelief.x, down = (UINT)mConstants->screenRelief.y;
         const bool on = mConstants->screenRelief.z > 0.0f;
@@ -3738,12 +4035,13 @@ void D3DApp::Draw() {
                 mCommandList->SetComputeRootUnorderedAccessView(1,mScreenPositions->GetGPUVirtualAddress());
                 mCommandList->SetPipelineState(mAirlessScreenPSO.Get());
                 mCommandList->Dispatch((across+7)/8,(down+7)/8,1);
-                for(UINT stamp=23;stamp<35;++stamp)mCommandList->EndQuery(mTimestampHeap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stamp);
+                for(UINT stamp=23;stamp<35;++stamp)endQuery(stamp);
             } else {
 
             // Allocate only the current view's work, not a full 4K scratch buffer for every window.
-            // The previous frame has completed before recording this one.
+            // Ensure any previous in-flight frame using the old scratch buffers has completed before replacing them.
             if (across * down > mScreenWorkTexels) {
+                if (mSlots[1 - slot].pending) { WaitForSlot(1 - slot); RetireSlot(1 - slot); }
                 mScreenWorkTexels = across * down;
                 mScreenWork = CreateBuffer(md3dDevice.Get(), ScreenWorkBytes * mScreenWorkTexels, D3D12_HEAP_TYPE_DEFAULT,
                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
@@ -3782,7 +4080,7 @@ void D3DApp::Draw() {
                 mCommandList->Dispatch((across + 7) / 8, (down + 7) / 8, 1);
                 mCommandList->ResourceBarrier(1, &screenWritten);
                 for (UINT stamp = 23; stamp != 35; ++stamp)
-                    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stamp);
+                    endQuery(stamp);
             }
             for (UINT pass = 0; pass != (direct ? 0u : 2u); ++pass) {
                 // At full weight, one river query per texel: the first pass only places the ground for the parallax;
@@ -3795,7 +4093,7 @@ void D3DApp::Draw() {
                 gpuStage(L"Screen ground");
                 mCommandList->Dispatch((across + 7) / 8, (down + 7) / 8, 1);
                 mCommandList->ResourceBarrier(1, &allWritten);
-                mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 23 + 6 * pass);
+                endQuery(23 + 6 * pass);
                 // One river query per texel in a kernel of its own; the wide ones, at the limb, a wave each.
                 if (rivers) {
                     mCommandList->SetPipelineState(mScreenRiverTexelPSO.Get());
@@ -3803,7 +4101,7 @@ void D3DApp::Draw() {
                     mCommandList->Dispatch((across + 7) / 8, (down + 7) / 8, 1);
                     mCommandList->ResourceBarrier(1, &allWritten);
                 }
-                mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 24 + 6 * pass);
+                endQuery(24 + 6 * pass);
                 if (rivers) {
                     mCommandList->SetPipelineState(mScreenRiverArgsPSO.Get());
                     mCommandList->Dispatch(1, 1, 1);
@@ -3811,7 +4109,7 @@ void D3DApp::Draw() {
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
                     mCommandList->ResourceBarrier(1, &argsToRead);
                 }
-                mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 25 + 6 * pass);
+                endQuery(25 + 6 * pass);
                 if (rivers) {
                     mCommandList->SetPipelineState(mScreenRiversPSO.Get());
                     gpuStage(L"Screen river fallback");
@@ -3821,12 +4119,12 @@ void D3DApp::Draw() {
                         D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                     mCommandList->ResourceBarrier(1, &argsToWrite);
                 }
-                mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 26 + 6 * pass);
+                endQuery(26 + 6 * pass);
                 mCommandList->ResourceBarrier(1, &screenWritten);
-                mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 27 + 6 * pass);
+                endQuery(27 + 6 * pass);
                 // The next ground pass resets the counter.
                 mCommandList->ResourceBarrier(1, &allWritten);
-                mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 28 + 6 * pass);
+                endQuery(28 + 6 * pass);
             }
             auto workToCommon = CD3DX12_RESOURCE_BARRIER::Transition(mScreenWork.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COMMON);
@@ -3837,7 +4135,7 @@ void D3DApp::Draw() {
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         mCommandList->ResourceBarrier(1, &toRead);
     }
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+    endQuery(1);
     if (surfaceDetailed) {
         mCommandList->CopyBufferRegion(mReadbackBuffer.Get(), 0, mFaceVertexBuffer.Get(), vertexCount * sizeof(FaceVertex),
             sizeof(FaceVertex));
@@ -3865,6 +4163,74 @@ void D3DApp::Draw() {
         plane[1] = (&up.x)[axis] >= 0.0 ? 1 : -1;
         plane[2] = INT32(std::floor((&foot.x)[(axis + 1) % 3] / ObjectFinestCell));
         plane[3] = INT32(std::floor((&foot.x)[(axis + 2) % 3] / ObjectFinestCell));
+    }
+    const UINT forestPages=mConstants->forest.clock[2];
+    ObjectPlacementInputs objInputs = {};
+    std::memcpy(objInputs.cam, placement.cam, sizeof(objInputs.cam));
+    std::memcpy(objInputs.foot, placement.foot, sizeof(objInputs.foot));
+    objInputs.pixelAngle = placement.pixelAngle;
+    objInputs.flags = placement.flags;
+    objInputs.planeCount = placement.planeCount;
+    std::memcpy(objInputs.planes, placement.planes, sizeof(objInputs.planes));
+    objInputs.detailOrigin = mConstants->detailOrigin;
+    objInputs.planetSeason = mConstants->planetSeason;
+    objInputs.foliageShadowInfo = mConstants->foliageShadowInfo;
+    objInputs.cityLandGrid = mConstants->cityLandGrid;
+    std::memcpy(objInputs.detailAnchor, &mConstants->detailAnchor, sizeof(objInputs.detailAnchor));
+    std::memcpy(objInputs.erosionMode, &mConstants->erosionMode, sizeof(objInputs.erosionMode));
+    objInputs.taaBits = UINT(mConstants->taa.z + 0.5f) & ~0x1F8u; // mask out 6-bit FoliageFadeFrame (bits 3..8)
+    objInputs.plantEpoch = mPlanetPlantPlacement.Epoch();
+    objInputs.activeMoon = UINT(mActiveMoon);
+    objInputs.stateMask = (surfaceDetailed ? 1u : 0u) | (earthDetailed ? 2u : 0u) | (airless ? 4u : 0u)
+                        | (mPlanetFoliage.Enabled() ? 8u : 0u) | (mSettings.noPlants ? 16u : 0u)
+                        | (clearance < plantReach ? 32u : 0u);
+    const bool sameObjects = sameTerrain && mObjectPlacementKept && forestPages == 0
+                          && !mObjectInstancesReadback && !(placement.flags & 2u) && !mGrassReviewRoute
+                          && std::memcmp(&objInputs, &mObjectInputs, sizeof(objInputs)) == 0;
+    if (sameObjects) {
+        mRanPlantPlacement = mObjectPlacementRanPlants;
+        for (UINT q : {61u, 62u, 12u, 46u, 47u, 48u, 49u, 50u, 51u, 52u, 13u}) subStamp(q);
+        ID3D12DescriptorHeap* computeHeaps[] = { mSrvHeap.Get() };
+        mCommandList->SetDescriptorHeaps(1, computeHeaps);
+        const CD3DX12_RESOURCE_BARRIER objectsToRead[2] = {
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjectCounters.Get(), D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjectInstances.Get(), D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE) };
+        mCommandList->ResourceBarrier(2, objectsToRead);
+    } else {
+    mObjectInputs = objInputs;
+    ObjGroundKey objGroundKey = {};
+    objGroundKey.plantEpoch = mPlanetPlantPlacement.Epoch();
+    objGroundKey.activeMoon = UINT(mActiveMoon);
+    objGroundKey.surfaceFlags = UINT(mConstants->detailAnchor.w);
+    objGroundKey.taaBits = objInputs.taaBits;
+    objGroundKey.flags = placement.flags;
+    std::memcpy(objGroundKey.erosionMode, &mConstants->erosionMode, sizeof(objGroundKey.erosionMode));
+    objGroundKey.planetSeason = mConstants->planetSeason;
+    objGroundKey.cityLandGrid = mConstants->cityLandGrid;
+    const bool useObjGround = !airless && surfaceDetailed && !(placement.flags & 2u);
+    const bool resetObjGround = mObjGroundReset || std::memcmp(&objGroundKey, &mObjGroundKey, sizeof(objGroundKey)) != 0;
+    if (useObjGround) {
+        const UINT64 objGroundTable = UINT64(ObjGroundSlots) * 32;
+        const UINT nB = resetObjGround ? 3u : 2u;
+        const D3D12_RESOURCE_BARRIER toCopy[3] = {
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjGroundClaims.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST),
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjGroundZero.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjGround.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST) };
+        mCommandList->ResourceBarrier(nB, toCopy);
+        mCommandList->CopyBufferRegion(mObjGroundClaims.Get(), 0, mObjGroundZero.Get(), 0, UINT64(ObjGroundSlots) * 4);
+        if (resetObjGround) {
+            for (UINT64 half = 0; half < 2; ++half)
+                mCommandList->CopyBufferRegion(mObjGround.Get(), half * objGroundTable, mObjGroundZero.Get(), 0, objGroundTable);
+            mObjGroundKey = objGroundKey;
+            mObjGroundReset = false;
+        }
+        const D3D12_RESOURCE_BARRIER toUav[3] = {
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjGroundClaims.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjGroundZero.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjGround.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+        mCommandList->ResourceBarrier(nB, toUav);
     }
     const CD3DX12_RESOURCE_BARRIER countersToReset[2] = {
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectCounters.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
@@ -3897,10 +4263,15 @@ void D3DApp::Draw() {
     mCommandList->SetComputeRootShaderResourceView(9, mObjectDispatch->GetGPUVirtualAddress());
     mCommandList->SetComputeRootDescriptorTable(10, GpuDescriptor(PlanetMapSrv));
     mCommandList->SetComputeRootDescriptorTable(18, GpuDescriptor(TectonicSrv));
+    if (!airless) {
+        const UINT64 objGroundTable = UINT64(ObjGroundSlots) * 32;
+        mCommandList->SetComputeRootUnorderedAccessView(15, mObjGround->GetGPUVirtualAddress() + objGroundTable * mObjGroundParity);
+        mCommandList->SetComputeRootUnorderedAccessView(16, mObjGround->GetGPUVirtualAddress() + objGroundTable * (mObjGroundParity ^ 1u));
+        mCommandList->SetComputeRootUnorderedAccessView(17, mObjGroundClaims->GetGPUVirtualAddress());
+    }
 #if TERRAIN_FOLD_REVIEW
-    mCommandList->SetComputeRootDescriptorTable(19, GpuDescriptor(FoldSrv));
+    mCommandList->SetComputeRootDescriptorTable(19, GpuDescriptor(FoldSrv + 2 * slot));
 #endif
-    const UINT forestPages=mConstants->forest.clock[2];
     if (forestPages) {
         const auto write=CD3DX12_RESOURCE_BARRIER::Transition(mForestColumns.Get(),
             ForestColumnRead,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -3914,6 +4285,7 @@ void D3DApp::Draw() {
         mCommandList->SetComputeRootUnorderedAccessView(6,mObjectCandidates->GetGPUVirtualAddress());
         mCommandList->SetPipelineState(mObjectCandidatesPSO.Get());
     }
+    subStamp(61);
     const double faceCell = 2.0 * halfWidth / double(FaceCells);
     const auto placeClass = [&](UINT firstSlice, UINT count, int firstOctave, UINT window, double maxCells) {
         UINT skip = 0;
@@ -3936,15 +4308,20 @@ void D3DApp::Draw() {
             }
         }
     }
-    const CD3DX12_RESOURCE_BARRIER candidatesToRead[2] = {
+    subStamp(62);
+    const CD3DX12_RESOURCE_BARRIER candidatesToRead[4] = {
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectDispatch.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectCandidates.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) };
-    mCommandList->ResourceBarrier(2, candidatesToRead);
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::UAV(mObjGround.Get()),
+        CD3DX12_RESOURCE_BARRIER::UAV(mObjGroundClaims.Get()) };
+    mCommandList->ResourceBarrier(useObjGround ? 4u : 2u, candidatesToRead);
     mCommandList->SetPipelineState(airless?mAirlessObjectPlacementPSO.Get():mObjectPlacementPSO.Get());
     mCommandList->ExecuteIndirect(mObjectDispatchSignature.Get(), 1, mObjectDispatch.Get(), 0, nullptr, 0);
-    if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 12);
+    if (useObjGround)
+        mObjGroundParity ^= 1u;
+    subStamp(12);
     // The plants, in windows of their own (docs/recherche-vegetation.md): their slices after the stones' and the tufts'.
     // None can be in reach from higher than their windows' half width.
     if (earthDetailed && mPlanetFoliage.Enabled() && clearance < plantReach && !mSettings.noPlants) {
@@ -3960,31 +4337,65 @@ void D3DApp::Draw() {
                 GpuDescriptor(MaterialSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(TectonicSrv), &placement,
                 sizeof(PlacementConstants) / 4, placement.planeCount, activeSlices
 #if TERRAIN_FOLD_REVIEW
-                , GpuDescriptor(FoldSrv)
+                , GpuDescriptor(FoldSrv + 2 * slot)
+#else
+                , {}
 #endif
-                );
+                , mSettings.batch ? mTimestampHeap.Get() : nullptr, qBase + 46);
+            mRanPlantPlacement = true;
         }
     }
-    if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 13);
+    if (!mRanPlantPlacement) for (UINT q = 46; q <= 52; ++q) subStamp(q);
+    subStamp(13);
     const CD3DX12_RESOURCE_BARRIER objectsToRead[2] = {
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectCounters.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-            D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE),
+            D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectInstances.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE) };
     mCommandList->ResourceBarrier(2, objectsToRead);
+    mObjectPlacementRanPlants = mRanPlantPlacement;
+    mObjectPlacementKept = (forestPages == 0 && !(placement.flags & 2u) && !mGrassReviewRoute);
+    }
+    if (earthDetailed) {
+        const auto prepToWrite = CD3DX12_RESOURCE_BARRIER::Transition(
+            mTuftPrepBuffer.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        mCommandList->ResourceBarrier(1, &prepToWrite);
+        mCommandList->SetComputeRootSignature(mTuftPrepRoot.Get());
+        mCommandList->SetPipelineState(mTuftPrepPSO.Get());
+        mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * ObjectClassCapacity);
+        mCommandList->SetComputeRootShaderResourceView(2, mFaceVertexBuffer->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootShaderResourceView(3, mObjectCounters->GetGPUVirtualAddress());
+        mCommandList->SetComputeRootDescriptorTable(4, GpuDescriptor(LutSrv));
+        mCommandList->SetComputeRootDescriptorTable(5, GpuDescriptor(PlanetMapSrv));
+        mCommandList->SetComputeRootUnorderedAccessView(6, mTuftPrepBuffer->GetGPUVirtualAddress());
+        mCommandList->ExecuteIndirect(mObjectDispatchSignature.Get(), 1, mObjectCounters.Get(), TUFT_PREP_DISPATCH * sizeof(UINT), nullptr, 0);
+        const CD3DX12_RESOURCE_BARRIER prepToRead[2] = {
+            CD3DX12_RESOURCE_BARRIER::Transition(mTuftPrepBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+            CD3DX12_RESOURCE_BARRIER::Transition(mObjectCounters.Get(),
+                D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE) };
+        mCommandList->ResourceBarrier(2, prepToRead);
+    } else {
+        const auto countersClean = CD3DX12_RESOURCE_BARRIER::Transition(mObjectCounters.Get(),
+            D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE);
+        mCommandList->ResourceBarrier(1, &countersClean);
+    }
     mCommandList->CopyBufferRegion(mObjectReadback.Get(), 0, mObjectCounters.Get(), 0, ObjectCounters * sizeof(UINT));
     if (mObjectInstancesReadback)
         mCommandList->CopyBufferRegion(mObjectInstancesReadback.Get(), 0, mObjectInstances.Get(), 0, sizeof(ObjectInstance) * ObjectCapacity);
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 8);
-    if(earthDetailed)mPlanetFoliage.Classify(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+    endQuery(8);
+    if (earthDetailed && mRanPlantPlacement) mPlanetFoliage.Classify(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
         mObjectInstances.Get(), mObjectCounters.Get(), mForestColumns->GetGPUVirtualAddress(), GpuDescriptor(TectonicSrv + 2));
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 9);
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 3);
+    endQuery(9);
+    endQuery(3);
 
     } else {
-        mTerrainKept=false;mScreenUpdated=false;
-        for(UINT query:{1u,3u,8u,9u,22u,35u,36u,37u,38u})mCommandList->EndQuery(mTimestampHeap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,query);
-        if(mSettings.batch)for(UINT query:{12u,13u})mCommandList->EndQuery(mTimestampHeap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,query);
+        mTerrainKept=false;mObjectPlacementKept=false;mScreenUpdated=false;
+        for(UINT query:{1u,3u,8u,9u,22u,35u,36u,37u,38u})endQuery(query);
+        if(mSettings.batch)for(UINT query:{12u,13u,46u,47u,48u,49u,50u,51u,52u,61u,62u,68u,69u})endQuery(query);
     }
 
     // 2. Draw the face, in linear light, into the HDR image (render target since the end of the last frame).
@@ -4005,6 +4416,7 @@ void D3DApp::Draw() {
     if (mTwinDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables, true);
     mCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
     mMoonCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
+    subStamp(39);
     if (foliageShadowActive) {
         constexpr auto shadowRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         const auto toWrite = CD3DX12_RESOURCE_BARRIER::Transition(mFoliageShadowMap.Get(), shadowRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -4018,8 +4430,9 @@ void D3DApp::Draw() {
             mCommandList->OMSetRenderTargets(0, nullptr, FALSE, &cascadeDsv);
             mCommandList->RSSetViewports(1, &shadowVp);
             mCommandList->RSSetScissorRects(1, &shadowSc);
-            if (mPlanetFoliage.Enabled())
+            if (mPlanetFoliage.Enabled() && mRanPlantPlacement)
                 mPlanetFoliage.DrawShadows(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), cascade);
+            if (cascade == 0) subStamp(70);
             // Geological 3D rock formations cast shadows into BOTH cascades (0..120 m); small rocks/deadwood cast in cascade 0 only.
             mCommandList->SetGraphicsRootSignature(mRootSignature.Get());
             mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
@@ -4031,7 +4444,7 @@ void D3DApp::Draw() {
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * OutcropBase);
             mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mOutcropShapeOffset);
             mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), OutcropArguments * sizeof(UINT), nullptr, 0);
-            if (cascade != 0) continue;
+            if (cascade != 0) { subStamp(41); continue; }
             mCommandList->SetPipelineState(mObjectShadowPSO.Get());
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress());
             mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress());
@@ -4040,10 +4453,11 @@ void D3DApp::Draw() {
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * DeadwoodBase);
             mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mDeadwoodShapeOffset);
             mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), DeadwoodArguments * sizeof(UINT), nullptr, 0);
+            subStamp(40);
         }
         const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(mFoliageShadowMap.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shadowRead);
         mCommandList->ResourceBarrier(1, &toRead);
-    }
+    } else { subStamp(70); subStamp(40); subStamp(41); }
     mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
     mCommandList->ClearRenderTargetView(hdrRtv, kClearColor, 0, nullptr);
     mCommandList->ClearRenderTargetView(sunRtv, kClearColor, 0, nullptr);
@@ -4136,110 +4550,260 @@ void D3DApp::Draw() {
         drawRange(0, indexCount, pso, cornice);
     };
     // The terrain's depth alone (docs/optimisation.md, round 2): its colour waits for the plants, below. The wireframe, at once.
+    subStamp(42);
     const bool terrainDepthFirst = surfaceDetailed && !mWireframe;
+    const bool terrainTemporalRecord = terrainDepthFirst && earthDetailed && mDiagnosticView == 0.0f && !mTerrainFullMode;
+    const bool nearDetail = clearance < NearDetailClearance;
+    const bool useRingChunks = terrainDepthFirst && earthDetailed && mDiagnosticView == 0.0f
+                            && mConstants->screenRelief.z < 1.0f && ringCount > 0;
+    const UINT ttRead = mTerrainHistoryIndex, ttWrite = 1 - ttRead;
     if (terrainDepthFirst) {
         mCommandList->OMSetRenderTargets(0, nullptr, FALSE, &dsvHandle);
         drawTerrain(airless?mAirlessDepthPSO.Get():mTerrainDepthPSO.Get(), airless ? nullptr : mCorniceDepthPSO.Get());
+        if (terrainTemporalRecord) {
+            const CD3DX12_RESOURCE_BARRIER copyDepthPre[2] = {
+                CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mTerrainDepthCopy[ttWrite].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST) };
+            mCommandList->ResourceBarrier(2, copyDepthPre);
+            mCommandList->CopyResource(mTerrainDepthCopy[ttWrite].Get(), mDepthStencilBuffer.Get());
+            const CD3DX12_RESOURCE_BARRIER copyDepthPost[2] = {
+                CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mTerrainDepthCopy[ttWrite].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) };
+            mCommandList->ResourceBarrier(2, copyDepthPost);
+        }
         mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
     } else if(surfaceDetailed)
         drawTerrain(airless?mAirlessWirePSO.Get():mWirePSO.Get(), airless ? nullptr : mCorniceWirePSO.Get());
     // The objects, over the ground, but in the materials' diagnostic views.
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4);
+    endQuery(4);
     mCommandList->IASetIndexBuffer(&mShapeIndexView);
     if (surfaceDetailed && (mDiagnosticView == 0.0f || mDiagnosticView == ObjectsView || mDiagnosticView >= HeightView)) {
         mCommandList->SetPipelineState(airless?mAirlessObjectPSO.Get():mObjectPSO.Get());
         mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress());
         mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress());
         mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), 0, nullptr, 0);
+        subStamp(63);
         if (!airless) {
             mCommandList->SetPipelineState(mTuftPSO.Get());
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * ObjectClassCapacity);
+            mCommandList->SetGraphicsRootShaderResourceView(5, mTuftPrepBuffer->GetGPUVirtualAddress());
             mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mTuftShapeOffset);
             mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), TuftArguments * sizeof(UINT), nullptr, 0);
+            subStamp(64);
             mCommandList->SetPipelineState(mDeadwoodPSO.Get());
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * DeadwoodBase);
             mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mDeadwoodShapeOffset);
             mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), DeadwoodArguments * sizeof(UINT), nullptr, 0);
+            subStamp(65);
             mCommandList->SetPipelineState(mOutcropPSO.Get());
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * OutcropBase);
+            mCommandList->SetGraphicsRootShaderResourceView(5, mFineNormals->GetGPUVirtualAddress());
             mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mOutcropShapeOffset);
             mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), OutcropArguments * sizeof(UINT), nullptr, 0);
-        }
-    }
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 5);
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 10);
+        } else { subStamp(64); subStamp(65); }
+    } else { subStamp(63); subStamp(64); subStamp(65); }
+    endQuery(5);
+    endQuery(10);
     // The plants: the near ones' meshes, the depth pyramid they leave, then the far ones' impostors it does not hide
     // (docs/vegetation-hiz.md); in the diagnostic views, all of them.
-    const bool usePlantHiZ = earthDetailed && mPlanetFoliage.Enabled() && mDiagnosticView == 0.0f;
+    const bool usePlantHiZ = mRanPlantPlacement && earthDetailed && mPlanetFoliage.Enabled() && mDiagnosticView == 0.0f;
     if (usePlantHiZ) {
-        mPlanetFoliage.DrawOccluders(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
+        mPlanetFoliage.DrawOccluders(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv),
+            mSettings.batch ? mTimestampHeap.Get() : nullptr, qBase + 53);
         mCommandList->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-        if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 14);
+        subStamp(14);
         mFoliageHiZ.Build(mCommandList.Get(), mDepthStencilBuffer.Get());
-        if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 15);
-        if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 16);
+        subStamp(15);
+        subStamp(16);
         mPlanetFoliage.CullOccluded(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), mFoliageHiZ.Srv(),
             mFoliageHiZ.Width(), mFoliageHiZ.Height(), mFoliageHiZ.MipCount(), mClientWidth, mClientHeight);
-        if (mSettings.batch) mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 17);
+        subStamp(17);
         // Both colour attachments belong to the same visible surface, also after HiZ.
         mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
         mPlanetFoliage.DrawRemaining(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
     } else {
-        if (mSettings.batch) for (UINT query = 14; query < 18; ++query)
-            mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
-        if(earthDetailed)mPlanetFoliage.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
+        if (mSettings.batch) for (UINT query : {14u, 15u, 16u, 17u, 53u})
+            endQuery(query);
+        if (earthDetailed && mRanPlantPlacement) mPlanetFoliage.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
     }
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 11);
+    endQuery(11);
     // The terrain's colour, on the pixels its depth still holds: those neither the plants, the objects nor the terrain
     // itself hide.
     if (terrainDepthFirst) {
-        mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
+        const bool terrainTemporalActive = terrainTemporalRecord && terrainTemporalAllowed;
+        const UINT dsvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        const CD3DX12_CPU_DESCRIPTOR_HANDLE terrainShadeDsv(mDsvHeap->GetCPUDescriptorHandleForHeapStart(), 2, dsvStep);
+        if (terrainTemporalRecord) {
+            const CD3DX12_CPU_DESCRIPTOR_HANDLE metaWriteRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), TerrainMetaRtv + ttWrite, mRtvDescriptorSize);
+            const auto metaToRt = CD3DX12_RESOURCE_BARRIER::Transition(mTerrainHistoryMeta[ttWrite].Get(),
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            mCommandList->ResourceBarrier(1, &metaToRt);
+            mCommandList->ClearRenderTargetView(metaWriteRtv, kClearColor, 0, nullptr);
+            if (terrainTemporalActive) {
+                const CD3DX12_RESOURCE_BARRIER prepDepth[2] = {
+                    CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                    CD3DX12_RESOURCE_BARRIER::Transition(mTerrainShadeDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_DEST) };
+                mCommandList->ResourceBarrier(2, prepDepth);
+                mCommandList->CopyResource(mTerrainShadeDepth.Get(), mDepthStencilBuffer.Get());
+                const CD3DX12_RESOURCE_BARRIER toReproject[2] = {
+                    CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    CD3DX12_RESOURCE_BARRIER::Transition(mTerrainShadeDepth.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_DEPTH_WRITE) };
+                mCommandList->ResourceBarrier(2, toReproject);
+                const D3D12_CPU_DESCRIPTOR_HANDLE ttRtvs[3] = { hdrRtv, sunRtv, metaWriteRtv };
+                mCommandList->OMSetRenderTargets(3, ttRtvs, FALSE, &terrainShadeDsv);
+                mCommandList->RSSetViewports(1, &viewport);
+                mCommandList->RSSetScissorRects(1, &scissor);
+                mCommandList->SetDescriptorHeaps(1, heaps);
+                mCommandList->SetGraphicsRootSignature(mTerrainTemporalRoot.Get());
+                mCommandList->SetPipelineState(mTerrainTemporalPSO.Get());
+                mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+                struct { float mx, my, mz; UINT frame; float maxDrift, turnLimit, zoomLimit, flags; } ttConsts = {
+                    terrainCamMove.x, terrainCamMove.y, terrainCamMove.z, mTerrainTemporalFrame,
+                    2.0f, 0.12f, 0.18f, 1.0f };
+                mCommandList->SetGraphicsRoot32BitConstants(1, 8, &ttConsts, 0);
+                mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(TerrainTemporalSrv + 7 * ttRead));
+                mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                mCommandList->DrawInstanced(3, 1, 0, 0);
+                const auto depthBack = CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(),
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                mCommandList->ResourceBarrier(1, &depthBack);
+            }
+            const auto metaToRead = CD3DX12_RESOURCE_BARRIER::Transition(mTerrainHistoryMeta[ttWrite].Get(),
+                D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            mCommandList->ResourceBarrier(1, &metaToRead);
+        }
+        const D3D12_CPU_DESCRIPTOR_HANDLE activeTerrainDsv = terrainTemporalActive ? D3D12_CPU_DESCRIPTOR_HANDLE(terrainShadeDsv) : dsvHandle;
+        mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &activeTerrainDsv);
         mCommandList->RSSetViewports(1, &viewport);
         mCommandList->RSSetScissorRects(1, &scissor);
-        if (airless)
+        if (airless) {
+            subStamp(43); subStamp(44); subStamp(45);
             drawTerrain(mAirlessShadePSO.Get());
-        else {
+        } else if (mDiagnosticView != 0.0f) {
+            subStamp(43); subStamp(44); subStamp(45);
+            drawTerrain(EnsureDiagnosticTerrainPSO());
+        } else {
             // Under the screen relief at full weight, no pixel refines its contour (PixelShaderScreen.hlsl). Elsewhere the face's
             // cells where none may refine take that shader too, the others and the rings the whole one (TerrainContourCells.hlsl).
             // Near the ground, both with the rock's near detail (PixelShaderNear.hlsl).
-            const bool nearDetail = clearance < NearDetailClearance;
             ID3D12PipelineState* const shadePso = nearDetail ? mTerrainShadeNearPSO.Get() : mTerrainShadePSO.Get();
             ID3D12PipelineState* const screenPso = nearDetail ? mTerrainShadeScreenNearPSO.Get() : mTerrainShadeScreenPSO.Get();
+            ID3D12PipelineState* const farPso = mTerrainShadeFarPSO.Get();
             ID3D12PipelineState* const corniceShade = nearDetail ? mCorniceNearPSO.Get() : mCorniceShadePSO.Get();
             ID3D12PipelineState* const corniceScreen = nearDetail ? mCorniceScreenNearPSO.Get() : mCorniceScreenPSO.Get();
-            if (mConstants->screenRelief.z >= 1.0f)
-                drawTerrain(screenPso, corniceScreen);
-            else {
-                const CD3DX12_RESOURCE_BARRIER toSort[2] = {
-                    CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
-                    CD3DX12_RESOURCE_BARRIER::Transition(mContourCellLists.Get(), D3D12_RESOURCE_STATE_COMMON,
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
-                mCommandList->ResourceBarrier(2, toSort);
-                mCommandList->CopyBufferRegion(mContourCellArgs.Get(), 0, mContourCellArgsStart.Get(), 0,
-                    2 * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
-                const auto argsToWrite = CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                mCommandList->ResourceBarrier(1, &argsToWrite);
-                mCommandList->SetComputeRootSignature(mContourCellsRootSignature.Get());
-                mCommandList->SetPipelineState(mContourCellsPSO.Get());
-                mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
-                mCommandList->SetComputeRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
-                mCommandList->SetComputeRootShaderResourceView(2, mFineNormals->GetGPUVirtualAddress());
-                mCommandList->SetComputeRootUnorderedAccessView(3, mContourCellLists->GetGPUVirtualAddress());
-                mCommandList->SetComputeRootUnorderedAccessView(4, mContourCellArgs->GetGPUVirtualAddress());
-                mCommandList->Dispatch((FaceCells * FaceCells + 63) / 64, 1, 1);
-                const CD3DX12_RESOURCE_BARRIER toDraw[2] = {
-                    CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                        D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT),
-                    CD3DX12_RESOURCE_BARRIER::Transition(mContourCellLists.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                        D3D12_RESOURCE_STATE_INDEX_BUFFER) };
-                mCommandList->ResourceBarrier(2, toDraw);
-                bindTerrain(shadePso);
-                drawRange(faceIndices, indexCount, shadePso, corniceShade);
+            if (mConstants->screenRelief.z >= 1.0f) {
+                const bool allFar = clearance >= 10000.0 && clearance * mConstants->taa.w >= 44.0;
+                subStamp(43); subStamp(44); subStamp(45);
+                drawTerrain(allFar ? farPso : screenPso, allFar ? nullptr : corniceScreen);
+            } else {
+                if (useRingChunks) {
+                    const CD3DX12_RESOURCE_BARRIER toSort[4] = {
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellLists.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mRingChunkCounts.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mRingChunkArgs.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+                    mCommandList->ResourceBarrier(4, toSort);
+                    mCommandList->CopyBufferRegion(mContourCellArgs.Get(), 0, mContourCellArgsStart.Get(), 0,
+                        3 * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
+                    mCommandList->CopyBufferRegion(mRingChunkCounts.Get(), 0, mRingChunkCountsZero.Get(), 0,
+                        RingChunkBuckets * sizeof(UINT));
+                    const CD3DX12_RESOURCE_BARRIER argsToWrite[2] = {
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mRingChunkCounts.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+                    mCommandList->ResourceBarrier(2, argsToWrite);
+                    mCommandList->SetComputeRootSignature(mContourCellsRootSignature.Get());
+                    mCommandList->SetPipelineState(mContourCellsPSO.Get());
+                    mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootShaderResourceView(2, mFineNormals->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootUnorderedAccessView(3, mContourCellLists->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootUnorderedAccessView(4, mContourCellArgs->GetGPUVirtualAddress());
+                    mCommandList->Dispatch((FaceCells + 7) / 8, (FaceCells + 7) / 8, 1);
+                    mCommandList->SetComputeRootSignature(mRingChunksRoot.Get());
+                    mCommandList->SetPipelineState(mRingChunksPSO.Get());
+                    mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+                    struct { UINT rings, cStart, cEnd; float nearDist; } rcConsts = {
+                        ringCount, corniceStart, corniceEnd, nearDetail ? 0.28f / std::max(mConstants->taa.w, 1e-6f) : 0.0f };
+                    mCommandList->SetComputeRoot32BitConstants(1, 4, &rcConsts, 0);
+                    mCommandList->SetComputeRootShaderResourceView(2, mFaceVertexBuffer->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootUnorderedAccessView(3, mRingChunkArgs->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootUnorderedAccessView(4, mRingChunkCounts->GetGPUVirtualAddress());
+                    mCommandList->Dispatch(ringCount, 1, 1);
+                    const CD3DX12_RESOURCE_BARRIER toDraw[4] = {
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellLists.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDEX_BUFFER),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mRingChunkArgs.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mRingChunkCounts.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT) };
+                    mCommandList->ResourceBarrier(4, toDraw);
+                } else {
+                    const CD3DX12_RESOURCE_BARRIER toSort[2] = {
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellLists.Get(), D3D12_RESOURCE_STATE_COMMON,
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+                    mCommandList->ResourceBarrier(2, toSort);
+                    mCommandList->CopyBufferRegion(mContourCellArgs.Get(), 0, mContourCellArgsStart.Get(), 0,
+                        3 * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
+                    const auto argsToWrite = CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    mCommandList->ResourceBarrier(1, &argsToWrite);
+                    mCommandList->SetComputeRootSignature(mContourCellsRootSignature.Get());
+                    mCommandList->SetPipelineState(mContourCellsPSO.Get());
+                    mCommandList->SetComputeRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootShaderResourceView(2, mFineNormals->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootUnorderedAccessView(3, mContourCellLists->GetGPUVirtualAddress());
+                    mCommandList->SetComputeRootUnorderedAccessView(4, mContourCellArgs->GetGPUVirtualAddress());
+                    mCommandList->Dispatch((FaceCells + 7) / 8, (FaceCells + 7) / 8, 1);
+                    const CD3DX12_RESOURCE_BARRIER toDraw[2] = {
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellArgs.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                            D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT),
+                        CD3DX12_RESOURCE_BARRIER::Transition(mContourCellLists.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                            D3D12_RESOURCE_STATE_INDEX_BUFFER) };
+                    mCommandList->ResourceBarrier(2, toDraw);
+                }
+                subStamp(43);
+                // Rings stay in contiguous 64-quad chunks on mIndexBufferView: culled offscreen & routed to Screen/Far PSOs when dry.
+                if (useRingChunks) {
+                    const UINT64 bucketStride = UINT64(MaxRingChunks) * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
+                    bindTerrain(mTerrainShadeScreenPSO.Get());
+                    auto drawBucket = [&](UINT bucket, ID3D12PipelineState* pso, bool patches = false) {
+                        if (patches) {
+                            terrainPass(pso, true);
+                            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), MaxRingChunks,
+                                mRingChunkArgs.Get(), UINT64(bucket) * bucketStride, mRingChunkCounts.Get(), UINT64(bucket) * sizeof(UINT));
+                            terrainPass(mTerrainShadeScreenPSO.Get(), false);
+                        } else {
+                            mCommandList->SetPipelineState(pso);
+                            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), MaxRingChunks,
+                                mRingChunkArgs.Get(), UINT64(bucket) * bucketStride, mRingChunkCounts.Get(), UINT64(bucket) * sizeof(UINT));
+                        }
+                    };
+                    if (nearDetail) {
+                        drawBucket(0, mTerrainShadeNearPSO.Get());
+                        drawBucket(2, mTerrainShadeScreenNearPSO.Get());
+                    }
+                    drawBucket(1, mTerrainShadePSO.Get());
+                    drawBucket(3, mTerrainShadeScreenPSO.Get());
+                    drawBucket(4, mTerrainShadeFarPSO.Get());
+                    if (corniceStart < corniceEnd && corniceEnd > faceIndices) {
+                        drawBucket(5, corniceShade, true);
+                        drawBucket(6, corniceScreen, true);
+                    }
+                } else {
+                    bindTerrain(shadePso);
+                    drawRange(faceIndices, indexCount, shadePso, corniceShade);
+                }
+                subStamp(44);
                 mCommandList->IASetIndexBuffer(&mContourCellView);
                 const bool facePatches = corniceStart == 0 && corniceEnd != 0;
+                // List 0: contour face cells (shadePso)
                 terrainPass(facePatches ? corniceShade : shadePso, facePatches);
                 mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mContourCellArgs.Get(), 0, nullptr, 0);
+                subStamp(45);
+                // List 2: far face cells (farPso) + List 1: mid non-contour face cells (screenPso)
+                terrainPass(farPso, false);
+                mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mContourCellArgs.Get(),
+                    2 * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), nullptr, 0);
                 terrainPass(facePatches ? corniceScreen : screenPso, facePatches);
                 mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mContourCellArgs.Get(),
                     sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), nullptr, 0);
@@ -4247,8 +4811,38 @@ void D3DApp::Draw() {
                 mCommandList->IASetIndexBuffer(&mIndexBufferView);
             }
         }
+        if (terrainTemporalRecord) {
+            const CD3DX12_RESOURCE_BARRIER histPre[6] = {
+                CD3DX12_RESOURCE_BARRIER::Transition(mHdrTarget.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mSunPart.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mTerrainHistoryHdr.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+                CD3DX12_RESOURCE_BARRIER::Transition(mTerrainHistorySun.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+                CD3DX12_RESOURCE_BARRIER::Transition(mPrevVisibleDepth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST) };
+            mCommandList->ResourceBarrier(6, histPre);
+            mCommandList->CopyResource(mTerrainHistoryHdr.Get(), mHdrTarget.Get());
+            mCommandList->CopyResource(mTerrainHistorySun.Get(), mSunPart.Get());
+            mCommandList->CopyResource(mPrevVisibleDepth.Get(), mDepthStencilBuffer.Get());
+            const CD3DX12_RESOURCE_BARRIER histPost[6] = {
+                CD3DX12_RESOURCE_BARRIER::Transition(mHdrTarget.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                CD3DX12_RESOURCE_BARRIER::Transition(mSunPart.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mTerrainHistoryHdr.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mTerrainHistorySun.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mPrevVisibleDepth.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) };
+            mCommandList->ResourceBarrier(6, histPost);
+            mTerrainHistoryIndex = ttWrite;
+            mTerrainHistoryValid = true;
+            ++mTerrainTemporalFrame;
+            mPrevTerrainSunDir = Normalize(mSunDir);
+        } else {
+            mTerrainHistoryValid = false;
+        }
+    } else {
+        subStamp(43); subStamp(44); subStamp(45);
+        mTerrainHistoryValid = false;
     }
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 21);
+    endQuery(21);
 
     // Skinned characters render after ship, city, terrain, objects and foliage fill the depth buffer so only
     // truly visible character pixels write radiance, sunPart and screen-space TAA velocity.
@@ -4316,9 +4910,11 @@ void D3DApp::Draw() {
         CD3DX12_RESOURCE_BARRIER::Transition(mHdrTarget.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, sceneRead),
         CD3DX12_RESOURCE_BARRIER::Transition(mSunPart.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, sceneRead) };
     mCommandList->ResourceBarrier(2, sceneToRead);
+    subStamp(66);
     ApplyLocalContacts();
+    subStamp(67);
     ApplyWaterSsr(ringCount);
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 18);
+    endQuery(18);
     CD3DX12_CPU_DESCRIPTOR_HANDLE compositeRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), CompositeRtv, mRtvDescriptorSize);
     const CD3DX12_CPU_DESCRIPTOR_HANDLE skyTransportRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), SkyTransportRtv, mRtvDescriptorSize);
     const D3D12_CPU_DESCRIPTOR_HANDLE atmosphereTargets[2] = {compositeRtv, skyTransportRtv};
@@ -4355,6 +4951,7 @@ void D3DApp::Draw() {
             halfToRead[i] = CD3DX12_RESOURCE_BARRIER::Transition(mCloudFresh[2 + i].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         mCommandList->ResourceBarrier(2, halfToRead);
+        subStamp(54);
         const D3D12_CPU_DESCRIPTOR_HANDLE freshRtvs[2] = { rtv(CloudFreshRtv), rtv(CloudFreshRtv + 1) };
         mCommandList->OMSetRenderTargets(2, freshRtvs, FALSE, nullptr);
         const UINT tileWidth = (mClientWidth + CloudTileX - 1) / CloudTileX, tileHeight = (mClientHeight + CloudTileY - 1) / CloudTileY;
@@ -4364,7 +4961,7 @@ void D3DApp::Draw() {
         mCommandList->RSSetScissorRects(1, &tileScissor);
         mCommandList->SetPipelineState(mCloudTracePSO.Get());
         mCommandList->DrawInstanced(3, 1, 0, 0);
-        mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 20);
+        endQuery(20);
         mCommandList->RSSetViewports(1, &viewport);
         mCommandList->RSSetScissorRects(1, &scissor);
         CD3DX12_RESOURCE_BARRIER freshToRead[2];
@@ -4375,8 +4972,34 @@ void D3DApp::Draw() {
         const D3D12_CPU_DESCRIPTOR_HANDLE resolveTargets[5] = { compositeRtv, rtv(CloudHistoryRtv + 3 * write),
             rtv(CloudHistoryRtv + 3 * write + 1), rtv(CloudHistoryRtv + 3 * write + 2), skyTransportRtv };
         mCommandList->OMSetRenderTargets(5, resolveTargets, FALSE, nullptr);
-        mCommandList->SetPipelineState(mCloudResolvePSO.Get());
-        mCommandList->DrawInstanced(3, 1, 0, 0);
+        if (mCloudConstants->temporal[2] > 0.5f) {
+            const CD3DX12_RESOURCE_BARRIER prepFallback[2] = {
+                CD3DX12_RESOURCE_BARRIER::Transition(mCloudFallbackArgs.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
+                CD3DX12_RESOURCE_BARRIER::Transition(mCloudFallbackList.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+            mCommandList->ResourceBarrier(2, prepFallback);
+            mCommandList->CopyBufferRegion(mCloudFallbackArgs.Get(), 0, mCloudFallbackArgsStart.Get(), 0, sizeof(D3D12_DRAW_ARGUMENTS));
+            const auto argsToUav = CD3DX12_RESOURCE_BARRIER::Transition(mCloudFallbackArgs.Get(),
+                D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            mCommandList->ResourceBarrier(1, &argsToUav);
+            mCommandList->SetGraphicsRootUnorderedAccessView(9, mCloudFallbackList->GetGPUVirtualAddress());
+            mCommandList->SetGraphicsRootUnorderedAccessView(10, mCloudFallbackArgs->GetGPUVirtualAddress());
+            mCommandList->SetPipelineState(mCloudResolvePSO.Get());
+            mCommandList->DrawInstanced(3, 1, 0, 0);
+            const CD3DX12_RESOURCE_BARRIER toFallbackDraw[2] = {
+                CD3DX12_RESOURCE_BARRIER::Transition(mCloudFallbackList.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                CD3DX12_RESOURCE_BARRIER::Transition(mCloudFallbackArgs.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT) };
+            mCommandList->ResourceBarrier(2, toFallbackDraw);
+            mCommandList->SetPipelineState(mCloudFallbackPSO.Get());
+            mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_POINTLIST);
+            mCommandList->SetGraphicsRootShaderResourceView(11, mCloudFallbackList->GetGPUVirtualAddress());
+            const float invSize[2] = { 1.0f / float(mClientWidth), 1.0f / float(mClientHeight) };
+            mCommandList->SetGraphicsRoot32BitConstants(12, 2, invSize, 0);
+            mCommandList->ExecuteIndirect(mCloudFallbackSignature.Get(), 1, mCloudFallbackArgs.Get(), 0, nullptr, 0);
+            mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        } else {
+            mCommandList->SetPipelineState(mCloudResolveFullPSO.Get());
+            mCommandList->DrawInstanced(3, 1, 0, 0);
+        }
         CD3DX12_RESOURCE_BARRIER afterClouds[10];
         for (UINT i = 0; i < 2; ++i) {
             afterClouds[i] = CD3DX12_RESOURCE_BARRIER::Transition(mCloudFresh[i].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -4393,10 +5016,11 @@ void D3DApp::Draw() {
         mCommandList->ResourceBarrier(10, afterClouds);
         mCloudHistoryIndex = write;
     } else {
-        mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 20);
+        subStamp(54);
+        endQuery(20);
         mCommandList->DrawInstanced(3, 1, 0, 0);
     }
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 19);
+    endQuery(19);
     // Stateless GPU soft-depth wind transport (blowing snow, sand streamers, soil dust, surf mist) & micro-life.
     if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 260.0) {
         const float cloudSunT = mCloudsOn ? mSmoothCloudSunT : 1.0f;
@@ -4426,12 +5050,7 @@ void D3DApp::Draw() {
             mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         mCommandList->ResourceBarrier(1, &depthToWrite);
     }
-    // Physical optics, read from the composite and added by the tone map: stellar visibility reads the sky without it.
-    const bool glareDrawn = mSettings.glare && mDiagnosticView == 0.0f;
-    if (glareDrawn) mGlare.Draw(mCommandList.Get(), mSrvHeap.Get());
-
-    // 4. Temporal smoothing and tone map: the composite and the previous result, to the screen and to the
-    // other history image.
+    // Transition composite/sky/velocity/backbuffer once before Glare, Galaxy, Adaptation, and ToneMap.
     const UINT next = 1 - mHistoryIndex;
     CD3DX12_RESOURCE_BARRIER toResolve[] = {
         CD3DX12_RESOURCE_BARRIER::Transition(mComposite.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
@@ -4443,19 +5062,28 @@ void D3DApp::Draw() {
         CD3DX12_RESOURCE_BARRIER::Transition(mVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) };
     mCommandList->ResourceBarrier(_countof(toResolve), toResolve);
-    // Diffuse galactic light and point images share the exact resolved atmospheric/cloud transport.
+    subStamp(55);
+    // Physical optics, read from the composite and added by the tone map: stellar visibility reads the sky without it.
+    const bool glareDrawn = mSettings.glare && mDiagnosticView == 0.0f;
+    if (glareDrawn) mGlare.Draw(mCommandList.Get(), GpuDescriptor(CompositeSrv));
+    subStamp(56);
+
+    // 4. Diffuse galactic light and point images share the exact resolved atmospheric/cloud transport.
     const CD3DX12_CPU_DESCRIPTOR_HANDLE celestialRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), CelestialRtv, mRtvDescriptorSize);
     mCommandList->OMSetRenderTargets(1,&celestialRtv,FALSE,nullptr);
     mCommandList->SetGraphicsRootSignature(mCelestialRoot.Get());
     mCommandList->SetGraphicsRootConstantBufferView(0,mConstantBuffer->GetGPUVirtualAddress());
     mCommandList->SetGraphicsRootDescriptorTable(1,GpuDescriptor(CompositeSrv));
     mCommandList->SetGraphicsRootDescriptorTable(2,GpuDescriptor(SkyTransportSrv));
+    mCommandList->SetGraphicsRootDescriptorTable(7,GpuDescriptor(GalaxyCubeSrv));
     mCommandList->SetPipelineState(mGalaxyPSO.Get());
     mCommandList->DrawInstanced(3,1,0,0);
+    subStamp(57);
     if(mDiagnosticView<0.5f) {
         mCommandList->SetPipelineState(mStarsPSO.Get());
         mCommandList->DrawInstanced(6,Celestial::StarCount+6,0,0);
     }
+    subStamp(58);
     const auto celestialToRead=CD3DX12_RESOURCE_BARRIER::Transition(mCelestialTarget.Get(),
         D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     mCommandList->ResourceBarrier(1,&celestialToRead);
@@ -4471,10 +5099,11 @@ void D3DApp::Draw() {
     }
     DrawLocalWeather(dsvHandle, shipTables);
     if (shipDrawn) {
-        *mShipCloudConstants = *mCloudConstants;
-        mShipCloudConstants->cameraKm[0] = mShipPos.x * 0.001;
-        mShipCloudConstants->cameraKm[1] = mShipPos.y * 0.001;
-        mShipCloudConstants->cameraKm[2] = mShipPos.z * 0.001;
+        CloudFrame sc = mCpuCloudConstants;
+        sc.cameraKm[0] = mShipPos.x * 0.001;
+        sc.cameraKm[1] = mShipPos.y * 0.001;
+        sc.cameraKm[2] = mShipPos.z * 0.001;
+        std::memcpy(mShipCloudConstants, &sc, sizeof(sc));
         Ship::Tables weatherTables = shipTables;
         weatherTables.cloudFrame = mShipCloudConstantBuffer->GetGPUVirtualAddress();
         mShip.UpdateWeather(mCommandList.Get(), weatherTables, mObjectDispatchSignature.Get());
@@ -4528,6 +5157,7 @@ void D3DApp::Draw() {
             mVisorEnvSun = mSunDir;
         }
     } else mVisorEnvValid = false;
+    subStamp(59);
     {   // The local adaptation: its first level with the tone map's bindings, then its pyramid (Adaptation.h).
         const D3D12_CPU_DESCRIPTOR_HANDLE seedRtv = mAdaptation.SeedTarget();
         const CD3DX12_VIEWPORT seedViewport(0.0f, 0.0f, float(mAdaptation.SeedWidth()), float(mAdaptation.SeedHeight()));
@@ -4542,8 +5172,9 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(LutSrv));
         mCommandList->SetGraphicsRootDescriptorTable(6, GpuDescriptor(glareDrawn ? GlareSrv : GlareSrv + 1));
         mCommandList->DrawInstanced(3, 1, 0, 0);
-        mAdaptation.Downsample(mCommandList.Get(), mSrvHeap.Get());
+        mAdaptation.Downsample(mCommandList.Get());
     }
+    subStamp(60);
     const CD3DX12_CPU_DESCRIPTOR_HANDLE screenRtv(mRtvHeap->GetCPUDescriptorHandleForHeapStart(), mFrameIndex, mRtvDescriptorSize);
     D3D12_RESOURCE_BARRIER toVisorScene = CD3DX12_RESOURCE_BARRIER::Transition(mHdrTarget.Get(), sceneRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
     if (walkingOptics)
@@ -4624,13 +5255,16 @@ void D3DApp::Draw() {
     auto toPresent = CD3DX12_RESOURCE_BARRIER::Transition(mRenderTargets[mFrameIndex].Get(),
         D3D12_RESOURCE_STATE_RENDER_TARGET, afterDraw);
     mCommandList->ResourceBarrier(1, &toPresent);
-    mCommandList->EndQuery(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2);
-    mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, mSettings.batch ? 18 : 12, mTimestampBuffer.Get(), 0);
-    mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 18, 5, mTimestampBuffer.Get(), 18 * sizeof(UINT64));
-    if (mScreenUpdated) mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 23, 12,
+    endQuery(2);
+    mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 0, mSettings.batch ? 18 : 12, mTimestampBuffer.Get(), 0);
+    mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 18, 5, mTimestampBuffer.Get(), 18 * sizeof(UINT64));
+    if (mScreenUpdated) mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 23, 12,
         mTimestampBuffer.Get(), 23 * sizeof(UINT64));
-    mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 35, 4,
+    mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 35, 4,
         mTimestampBuffer.Get(), 35 * sizeof(UINT64));
+    if (mSettings.batch)
+        mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 39, 32,
+            mTimestampBuffer.Get(), 39 * sizeof(UINT64));
     ComPtr<ID3D12Resource> forestCapture;
     constexpr UINT forestBytes=FOREST_GRID_SIDE*FOREST_GRID_SIDE*16u;
     if (capture && !mSettings.capturePath.empty() && mDiagnosticView==48.0f && mConstants->forest.chart[1]) {
@@ -4661,6 +5295,8 @@ void D3DApp::Draw() {
 
     ID3D12CommandList* lists[] = { mCommandList.Get() };
     mCommandQueue->ExecuteCommandLists(_countof(lists), lists);
+    const UINT64 frameFence = ++mFenceValue;
+    mCommandQueue->Signal(mFence.Get(), frameFence);
     const UINT presentFlags=!mSettings.vsync && mAllowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
     if (FAILED(mSwapChain->Present(mSettings.vsync ? 1 : 0, presentFlags))) { // say why the GPU gave up, rather than freeze or vanish
         if (mGpuBreadcrumbs) {
@@ -4681,9 +5317,49 @@ void D3DApp::Draw() {
         sprintf_s(reason, "GPU lost (device removed reason 0x%08X).", (unsigned)md3dDevice->GetDeviceRemovedReason());
         throw std::runtime_error(reason);
     }
+    mFrameIndex = mSwapChain->GetCurrentBackBufferIndex();
     QueryPerformanceCounter(&cpuMarks[3]);
-    WaitForPreviousFrame();
-    QueryPerformanceCounter(&cpuMarks[4]);
+
+    SlotMeta& cur = mSlots[slot];
+    cur.fence = frameFence;
+    cur.pending = true;
+    cur.ranFoliage = mRanPlantPlacement && earthDetailed && mPlanetFoliage.Enabled();
+    cur.usePlantHiZ = usePlantHiZ;
+    cur.screenUpdated = mScreenUpdated;
+    cur.ranSurface = surfaceDetailed;
+    cur.ranOcean = earthDetailed;
+    cur.readNadir = surfaceDetailed && !NearMoon(mCamPos) && !mMeshFrozen && !trembleTest;
+    cur.teleportGen = mTeleportGen;
+    cur.isBatch = !mBatch.empty();
+    cur.batchReset = !mBatch.empty() && mBatchFrame == 1;
+    cur.batchSample = !mBatch.empty() && mBatchFrame > BatchSettle + mSettings.foliageWarm;
+    cur.worldPending = worldQueued;
+    cur.worldProbePos = mWorldProbePos;
+    cur.worldProbeWeatherTime = mWorldProbeWeatherTime;
+    std::copy_n(cpuMarks, 4, cur.cpuMarks);
+
+    const double* bm = mSettings.batchMotion;
+    const bool batchMoving = !mBatch.empty() && (bm[0] != 0.0 || bm[1] != 0.0 || bm[2] != 0.0 || bm[3] > 1.0 || bm[5] != 0.0);
+    const bool needSync = capture || bool(forestCapture) || !mCine.empty() || mView == View::Walk
+        || mTransportMenu || mFlightPending || mFrameNumber <= 1
+        || (!mBatch.empty() && (mBatchFrame <= BatchSettle || (batchMoving && mBatchFrame + 1 == BatchCaptureFrame())));
+
+    const UINT prevSlot = 1 - slot;
+    if (needSync) {
+        if (mSlots[prevSlot].pending) {
+            WaitForSlot(prevSlot);
+            RetireSlot(prevSlot);
+        }
+        WaitForSlot(slot);
+        QueryPerformanceCounter(&cpuMarks[4]);
+        cur.cpuMarks[4] = cpuMarks[4];
+        RetireSlot(slot);
+    } else {
+        if (mSlots[prevSlot].pending) WaitForSlot(prevSlot);
+        QueryPerformanceCounter(&cpuMarks[4]);
+        cur.cpuMarks[4] = cpuMarks[4];
+        if (mSlots[prevSlot].pending) RetireSlot(prevSlot);
+    }
 
     if (forestCapture) {
         void* columns=nullptr;
@@ -4698,20 +5374,20 @@ void D3DApp::Draw() {
         const CD3DX12_RANGE noWrites(0,0);
         forestCapture->Unmap(0,&noWrites);
     }
-    ReadGpuTimes();
-    mPlanetFoliage.ReadStats();
-    SumBatchTimes(cpuMarks, usePlantHiZ);
     UpdateTitle(dt, NearMoon(mCamPos)?std::max(.01,SurfaceAltitude(mCamPos)-mGroundHeight):clearance, halfWidth, ringCount);
 
     if (capture) SaveCapture(batchCapture, trembleIndex);
     if (!mCine.empty()) EndCineFrame();
+    mFrameSlot = prevSlot;
 }
 
 // Adds this frame's GPU times, from the timestamps resolved at the end of the frame.
-void D3DApp::ReadGpuTimes() {
+void D3DApp::ReadGpuTimes(UINT slot) {
+    slot &= 1u;
     UINT64* ticks = nullptr;
     CD3DX12_RANGE readRange(0, ScreenTimestampCount * sizeof(UINT64));
-    if (FAILED(mTimestampBuffer->Map(0, &readRange, reinterpret_cast<void**>(&ticks)))) return;
+    if (FAILED(mTimestampBuffers[slot]->Map(0, &readRange, reinterpret_cast<void**>(&ticks)))) return;
+    const bool screenUpdated = mSlots[slot].screenUpdated;
     const double ms = 1000.0 / double(mTimestampFrequency);
     const double placement = ms * double(ticks[3] - ticks[1]), objects = ms * double(ticks[5] - ticks[4]);
     mFoliagePlaceMs = ms * double(ticks[9] - ticks[8]);
@@ -4724,7 +5400,7 @@ void D3DApp::ReadGpuTimes() {
     mPerfScreenLast = ms * double(ticks[1] - ticks[22]);
     for (UINT i = 0; i < 4; ++i)
         mPerfTerrainParts[i] = ms * double(ticks[35 + i] - ticks[i == 0 ? 7 : 34 + i]);
-    for (UINT i = 0; i < 6; ++i) mPerfScreenParts[i] = mScreenUpdated
+    for (UINT i = 0; i < 6; ++i) mPerfScreenParts[i] = screenUpdated
         ? ms * double((ticks[23 + i] - ticks[22 + i]) + (ticks[29 + i] - ticks[28 + i])) : 0.0;
     mScreenReliefMs += mPerfScreenLast;
     mDrawMs += ms * double(ticks[2] - ticks[1]) - placement - objects;
@@ -4735,6 +5411,7 @@ void D3DApp::ReadGpuTimes() {
     mCloudPassMs += mCloudPassLastMs;
     mDrawMinMs = std::min(mDrawMinMs, ms * double(ticks[2] - ticks[1]) - placement - objects);
     mOceanMs += ms * double(ticks[7] - ticks[6]);
+    ++mTitleGpuFrames;
     if (mSettings.batch) { // in the order of the frame; tools/banc_perf.py names them
         const UINT marks[PerfGpu][2] = { { 6, 7 }, { 0, 1 }, { 1, 12 }, { 12, 13 }, { 13, 8 }, { 8, 9 }, { 3, 4 }, { 4, 5 },
                                             { 5, 11 }, { 11, 18 }, { 18, 20 }, { 18, 19 }, { 19, 2 }, { 0, 2 } };
@@ -4745,14 +5422,28 @@ void D3DApp::ReadGpuTimes() {
         const double terrainShade = ms * double(INT64(ticks[21] - ticks[11])); // the terrain's colour, after the plants
         mPerfLast[6] += terrainShade;
         mPerfLast[9] -= terrainShade;
+        const UINT subMarks[SubperfCount][2] = {
+            {7, 68}, {68, 35}, {35, 69}, {69, 36},
+            {1, 61}, {61, 62}, {62, 12},
+            {12, 46}, {46, 47}, {47, 48}, {48, 49}, {49, 50}, {50, 51}, {51, 52},
+            {3, 39}, {39, 70}, {70, 40}, {40, 41}, {41, 42}, {42, 4},
+            {4, 63}, {63, 64}, {64, 65}, {65, 5},
+            {10, 53}, {53, 14}, {14, 15}, {16, 17}, {17, 11},
+            {11, 43}, {43, 44}, {44, 45}, {45, 21},
+            {21, 66}, {66, 67}, {67, 18},
+            {18, 54}, {54, 20}, {20, 19},
+            {19, 55}, {55, 56}, {56, 57}, {57, 58}, {58, 59}, {59, 60}, {60, 2}
+        };
+        for (UINT i = 0; i < SubperfCount; ++i)
+            mSubperfLast[i] = ms * double(INT64(ticks[subMarks[i][1]] - ticks[subMarks[i][0]]));
     }
     CD3DX12_RANGE noWrite(0, 0);
-    mTimestampBuffer->Unmap(0, &noWrite);
+    mTimestampBuffers[slot]->Unmap(0, &noWrite);
     UINT* counters = nullptr;
     CD3DX12_RANGE countersRange(0, ObjectCounters * sizeof(UINT));
-    if (SUCCEEDED(mObjectReadback->Map(0, &countersRange, reinterpret_cast<void**>(&counters)))) {
+    if (SUCCEEDED(mObjectReadbacks[slot]->Map(0, &countersRange, reinterpret_cast<void**>(&counters)))) {
         std::copy(counters, counters + ObjectCounters, mObjectStats);
-        mObjectReadback->Unmap(0, &noWrite);
+        mObjectReadbacks[slot]->Unmap(0, &noWrite);
     }
 }
 
@@ -4812,15 +5503,16 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
         swprintf_s(grassMode, L" | herbe %s (%s)", mGrassReview == GrassReview::Surface ? L"TAPIS"
                    : mGrassReview == GrassReview::Meadow ? (mGrassSurfaceRoute ? L"AVANT" : L"PRAIRIE") : L"TOUFFES",
                    mTests.size() < 12 ? L"F12" : L"Ctrl+F12");
+    const double gpuFrames = double(std::max(mTitleGpuFrames, 1u));
     wchar_t title[2048];
     swprintf_s(title, L"MyPlanetEngine%s | hauteur %s | sol %s | face \u00B1%s (k=%g) | %u anneaux%s"
         L" | GPU calcul %.1f ms (FFT %.2f, ecran %.1f), rendu %.2f ms (min %.2f), objets %.2f + %.2f ms | %.0f fps%s",
         grassMode, FormatDistance(clearance).c_str(), FormatDistance(mGroundHeight).c_str(), FormatDistance(halfWidth).c_str(),
-        mFaceFactor, ringCount, cameraSpeed.c_str(), mComputeMs / mTitleFrames, mOceanMs / mTitleFrames, mScreenReliefMs / mTitleFrames, mDrawMs / mTitleFrames, mDrawMinMs, mObjectMs / mTitleFrames,
-        mObjectDrawMs / mTitleFrames,
+        mFaceFactor, ringCount, cameraSpeed.c_str(), mComputeMs / gpuFrames, mOceanMs / gpuFrames, mScreenReliefMs / gpuFrames, mDrawMs / gpuFrames, mDrawMinMs, mObjectMs / gpuFrames,
+        mObjectDrawMs / gpuFrames,
         mTitleTimer > 0.0f ? mTitleFrames / mTitleTimer : 0.0f, mWireframe ? L" | fil de fer" : L"");
     wchar_t cloudTimes[96];
-    swprintf_s(cloudTimes, L" | vent %.1f m/s | nuages+air %.2f ms", Length(ClimateWindAt(mCamPos)), mCloudPassMs / mTitleFrames);
+    swprintf_s(cloudTimes, L" | vent %.1f m/s | nuages+air %.2f ms", Length(ClimateWindAt(mCamPos)), mCloudPassMs / gpuFrames);
     wcscat_s(title, cloudTimes);
     if (mMeshFrozen) wcscat_s(title, L" | MAILLAGE FIG\u00C9 (G)");
     if (mFaceted) wcscat_s(title, L" | facettes (R)");
@@ -4928,6 +5620,7 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
     }
     mTitleTimer = 0.0f;
     mTitleFrames = 0;
+    mTitleGpuFrames = 0;
     mComputeMs = mDrawMs = mObjectMs = mObjectDrawMs = mCloudPassMs = mOceanMs = 0.0;
     mScreenReliefMs = 0.0;
     mCloudPassLastMs = mGpuFrameLastMs = 0.0;
@@ -4959,7 +5652,86 @@ D3D12_GPU_DESCRIPTOR_HANDLE D3DApp::GpuDescriptor(UINT index) const {
     return CD3DX12_GPU_DESCRIPTOR_HANDLE(mSrvHeap->GetGPUDescriptorHandleForHeapStart(), index, size);
 }
 
+void D3DApp::SelectFrameSlot(UINT slot) {
+    slot &= 1u;
+    mCommandAllocator = mCommandAllocators[slot];
+    mConstantBuffer = mConstantBuffers[slot];
+    mNadirConstantBuffer = mNadirConstantBuffers[slot];
+    mNadirConstants = mNadirConstantSlots[slot];
+    mCloudConstantBuffer = mCloudConstantBuffers[slot];
+    mShipCloudConstantBuffer = mShipCloudConstantBuffers[slot];
+    mShipCloudConstants = mShipCloudConstantSlots[slot];
+    mWaterGuardFrame = mWaterGuardFrames[slot];
+    mWaterGuardConstants = mWaterGuardConstantSlots[slot];
+    mReadbackBuffer = mReadbackBuffers[slot];
+    mObjectReadback = mObjectReadbacks[slot];
+    mTimestampBuffer = mTimestampBuffers[slot];
+    if (mWorldReadbacks[slot]) mWorldReadback = mWorldReadbacks[slot];
+#if TERRAIN_FOLD_REVIEW
+    mFoldGridBuffer = mFoldGridBuffers[slot];
+    mFoldGrid = mFoldGridSlots[slot];
+#endif
+    if (mOcean) mOcean->SetFrameSlot(slot);
+    mPlanetFoliage.SetFrameSlot(slot);
+    mShip.SetFrameSlot(slot);
+    mCity.SetFrameSlot(slot);
+    mMoonCity.SetFrameSlot(slot);
+    mCharacters.SetFrameSlot(slot);
+    mDome.SetFrameSlot(slot);
+    mTrail.SetFrameSlot(slot);
+}
+
+void D3DApp::WaitForSlot(UINT slot) {
+    slot &= 1u;
+    if (!mSlots[slot].pending) return;
+    if (mFence->GetCompletedValue() < mSlots[slot].fence) {
+        mFence->SetEventOnCompletion(mSlots[slot].fence, mFenceEvent);
+        WaitForSingleObject(mFenceEvent, INFINITE);
+    }
+}
+
+void D3DApp::RetireSlot(UINT slot) {
+    slot &= 1u;
+    SlotMeta& meta = mSlots[slot];
+    if (!meta.pending) return;
+    meta.pending = false;
+    if (meta.readNadir && meta.teleportGen == mTeleportGen) {
+        FaceVertex* nadir = nullptr;
+        CD3DX12_RANGE readRange(0, sizeof(FaceVertex));
+        if (SUCCEEDED(mReadbackBuffers[slot]->Map(0, &readRange, reinterpret_cast<void**>(&nadir)))) {
+            if (std::isfinite(nadir->elevation)) {
+                mGroundHeight = std::max({0.0, (double)nadir->elevation, (double)nadir->water.w});
+                mOceanElevation = nadir->elevation;
+#if TERRAIN_FOLD_REVIEW
+                mFoldRoughness = nadir->roughness;
+#endif
+            }
+            CD3DX12_RANGE noWrite(0, 0);
+            mReadbackBuffers[slot]->Unmap(0, &noWrite);
+        }
+    }
+    if (meta.ranOcean && mOcean) mOcean->RetireSlot(slot);
+    if (meta.worldPending) ReadWorldSound(slot);
+    ReadGpuTimes(slot);
+    if (meta.ranFoliage) mPlanetFoliage.ReadStats(slot);
+    else mPlanetFoliage.ClearStats();
+    SumBatchTimes(meta);
+}
+
 void D3DApp::WaitForPreviousFrame() {
+    const UINT other = 1 - mFrameSlot;
+    if (mSlots[other].pending && (!mSlots[mFrameSlot].pending || mSlots[other].fence < mSlots[mFrameSlot].fence)) {
+        WaitForSlot(other);
+        RetireSlot(other);
+    }
+    if (mSlots[mFrameSlot].pending) {
+        WaitForSlot(mFrameSlot);
+        RetireSlot(mFrameSlot);
+    }
+    if (mSlots[other].pending) {
+        WaitForSlot(other);
+        RetireSlot(other);
+    }
     mFenceValue++;
     mCommandQueue->Signal(mFence.Get(), mFenceValue);
 
@@ -4968,7 +5740,7 @@ void D3DApp::WaitForPreviousFrame() {
         WaitForSingleObject(mFenceEvent, INFINITE);
     }
 
-    mFrameIndex = mSwapChain->GetCurrentBackBufferIndex();
+    if (mSwapChain) mFrameIndex = mSwapChain->GetCurrentBackBufferIndex();
 }
 
 LRESULT CALLBACK D3DApp::WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {

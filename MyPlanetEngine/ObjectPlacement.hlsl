@@ -10,6 +10,7 @@
 // The lattice: the planet frame's Cartesian grid. The ground where the vertical's largest component is along axis a
 // takes its objects from the grid of the two other axes, projected along a onto the sphere: no seam, nothing that
 // moves, each cell of s x s covering s^2 / |up.a| of the ground.
+#define NO_MATERIAL_TEXTURES
 #define EROSION_WAVE_LIST // neighbouring candidates list their rivers' nodes together (Erosion.hlsli)
 #include "Planet.hlsli"
 #include "CityLand.hlsli"
@@ -332,7 +333,8 @@ float PebbleShare(float d)
 
 // The candidate of cell `index` of the plane planes[plane] in `slice`. False outside the plane's own ground, where the
 // vertical's largest component is along its axis, or when nothing can be kept there, whatever the ground.
-bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
+// Geometric lattice half of MakeCandidate: pure hashes + sphere point, zero Fbm noise.
+bool MakeCandidateGeom(uint slice, uint plane, int2 index, out Candidate k)
 {
     const int4 pl = planes[plane];
     k.kind = SliceClass(slice);
@@ -380,14 +382,16 @@ bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
     // Kept with the probability that gives the share it covers: a cell covers (cell / d)^2 d^2 / |up.a| of the ground, an
     // object 1.47 d^2 on average (its width log-uniform over the octave, its footprint 0.68 of the square of its width).
     k.chance = (k.cell / k.d) * (k.cell / k.d) / (1.47 * abs(upA));
-    // Its patch and clump: one field at its point on the sphere of radius R, the same for every camera, the stones' and
-    // the tufts' apart. Rocks lie in patches with gaps between; pebbles and tufts clump, softer.
     k.patches = 1.0;
     k.clumps = 1.0;
     k.stony = 0.0;
+    return !(abs(upA) < abs(dot(k.up, Axis(k.b))) || abs(upA) < abs(dot(k.up, Axis(k.c))) || upA * pl.y <= 0.0);
+}
+
+// Noise-field half of MakeCandidate: run after geometric/frustum culling in CullMain.
+bool MakeCandidateNoise(inout Candidate k)
+{
     const bool census = (flags & 2u) != 0;
-    if (abs(upA) < abs(dot(k.up, Axis(k.b))) || abs(upA) < abs(dot(k.up, Axis(k.c))) || upA * pl.y <= 0.0)
-        return false;
     if (k.kind == PLANTS) // the plants: their light pass bounds them by the climate, CullMain
         return true;
     const float3 q = (float3)(k.p - (double3)detailAnchor.xyz * (double)detailOrigin.w);
@@ -406,7 +410,7 @@ bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
 #ifdef AIRLESS_SURFACE
         return false;
 #else
-        const float fieldD = Fbm3(q, log2(48.0), log2(6.0), -16.0, 0.58, 79u).x;
+        const float fieldD = Fbm1(q, log2(48.0), log2(6.0), -16.0, 0.58, 79u);
         k.patches = smoothstep(-0.10, 0.35, fieldD) * 2.2 + 0.25;
         k.clumps = 0.5 + 0.5 * fieldD;
         const float mostD = 0.022 * k.patches; // rejects >95% of open/forest cells before Pass 2
@@ -428,7 +432,7 @@ bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
         return k.accept < mostO * k.chance;
 #endif
     }
-    const float field = Fbm3(q, log2(64.0), log2(8.0), -16.0, 0.6, 71u).x;
+    const float field = Fbm1(q, log2(64.0), log2(8.0), -16.0, 0.6, 71u);
     k.patches = smoothstep(OBJECT_PATCHES.x, OBJECT_PATCHES.y, field) / OBJECT_PATCHES.z;
     k.clumps = OBJECT_CLUMPS.z + (2.0 - 2.0 * OBJECT_CLUMPS.z) * smoothstep(OBJECT_CLUMPS.x, OBJECT_CLUMPS.y, field);
     // The most any ground gives this octave.
@@ -446,8 +450,15 @@ bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
         return false;
     // A stone, then, only where its region is stony, at the most its ground's drivers give (4: scree on a slope near
     // repose). Regions of 0.5 to 32 km, the same for every camera.
-    k.stony = Fbm3(q, log2(32000.0), log2(500.0), -16.0, 0.5, 83u).x;
+    k.stony = Fbm1(q, log2(32000.0), log2(500.0), -16.0, 0.5, 83u);
     return census || k.accept < (most * Stoniness(k.stony, 4.0) + extraStones) * k.chance;
+}
+
+bool MakeCandidate(uint slice, uint plane, int2 index, out Candidate k)
+{
+    if (!MakeCandidateGeom(slice, plane, index, k))
+        return false;
+    return MakeCandidateNoise(k);
 }
 
 // First pass, light: every cell of every slice's window, on each plane. The candidates that may be seen go to a list,
@@ -468,6 +479,97 @@ RWByteAddressBuffer groundClaims : register(u10);
 #include "PlantPlacement.hlsli"
 #elif !defined(AIRLESS_SURFACE)
 RWByteAddressBuffer meadowRoots : register(u4); // review-only tail of the object buffer
+RWStructuredBuffer<uint4> objGroundRead : register(u8);   // tufts/deadwood exact ground + rejected flags (last frame)
+RWStructuredBuffer<uint4> objGroundWrite : register(u9);  // this frame's table
+RWByteAddressBuffer objGroundClaims : register(u10);
+static const uint OBJ_GROUND_BUCKETS = 1u << 15; // 32768 buckets * 8 slots = 262144 slots (D3DApp::ObjGroundSlots)
+static const uint OBJ_GROUND_SLOTS = 8u;
+
+uint3 ObjGroundKey(uint slice, uint plane, int2 index)
+{
+    const int4 pl = planes[plane];
+    return uint3((uint)index.x, (uint)index.y,
+                 0x80000000u | (slice & 0x3Fu) | ((uint)pl.x << 6u) | (pl.y > 0 ? (1u << 8u) : 0u));
+}
+
+void ObjKeepGroundRaw(uint4 a, uint4 b)
+{
+    const uint bucket = Hash(a.xyz).x & (OBJ_GROUND_BUCKETS - 1u);
+    [loop] for (uint s = 0u; s < OBJ_GROUND_SLOTS; ++s)
+    {
+        const uint slot = OBJ_GROUND_SLOTS * bucket + s;
+        uint taken;
+        objGroundClaims.InterlockedCompareExchange(4u * slot, 0u, 1u, taken);
+        if (taken == 0u)
+        {
+            objGroundWrite[2u * slot] = a;
+            objGroundWrite[2u * slot + 1u] = b;
+            return;
+        }
+    }
+}
+
+void ObjKeepGround(uint3 key, float rawE0, float e1, float e2, float waterLevel,
+                   float riverBank, float mobileBank, bool hasSlope, bool rejected)
+{
+    const uint packed = (f32tof16(max(riverBank, 0.0)) & 0x7FFFu)
+                      | (hasSlope ? 0x8000u : 0u)
+                      | ((f32tof16(max(mobileBank, 0.0)) & 0x7FFFu) << 16u)
+                      | (rejected ? 0x80000000u : 0u);
+    ObjKeepGroundRaw(uint4(key, asuint(rawE0)), uint4(asuint(e1), asuint(e2), asuint(waterLevel), packed));
+}
+
+bool ObjGroundKeepIfRejected(uint3 key)
+{
+    const uint bucket = Hash(key).x & (OBJ_GROUND_BUCKETS - 1u);
+    [loop] for (uint s = 0u; s < OBJ_GROUND_SLOTS; ++s)
+    {
+        const uint slot = OBJ_GROUND_SLOTS * bucket + s;
+        const uint4 a = objGroundRead[2u * slot];
+        if (a.z == 0u)
+            break;
+        if (all(a.xyz == key))
+        {
+            const uint4 b = objGroundRead[2u * slot + 1u];
+            if ((b.w & 0x80000000u) != 0u)
+            {
+                ObjKeepGroundRaw(a, b);
+                return true;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+bool ObjGroundCached(uint3 key, out float rawE0, out float e1, out float e2, out float waterLevel,
+                     out float riverBank, out float mobileBank, out bool hasSlope, out bool rejected)
+{
+    rawE0 = e1 = e2 = waterLevel = riverBank = mobileBank = 0.0;
+    hasSlope = rejected = false;
+    const uint bucket = Hash(key).x & (OBJ_GROUND_BUCKETS - 1u);
+    [loop] for (uint s = 0u; s < OBJ_GROUND_SLOTS; ++s)
+    {
+        const uint slot = OBJ_GROUND_SLOTS * bucket + s;
+        const uint4 a = objGroundRead[2u * slot];
+        if (a.z == 0u)
+            break;
+        if (all(a.xyz == key))
+        {
+            const uint4 b = objGroundRead[2u * slot + 1u];
+            rawE0 = asfloat(a.w);
+            e1 = asfloat(b.x);
+            e2 = asfloat(b.y);
+            waterLevel = asfloat(b.z);
+            riverBank = f16tof32(b.w & 0x7FFFu);
+            hasSlope = (b.w & 0x8000u) != 0u;
+            mobileBank = f16tof32((b.w >> 16u) & 0x7FFFu);
+            rejected = (b.w & 0x80000000u) != 0u;
+            return true;
+        }
+    }
+    return false;
+}
 
 // Each draw instance owns its original 64 blades. Place sixteen four-blade groups independently on the
 // actual terrain triangles. The lattice and jitter are planet-fixed even when the camera face changes.
@@ -524,16 +626,16 @@ void CullMain(uint3 id : SV_DispatchThreadID)
     CullPlantTile(id, slice, plane);
     return;
 #endif
-    const int window = Window(SliceClass(slice));
-    const int shift = (int)round(log2(CellsPerSize(SliceClass(slice)) * exp2((float)SliceOctave(slice)) / FINEST_CELL));
+    const uint kind = SliceClass(slice);
+    const int window = Window(kind);
+    const int cellsExp = (kind == STONES || kind == DEADWOOD) ? 2 : (kind == TUFTS || kind == OUTCROPS) ? 1 : -2;
+    const int shift = SliceOctave(slice) + cellsExp - (OBJECT_OCTAVES.x + 2);
     const int2 index = (planes[plane].zw >> shift) + (int2)id.xy - window / 2;
     Candidate k;
-    if (id.x >= (uint)window || id.y >= (uint)window || !MakeCandidate(slice, plane, index, k))
+    if (id.x >= (uint)window || id.y >= (uint)window || !MakeCandidateGeom(slice, plane, index, k))
         return;
 
-    // Seen at all? Against the view and the farthest distance at which it spans OBJECT_PIXELS.x pixels: the ground the
-    // mesh draws there, give or take far more than it ever strays from the exact ground (measured: centimetres), so
-    // that the mesh never decides; off the mesh, any height from sea level to the highest summit.
+    // Geometric/frustum/underwater cull BEFORE evaluating Fbm3/Fbm1 patch noise in MakeCandidateNoise!
     const float R = faceParams.y;
     const float3 sea = FaceLocal((float3)(k.p - Double3(camX, camY, camZ))), upFace = FaceLocal(k.up);
     const float3 centred = sea + float3(camPlane.xy, R + faceParams.z);
@@ -541,7 +643,9 @@ void CullMain(uint3 id : SV_DispatchThreadID)
     const bool census = (flags & 2u) != 0;
     const float2 pix = k.kind == TUFTS ? TUFT_PIXELS : k.kind == OUTCROPS ? OUTCROP_PIXELS : OBJECT_PIXELS;
     const float2 cellLim = k.kind == TUFTS ? TUFT_CELLS : k.kind == OUTCROPS ? OUTCROP_CELLS : OBJECT_CELLS;
-    if (MeshCell(xy) > cellLim.y * k.size && !census) // the mesh cannot carry its foot
+    const float maxSize = k.kind == TUFTS ? k.size * TUFT_MAX_WIDTH_SCALE : k.size;
+    const float meshCellSize = MeshCell(xy);
+    if (meshCellSize > cellLim.y * maxSize && !census) // the mesh cannot carry its foot
         return;
     const float minElevCull = k.kind == OUTCROPS ? -6.0 : TERRAIN_MIN_HEIGHT;
     float low = minElevCull, high = TERRAIN_MAX_HEIGHT, meshElevation, horizon, meshWater;
@@ -560,7 +664,7 @@ void CullMain(uint3 id : SV_DispatchThreadID)
         if (!census && (meshElevation + margin <= minElevCull || (meshWater > 0.0 && meshElevation + margin < meshWater - 0.05)))
             return;
     }
-    float reach = min(k.size / (pix.x * pixelAngle), (window / 2 - 1) * k.cell);
+    float reach = min(maxSize / (pix.x * pixelAngle), (window / 2 - 1) * k.cell);
     if (k.kind == TUFTS)
         reach = min(reach, 80.0);
     else if (k.kind == DEADWOOD)
@@ -576,6 +680,18 @@ void CullMain(uint3 id : SV_DispatchThreadID)
     if ((dist > reach || !MaybeVisible(sea + low * upFace, sea + (high + cullPad) * upFace, shadowSweep, cullPad))
         && !census)
         return;
+    if (!MakeCandidateNoise(k))
+        return;
+    if (k.kind == TUFTS && !census)
+    {
+        const float exactReach = min(min(k.size / (pix.x * pixelAngle), (window / 2 - 1) * k.cell), 80.0);
+        if (meshCellSize > cellLim.y * k.size || dist > exactReach)
+            return;
+    }
+#if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+    if (!census && ObjGroundKeepIfRejected(ObjGroundKey(slice, plane, index)))
+        return;
+#endif
     uint slot;
     dispatch.InterlockedAdd(12, 1u, slot);
     if (slot >= CANDIDATES)
@@ -590,15 +706,15 @@ void CullMain(uint3 id : SV_DispatchThreadID)
 ByteAddressBuffer candidates : register(t1);
 ByteAddressBuffer candidateCount : register(t2);
 
-#ifdef PLANET_STABLE_PLANTS
-// PlanetPlantGround.hlsl: the plant tiles whose exact ground the last frame did not keep, listed by the light pass.
+#if defined(PLANET_STABLE_PLANTS) && !defined(PLANT_DEFER_EXACT_GROUND)
+// PlanetPlantGround.hlsl: resolves tile, plant, and woodland-transport exact ground misses in full 64-lane waves.
 [numthreads(64, 1, 1)]
 void GroundMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
 {
     LoadGradients(threadInGroup, 64); // before any return: every thread must reach the barrier
     if (id.x >= min(candidateCount.Load(12), CANDIDATES))
         return;
-    PlantTileGround(candidates.Load4(16 * id.x));
+    PlantGroundJob(candidates.Load4(32u * id.x), candidates.Load4(32u * id.x + 16u));
 }
 #endif
 
@@ -610,11 +726,14 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         return;
     const uint4 record = candidates.Load4(16 * id.x);
 #ifdef PLANET_STABLE_PLANTS
-    PlacePlantTile(record, id.x);
+    const bool isPass2 = record.w != 0u;
+    PlacePlantTile(record, isPass2 ? (record.w - 1u) : id.x, isPass2);
     return;
 #endif
+    const uint objSlice = (record.x & 0xFFFFu) / 4u, objPlane = record.x % 4u;
+    const int2 objIndex = int2(record.yz);
     Candidate k;
-    MakeCandidate((record.x & 0xFFFFu) / 4, record.x % 4, int2(record.yz), k);
+    MakeCandidate(objSlice, objPlane, objIndex, k);
     const float meshElevation = asfloat(record.w);
     const float R = faceParams.y;
     const double3 cam = Double3(camX, camY, camZ);
@@ -625,16 +744,41 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     counters.InterlockedAdd(COUNT_EVALUATED * 4, 1u);
     const float3 up = k.up, t1 = normalize(Axis(k.b) - up * dot(up, Axis(k.b))), t2 = cross(up, t1);
     const double3 u = k.p * INV_R;
-    const float rawE0 = ExactRawElevation(u);
-    const float e0 = outcrop ? rawE0 : max(rawE0, TERRAIN_MIN_HEIGHT);
-    const float waterLevel = gWaterLevel, riverBank = gRiverBank, mobileBank = gBarMobility;
+    float rawE0, waterLevel, riverBank, mobileBank;
+    float cachedE1 = 0.0, cachedE2 = 0.0;
+    bool cachedGround = false, cachedHasSlope = false;
 #ifndef AIRLESS_SURFACE
-    const float volcanic = gVolcanic;
+    float volcanic = 0.0;
 #endif
+#if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+    const uint3 objKey = ObjGroundKey(objSlice, objPlane, objIndex);
+    const bool useObjCache = !census && !stone && !outcrop;
+    if (useObjCache)
+    {
+        bool cachedRejected = false;
+        cachedGround = ObjGroundCached(objKey, rawE0, cachedE1, cachedE2, waterLevel, riverBank, mobileBank, cachedHasSlope, cachedRejected);
+        if (cachedGround && cachedRejected)
+        {
+            ObjKeepGround(objKey, rawE0, cachedE1, cachedE2, waterLevel, riverBank, mobileBank, cachedHasSlope, true);
+            return;
+        }
+    }
+#endif
+    if (!cachedGround)
+    {
+        rawE0 = ExactRawElevation(u);
+        waterLevel = gWaterLevel;
+        riverBank = gRiverBank;
+        mobileBank = gBarMobility;
+#ifndef AIRLESS_SURFACE
+        volcanic = gVolcanic;
+#endif
+    }
+    const float e0 = outcrop ? rawE0 : max(rawE0, TERRAIN_MIN_HEIGHT);
     ObjectInstance r = (ObjectInstance)0; // the census's record: see tools/banc_objets.py
     r.pos.z = k.chance * 1.47 * k.d * k.d; // the cell's ground (m^2)
     r.size = k.size;
-    r.burial = (float)((record.x & 0xFFFFu) / 4); // the slice
+    r.burial = (float)objSlice; // the slice
     r.elevation = e0;
     r.axisY = up;
     if ((outcrop ? (e0 <= -4.2 || (waterLevel > 0.0 && e0 < waterLevel - 0.02))
@@ -642,6 +786,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     {
         if (census)
             instances[id.x] = r;
+#if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+        else
+            ObjKeepGround(objKey, rawE0, 0.0, 0.0, waterLevel, riverBank, mobileBank, false, true);
+#endif
         return;
     }
 
@@ -690,52 +838,109 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         ? -lightDir.xyz * min(1.8 * k.size / max(dot(upLocal, lightDir.xyz), 0.18), 28.0) : 0.0;
     const float visRadius = outcrop ? 1.8 * k.size : k.size;
     if ((fade <= 0.0 || !MaybeVisible(pos, pos, shadowSweep, visRadius)) && !census)
+    {
+#if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+        if (useObjCache)
+            ObjKeepGround(objKey, rawE0, cachedE1, cachedE2, waterLevel, riverBank, mobileBank, cachedHasSlope, false);
+#endif
         return;
+    }
     // Both Exolune's city and the airless spaceport reserve their occupied ground.
     if (!census && CityOccupied(pos))
-        return;
-
-    // The habitat samples are fixed to the planetary lattice. Group directions around one terrain evaluation per loop.
-    float2 adjacent;
-    [loop] for (uint axis = 0; axis < 2; ++axis)
     {
-        const float adjRaw = ExactRawElevation(u + (double3)(axis == 0 ? t1 : t2) * INV_R);
-        adjacent[axis] = outcrop ? adjRaw : max(adjRaw, TERRAIN_MIN_HEIGHT);
-    }
-    const float e1 = adjacent.x, e2 = adjacent.y;
-    const float3 normal = normalize(cross(t1 * (1.0 + e1 / R) + up * (e1 - e0), t2 * (1.0 + e2 / R) + up * (e2 - e0)));
-    const float2 gradient = float2(e1 - e0, e2 - e0); // m per m
-    float steepness = length(gradient);
-    float3 normalLocal = FaceLocal(normal);
-    float3 coverNormalLocal = normalLocal;
-#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
-    if (foldWeight > 0.0)
-    {
-        const float3 blended = lerp(normalLocal, foldedNormal, foldWeight);
-        if (dot(blended, blended) > 1e-12)
-            normalLocal = normalize(blended);
-        const float foldedUp = dot(normalLocal, upLocal);
-        // Reject tufts, deadwood and stones on overhang ceilings or steep undercut faces.
-        if (!census && foldedUp < (stone ? 0.35 : 0.50))
-            return;
-        if (foldedUp < dot(coverNormalLocal, upLocal))
-            coverNormalLocal = normalLocal;
-        steepness = max(steepness, SlopeOf(foldedUp));
-    }
+#if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+        ObjKeepGround(objKey, rawE0, cachedE1, cachedE2, waterLevel, riverBank, mobileBank, cachedHasSlope, true);
 #endif
+        return;
+    }
+
+    // Unified probe loop: 2 slope probes (+ 4 landform probes for stones/outcrops) share ONE inlined ExactRawElevation!
+    const float probeDist = outcrop ? max(OBJECT_LANDFORM, 0.75 * k.size) : OBJECT_LANDFORM;
+    const uint probeTotal = (stone || outcrop) ? 6u : 2u;
+    float2 adjacent = float2(cachedE1, cachedE2);
+    float4 heights = 0.0;
+    float3 normal = up, normalLocal = upLocal, coverNormalLocal = upLocal;
+    float2 gradient = 0.0;
+    float steepness = 0.0;
+    float3 towards = t1, across = t2;
+    if (cachedHasSlope)
+    {
+        const float e1 = adjacent.x, e2 = adjacent.y;
+        normal = normalize(cross(t1 * (1.0 + e1 / R) + up * (e1 - e0), t2 * (1.0 + e2 / R) + up * (e2 - e0)));
+        gradient = float2(e1 - e0, e2 - e0);
+        steepness = length(gradient);
+        normalLocal = FaceLocal(normal);
+        coverNormalLocal = normalLocal;
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+        if (foldWeight > 0.0)
+        {
+            const float3 blended = lerp(normalLocal, foldedNormal, foldWeight);
+            if (dot(blended, blended) > 1e-12)
+                normalLocal = normalize(blended);
+            const float foldedUp = dot(normalLocal, upLocal);
+            if (!census && foldedUp < (stone ? 0.35 : 0.50))
+                return;
+            if (foldedUp < dot(coverNormalLocal, upLocal))
+                coverNormalLocal = normalLocal;
+            steepness = max(steepness, SlopeOf(foldedUp));
+        }
+#endif
+        towards = steepness > 1e-4 ? (gradient.x * t1 + gradient.y * t2) / steepness : t1;
+        across = cross(up, towards);
+    }
+    else
+    {
+        [loop] for (uint p = 0u; p < probeTotal; ++p)
+        {
+            double3 probeOffset;
+            if (p < 2u)
+                probeOffset = (double3)(p == 0u ? t1 : t2) * INV_R;
+            else
+            {
+                const uint lp = p - 2u;
+                const float3 direction = lp < 2u ? towards : across;
+                const double reach = ((lp & 1u) ? -probeDist : probeDist) * INV_R;
+                probeOffset = (double3)direction * reach;
+            }
+            const float hRaw = ExactRawElevation(u + probeOffset);
+            const float hVal = outcrop ? hRaw : max(hRaw, TERRAIN_MIN_HEIGHT);
+            if (p < 2u)
+            {
+                adjacent[p] = hVal;
+                if (p == 1u)
+                {
+                    const float e1 = adjacent.x, e2 = adjacent.y;
+                    normal = normalize(cross(t1 * (1.0 + e1 / R) + up * (e1 - e0), t2 * (1.0 + e2 / R) + up * (e2 - e0)));
+                    gradient = float2(e1 - e0, e2 - e0); // m per m
+                    steepness = length(gradient);
+                    normalLocal = FaceLocal(normal);
+                    coverNormalLocal = normalLocal;
+#if TERRAIN_FOLD_REVIEW && !defined(AIRLESS_SURFACE)
+                    if (foldWeight > 0.0)
+                    {
+                        const float3 blended = lerp(normalLocal, foldedNormal, foldWeight);
+                        if (dot(blended, blended) > 1e-12)
+                            normalLocal = normalize(blended);
+                        const float foldedUp = dot(normalLocal, upLocal);
+                        // Reject tufts, deadwood and stones on overhang ceilings or steep undercut faces.
+                        if (!census && foldedUp < (stone ? 0.35 : 0.50))
+                            return;
+                        if (foldedUp < dot(coverNormalLocal, upLocal))
+                            coverNormalLocal = normalLocal;
+                        steepness = max(steepness, SlopeOf(foldedUp));
+                    }
+#endif
+                    towards = steepness > 1e-4 ? (gradient.x * t1 + gradient.y * t2) / steepness : t1;
+                    across = cross(up, towards);
+                }
+            }
+            else
+                heights[p - 2u] = hVal;
+        }
+    }
     float uphill = 0.0, curvature = 0.0, maxNearElev = e0, minNearElev = e0;
     if (stone || outcrop)
     {
-        const float probeDist = outcrop ? max(OBJECT_LANDFORM, 0.75 * k.size) : OBJECT_LANDFORM;
-        const float3 towards = steepness > 1e-4 ? (gradient.x * t1 + gradient.y * t2) / steepness : t1, across = cross(up, towards);
-        float4 heights;
-        [loop] for (uint probe = 0; probe < 4; ++probe)
-        {
-            const float3 direction = probe < 2 ? towards : across;
-            const double reach = ((probe & 1u) ? -probeDist : probeDist) * INV_R;
-            const float hRaw = ExactRawElevation(u + (double3)direction * reach);
-            heights[probe] = outcrop ? hRaw : max(hRaw, TERRAIN_MIN_HEIGHT);
-        }
         uphill = (heights.x - e0) / probeDist;
         curvature = (dot(heights, 1.0) - 4.0 * e0) / (probeDist * probeDist);
         maxNearElev = max(max(heights.x, heights.y), max(heights.z, heights.w));
@@ -970,7 +1175,16 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         return;
     }
     if (k.accept >= chance)
+    {
+#if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+        ObjKeepGround(objKey, rawE0, adjacent.x, adjacent.y, waterLevel, riverBank, mobileBank, useObjCache, true);
+#endif
         return;
+    }
+#if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+    if (useObjCache)
+        ObjKeepGround(objKey, rawE0, adjacent.x, adjacent.y, waterLevel, riverBank, mobileBank, true, false);
+#endif
 
     // Its frame: logs rest tangent to slope, outcrops align with cliff contour/strike, stumps and stacks upright.
     float3 axisY = normalize(lerp(upLocal, normalLocal,
@@ -1129,6 +1343,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     if (slot >= cap)
         return;
     counters.InterlockedAdd(argOff * 4, 1u); // the draw's instance count
+    if (k.kind == TUFTS && (slot & 63u) == 0u)
+        counters.InterlockedAdd(TUFT_PREP_DISPATCH * 4, 1u);
     ObjectInstance o;
     o.pos = pos;
     o.size = (stone || deadwood) ? k.size * fade : k.size; // tufts and outcrops carry fade in albedo.r

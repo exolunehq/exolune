@@ -581,6 +581,22 @@
       <!-- Optimised even in Debug, for the fine detail's noise loop. -->
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
+    <FxCompile Include="PixelShaderFar.hlsl">
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="TerrainTemporalReproject.hlsl">
+      <AdditionalInputs>Planet.hlsli;TerrainFoldSettings.h;%(AdditionalInputs)</AdditionalInputs>
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
     <FxCompile Include="PixelShaderNear.hlsl">
       <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
@@ -597,6 +613,29 @@
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <EntryPointName>PSMain</EntryPointName>
       <!-- Optimised even in Debug, for the fine detail's noise loop. -->
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="PixelShaderDiagnostic.hlsl">
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="PixelShaderWire.hlsl">
+      <AdditionalInputs>TerrainFoldSettings.h;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="TerrainRingChunks.hlsl">
+      <AdditionalInputs>HabitatReview.hlsli;RiverBank.hlsli;Mesh.hlsli;PlanetSettings.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TerrainContourCells.hlsl">
@@ -747,6 +786,13 @@
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="TuftPrep.hlsl">
+      <AdditionalInputs>GroundObjectLayout.h;WindGust.hlsli;Mesh.hlsli;CanopyLighting.hlsli;Objects.hlsli;Atmosphere.hlsli;PlanetSettings.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TuftVertex.hlsl">
@@ -1022,6 +1068,30 @@
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSCloudResolve</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>Celestial.hlsli;CloudBindings.hlsli;Climate.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="CloudResolveFull.hlsl">
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>PSCloudResolve</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>Celestial.hlsli;CloudBindings.hlsli;Climate.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="CloudFallbackVS.hlsl">
+      <ShaderType>Vertex</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>VSMain</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="CloudFallbackPS.hlsl">
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>PSCloudFallback</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
       <AdditionalInputs>Celestial.hlsli;CloudBindings.hlsli;Climate.hlsli;AtmospherePass.hlsl;Clouds.hlsli;CloudsTemporal.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
@@ -1091,6 +1161,11 @@
       <DisableOptimizations>false</DisableOptimizations>
       <AdditionalInputs>TerrainFoldSettings.h;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
+    <FxCompile Include="CelestialGalaxyBake.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
     <FxCompile Include="CelestialSky.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
@@ -1140,6 +1215,14 @@
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <EntryPointName>VSMain</EntryPointName>
       <!-- Optimised even in Debug, for the neighbour lookups. -->
+      <DisableOptimizations>false</DisableOptimizations>
+    </FxCompile>
+    <FxCompile Include="VertexShaderDepth.hlsl">
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;ShoreVegetation.hlsli;Materials.hlsli;OceanSurface.hlsli;Planet.hlsli;PlanetSettings.hlsli;Mesh.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <ShaderType>Vertex</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <EntryPointName>VSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
   </ItemGroup>

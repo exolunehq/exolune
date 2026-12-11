@@ -24,6 +24,7 @@
 #define RELIEF_PIXEL
 #include "Relief.hlsli"
 
+#ifdef PIXEL_DIAGNOSTIC
 // The colours below are reflectances written in sRGB, as picked on screen: converted to linear light.
 float3 SrgbToLinear(float3 c)
 {
@@ -31,6 +32,7 @@ float3 SrgbToLinear(float3 c)
 }
 
 #include "Tectonics.hlsli"
+#endif
 
 // ---------------------------------------------------------------------------------------------
 // Spline normals (docs/spec-normales-spline.md): the cubic B-spline surface through the vertices, from the
@@ -206,13 +208,80 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     const float treesDrawn = wooded ? PlantsDrawn(v.height, sourceView.x, treePixelAngle, cellSize, slabs, depth) : 0.0;
     slabs = TropicalSlabHeights(v,slabs);
     const float floorTrees = WoodlandFloorCover(v,sourceView.z,trees,treesDrawn);
+    // Compute unresolved tree/shrub cover before FilterStand so zero-cover layers skip Texture3D fetches.
+#ifdef PIXEL_DIAGNOSTIC
+    float3 shrubSlabs = SHRUB_HEIGHT, shrubDepth;
+    const float shrubsDrawn = shrubs > 0.0 ? PlantsDrawn(SHRUB_HEIGHT, sourceView.x, gPlantView.y, cellSize, shrubSlabs, shrubDepth) : 0.0;
+    shrubSlabs *= ShrubClimateMeanHeight(ShrubClimate(v, m.temperature));
+#else
+    const float shrubsDrawn = shrubs > 0.0 ? PlantsDrawnOnly(SHRUB_HEIGHT, sourceView.x, gPlantView.y, cellSize) : 0.0;
+#endif
+    float shrubsFar = 1.0 - pow(saturate(1.0 - shrubs), 1.0 - shrubsDrawn);
+    const float seenAngle = max(gPlantView.z, 0.2), rayAngle = max(gPlantView.z, 0.05);
+    const float3 ray = gRay.x * faceX.xyz + gRay.y * faceY.xyz + gRay.z * faceZ.xyz; // planet frame, as q
+    const float3 level = (ray + gPlantView.z * (up.x * faceX.xyz + up.y * faceY.xyz + up.z * faceZ.xyz)) / rayAngle; // per m of height
+    float treesFar = 0.0, treesThrough = 1.0, hit = 0.0, hitHeight = 0.0;
+    float3 hitAt = 0.0;
+    ForestRay tileRay=(ForestRay)0;
+    float tileWeight=0.0;
+#ifndef PIXEL_FAR_TERRAIN
+    if (forestChart.y!=0 && wooded && treesDrawn<0.7 && trees>0.35 && gPlantView.z>0.05 &&
+        gPlantView.x>320.0 && gPlantView.x<1350.0) {
+        float confidence;
+        const float2 foot=ForestAxes(PlanetDirection(up))*faceParams.y;
+        tileRay=IntegrateForestTiles(q,foot,elevation,level,seenAngle,1.0-treesDrawn,confidence);
+        tileWeight=confidence*smoothstep(320.0,520.0,gPlantView.x)*(1.0-smoothstep(1100.0,1350.0,gPlantView.x))
+                  *smoothstep(0.35,0.65,trees)*smoothstep(0.05,0.23,gPlantView.z)*(1.0-smoothstep(0.35,0.70,treesDrawn));
+    }
+#endif
+    if (wooded && treesDrawn < 1.0 && tileWeight<1.0)
+    {
+        // The woods at the middle slab's foot, seen at its distance from q; the top slab's the same, the low one's between
+        // it and q's. Where the slabs' feet lie within the pixel, q's for all.
+        const float shift = slabs.y / rayAngle;
+        float middle = trees;
+        if (shift > footprint)
+        {
+            Vegetation slab = v;
+            slab.shrubs = 0.0;
+            PlacedTreesOnlyAt(q - level * slabs.y, max(pixel, log2(shift)), m, elevation, grade, slab);
+            middle = TreesHere(slab);
+        }
+        const float3 woods = float3(middle, middle, lerp(trees, middle, slabs.z / max(slabs.y, 1e-3)));
+        [unroll]
+        for (int i = 0; i < 3; ++i)
+        {
+            const float z = slabs[i];
+            const float3 at = q - level * z;
+            const float far = 1.0 - pow(saturate(1.0 - woods[i]), 1.0 - treesDrawn);
+            const float through = pow(saturate(1.0 - far), depth[i] / seenAngle);
+            const float w = treesThrough * (1.0 - through);
+            hit += w;
+            hitHeight += w * z;
+            hitAt += w * at;
+            treesThrough *= through;
+            treesFar += far * depth[i];
+        }
+    }
+    if (tileWeight>0.0) {
+        treesThrough=lerp(treesThrough,tileRay.through,tileWeight);
+        treesFar=lerp(treesFar,tileRay.cover,tileWeight);
+        hit=1.0-treesThrough;
+        hitHeight=lerp(hitHeight,tileRay.height,tileWeight);
+        hitAt=lerp(hitAt,tileRay.moment,tileWeight);
+    }
     float3 color = VegetatedGroundColor(m,v);
     const float litterCover = TEXTURE_DETAIL * ForestLitterCover(v);
+#ifdef PIXEL_FAR_TERRAIN
+    const float litterDetail = 0.0;
+    Texture litter = FlatTexture();
+#else
     const float litterDetail = litterCover * (1.0 - smoothstep(TILES[MATERIAL_LITTER], 2.0 * TILES[MATERIAL_LITTER], footprint));
     Texture litter = FlatTexture();
     [branch] if (litterDetail > 0.0 && m.snow < 1.0)
         litter = GeneratedTexture(MATERIAL_LITTER, TILES[MATERIAL_LITTER], MATERIAL_FINE + MATERIAL_SAND,
             q, dqdx, dqdy, PlanetDirection(normal), PlanetDirection(up), 8.0 * m.regional.z, false);
+#endif
     const float3 soilDetail = lerp(1.0, m.grass.color, m.grassAmount) * lerp(1.0, m.sand.color, m.sandAmount)
                             * lerp(1.0, m.soil.color, m.soilAmount);
     color *= lerp(soilDetail, litter.color, litterDetail);
@@ -230,7 +299,9 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     const bool filtered=CanopyHandoffEnabled();
     FilteredStand stand=(FilteredStand)0;
     float3 leafPhase=0.0;
-    [branch] if (filtered) stand=FilterStand(m,v,PlanetDirection(up),elevation,footprint,gPlantView.z);
+    const bool needStandTrees = treesFar > 0.0 || v.lightTrees > 0.0;
+    const bool needStandShrubs = shrubsFar > 0.0 || v.lightShrubs > 0.0;
+    [branch] if (filtered) stand=FilterStand(m,v,PlanetDirection(up),elevation,footprint,gPlantView.z,needStandTrees,needStandShrubs);
     else leafPhase=UnresolvedTreeSeason(m,v,PlanetDirection(up),elevation,exp2(pixel));
     const float under=filtered?FilteredShelter(v,stand):GroundLightCover(v)*(1.0-leafPhase.x);
     const float3 bedrock = WithAlbedoChroma(rockColor, 1.0 - paletteWeight * lerp(0.20, 0.37, weathering));
@@ -266,6 +337,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
             const float coarse = ((uint)detailAnchor.w & SHINGLE_SORTING_FLAG) != 0u ?
                 ShingleCoarseShare(seaLevelPoint, elevation, m.sandyShore.x, m.sandyShore.y, pixel) : -1.0;
             const float resolved = ShingleStoneDetail(coarse, dqdx, dqdy);
+#ifndef PIXEL_FAR_TERRAIN
             [branch] if (TEXTURE_DETAIL > 0.0 && resolved > 0.0 && footprint < 2.0 * TILES[MATERIAL_COBBLE]) {
                 const float angle = coarse < 0.0 ? 8.0 * m.regional.x : 0.0;
                 float3 grainPoint = q;
@@ -276,6 +348,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
                 pebbles = GeneratedTextureOriented(MATERIAL_COBBLE, TILES[MATERIAL_COBBLE], MATERIAL_FINE + MATERIAL_SCREE,
                     grainPoint, dqdx, dqdy, PlanetDirection(normal), planetUp, angle, false, false, -1.0, ShingleSizeRange(coarse));
             }
+#endif
             if (coarse >= 0.0) {
                 GradeShingle(pebbles, coarse, resolved * saturate(TEXTURE_DETAIL), ShingleMatrixFactor(localSand), sandGrain);
                 pebbles.color *= ShingleGravelTone(seaLevelPoint, pixel, coarse);
@@ -286,77 +359,17 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     [branch] if (shore.dune + shore.bar > 0.0)
     {
         float3 grain = 1.0;
+#ifndef PIXEL_FAR_TERRAIN
         [branch] if (shore.bar > 0.01 && TEXTURE_DETAIL > 0.0 && footprint < 2.0 * SCREE_TILE)
             grain = GeneratedTexture(MATERIAL_SCREE, SCREE_TILE, MATERIAL_FINE + MATERIAL_SCREE,
                 q, dqdx, dqdy, PlanetDirection(normal), PlanetDirection(up), 8.0 * m.regional.x, false).color;
+#endif
         color = ShoreSubstrate(color, sand, lerp(0.72 * dust, float3(0.17, 0.16, 0.14), 0.62) * grain, shore);
     }
     color = lerp(color, sand, m.beach);
     const float3 wrackAlbedo = float3(0.065, 0.055, 0.036) * lerp(0.7, 1.3, dot(m.sand.color, ALBEDO_LUMINANCE));
     color = lerp(color, wrackAlbedo, 0.82 * m.shoreBands.y);
     color = lerp(color, float3(0.85, 0.86, 0.90) * m.snowColor, m.snow);
-    // The canopy the objects do not draw, the trees' in their stands and the shrubs' in the open, a Boolean canopy: of the
-    // footprint -log(1 - cover), the share not drawn; the ground under a drawn crown is hidden by it anyway; seen from the
-    // side, more crowns hide the ground. The trees stand at their height (docs/recherche-vegetation.md, v3): the crowns of
-    // those not drawn, as high as they are (PlantsDrawn), which the view ray crosses before it meets the ground at q. Three
-    // slabs of crowns, each with the share of the woods near its own foot, seen at its distance from q (the universal rule):
-    // a forest's edge stands as a wall, hides the clearing behind it, and the crowns move with the parallax of their
-    // height, as the plants that take over from them, whole, do. The shrubs, low, at q.
-    float3 shrubSlabs = SHRUB_HEIGHT, shrubDepth;
-    const float shrubsDrawn = shrubs > 0.0 ? PlantsDrawn(SHRUB_HEIGHT, sourceView.x, gPlantView.y, cellSize, shrubSlabs, shrubDepth) : 0.0;
-    shrubSlabs *= ShrubClimateMeanHeight(ShrubClimate(v, m.temperature));
-    float shrubsFar = 1.0 - pow(saturate(1.0 - shrubs), 1.0 - shrubsDrawn);
-    const float seenAngle = max(gPlantView.z, 0.2), rayAngle = max(gPlantView.z, 0.05);
-    const float3 ray = gRay.x * faceX.xyz + gRay.y * faceY.xyz + gRay.z * faceZ.xyz; // planet frame, as q
-    const float3 level = (ray + gPlantView.z * (up.x * faceX.xyz + up.y * faceY.xyz + up.z * faceZ.xyz)) / rayAngle; // per m of height
-    float treesFar = 0.0, treesThrough = 1.0, hit = 0.0, hitHeight = 0.0;
-    float3 hitAt = 0.0;
-    ForestRay tileRay=(ForestRay)0;
-    float tileWeight=0.0;
-    if (forestChart.y!=0 && wooded && treesDrawn<0.7 && trees>0.35 && gPlantView.z>0.05 &&
-        gPlantView.x>320.0 && gPlantView.x<1350.0) {
-        float confidence;
-        const float2 foot=ForestAxes(PlanetDirection(up))*faceParams.y;
-        tileRay=IntegrateForestTiles(q,foot,elevation,level,seenAngle,1.0-treesDrawn,confidence);
-        tileWeight=confidence*smoothstep(320.0,520.0,gPlantView.x)*(1.0-smoothstep(1100.0,1350.0,gPlantView.x))
-                  *smoothstep(0.35,0.65,trees)*smoothstep(0.05,0.23,gPlantView.z)*(1.0-smoothstep(0.35,0.70,treesDrawn));
-    }
-    if (wooded && treesDrawn < 1.0 && tileWeight<1.0)
-    {
-        // The woods at the middle slab's foot, seen at its distance from q; the top slab's the same, the low one's between
-        // it and q's. Where the slabs' feet lie within the pixel, q's for all.
-        const float shift = slabs.y / rayAngle;
-        float middle = trees;
-        if (shift > footprint)
-        {
-            Vegetation slab = v;
-            slab.shrubs = 0.0;
-            PlacedWoodsAt(q - level * slabs.y, max(pixel, log2(shift)), m, elevation, grade, slab);
-            middle = TreesHere(slab);
-        }
-        const float3 woods = float3(middle, middle, lerp(trees, middle, slabs.z / max(slabs.y, 1e-3)));
-        [unroll]
-        for (int i = 0; i < 3; ++i)
-        {
-            const float z = slabs[i];
-            const float3 at = q - level * z;
-            const float far = 1.0 - pow(saturate(1.0 - woods[i]), 1.0 - treesDrawn);
-            const float through = pow(saturate(1.0 - far), depth[i] / seenAngle);
-            const float w = treesThrough * (1.0 - through);
-            hit += w;
-            hitHeight += w * z;
-            hitAt += w * at;
-            treesThrough *= through;
-            treesFar += far * depth[i];
-        }
-    }
-    if (tileWeight>0.0) {
-        treesThrough=lerp(treesThrough,tileRay.through,tileWeight);
-        treesFar=lerp(treesFar,tileRay.cover,tileWeight);
-        hit=1.0-treesThrough;
-        hitHeight=lerp(hitHeight,tileRay.height,tileWeight);
-        hitAt=lerp(hitAt,tileRay.moment,tileWeight);
-    }
     if (filtered) {
         const float previous=1.0-treesThrough;
         treesThrough=OpticalThrough(treesThrough,stand.trees.sun.a);
@@ -374,13 +387,17 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     const float canopy = 1.0 - (1.0 - treesFar) * (1.0 - shrubsFar);
     const float herbThrough=filtered?HerbThrough(v,stand,sourceView.x,gPlantView.y,cellSize,seenAngle):1.0;
     const float canopySeen = 1.0 - treesThrough * shrubsThrough * herbThrough;
+#ifdef PIXEL_DIAGNOSTIC
     const float canopyHeight = hitHeight + treesThrough * (1.0 - shrubsThrough) * shrubSlabs.y; // seen over the ground
+#endif
     // The relief is the trees' crowns', 2 to 16 m, where the ray meets them: a thicket of shrubs, low and fine, reads
     // smooth beside a forest.
     Texture crowns = FlatTexture();
     const float tall = treesFar / max(canopy, 1e-6);
+#ifndef PIXEL_FAR_TERRAIN
     if (canopySeen > 0.0)
         crowns = DetailBands(hit > 1e-4 ? hitAt / hit : q, pixel, 1.0, 4.0, CANOPY_RELIEF.x * tall, CANOPY_RELIEF.y * tall, 0x51C3u);
+#endif
     const float3 species = float3(treesFar * v.conifer, treesFar * (1.0 - v.conifer), shrubsFar) / max(treesFar + shrubsFar, 1e-6);
 
     Ground g;
@@ -393,10 +410,14 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
         StandReflectance(stand,float3(treesThrough,shrubsThrough,herbThrough),g.canopyAlbedo,g.canopySkyAlbedo);
         g.canopyAlbedo*=crowns.color; g.canopySkyAlbedo*=crowns.color;
     } else g.canopyAlbedo = saturate(WithAlbedoChroma(UnresolvedLeafPigment(CanopyColor(m, species, v.aridity),leafPhase,tall) * crowns.color, canopyChroma));
+#ifdef PIXEL_FAR_TERRAIN
+    MossMaterial moss = (MossMaterial)0;
+#else
     const float mossSite=MossClimate(v.aridity,v.season)*MossShelter(g.under)*
                          (1.0-max(m.snow,max(m.beach,m.rock)))*saturate(dot(up,normal))*v.able;
     const MossMaterial moss=GroundMoss(q,pixel,mossSite);
     color=lerp(color,moss.albedo,moss.weight);
+#endif
 
     // Per-material base roughness, combined coastal + riverbank wetness, and Lagarde porosity darkening.
     float soilRough = lerp(0.80, 0.88, m.grassAmount);
@@ -437,7 +458,11 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     {
         const float habitat = MeadowSurfaceEnabled()?MeadowGroundHabitat(m, floorTrees, SlopeOf(dot(normal, up)), elevation, waterCoverage,
                                                   gRay * gPlantView.x) * EstablishedShoreCover(shore):0.0;
+#ifdef PIXEL_FAR_TERRAIN
+        const float resolved = 0.0;
+#else
         const float resolved = MeadowResolved(gPlantView.x, gPlantView.y, cellSize);
+#endif
         [branch] if (habitat > 0.0)
         {
             meadowCover = ApplyMeadowTurf(color, m, q, pixel, habitat, resolved);
@@ -493,6 +518,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     const float cavity = lerp(lerp(soilCavity, lerp(1.0, m.scree.cavity, TEXTURE_DETAIL), m.screeWeight),
                               lerp(1.0, m.stone.cavity, TEXTURE_DETAIL), m.rock);
     g.cavity = lerp(lerp(cavity, m.snowCavity, m.snow), 0.94, meadowCover);
+#ifdef PIXEL_DIAGNOSTIC
     // The diagnostic views, in the order of D3DApp's names: the decisions' weights, before the layers cover
     // each other, and the fields they are made of.
     const float view = taa.y;
@@ -508,6 +534,9 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
                  : 0.0; // the objects' view: black ground; the forest's, the canopy; the biome's, its class; the climate's
                         // temperature and growing season, -30 to 40 C, and humidity; the elevation, 0 to 6 km; the height
                         // of the surface seen over the ground, 0 to 64 m, the canopy's; the distance, 0 to 4 km, as is
+#else
+    g.diagnostic = 0.0;
+#endif
     return g;
 }
 
@@ -550,6 +579,7 @@ float CharShadowOn(float3 p){
 float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
 {
     sunOut = 0.0;
+#ifdef PIXEL_DIAGNOSTIC
     if (lightDir.w > 1.5) // wireframe: bright lines, unlit (screen-space derivatives mean nothing on lines)
         return float4(SrgbToLinear(input.elevation < 0.0 ? float3(0.3, 0.6, 1.0) : float3(0.6, 1.0, 0.5)), 1e-3);
 
@@ -560,6 +590,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         const float h = 10.0 * input.shingleHeight;
         return float4(SrgbToLinear(saturate(float3(h, 0.0, -h))), 1e-3);
     }
+#endif
     const float3 up = normalize(input.dir);
     const float3 dpdx = ddx(input.pos), dpdy = ddy(input.pos);
     const float3 faceCross = cross(dpdy, dpdx);
@@ -578,6 +609,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
 #endif
     const float2 seaDx=ddx(input.seaParam),seaDy=ddy(input.seaParam);
     const float footprint = sqrt(max(dot(dpdx, dpdx), dot(dpdy, dpdy))); // pixel size (m)
+#ifdef PIXEL_DIAGNOSTIC
     // The relief's view (Tectonics.hlsli): the ground and the sea floor in hypsometric tints, lit by the sun over the relief
     // exaggerated with the pixel's size, the water left out: the large forms from orbit, the ocean floor anywhere.
     if (abs(taa.y - TECTONIC_RELIEF_VIEW) < 0.5)
@@ -589,6 +621,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         n *= dot(n, up) < 0.0 ? -1.0 : 1.0;
         return float4(SrgbToLinear(saturate(ReliefTint(e) * (0.3 + 0.7 * saturate(dot(n, lightDir.xyz))))), 1e-3);
     }
+#endif
     // The sun's share the relief leaves lit (Shadows.hlsli): its disc above the mesh's horizon, interpolated between the
     // vertices, its mean over the horizons the pixel spans; times what the relief finer than the mesh leaves lit.
     const float horizonSpread = sqrt((ddx(input.horizon.x) * ddx(input.horizon.x) + ddy(input.horizon.x) * ddy(input.horizon.x)) / 12.0);
@@ -609,7 +642,6 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     [branch] if (screenWeight < 1.0)
     {
         // A radial height spline cannot locate the underside of a folded bed.
-        // Sample its material at the visible 3D point on the mesh.
         bool useHeightSpline = input.elevation >= -300.0 || input.inland.x > 0.0;
 #if TERRAIN_FOLD_REVIEW
         useHeightSpline = useHeightSpline && !foldedFace;
@@ -660,8 +692,13 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     // sliding under the view, made the light tremble with them.
     // The water's surface is flat over its bed: the bed's finer relief shades the ground, never the water. Under the sea
     // that relief is the bed's, rough along the young ridges: it cut a dark line through the glint seen from orbit.
+#ifdef PIXEL_FAR_TERRAIN
+    const float waterSunShare = SunAboveHorizon(dot(up, lightDir.xyz), input.horizon.x, horizonSpread)
+                              * ShipShadowOn(input.pos);
+#else
     const float waterSunShare = SunAboveHorizon(dot(up, lightDir.xyz), input.horizon.x, horizonSpread)
                               * ShipShadowOn(input.pos) * CityShadowOn(input.pos) * CharShadowOn(input.pos);
+#endif
     const float sunShare = waterSunShare
                          * FinerReliefLit(dot(normalize(lerp(normalize(input.normal), screenNormal, screenWeight)), lightDir.xyz),
                                           lerp(input.slopeSpread, slopeSpread, screenWeight));
@@ -1032,7 +1069,9 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                              input.geology.xw, SlopeOf(dot(vertexNormal, up)));
     [branch] if (inlandCoverage > 0.0)
     {
+#ifndef PIXEL_FAR_TERRAIN
         InlandOpticalSlopes(up, input.cellSize, waterLevel, waterDepth, footprint, dqdx, dqdy, depthStep, levelStep);
+#endif
         const SeaSurface river = InlandWaterAt(input.pos, q, dqdx, dqdy, log2(footprint), up, vertexNormal, waterLevel,
                                                waterDepth, depthStep, levelStep, waterFlow, waterSunShare);
         const float blend = inlandCoverage / max(sea, 1e-8);
@@ -1050,6 +1089,8 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         water.ssrSlope = lerp(water.ssrSlope, river.ssrSlope, blend);
     }
 
+    const float3 planetUp = PlanetDirection(up); // for the planet map
+#ifdef PIXEL_DIAGNOSTIC
     // Continuous validation channels distinguish a dark material, cavity and
     // canopy transport without painting an exposure correction over the scene.
     if(abs(taa.y-46.0)<0.5) return float4(under,cavity,CanopyLight(under,0.0,dot(up,lightDir.xyz)).sky,1e-3);
@@ -1073,7 +1114,6 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         return float4(sea > 0.5 ? float3(0.25 * water.glint, water.wind.x / 32.0, 0.02 + 0.96 * frac(water.wind.y / PI)) : 0.0, 1e-3);
     if (abs(taa.y - 27.0) < 0.5)
         return float4(sea > 0.5 ? float3(sqrt(water.foam), 0.0, 0.0) : 0.0, 1e-3);
-    const float3 planetUp = PlanetDirection(up); // for the planet map
     if (taa.y > CLIMATE_VIEW - 0.5) // the climate map's views (Climate.hlsli), unlit, to be seen from orbit
         return float4(SrgbToLinear(saturate(ClimateColour(materialSampler, taa.y, planetUp, footprint, input.elevation < 0.0))), 1e-3);
     if (taa.y > TECTONIC_VIEW - 0.5) // the tectonic map's views (Tectonics.hlsli), unlit, to be seen from orbit
@@ -1097,6 +1137,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         const float threshold = frac(sin(dot(floor(input.position.xy), float2(12.9898, 78.233))) * 43758.5453);
         return float4((weight > threshold ? 1.0 : 0.0).xxx, 1e-3);
     }
+#endif
 
     // Uniform-flow normal variance for alias-free GGX roughness filtering (must stay outside branches).
     const float3 dndx = ddx(normal), dndy = ddy(normal);
@@ -1132,9 +1173,13 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         canopyLight.direct = 1.0; canopyLight.sky = 1.0; canopyLight.sunScatter = 0.0;
         if (under > 0.0)
             canopyLight = CanopyLight(under, 0.0, muS);
+#ifdef PIXEL_FAR_TERRAIN
+        const float directCanopy = canopyLight.direct;
+#else
         const float2 fShadow = SampleFoliageShadow(input.pos, vertexNormal, sun, false);
         const float directCanopy = min(ComposeCanopyDirect(canopyLight.direct, fShadow.x, fShadow.y, treesDrawn),
                                        ForestEdgeVisibility(gPlantView.x,elevation,up,sun,muS));
+#endif
         const float3 canopyBounce = sunBeam * sunShare * canopyLight.sunScatter * float3(0.45, 0.65, 0.32);
 
         const float3 skyDir = DirectionalSkyIrradiance(skyIrr, sunTrans, normal, up, sun, muS, skyVis);
@@ -1201,6 +1246,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             const float forwardSheen = snow * lowSun * grazing * forwardDir * sheenCrust * smoothstep(0.02, 0.16, smoothNl) * SNOW_CRUST.w;
             floorSunSpec += forwardSheen * directVis;
 
+#ifndef PIXEL_FAR_TERRAIN
             // Two pixel-filtered planet-fixed crystal tiers (1.56 cm close + 6.25 cm mid-range, zero >25 m flicker).
             // Facet normals anchor on smooth vertexNormal (never bumped micro-normal) with >=1 px filter radius so
             // glints catch the sun organically without sub-pixel strobing or TAA clamping trails.
@@ -1241,6 +1287,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                 }
                 floorSunSpec += (glintLit * cleanBoost) * glintTotal * directVis;
             }
+#endif
         }
 
         const float sideLight = 1.0 - CANOPY_SIDE_LIGHT.x * pow(1.0 - gPlantView.z, CANOPY_SIDE_LIGHT.y);

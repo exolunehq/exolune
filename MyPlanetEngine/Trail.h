@@ -49,10 +49,16 @@ public:
         desc.DSVFormat = depth;
         desc.SampleDesc.Count = 1;
         Check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&mPSO)), "Trail PSO creation failed.");
-        mBuffer = CreateBuffer(device, (sizeof(Constants) + 255) & ~255u, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-        Check(mBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mConstants)), "Trail constants map failed.");
+        mStride = (sizeof(Constants) + 255) & ~255u;
+        mBuffer = CreateBuffer(device, UINT64(mStride) * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        Check(mBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mBase)), "Trail constants map failed.");
+        mConstants = reinterpret_cast<Constants*>(mBase);
     }
 
+    void SetFrameSlot(UINT slot) {
+        mFrameSlot = slot & 1u;
+        if (mBase) mConstants = reinterpret_cast<Constants*>(mBase + size_t(mFrameSlot) * mStride);
+    }
     Constants& Frame() { return *mConstants; }
 
     // The overlay target and the scene's depth are bound by the caller.
@@ -61,7 +67,7 @@ public:
         if (points < 2) return;
         list->SetGraphicsRootSignature(mSignature.Get());
         list->SetPipelineState(mPSO.Get());
-        list->SetGraphicsRootConstantBufferView(0, mBuffer->GetGPUVirtualAddress());
+        list->SetGraphicsRootConstantBufferView(0, mBuffer->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mStride);
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list->IASetVertexBuffers(0, 0, nullptr);
         list->DrawInstanced((points - 1) * 6, 1, 0, 0);
@@ -71,5 +77,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mPSO;
     Microsoft::WRL::ComPtr<ID3D12Resource> mBuffer;
+    char* mBase = nullptr;
     Constants* mConstants = nullptr;
+    UINT mStride = 0, mFrameSlot = 0;
 };

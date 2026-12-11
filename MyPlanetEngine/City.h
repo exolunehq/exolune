@@ -39,6 +39,11 @@ public:
     void Initialize(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12DescriptorHeap*,UINT,const std::wstring&,UINT worldSeed,DXGI_FORMAT,DXGI_FORMAT,
                     float radius=PlanetRadiusM,bool optionalForOtherSeeds=false);
     void ReleaseUploads() { mUploads.clear(); }
+    void SetFrameSlot(UINT slot) {
+        mFrameSlot = slot & 1u;
+        if (mInstanceBase) mInstanceData = mInstanceBase + size_t(mFrameSlot) * mCapacity;
+        if (mFrameBase) mFrame = reinterpret_cast<Frame*>(mFrameBase + size_t(mFrameSlot) * 256);
+    }
     void Update(DirectX::FXMMATRIX model,DirectX::FXMMATRIX viewProj,const DirectX::XMFLOAT3& camera,
                 const DirectX::XMFLOAT3& sun,UINT screenHeight);
     void DrawShadows(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS);
@@ -82,7 +87,9 @@ private:
     UINT mCapacity=0,mVisibleCount=0;UINT64 mTriangles=0,mShadowTriangles=0,mBytes=0;
     Resource mVertices,mIndices,mMaterials,mInstances,mShadow,mConstants,mTextures[3],mAtlases[3];
     std::vector<Resource> mUploads;
-    Instance* mInstanceData=nullptr;Frame* mFrame=nullptr;
+    Instance* mInstanceBase=nullptr,*mInstanceData=nullptr;
+    char* mFrameBase=nullptr;Frame* mFrame=nullptr;
+    UINT mFrameSlot=0;
     D3D12_INDEX_BUFFER_VIEW mIndexView={};
     D3D12_GPU_DESCRIPTOR_HANDLE mTable={},mImageTable={};
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mDsv;

@@ -17,6 +17,7 @@
 #ifdef OBJECT_IS_TUFT
 // The same root descriptor points at the tuft class. The optional tail stores one packed offset per group.
 ByteAddressBuffer tuftData : register(t0);
+StructuredBuffer<TuftPrepData> tuftPrep : register(t7);
 ObjectInstance LoadTuft(uint instanceId)
 {
     const uint start = instanceId * 64u;
@@ -137,6 +138,7 @@ ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     output.moss = packedR;
     output.shade = v.shade;
     output.variant = variant + (meadowShoot ? TUFT_VARIANTS : 0u);
+    output.instanceId = instanceId;
     output.up = normalize(o.pos + float3(camPlane.xy, faceParams.y + faceParams.z));
     output.elevation = o.elevation + dot(groupOffset, output.up);
     output.rise = centerLocal.y / max(effHeight, 1e-4);
@@ -145,9 +147,11 @@ ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 
     float windCrest = 0.0;
     const uint leafSeed = o.seed ^ (bladeIdx * 0x9e3779b9u) ^ (paired && lv >= 5u ? 0x4a2d361bu : 0u);
-    AnimateGrassTuft(root, output.up, output.canopy, o.seed, leafSeed,
-                     saturate(output.rise), max(o.size * effHeight, 0.04), v.pos,
-                     centerWorld, output.normal, output.axisY, windCrest);
+    const TuftPrepData prep = tuftPrep[instanceId];
+    AnimateGrassTuftPrepared(prep.windDirForce, prep.windCrossTf, prep.windScalars,
+                             output.up, o.seed, leafSeed,
+                             saturate(output.rise), max(o.size * effHeight, 0.04), v.pos,
+                             centerWorld, output.normal, output.axisY, windCrest);
 
     // View-dependent blade broadening + gentle distance width floor prevents edge-on disappearance & mid-range shimmer.
     if (hasMate)

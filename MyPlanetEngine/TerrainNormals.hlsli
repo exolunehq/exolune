@@ -103,14 +103,12 @@ float3 FineNormal(float3 direction, out float weight, out float elevation, out f
     const int2 c = clamp((int2)floor(f), 0, fineCells - 1);
     const float2 t = saturate(f - c);
     const uint i = c.y * (fineCells + 1) + c.x;
-    const FineSample sa = fineNormals[i], sb = fineNormals[i + 1], sd = fineNormals[i + fineCells + 1], se = fineNormals[i + fineCells + 2];
-    const float4 a = sa.terrain, b = sb.terrain, d = sd.terrain, e = se.terrain;
+    const float4 a = fineNormals[i].terrain, b = fineNormals[i + 1].terrain;
+    const float4 d = fineNormals[i + fineCells + 1].terrain, e = fineNormals[i + fineCells + 2].terrain;
     if (dot(a.xyz, a.xyz) * dot(b.xyz, b.xyz) * dot(d.xyz, d.xyz) * dot(e.xyz, e.xyz) == 0.0) // a point off screen
         return 0.0;
-    near = uint4(asuint(sa.flow.w), asuint(sb.flow.w), asuint(sd.flow.w), asuint(se.flow.w));
-    inland = lerp(lerp(sa.inland, sb.inland, t.x), lerp(sd.inland, se.inland, t.x), t.y);
-    barMobility = lerp(lerp(sa.barMobility, sb.barMobility, t.x), lerp(sd.barMobility, se.barMobility, t.x), t.y);
-    flow = lerp(lerp(sa.flow.xyz, sb.flow.xyz, t.x), lerp(sd.flow.xyz, se.flow.xyz, t.x), t.y);
+    near = uint4(asuint(fineNormals[i].flow.w), asuint(fineNormals[i + 1].flow.w),
+                 asuint(fineNormals[i + fineCells + 1].flow.w), asuint(fineNormals[i + fineCells + 2].flow.w));
     const float4 wu = SplineWeights(t.x), wv = SplineWeights(t.y), su = SplineSlopes(t.x), sv = SplineSlopes(t.y);
     float height = 0.0;
     float2 slope = 0.0;
@@ -146,7 +144,14 @@ float3 FineNormal(float3 direction, out float weight, out float elevation, out f
     elevation = valid ? a.w + height : mixed.w;
     uncertainty = abs(elevation - mixed.w);
     weight = ringParams.z * share;
-    if (!valid) return normalize(mixed.xyz);
+    [branch] if (!valid)
+    {
+        const FineSample sa = fineNormals[i], sb = fineNormals[i + 1], sd = fineNormals[i + fineCells + 1], se = fineNormals[i + fineCells + 2];
+        inland = lerp(lerp(sa.inland, sb.inland, t.x), lerp(sd.inland, se.inland, t.x), t.y);
+        barMobility = lerp(lerp(sa.barMobility, sb.barMobility, t.x), lerp(sd.barMobility, se.barMobility, t.x), t.y);
+        flow = lerp(lerp(sa.flow.xyz, sb.flow.xyz, t.x), lerp(sd.flow.xyz, se.flow.xyz, t.x), t.y);
+        return normalize(mixed.xyz);
+    }
     inland = water;
     flow = velocity;
     barMobility = mobile;

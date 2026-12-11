@@ -27,15 +27,17 @@ void AccumulatePool(inout OpticalLayer layer,uint pool,float row,float2 season,f
         layer.sun+=weight*contribution.sun; layer.sky+=weight*contribution.sky;
     }
 }
-FilteredStand FilterStand(Materials m,Vegetation v,float3 up,float elevation,float footprint,float down) {
+FilteredStand FilterStand(Materials m,Vegetation v,float3 up,float elevation,float footprint,float down,
+                          bool needTrees = true, bool needShrubs = true) {
     FilteredStand o=(FilteredStand)0;
     if (VegetationAbsent() || v.able<=0.0) return o;
     const float angle=asin(saturate(down))*(2.0/3.14159265);
-    const bool trees=v.trees*v.cold>0.0, shrubs=v.shrubs*v.shrubCold>0.0;
+    const bool trees=needTrees && v.trees*v.cold>0.0, shrubs=needShrubs && v.shrubs*v.shrubCold>0.0;
+    const bool hasHerbs=HerbCover(v)>0.0;
+    if (!trees && !shrubs && !hasHerbs) return o;
     float2 season=0.0;
     [branch] if (planetSeason.z>0.0 && (trees || shrubs)) {
-        const float4 climate=ClimateAt(materialSampler,up,footprint);
-        season=TreeDormancy(climate.y-0.005*max(elevation,0.0),climate.z,climate.x,climate.w,up.y);
+        season=TreeDormancy(m.climateTemp-0.005*max(elevation,0.0),m.amplitude,m.climateRain,m.warmHalfRain,up.y);
     }
     const ShrubWeights habitat=ShrubClimate(v,m.temperature);
     const float family[6]={habitat.first.x,habitat.first.y,habitat.first.z,habitat.second.x,habitat.second.y,habitat.second.z};
@@ -47,25 +49,32 @@ FilteredStand FilterStand(Materials m,Vegetation v,float3 up,float elevation,flo
     const float broad=1.0-conifer;
     const float treeWeight[6]={conifer*(1.0-highPine),broad*family[1]*(1.0-recruitDry),broad*family[2]*(1.0-recruitDry),
         conifer*highPine,broad*(family[0]+family[3]+family[4]),broad*family[5]};
-    [loop] for (uint i=0u;i<OPTICS_FAMILIES;++i) {
-        // Dryland baseline roles are identical in all regional rows.
-        const float regional=(i==1u || i==2u)?0.0:recruitment;
+    [branch] if (trees || shrubs) {
+        [loop] for (uint i=0u;i<OPTICS_FAMILIES;++i) {
+            // Dryland baseline roles are identical in all regional rows.
+            const float regional=(i==1u || i==2u)?0.0:recruitment;
+            if (trees && treeWeight[i]>0.0001) {
+                AccumulatePool(o.trees,i,0,season,angle,treeWeight[i]*(1.0-regional));
+                if (regional>0.0001) AccumulatePool(o.trees,i,region,season,angle,treeWeight[i]*regional);
+            }
+            if (shrubs && family[i]>0.0001) {
+                AccumulatePool(o.shrubs,i+OPTICS_FAMILIES,0,season,angle,family[i]*(1.0-regional));
+                if (regional>0.0001) AccumulatePool(o.shrubs,i+OPTICS_FAMILIES,region,season,angle,family[i]*regional);
+            }
+        }
         if (trees) {
-            AccumulatePool(o.trees,i,0,season,angle,treeWeight[i]*(1.0-regional));
-            AccumulatePool(o.trees,i,region,season,angle,treeWeight[i]*regional);
+            const float dryW=broad*(family[1]+family[2])*recruitDry;
+            if (dryW>0.0001) AccumulatePool(o.trees,dry.x>dry.y?OPTICS_MAQUIS:OPTICS_MONSOON,
+                1.0+smoothstep(-0.18,0.18,m.regional.x),season,angle,dryW);
+            const float treeArea = ColdProjectedArea(ColdWoodyShape(m.coldCover, false), down);
+            o.trees.sun *= treeArea; o.trees.sky *= treeArea;
         }
         if (shrubs) {
-            AccumulatePool(o.shrubs,i+OPTICS_FAMILIES,0,season,angle,family[i]*(1.0-regional));
-            AccumulatePool(o.shrubs,i+OPTICS_FAMILIES,region,season,angle,family[i]*regional);
+            const float shrubArea = ColdProjectedArea(ColdWoodyShape(m.coldCover, true), down);
+            o.shrubs.sun *= shrubArea; o.shrubs.sky *= shrubArea;
         }
     }
-    if (trees) AccumulatePool(o.trees,dry.x>dry.y?OPTICS_MAQUIS:OPTICS_MONSOON,
-        1.0+smoothstep(-0.18,0.18,m.regional.x),season,angle,broad*(family[1]+family[2])*recruitDry);
-    const float treeArea = ColdProjectedArea(ColdWoodyShape(m.coldCover, false), down);
-    const float shrubArea = ColdProjectedArea(ColdWoodyShape(m.coldCover, true), down);
-    o.trees.sun *= treeArea; o.trees.sky *= treeArea;
-    o.shrubs.sun *= shrubArea; o.shrubs.sky *= shrubArea;
-    [branch] if (HerbCover(v)>0.0) {
+    [branch] if (hasHerbs) {
         const float shade=smoothstep(0.15,0.55,TreesHere(v))*smoothstep(8.0,12.0,v.season)*smoothstep(0.55,0.85,v.aridity);
         AccumulatePool(o.herbs,OPTICS_HERBS,shade,0.0,angle,1.0);
     }
@@ -85,6 +94,7 @@ float HerbThrough(Vegetation v,FilteredStand stand,float distance,float pixelAng
     const float total=NormalBelow(PLANT_OCTAVES.y+1,log2(0.7*0.65),PLANT_HEIGHT_SPREAD)
                      -NormalBelow(PLANT_OCTAVES.x,log2(0.7*0.65),PLANT_HEIGHT_SPREAD);
     float drawn=0.0;
+#ifndef PIXEL_FAR_TERRAIN
     [branch] if (!PlantsDisabled() && distance*pixelAngle*PlantPixelRange().x<4.0) {
         [unroll] for (int k=PLANT_OCTAVES.x;k<=1;++k) {
             const float weight=0.25*OctaveShare(k,0.65);
@@ -92,6 +102,7 @@ float HerbThrough(Vegetation v,FilteredStand stand,float distance,float pixelAng
                 drawn+=weight*MeanCrownAdmission(PlantFade(exp2(k+(i+0.5)/4.0),distance,pixelAngle,cell));
         }
     }
+#endif
     return OpticalThrough(1.0-cover,stand.herbs.sun.a*max(0.0,total-drawn)/max(0.2,down));
 }
 // Use the measured top and side projected areas to estimate the inclination of the visible ribbon families.

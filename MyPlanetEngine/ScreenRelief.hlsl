@@ -41,7 +41,15 @@ void CSMain(uint3 threadId : SV_DispatchThreadID, uint threadInGroup : SV_GroupI
         ScreenBandwidth(footprint);
         double3 ground = ScreenWorldPoint(xy);
         // The first ray's ground leaves its rivers at full weight, as the passes' does; the second keeps them.
-        float surface = ReliefFinishGround(ground, ReliefSampleGround(ground, ErosionMode() > 0u, true, single), ErosionMode() > 0u, true);
+        const ReliefGround firstSample = ReliefSampleGround(ground, ErosionMode() > 0u, true, single);
+        float surface = ReliefFinishGround(ground, firstSample, ErosionMode() > 0u, true);
+        // On non-positive ground, the ray target does not move; if rivers were already evaluated (!single),
+        // disabled, or below the -500 m river threshold, firstSample and g* state are already bit-exact.
+        [branch] if (surface <= 0.0 && (!single || !(ErosionMode() > 0u && ErosionRivers()) || firstSample.coastHeight <= -500.0))
+        {
+            ScreenWriteSample(id, xy, footprint, surface, firstSample);
+            return;
+        }
         [branch] if (surface > 0.0)
         {
             if (!PlaneHit(ray, R, camAltitude, surface, texelAngle, xy, footprint))
@@ -75,8 +83,8 @@ void CSMain(uint3 threadId : SV_DispatchThreadID, uint threadInGroup : SV_GroupI
         work.xy = xy, work.footprint = footprint, work.active = 1u;
         work.ground = ReliefSampleGround(ground, ErosionMode() > 0u, true, true);
         const float surface = ReliefFinishGround(ground, work.ground, ErosionMode() > 0u, true);
-        // Only a nonpositive ground keeps its work: the second pass queries its rivers from it.
-        [branch] if (surface > 0.0)
+        // Only a nonpositive ground above the -500 m river threshold needs pass 2's river query.
+        [branch] if (surface > 0.0 || !ErosionRivers() || work.ground.coastHeight <= -500.0)
             screenWork[id].active = 0u;
         else
             screenWork[id] = work;

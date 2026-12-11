@@ -1,6 +1,7 @@
 #include "PlanetFoliageCommon.hlsli"
 #include "FoliageWind.hlsli"
 #include "RootContact.hlsli"
+StructuredBuffer<FoliageMeshWind> meshWind:register(t41);
 StructuredBuffer<uint> meshOrder:register(t42);
 struct ExtraVertex { float4 colour; float4 shoot; float4 leaf; float4 info; };
 StructuredBuffer<ExtraVertex> vertexExtra:register(t43);
@@ -49,10 +50,11 @@ VOut VSMain(uint vertex:SV_VertexID, uint id:SV_InstanceID) {
     }
     if (contactWeight<1.0) {
         const float3 anchored=r.pos,anchoredNormal=r.normal;
+        const FoliageMeshWind mw=meshWind[instance];
         if ((flags&64u)!=0u) {
             ExtraVertex extra=vertexExtra[vertex];
-            AnimateFoliageWeighted(o,v.pos.y,(reserved&(1u<<(uint)v.material))!=0u,extra.shoot.xyz,extra.shoot.w,extra.leaf.xyz,extra.leaf.w,extra.info.x,r.pos,r.normal);
-        } else AnimateFoliage(o,v.pos.y,(reserved&(1u<<(uint)v.material))!=0u,r.pos,r.normal);
+            AnimateFoliageWeightedPrepared(o,mw,v.pos.y,(reserved&(1u<<(uint)v.material))!=0u,extra.shoot.xyz,extra.shoot.w,extra.leaf.xyz,extra.leaf.w,extra.info.x,r.pos,r.normal);
+        } else AnimateFoliagePrepared(o,mw,v.pos.y,(reserved&(1u<<(uint)v.material))!=0u,r.pos,r.normal);
         r.pos=lerp(r.pos,anchored,contactWeight);r.normal=normalize(lerp(r.normal,anchoredNormal,contactWeight));
     }
     r.barkPosition=v.pos*Scale(o); // rest position in metres; wind never slides the detail

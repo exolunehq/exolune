@@ -47,6 +47,7 @@ float3 DirectionWorld(float3 n, ObjectInstance o) {
 
 #include "FoliageWind.hlsli"
 
+StructuredBuffer<FoliageMeshWind> meshWind : register(t41);
 StructuredBuffer<uint> meshOrder : register(t42);
 struct ExtraVertex { float4 colour; float4 shoot; float4 leaf; float4 info; };
 StructuredBuffer<ExtraVertex> vertexExtra : register(t43);
@@ -108,11 +109,12 @@ ShadowVOut VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
     }
     if (contactWeight < 1.0) {
         const float3 anchored = pos;
+        const FoliageMeshWind mw = meshWind[instance];
         if ((flags & 64u) != 0u) {
             const ExtraVertex extra = vertexExtra[vertex];
-            AnimateFoliageWeighted(o, v.pos.y, leaf, extra.shoot.xyz, extra.shoot.w, extra.leaf.xyz, extra.leaf.w, extra.info.x, pos, normal);
+            AnimateFoliageWeightedPrepared(o, mw, v.pos.y, leaf, extra.shoot.xyz, extra.shoot.w, extra.leaf.xyz, extra.leaf.w, extra.info.x, pos, normal);
         } else {
-            AnimateFoliage(o, v.pos.y, leaf, pos, normal);
+            AnimateFoliagePrepared(o, mw, v.pos.y, leaf, pos, normal);
         }
         pos = lerp(pos, anchored, contactWeight);
     }

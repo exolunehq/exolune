@@ -17,12 +17,14 @@ void PlanetPlantPlacement::Initialize(ID3D12Device* device,ID3D12RootSignature* 
     mTiles=Buffer(device,UINT64(TileCapacity)*16); mTileDispatch=Buffer(device,16);
     mMasks=Buffer(device,UINT64(TileCapacity)*8); mScratch=Buffer(device,UINT64(TileCapacity)*16*64);
     mGround=Buffer(device,UINT64(GroundSlots)*2*32); mGroundClaims=Buffer(device,UINT64(GroundSlots)*4); mGroundZero=Buffer(device,UINT64(GroundSlots)*32); // committed: zeroed
-    mMisses=Buffer(device,UINT64(MissCapacity)*16); mMissArgs=Buffer(device,16);
-    mMissArgsReset=CreateBuffer(device,16,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    mMisses=Buffer(device,UINT64(MissCapacity)*32); mMissArgs=Buffer(device,512);
+    mMissArgsReset=CreateBuffer(device,512,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     {
         UINT* reset=nullptr; CD3DX12_RANGE none(0,0);
         Check(mMissArgsReset->Map(0,&none,reinterpret_cast<void**>(&reset)),"Plant ground reset mapping failed.");
-        reset[0]=0; reset[1]=1; reset[2]=1; reset[3]=0; // no group, 1, 1; no tile
+        memset(reset,0,512);
+        reset[0]=0; reset[1]=1; reset[2]=1; reset[3]=0;     // offset 0: ground probe jobs (groups, 1, 1, count)
+        reset[64]=0; reset[65]=1; reset[66]=1; reset[67]=0; // offset 256: deferred tiles for Pass 2 (groups, 1, 1, count)
         mMissArgsReset->Unmap(0,nullptr);
     }
     CD3DX12_ROOT_PARAMETER sp[4]; sp[0].InitAsUnorderedAccessView(0); sp[1].InitAsUnorderedAccessView(1);
@@ -60,8 +62,10 @@ void PlanetPlantPlacement::Scan(ID3D12GraphicsCommandList* list,UINT length) {
 void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignature* objectRoot,ID3D12CommandSignature* dispatchSignature,
     D3D12_GPU_VIRTUAL_ADDRESS frame,ID3D12Resource* mesh,ID3D12Resource* instances,ID3D12Resource* counters,
     D3D12_GPU_DESCRIPTOR_HANDLE materials,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE tectonics,
-    const void* placementConstants,UINT constantWords,UINT planes,UINT activeSlices,D3D12_GPU_DESCRIPTOR_HANDLE foldTable) {
-    if (activeSlices == 0) return;
+    const void* placementConstants,UINT constantWords,UINT planes,UINT activeSlices,D3D12_GPU_DESCRIPTOR_HANDLE foldTable,
+    ID3D12QueryHeap* tsHeap,UINT tsBase) {
+    auto stamp=[&](UINT idx) { if (tsHeap) list->EndQuery(tsHeap,D3D12_QUERY_TYPE_TIMESTAMP,tsBase+idx); };
+    if (activeSlices == 0) { for (UINT i=0;i<7;++i) stamp(i); return; }
     const UINT tileCount=512*512*activeSlices*planes;
 
     auto bindObject=[&](bool heavy) {
@@ -100,14 +104,17 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     }
     {
         auto toCopy=CD3DX12_RESOURCE_BARRIER::Transition(mMissArgs.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST);
-        list->ResourceBarrier(1,&toCopy); list->CopyBufferRegion(mMissArgs.Get(),0,mMissArgsReset.Get(),0,16);
+        list->ResourceBarrier(1,&toCopy); list->CopyBufferRegion(mMissArgs.Get(),0,mMissArgsReset.Get(),0,512);
         auto toWrite=CD3DX12_RESOURCE_BARRIER::Transition(mMissArgs.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         list->ResourceBarrier(1,&toWrite);
     }
+    stamp(0);
     bindObject(false); bindGround();
     list->SetComputeRootUnorderedAccessView(6,mMisses->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(7,mMissArgs->GetGPUVirtualAddress());
     list->SetPipelineState(mCull.Get()); list->Dispatch(512/8,512/8,activeSlices*planes); Barrier(list);
+    stamp(1);
     Scan(list,tileCount);
+    stamp(2);
     auto bindCompact=[&](UINT length,UINT capacity) {
         list->SetComputeRootSignature(mCompactRoot.Get());
         ID3D12Resource* resources[8]={mRecords.Get(),mValues.Get(),mOffsets.Get(),mTotals.Get(),mTiles.Get(),mTileDispatch.Get(),counters,mMasks.Get()};
@@ -116,6 +123,7 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     };
     bindCompact(tileCount,TileCapacity); list->SetPipelineState(mCompact.Get()); list->Dispatch((tileCount+255)/256,1,1); Barrier(list);
     bindCompact(TileCapacity,SourceCapacity); list->SetPipelineState(mClear.Get()); list->Dispatch((TileCapacity+255)/256,1,1); Barrier(list);
+    stamp(3);
     const D3D12_RESOURCE_BARRIER beforeHeavy[2]={
         CD3DX12_RESOURCE_BARRIER::Transition(mTiles.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(mTileDispatch.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT) };
@@ -128,21 +136,52 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     list->SetComputeRootShaderResourceView(8,mMisses->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(9,mMissArgs->GetGPUVirtualAddress());
     list->SetPipelineState(mGroundPass.Get());
     list->ExecuteIndirect(dispatchSignature,1,mMissArgs.Get(),0,nullptr,0); Barrier(list);
-    const D3D12_RESOURCE_BARRIER missesToWrite[2]={
+    stamp(4);
+    // Reset probe jobs (offset 0) and deferred-tile dispatch (offset 256) before lean Pass 1 placement.
+    const D3D12_RESOURCE_BARRIER missesResetPre[2]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mMisses.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mMissArgs.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,D3D12_RESOURCE_STATE_COPY_DEST) };
+    list->ResourceBarrier(2,missesResetPre);
+    list->CopyBufferRegion(mMissArgs.Get(),0,mMissArgsReset.Get(),0,512);
+    const D3D12_RESOURCE_BARRIER beforePass1[3]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mMissArgs.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        beforeHeavy[0], beforeHeavy[1] };
+    list->ResourceBarrier(3,beforePass1);
+    bindObject(true); bindGround();
+    list->SetComputeRootUnorderedAccessView(6,mMisses->GetGPUVirtualAddress());
+    list->SetComputeRootUnorderedAccessView(7,mMissArgs->GetGPUVirtualAddress());
+    list->SetPipelineState(mPlacement.Get());
+    list->ExecuteIndirect(dispatchSignature,1,mTileDispatch.Get(),0,nullptr,0); Barrier(list);
+    // Evaluate any uncached plant/transport exact-ground probe jobs in full 64-lane waves (1 ReliefElevation copy),
+    // then re-run lean mPlacement ONLY on the deferred tiles (reading from mRecords and mMissArgs+256).
+    const D3D12_RESOURCE_BARRIER beforeProbe[5]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mMisses.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::Transition(mMissArgs.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT),
+        CD3DX12_RESOURCE_BARRIER::Transition(mTiles.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mTileDispatch.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mRecords.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) };
+    list->ResourceBarrier(5,beforeProbe);
+    list->SetComputeRootShaderResourceView(8,mMisses->GetGPUVirtualAddress());
+    list->SetComputeRootShaderResourceView(9,mMissArgs->GetGPUVirtualAddress());
+    list->SetComputeRootUnorderedAccessView(11,mTiles->GetGPUVirtualAddress()); // unused in probe & Pass 2; avoids SRV/UAV aliasing on mRecords
+    list->SetPipelineState(mGroundPass.Get());
+    list->ExecuteIndirect(dispatchSignature,1,mMissArgs.Get(),0,nullptr,0); Barrier(list);
+    list->SetComputeRootShaderResourceView(8,mRecords->GetGPUVirtualAddress());
+    list->SetComputeRootShaderResourceView(9,mMissArgs->GetGPUVirtualAddress()+256);
+    list->SetPipelineState(mPlacement.Get());
+    list->ExecuteIndirect(dispatchSignature,1,mMissArgs.Get(),256,nullptr,0); Barrier(list);
+    mGroundParity^=1u;
+    stamp(5);
+    const D3D12_RESOURCE_BARRIER afterHeavy[3]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mRecords.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
         CD3DX12_RESOURCE_BARRIER::Transition(mMisses.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
         CD3DX12_RESOURCE_BARRIER::Transition(mMissArgs.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
-    list->ResourceBarrier(2,missesToWrite);
-    list->ResourceBarrier(2,beforeHeavy); bindObject(true); bindGround(); list->SetPipelineState(mPlacement.Get());
-    mGroundParity^=1u;
-    list->ExecuteIndirect(dispatchSignature,1,mTileDispatch.Get(),0,nullptr,0); Barrier(list);
-    const D3D12_RESOURCE_BARRIER afterHeavy[2]={
-        CD3DX12_RESOURCE_BARRIER::Transition(mTiles.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-        CD3DX12_RESOURCE_BARRIER::Transition(mTileDispatch.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
-    list->ResourceBarrier(2,afterHeavy);
+    list->ResourceBarrier(3,afterHeavy);
     Scan(list,TileCapacity);
     list->SetComputeRootSignature(mCompactRoot.Get());
     ID3D12Resource* scatterResources[6]={mMasks.Get(),mScratch.Get(),instances,mOffsets.Get(),mTotals.Get(),counters};
     for (UINT i=0;i<6;++i) list->SetComputeRootUnorderedAccessView(i,scatterResources[i]->GetGPUVirtualAddress());
     const UINT scatterSettings[2]={TileCapacity,SourceCapacity}; list->SetComputeRoot32BitConstants(8,2,scatterSettings,0);
     list->SetPipelineState(mScatter.Get()); list->Dispatch((TileCapacity+255)/256,1,1); Barrier(list);
+    stamp(6);
 }

@@ -77,7 +77,10 @@ protected:
     void UpdateCamera(float dt);
     void Draw();
     void UpdateTitle(float dt, double clearance, double halfWidth, UINT ringCount);
-    void ReadGpuTimes();
+    void ReadGpuTimes(UINT slot);
+    void SelectFrameSlot(UINT slot);
+    void WaitForSlot(UINT slot);
+    void RetireSlot(UINT slot);
 
     static LRESULT CALLBACK WindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -290,13 +293,15 @@ protected:
     std::wstring mGpuName;
     std::wstring mMainWndCaption = L"MyPlanetEngine";
 
-    static const UINT FrameCount = 2;
+    static const UINT FrameCount = 3;
+    static const UINT InFlightCount = 2;
 
     ComPtr<ID3D12Device> md3dDevice;
     ComPtr<IDXGISwapChain3> mSwapChain;
     ComPtr<ID3D12CommandQueue> mCommandQueue;
     ComPtr<ID3D12DescriptorHeap> mRtvHeap;
     ComPtr<ID3D12Resource> mRenderTargets[FrameCount];
+    ComPtr<ID3D12CommandAllocator> mCommandAllocators[InFlightCount];
     ComPtr<ID3D12CommandAllocator> mCommandAllocator;
     ComPtr<ID3D12GraphicsCommandList> mCommandList;
     ComPtr<ID3D12Fence> mFence;
@@ -312,11 +317,14 @@ protected:
     ComPtr<ID3D12PipelineState> mAirlessDepthPSO,mAirlessShadePSO,mAirlessWirePSO;
     ComPtr<ID3D12PipelineState> mAirlessObjectCandidatesPSO,mAirlessObjectPlacementPSO,mAirlessObjectPSO;
     ComPtr<ID3D12PipelineState> mTerrainShadeScreenPSO; // the same under a full screen relief, without its contour
+    ComPtr<ID3D12PipelineState> mTerrainShadeFarPSO;    // far terrain (>= 44 m footprint, >= 10 km): no close-up textures/near flora
     // Both near the ground, with the rock's near detail (PixelShaderNear.hlsl): under NearDetailClearance (m) above it,
     // where its pixels come under 25 cm; higher up its code, never run, cost up to 0.1 ms.
     ComPtr<ID3D12PipelineState> mTerrainShadeNearPSO, mTerrainShadeScreenNearPSO;
+    ComPtr<ID3D12PipelineState> mTerrainDiagnosticPSO;
     ComPtr<ID3D12PipelineState> mCorniceDepthPSO, mCorniceWirePSO;
     ComPtr<ID3D12PipelineState> mCorniceShadePSO, mCorniceScreenPSO, mCorniceNearPSO, mCorniceScreenNearPSO;
+    ID3D12PipelineState* EnsureDiagnosticTerrainPSO();
     static constexpr double NearDetailClearance = 1000.0;
     ComPtr<ID3D12PipelineState> mComputePSO;
     ComPtr<ID3D12PipelineState> mTerrainFoldPSO, mTerrainFoldSourcePSO;
@@ -325,8 +333,10 @@ protected:
         XMINT4 chart, origin[TERRAIN_FOLD_GRID_LEVELS];
         double eye[4];
     };
-    ComPtr<ID3D12Resource> mFoldAtlas, mFoldGridBuffer;
+    ComPtr<ID3D12Resource> mFoldAtlas, mFoldGridBuffers[InFlightCount], mFoldGridBuffer;
+    FoldFrame* mFoldGridSlots[InFlightCount] = {};
     FoldFrame* mFoldGrid = nullptr;
+    FoldFrame mLastFoldGrid = {};
     ComPtr<ID3D12PipelineState> mComputePairsPSO; // the same, in a flight: the lattice in pairs of floats (round 8)
 
     // High dynamic range: the scene renders in linear light into mHdrTarget, then the tone map pass
@@ -339,6 +349,7 @@ protected:
     std::array<ComPtr<ID3D12Resource>,Celestial::AirlessAtlasSlots> mAirlessMaterial;
     ComPtr<ID3D12RootSignature> mCelestialRoot;
     ComPtr<ID3D12PipelineState> mGalaxyPSO, mStarsPSO, mCelestialBodiesPSO, mEarthProxyBlendPSO;
+    ComPtr<ID3D12Resource> mGalaxyCube;
     ComPtr<ID3D12DescriptorHeap> mSrvHeap; // shader visible, see the Descriptor enum in D3DApp.cpp
     ComPtr<ID3D12RootSignature> mPostRootSignature;
     ComPtr<ID3D12PipelineState> mAtmospherePSO; // the clouds and the air over the scene in one pass, into mComposite
@@ -359,9 +370,10 @@ protected:
     ComPtr<ID3D12RootSignature> mWaterSsrRoot;
     ComPtr<ID3D12PipelineState> mWaterSsrTracePso, mWaterSsrResolvePso;
     bool mWaterSsrEnabled = true;
-    ComPtr<ID3D12Resource> mWaterGuardColor, mWaterGuardSun, mWaterGuardDepth, mWaterGuardFrame, mWaterGuardIndices;
+    ComPtr<ID3D12Resource> mWaterGuardColor, mWaterGuardSun, mWaterGuardDepth, mWaterGuardFrames[InFlightCount], mWaterGuardFrame, mWaterGuardIndices;
     ComPtr<ID3D12PipelineState> mWaterGuardTerrainPso, mWaterGuardDemandPso;
     ComPtr<ID3D12Resource> mWaterGuardDemand, mWaterGuardZero;
+    FrameConstants* mWaterGuardConstantSlots[InFlightCount] = {};
     FrameConstants* mWaterGuardConstants = nullptr;
     D3D12_INDEX_BUFFER_VIEW mWaterGuardIndexView = {};
     UINT mWaterGuardWidth = 0, mWaterGuardHeight = 0;
@@ -411,6 +423,29 @@ protected:
     bool mTerrainKept = false; // the terrain's buffers hold what its passes computed from mTerrainInputs
     bool mTerrainSlid = false;  // the previous frame's mesh had slid
     bool mTerrainPairs = false; // the terrain's buffers come from the lattice in pairs of floats (round 8)
+    struct ObjectPlacementInputs {
+        double cam[3], foot[3];
+        float pixelAngle;
+        UINT flags, planeCount;
+        INT32 planes[3][4];
+        XMFLOAT4 detailOrigin, planetSeason, foliageShadowInfo, cityLandGrid;
+        INT32 detailAnchor[4];
+        UINT erosionMode[4], taaBits, plantEpoch, activeMoon, stateMask;
+    };
+    ObjectPlacementInputs mObjectInputs = {};
+    bool mObjectPlacementKept = false;
+    bool mObjectPlacementRanPlants = false;
+    // Persistent 2-table exact-ground & rejected-cell cache for ObjectCandidates/ObjectPlacement (ObjectPlacement.hlsl).
+    static const UINT ObjGroundSlots = 1u << 18; // OBJ_GROUND_BUCKETS (1<<15) * 8 slots/bucket
+    struct ObjGroundKey {
+        UINT plantEpoch, activeMoon, surfaceFlags, taaBits, flags;
+        UINT erosionMode[4];
+        XMFLOAT4 planetSeason, cityLandGrid;
+    };
+    ComPtr<ID3D12Resource> mObjGround, mObjGroundClaims, mObjGroundZero;
+    ObjGroundKey mObjGroundKey = {};
+    UINT mObjGroundParity = 0;
+    bool mObjGroundReset = true;
 
     Glare mGlare; // the lens's glare over the composite image, with MYPLANETENGINE_GLARE
     Adaptation mAdaptation; // the eye's local adaptation, a pyramid of the image's light read by the tone map
@@ -442,24 +477,34 @@ protected:
     static constexpr float CloudWeatherView = 33.0f, CloudShadowView = 34.0f;
     // The fresh light and data, one texel per 4x4 tile, then per 2x2 quad for the drifted pixels (PSCloudTraceHalf).
     ComPtr<ID3D12Resource> mCloudFresh[4], mCloudHistory[2][3]; // [the history read this frame][light, data, spread]
-    ComPtr<ID3D12PipelineState> mCloudTracePSO, mCloudHalfPSO, mCloudResolvePSO;
+    ComPtr<ID3D12PipelineState> mCloudTracePSO, mCloudHalfPSO, mCloudResolvePSO, mCloudResolveFullPSO, mCloudFallbackPSO;
+    ComPtr<ID3D12Resource> mCloudFallbackList, mCloudFallbackArgs, mCloudFallbackArgsStart;
+    ComPtr<ID3D12CommandSignature> mCloudFallbackSignature;
+    static const UINT CloudFallbackCapacity = 1048576u;
     UINT mCloudHistoryIndex = 0, mCloudFrame = 0;
     bool mCloudHistoryValid = false;
     Vec3d mCloudPrevCam = {}, mCloudPrevAxes[3] = {}, mCloudPrevSun = {};
     double mCloudPrevWind = 0.0;
     bool mCloudPrevReference = false, mCloudPrevEnabled = false;
-    ComPtr<ID3D12Resource> mCloudConstantBuffer;
-    CloudFrame* mCloudConstants = nullptr;
-    ComPtr<ID3D12Resource> mShipCloudConstantBuffer;
+    ComPtr<ID3D12Resource> mCloudConstantBuffers[InFlightCount], mCloudConstantBuffer;
+    CloudFrame* mCloudConstantSlots[InFlightCount] = {};
+    CloudFrame mCpuCloudConstants = {};
+    CloudFrame* mCloudConstants = &mCpuCloudConstants;
+    ComPtr<ID3D12Resource> mShipCloudConstantBuffers[InFlightCount], mShipCloudConstantBuffer;
+    CloudFrame* mShipCloudConstantSlots[InFlightCount] = {};
     CloudFrame* mShipCloudConstants = nullptr; // same weather, evaluated at the ship, independent of the camera
     Vec3d mSunDir = {}; // keys O and P turn it around the planet's axis
     Vec3d mStartSunDir = {}; // the sun at startup, for the test views that give none
 
-    ComPtr<ID3D12Resource> mConstantBuffer;
-    FrameConstants* mConstants = nullptr;
-    ComPtr<ID3D12Resource> mNadirConstantBuffer; // the frame's constants, the mesh kept for the exact samples
+    ComPtr<ID3D12Resource> mConstantBuffers[InFlightCount], mConstantBuffer;
+    FrameConstants* mConstantSlots[InFlightCount] = {};
+    FrameConstants mCpuConstants = {};
+    FrameConstants* mConstants = &mCpuConstants;
+    ComPtr<ID3D12Resource> mNadirConstantBuffers[InFlightCount], mNadirConstantBuffer; // the frame's constants, the mesh kept for the exact samples
+    FrameConstants* mNadirConstantSlots[InFlightCount] = {};
     FrameConstants* mNadirConstants = nullptr;   // in a flight (round 8)
     ComPtr<ID3D12Resource> mFaceVertexBuffer; // written by the compute shader, then its horizon and shadow height
+    ComPtr<ID3D12Resource> mFaceHeightBuffer; // compact 4-byte clamped elevation sidecar for Horizon.hlsl (NaN when culled)
     ComPtr<ID3D12PipelineState> mHorizonPSO; // the march toward the sun: horizon and shadow height (Horizon.hlsl)
     ComPtr<ID3D12Resource> mFinePositions; // the fine grid: positions and elevations
     ComPtr<ID3D12Resource> mFineNormals;   // its normals, read by the pixel shader
@@ -468,10 +513,22 @@ protected:
     ComPtr<ID3D12PipelineState> mFineNormalsPSO;
     // The face's cells sorted by the pixel shader they need (TerrainContourCells.hlsl): their indices, the whole shader's,
     // then from 6 n^2 the others'; their two indexed draws' arguments, and those arguments' starting values.
-    ComPtr<ID3D12RootSignature> mContourCellsRootSignature;
-    ComPtr<ID3D12PipelineState> mContourCellsPSO;
+    ComPtr<ID3D12RootSignature> mContourCellsRootSignature, mRingChunksRoot;
+    ComPtr<ID3D12PipelineState> mContourCellsPSO, mRingChunksPSO;
     ComPtr<ID3D12Resource> mContourCellLists, mContourCellArgs, mContourCellArgsStart;
+    static const UINT RingChunksPerRing = RingVertexCount / 64; // max disjoint same-bucket runs per ring (768/32/2 = 12)
+    static const UINT MaxRingChunks = MaxRings * RingChunksPerRing;
+    static const UINT RingChunkBuckets = 7;
+    ComPtr<ID3D12Resource> mRingChunkArgs, mRingChunkCounts, mRingChunkCountsZero;
     D3D12_INDEX_BUFFER_VIEW mContourCellView = {};
+    // Temporal 2x2-quad-aligned terrain reuse (TerrainTemporalReproject.hlsl).
+    ComPtr<ID3D12RootSignature> mTerrainTemporalRoot;
+    ComPtr<ID3D12PipelineState> mTerrainTemporalPSO;
+    ComPtr<ID3D12Resource> mTerrainDepthCopy[2], mPrevVisibleDepth, mTerrainShadeDepth;
+    ComPtr<ID3D12Resource> mTerrainHistoryHdr, mTerrainHistorySun, mTerrainHistoryMeta[2];
+    UINT mTerrainHistoryIndex = 0, mTerrainTemporalFrame = 0;
+    bool mTerrainHistoryValid = false, mTerrainFullMode = false;
+    Vec3d mPrevTerrainSunDir = {};
     // The screen relief (ScreenRelief.hlsl): the relief under each texel of ScreenReliefScale pixels.
     ComPtr<ID3D12Resource> mScreenPositions;
     ComPtr<ID3D12PipelineState> mScreenReliefPSO, mScreenRiversPSO, mScreenRiverTexelPSO;
@@ -480,7 +537,7 @@ protected:
     ComPtr<ID3D12Resource> mScreenWork;
     ComPtr<ID3D12Resource> mScreenRiverCounter, mScreenRiverDispatch;
     ComPtr<ID3D12Resource> mScreenRiverFallback;
-    static const UINT ScreenTimestampCount = 39;
+    static const UINT ScreenTimestampCount = 72;
     UINT mScreenWorkTexels = 0;
     static const UINT ScreenWorkBytes = (4 + 41) * sizeof(float); // ScreenReliefWork.hlsli
     struct ScreenInputs {
@@ -496,7 +553,7 @@ protected:
     static constexpr double ScreenReliefLow = 150e3, ScreenReliefHigh = 200e3; // its weight's rise, camera altitude (m)
     ComPtr<ID3D12Resource> mIndexBuffer;
     D3D12_INDEX_BUFFER_VIEW mIndexBufferView = {};
-    ComPtr<ID3D12Resource> mReadbackBuffer;   // the dedicated nadir sample, to know the ground height
+    ComPtr<ID3D12Resource> mReadbackBuffers[InFlightCount], mReadbackBuffer;   // the dedicated nadir sample, to know the ground height
     // The planet map (PlanetMap.h): the relief on a cube fixed on the planet, drained, once at startup.
     ComPtr<ID3D12Resource> mPlanetMap;
     void CreatePlanetMap(const Tectonics::Map& tectonics);
@@ -573,12 +630,13 @@ protected:
                              SinkRatio, GapPixels, TuftsPlaced, TuftArguments, TuftInstances, PlantsPlaced = 21, PlantInstances = 23,
                              PlantFloating = 27, PlantGap, PlantsCoarse, PlantCoarseInstances = 31,
                              DeadwoodPlaced = COUNT_DEADWOOD, DeadwoodArguments = DEADWOOD_ARGUMENTS,
-                             OutcropsPlaced = COUNT_OUTCROPS, OutcropArguments = OUTCROP_ARGUMENTS, ObjectCounters = MEADOW_GROUPS_DRAWN + 1 };
+                             OutcropsPlaced = COUNT_OUTCROPS, OutcropArguments = OUTCROP_ARGUMENTS, ObjectCounters = TUFT_PREP_DISPATCH + 3 };
     static constexpr float ObjectsView = 13.0f; // the objects' diagnostic view, MYPLANETENGINE_VIEW=objects
     static constexpr float HeightView = 25.0f;  // the height seen over the ground, then the distance: every object drawn
-    ComPtr<ID3D12RootSignature> mObjectRootSignature;
+    ComPtr<ID3D12RootSignature> mObjectRootSignature, mTuftPrepRoot;
     ComPtr<ID3D12PipelineState> mObjectCandidatesPSO; // the first pass, light: the candidates that may be seen
     ComPtr<ID3D12PipelineState> mObjectPlacementPSO;  // the second, heavy: their ground, kept or not
+    ComPtr<ID3D12PipelineState> mTuftPrepPSO;
     ComPtr<ID3D12CommandSignature> mObjectDispatchSignature;
     ComPtr<ID3D12PipelineState> mObjectPSO;
     ComPtr<ID3D12PipelineState> mTuftPSO;
@@ -586,11 +644,12 @@ protected:
     ComPtr<ID3D12PipelineState> mOutcropPSO, mOutcropShadowPSO;
     ComPtr<ID3D12CommandSignature> mObjectCommandSignature;
     ComPtr<ID3D12Resource> mObjectInstances;
+    ComPtr<ID3D12Resource> mTuftPrepBuffer;
     ComPtr<ID3D12Resource> mObjectCounters;
     ComPtr<ID3D12Resource> mObjectCandidates;    // the first pass's list
     ComPtr<ID3D12Resource> mObjectDispatch;      // the second pass's dispatch, then the candidates' count
     ComPtr<ID3D12Resource> mObjectCountersReset; // upload: the arguments with no instance, the measures at 0; the dispatch
-    ComPtr<ID3D12Resource> mObjectReadback;
+    ComPtr<ID3D12Resource> mObjectReadbacks[InFlightCount], mObjectReadback;
     ComPtr<ID3D12Resource> mObjectInstancesReadback; // in batch mode, with MYPLANETENGINE_OBJECT_LIST or _CENSUS
     ComPtr<ID3D12Resource> mShapeVertices; // the rocks', then the tufts' from mTuftShapeOffset bytes
     ComPtr<ID3D12Resource> mShapeIndices;  // the same, one index list per class
@@ -611,7 +670,7 @@ protected:
 
     // GPU timestamps: frame start, after terrain compute, frame end, object placement/draw, then the atmosphere pass and its clouds.
     ComPtr<ID3D12QueryHeap> mTimestampHeap;
-    ComPtr<ID3D12Resource> mTimestampBuffer;
+    ComPtr<ID3D12Resource> mTimestampBuffers[InFlightCount], mTimestampBuffer;
     UINT64 mTimestampFrequency = 0;
     double mComputeMs = 0.0; // summed over the title period
     double mScreenReliefMs = 0.0; // the screen-space relief, separated from reusable mesh/fine terrain
@@ -625,8 +684,9 @@ protected:
     // The performance bench (tools/banc_perf.py): each pass's time, the last frame's and summed over a batch job's samples.
     // The GPU passes first, then the CPU's frame (ms): preparation, recording, submission and present, the wait for the
     // GPU, the cadence (from one present to the next), and the GPU idle between two frames.
-    static const UINT PerfGpu = 14, PerfPasses = PerfGpu + 6;
+    static const UINT PerfGpu = 14, PerfPasses = PerfGpu + 6, SubperfCount = 46;
     double mPerfLast[PerfPasses] = {}, mPerfSum[PerfPasses] = {};
+    double mSubperfLast[SubperfCount] = {}, mSubperfSum[SubperfCount] = {};
     double mPerfScreenLast = 0.0;
     double mPerfScreenParts[6] = {};
     double mPerfTerrainParts[4] = {}; // mesh, horizon, fine positions, fine normals
@@ -672,10 +732,32 @@ protected:
     ComPtr<ID3D12Resource> mCaptureBuffer;
     ComPtr<ID3D12Resource> mScreenCaptureBuffer; // optional raw field verification with native captures
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT mCaptureFootprint = {};
+    struct SlotMeta {
+        UINT64 fence = 0;
+        bool pending = false;
+        bool ranFoliage = false;
+        bool usePlantHiZ = false;
+        bool screenUpdated = false;
+        bool ranSurface = false;
+        bool ranOcean = false;
+        bool worldPending = false;
+        bool readNadir = false;
+        bool isBatch = false;
+        bool batchReset = false;
+        bool batchSample = false;
+        UINT teleportGen = 0;
+        Vec3d worldProbePos = {};
+        double worldProbeWeatherTime = 0.0;
+        LARGE_INTEGER cpuMarks[5] = {};
+    };
+    SlotMeta mSlots[InFlightCount] = {};
+    UINT mFrameSlot = 0;
+    UINT mTeleportGen = 0;
+    bool mRanPlantPlacement = false;
     void ReadBatch();
     UINT BatchCaptureFrame() const;
     bool BeginBatchFrame();
-    void SumBatchTimes(const LARGE_INTEGER (&cpuMarks)[5], bool usePlantHiZ);
+    void SumBatchTimes(const SlotMeta& meta);
     void SaveCapture(bool batchCapture, UINT trembleIndex);
 
     // Offline film: independent ship and camera poses, fixed clock, global frame numbers.
@@ -882,7 +964,7 @@ protected:
     double mWalkNoticeUntil = 0.0;
     ComPtr<ID3D12PipelineState> mWalkGroundPSO, mWalkSourcePSO, mWorldSoundPSO;
     ComPtr<ID3D12RootSignature> mWalkColumnRoot, mWorldSoundRoot;
-    ComPtr<ID3D12Resource> mWalkPoints, mWalkSource, mWalkGround, mWalkReadback, mWorldSound, mWorldReadback;
+    ComPtr<ID3D12Resource> mWalkPoints, mWalkSource, mWalkGround, mWalkReadback, mWorldSound, mWorldReadbacks[InFlightCount], mWorldReadback;
     XMFLOAT4 mHabitat[6] = {}; // habitat/weather, foot contacts, then observer canopy/height
     // b1 of the resolve root, shared by airborne particles, the lightning and the suit.
     struct WeatherVisualFrame {
@@ -940,7 +1022,7 @@ protected:
     void ToggleWalking();
     void UpdateWalking(float dt);
     void QueueWorldSound();
-    void ReadWorldSound();
+    void ReadWorldSound(UINT slot);
     void UpdateWorldSound(float dt);
     void ShipSound(ShipCue cue, float gain = 1.0f, float pitch = 1.0f);
     void UpdateShipSounds();
@@ -1022,4 +1104,5 @@ protected:
     LARGE_INTEGER mLastTime = {};
     float mTitleTimer = 0.0f;
     UINT mTitleFrames = 0;
+    UINT mTitleGpuFrames = 0;
 };

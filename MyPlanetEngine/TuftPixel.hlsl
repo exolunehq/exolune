@@ -1,5 +1,6 @@
 // The grass tufts (docs/spec-objets-proximite.md): seamless ground-matched swards with golden seedhead plumes,
 // restrained meadow wildflowers, sunlit chlorophyll translucency, and rolling wind-gust shimmer.
+#define OBJECT_IS_TUFT
 #include "Planet.hlsli"
 #include "PlanetSettings.hlsli"
 #define TERRAIN_BELOW_ATMOSPHERE
@@ -9,12 +10,9 @@
 #include "Meadow.hlsli"
 #include "CanopyOpticsLayout.hlsli"
 #include "CanopyLighting.hlsli"
-#include "Mesh.hlsli"
-#include "Materials.hlsli"
-#include "Shadows.hlsli"
 #include "FoliageShadow.hlsli"
 
-StructuredBuffer<FaceVertex> objectGround : register(t4);
+StructuredBuffer<TuftPrepData> tuftPrep : register(t7);
 
 float4 PSMain(ObjectPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
 {
@@ -77,27 +75,19 @@ float4 PSMain(ObjectPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
     if (CanopyHandoffEnabled()) albedo=lerp(albedo,input.albedo,farBlend);
     albedo = saturate(albedo);
 
-    const float h = max(input.elevation, 0.0) / 1000.0, muS = dot(up, sun), haze = RegionalGround(PlanetDirection(up));
+    const float muS = dot(up, sun);
     // Deep soft root ambient occlusion up close; rises smoothly with distance so far grass merges seamlessly with terrain tone.
     const float shade = lerp(lerp((meadow || leafOptics) ? 0.76 : 0.50, 1.0, pow(rise, 0.62)), lerp(0.88, 1.0, rise), farBlend);
-    float skyVis = 1.0, terrainSun = 1.0;
-    uint4 groundIds; float2 groundWeights;
-    if (up.z > 0.05 && MeshCell(up.xy * (faceParams.y / up.z), groundIds, groundWeights))
-    {
-        skyVis = clamp(Bilinear(float4(objectGround[groundIds.x].skyVis, objectGround[groundIds.y].skyVis,
-                                       objectGround[groundIds.z].skyVis, objectGround[groundIds.w].skyVis), groundWeights), 0.25, 1.0);
-        const float horizon = Bilinear(float4(objectGround[groundIds.x].horizon, objectGround[groundIds.y].horizon,
-                                              objectGround[groundIds.z].horizon, objectGround[groundIds.w].horizon), groundWeights);
-        terrainSun = SunAboveHorizon(muS, horizon, 0.0);
-    }
-    const CanopyTransport transport = CanopyLight(input.canopy, 0.0, muS);
+    const TuftPrepData prep = tuftPrep[input.instanceId];
+    const float3 beam = prep.beamSkyVis.xyz;
+    const float skyVis = prep.beamSkyVis.w;
+    const float3 sky = prep.skyDirect.xyz;
+    const float transportDirect = prep.skyDirect.w;
+    const float3 sunTrans = prep.sunTransScat.xyz;
     const float2 fShadow = SampleFoliageShadow(input.pos, bentUp, sun, false);
-    const float directVis = ComposeCanopyDirect(transport.direct, fShadow.x, fShadow.y, 1.0);
-    const float3 sunTrans = SunTransmittance(h, muS, haze);
-    const float3 beam = SUN_ILLUMINANCE * sunTrans * terrainSun;
-    const float3 canopyBounce = beam * transport.sunScatter * float3(0.45, 0.65, 0.32);
+    const float directVis = ComposeCanopyDirect(transportDirect, fShadow.x, fShadow.y, 1.0);
+    const float3 canopyBounce = beam * prep.sunTransScat.w * float3(0.45, 0.65, 0.32);
     const float3 sunColour = beam * directVis;
-    const float3 sky = SkyIrradiance(h, muS, haze) * ForestSkyTransmission(transport);
 
     const float nl = dot(normal, sun);
     const float wrapLit = lerp(max(nl + 0.30, 0.0) / 1.69, saturate(muS), turfBlend);
@@ -129,7 +119,7 @@ float4 PSMain(ObjectPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
     if (leafOptics)
         skyDir += sky * (skyVis * SkyHemisphere(-dot(normal, up)) * 0.16 * rise * (1.0 - turfBlend));
     const float skyHemi = SkyHemisphere(dot(normal, up));
-    const TerrainBounce tBounce = TerrainBounceIrradiance(GROUND_ALBEDO.xxx, beam * transport.direct, sky,
+    const TerrainBounce tBounce = TerrainBounceIrradiance(GROUND_ALBEDO.xxx, beam * transportDirect, sky,
                                                           normal, up, sun, muS, skyVis, 1.0);
     const float3 sunRad = (albedo / PI) * (sunColour * (wrapLit + trans * (1.0 - 0.85 * turfBlend)) * shade
                         + (canopyBounce * skyHemi + tBounce.sun) * shade)

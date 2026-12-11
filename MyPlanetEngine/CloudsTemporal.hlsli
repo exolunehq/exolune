@@ -392,7 +392,76 @@ int2 CloudTemporalFreshPixel()
 {
     const int2 phase = int2(cloudTemporal.xy);
     // Put the tile's ray on the quad lattice while preserving its 16-frame coverage.
-    return cloudWind.w > 0.5l ? ((phase & 1) << 1) | (phase >> 1) : phase;
+    return ((float)cloudWind.w) > 0.5 ? ((phase & 1) << 1) | (phase >> 1) : phase;
+}
+
+// Lightweight drift-only check for PSCloudTraceHalf: skips cloudHistory0 reads and 5-tap Catmull-Rom
+// since PSCloudTraceHalf only needs to know whether history was seen and has drifted/turned.
+bool CloudTemporalCheckDrift(int2 pixel, float3 view, float rayEnd, float entryKm, float2 size)
+{
+    float guessKm = cloudHistory1.Load(int3(pixel, 0)).x;
+    if (guessKm <= 0.0)
+        guessKm = max(entryKm, 1.0);
+    float prevDistanceKm;
+    float2 prevPixel = CloudTemporalPrevPixel(view * guessKm, cloudPrevQ[0], cloudPrevQ[1], cloudPrevQ[2],
+        size, prevDistanceKm);
+    if (CloudTemporalInside(prevPixel, size))
+    {
+        const float refinedKm = cloudHistory1.Load(int3(prevPixel, 0)).x;
+        if (refinedKm > 0.0)
+        {
+            CloudTemporalPrevPixel(view * refinedKm, cloudPrevQ[0], cloudPrevQ[1], cloudPrevQ[2], size,
+                prevDistanceKm);
+            const float moveKm = refinedKm - prevDistanceKm;
+            guessKm = refinedKm + moveKm;
+            prevPixel = CloudTemporalPrevPixel(view * guessKm, cloudPrevQ[0], cloudPrevQ[1],
+                cloudPrevQ[2], size, prevDistanceKm);
+        }
+    }
+    if (!CloudTemporalInside(prevPixel, size))
+        return false;
+    int2 base;
+    float4 weights;
+    CloudTemporalFootprint(prevPixel, base, weights);
+    const bool still = all(abs(prevPixel - floor(prevPixel) - 0.5) < 0.01);
+    if (still)
+    {
+        base = int2(prevPixel);
+        weights = float4(1.0, 0.0, 0.0, 0.0);
+    }
+    float weightSum = 0.0, spreadKm = 0.0, historyDriftPx = 0.0;
+    [unroll]
+    for (int k = 0; k < 4; ++k)
+    {
+        const int2 t = CloudTemporalTap(base, k, int2(size));
+        const float4 tapData = cloudHistory1.Load(int3(t, 0));
+        const float w = CloudTemporalSameEnd(rayEnd, tapData.w, 0.03) ? weights[k] : 0.0;
+        if (w > 0.0)
+        {
+            const float2 tapPlace = cloudHistory2.Load(int3(t, 0));
+            weightSum += w;
+            spreadKm += w * tapPlace.x;
+            historyDriftPx += w * tapPlace.y;
+        }
+    }
+    if (weightSum < 0.05)
+        return false; // unseen (fillClouds), not drifted
+    spreadKm /= weightSum;
+    historyDriftPx /= weightSum;
+    const float reachKm = min(spreadKm, 0.5 * guessKm);
+    float unused;
+    const float2 nearPixel = CloudTemporalPrevPixel(view * (guessKm - reachKm), cloudPrevQ[0],
+        cloudPrevQ[1], cloudPrevQ[2], size, unused);
+    const float2 farPixel = CloudTemporalPrevPixel(view * (guessKm + reachKm), cloudPrevQ[0],
+        cloudPrevQ[1], cloudPrevQ[2], size, unused);
+    const float3 move = float3(cloudPrevQ[0].w, cloudPrevQ[1].w, cloudPrevQ[2].w);
+    const float prevKm = prevDistanceKm;
+    const float3 sight = float3(dot(cloudPrevQ[0].xyz, view), dot(cloudPrevQ[1].xyz, view),
+        dot(cloudPrevQ[2].xyz, view));
+    const float turn = length(move - dot(move, sight) * sight) / max(prevKm, 1.0e-3);
+    const float driftPx = historyDriftPx + 0.5 * length(farPixel - nearPixel)
+        + CLOUD_TEMPORAL_DRIFT_PX * abs(log(max(prevKm, 1.0e-3) / max(guessKm, 1.0e-3))) / CLOUD_TEMPORAL_ZOOM;
+    return driftPx > CLOUD_TEMPORAL_DRIFT_PX || turn > CLOUD_TEMPORAL_TURN;
 }
 
 // One pixel per 2x2 quad, traced where the history of one of the quad's pixels has drifted or turned, as in a fast
@@ -403,7 +472,7 @@ float4 PSCloudTraceHalf(float4 position : SV_POSITION, out float4 data : SV_TARG
     hdr.GetDimensions(size.x, size.y);
     const int2 quad = int2(position.xy) * 2, pixel = quad + CloudTemporalHalfPixel();
     data = float4(0.0, 0.0, -1.0, -1.0);
-    if (any(pixel >= int2(size)) || cloudTemporal.z < 0.5 || cloudCameraKm.w < 0.5l || !CloudTemporalHalfOn())
+    if (any(pixel >= int2(size)) || cloudTemporal.z < 0.5 || ((float)cloudCameraKm.w) < 0.5 || !CloudTemporalHalfOn())
         return float4(0.0, 0.0, 0.0, 1.0);
     bool drifted = false;
     [loop]
@@ -414,15 +483,7 @@ float4 PSCloudTraceHalf(float4 position : SV_POSITION, out float4 data : SV_TARG
         const float3 v = CloudViewFloat(float2(p) + 0.5, size);
         const float entryKm = CloudTemporalShellEntryKm(v);
         if (entryKm < (end > 0.0 ? end : 1.0e9))
-        {
-            bool seen;
-            float4 unusedLight;
-            float unusedDepth, unusedSpread, unusedDrift;
-            float2 unusedPrev;
-            const bool found = CloudTemporalLookup(p, v, CloudTemporalCloudEnd(v, end), entryKm, size, seen,
-                unusedLight, unusedDepth, unusedSpread, unusedDrift, unusedPrev);
-            drifted = seen && !found;
-        }
+            drifted = CloudTemporalCheckDrift(p, v, CloudTemporalCloudEnd(v, end), entryKm, size);
     }
     [branch]
     if (!drifted && !(cloudWind.w > 0.5l && all(pixel % CLOUD_TEMPORAL_TILE == CloudTemporalFreshPixel())))
@@ -509,6 +570,12 @@ struct CloudResolveOutput
     float4 skyTransport : SV_TARGET4;
 };
 
+#ifdef CLOUD_RESOLVE_DEFER_FALLBACK
+RWByteAddressBuffer cloudFallbackList : register(u0); // 32 bytes/item: uint4(packed, depth, spread, shadowT), uint4(light)
+RWByteAddressBuffer cloudFallbackArgs : register(u1); // D3D12_DRAW_ARGUMENTS: VertexCountPerInstance, 1, 0, 0
+static const uint CLOUD_FALLBACK_CAPACITY = 1048576u;
+#endif
+
 CloudResolveOutput PSCloudResolve(float4 position : SV_POSITION)
 {
     const int2 pixel = int2(position.xy);
@@ -522,7 +589,8 @@ CloudResolveOutput PSCloudResolve(float4 position : SV_POSITION)
 
     float4 light = float4(0.0, 0.0, 0.0, 1.0);
     float depthKm = 0.0, spreadKm = 0.0, shadowT = -1.0, driftPx = 0.0, cloudEnd = rayEnd;
-    if (cloudCameraKm.w > 0.5l)
+    bool traceClouds = false, traceShadow = false;
+    if (((float)cloudCameraKm.w) > 0.5)
     {
         const bool fresh = all(pixel % CLOUD_TEMPORAL_TILE == offset);
         const int2 tile = pixel / CLOUD_TEMPORAL_TILE;
@@ -531,7 +599,7 @@ CloudResolveOutput PSCloudResolve(float4 position : SV_POSITION)
         const float freshSpreadKm = freshData.y;
         const float3 view = CloudViewFloat(position.xy, size);
         cloudEnd = CloudTemporalCloudEnd(view, rayEnd);
-        bool fillClouds = false, traceClouds = false, traceShadow = false;
+        bool fillClouds = false;
 
         const float entryKm = CloudTemporalShellEntryKm(view);
         if (entryKm < (rayEnd > 0.0 ? rayEnd : 1.0e9)) // otherwise nothing to see before the surface
@@ -611,24 +679,51 @@ CloudResolveOutput PSCloudResolve(float4 position : SV_POSITION)
                 traceShadow = shadowT < 0.0;
             }
         }
-
-        [branch]
-        if (traceClouds || traceShadow)
-        {
-            // Where the history is missing or drifted, trace the central ray now, as in the single pass.
-            const CloudPixel traced = CloudTracePixel(cloudScene, position.xy, size, traceClouds,
-                traceShadow, false);
-            if (traceClouds)
-            {
-                light = float4(traced.cloudLight, dot(traced.transmission, 1.0 / 3.0));
-                depthKm = traced.depthKm;
-                spreadKm = traced.depthSpreadKm;
-                driftPx = 0.0;
-            }
-            if (traceShadow)
-                shadowT = traced.surfaceShadowT;
-        }
     }
+
+#ifdef CLOUD_RESOLVE_DEFER_FALLBACK
+    // Wave-compact rare fallback pixels into cloudFallbackList so PSCloudResolve stays lean (0 DP ops)
+    // and PSCloudFallback overwrites only those pixels via POINTLIST ExecuteIndirect into the same 5 RTVs.
+    const bool deferFallback = (traceClouds || traceShadow) && all(pixel < int2(size));
+    const uint waveCount = WaveActiveCountBits(deferFallback);
+    const uint waveRank = WavePrefixCountBits(deferFallback);
+    uint waveBase = 0u;
+    if (waveCount > 0u && WaveIsFirstLane())
+        cloudFallbackArgs.InterlockedAdd(0, waveCount, waveBase);
+    waveBase = WaveReadLaneFirst(waveBase);
+    if (deferFallback)
+    {
+        const uint slot = waveBase + waveRank;
+        if (slot < CLOUD_FALLBACK_CAPACITY)
+        {
+            const uint driftQ = (uint)clamp(round(saturate(driftPx / CLOUD_TEMPORAL_DRIFT_PX) * 63.0), 0.0, 63.0);
+            const uint packed = ((uint)pixel.x & 0xFFFu) | (((uint)pixel.y & 0xFFFu) << 12u)
+                              | (traceClouds ? (1u << 24u) : 0u) | (traceShadow ? (1u << 25u) : 0u)
+                              | (driftQ << 26u);
+            cloudFallbackList.Store4(32u * slot, uint4(packed, asuint(depthKm), asuint(spreadKm), asuint(shadowT)));
+            cloudFallbackList.Store4(32u * slot + 16u, asuint(light));
+        }
+        discard;
+        return (CloudResolveOutput)0;
+    }
+#else
+    [branch]
+    if (traceClouds || traceShadow)
+    {
+        // Where the history is missing or drifted, trace the central ray now, as in the single pass.
+        const CloudPixel traced = CloudTracePixel(cloudScene, position.xy, size, traceClouds,
+            traceShadow, false);
+        if (traceClouds)
+        {
+            light = float4(traced.cloudLight, dot(traced.transmission, 1.0 / 3.0));
+            depthKm = traced.depthKm;
+            spreadKm = traced.depthSpreadKm;
+            driftPx = 0.0;
+        }
+        if (traceShadow)
+            shadowT = traced.surfaceShadowT;
+    }
+#endif
 
     CloudPixel clouds;
     clouds.cloudLight = light.rgb;
@@ -643,5 +738,60 @@ CloudResolveOutput PSCloudResolve(float4 position : SV_POSITION)
     output.history2 = float2(spreadKm, driftPx);
     return output;
 }
+
+#ifndef CLOUD_RESOLVE_DEFER_FALLBACK
+struct CloudFallbackInput
+{
+    float4 position : SV_POSITION;
+    nointerpolation uint4 item0 : TEXCOORD0;  // packed(px,py,flags,driftQ), asuint(depthKm), asuint(spreadKm), asuint(shadowT)
+    nointerpolation float4 item1 : TEXCOORD1; // light
+};
+
+CloudResolveOutput PSCloudFallback(CloudFallbackInput input)
+{
+    const uint packed = input.item0.x;
+    const int2 pixel = int2(packed & 0xFFFu, (packed >> 12u) & 0xFFFu);
+    const bool traceClouds = (packed & (1u << 24u)) != 0u;
+    const bool traceShadow = (packed & (1u << 25u)) != 0u;
+    float4 light = input.item1;
+    float depthKm = asfloat(input.item0.y);
+    float spreadKm = asfloat(input.item0.z);
+    float shadowT = asfloat(input.item0.w);
+    float driftPx = (float)((packed >> 26u) & 63u) * (CLOUD_TEMPORAL_DRIFT_PX / 63.0);
+
+    const float4 scene = hdr.Load(int3(pixel, 0));
+    const float4 cloudScene = float4(scene.rgb, abs(scene.a));
+    const float rayEnd = cloudScene.a;
+    float2 size;
+    hdr.GetDimensions(size.x, size.y);
+    const float2 pxCenter = float2(pixel) + 0.5;
+    const float3 view = CloudViewFloat(pxCenter, size);
+    const float cloudEnd = CloudTemporalCloudEnd(view, rayEnd);
+
+    const CloudPixel traced = CloudTracePixel(cloudScene, pxCenter, size, traceClouds, traceShadow, false);
+    if (traceClouds)
+    {
+        light = float4(traced.cloudLight, dot(traced.transmission, 1.0 / 3.0));
+        depthKm = traced.depthKm;
+        spreadKm = traced.depthSpreadKm;
+        driftPx = 0.0;
+    }
+    if (traceShadow)
+        shadowT = traced.surfaceShadowT;
+
+    CloudPixel clouds;
+    clouds.cloudLight = light.rgb;
+    clouds.transmission = light.a;
+    clouds.depthKm = depthKm;
+    clouds.depthSpreadKm = spreadKm;
+    clouds.surfaceShadowT = shadowT >= 0.0 ? shadowT : 1.0;
+    CloudResolveOutput output;
+    output.composite = PreserveOceanMotion(CloudComposite(cloudScene, pxCenter, size, clouds, output.skyTransport), scene.a);
+    output.history0 = light;
+    output.history1 = float4(depthKm, rayEnd, shadowT, cloudEnd);
+    output.history2 = float2(spreadKm, driftPx);
+    return output;
+}
+#endif
 
 #endif // CLOUDS_TEMPORAL_HLSLI

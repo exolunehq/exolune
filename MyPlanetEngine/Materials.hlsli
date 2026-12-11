@@ -44,7 +44,7 @@ void LatticePoint(float3 q, int j, out uint3 cell, out float3 w)
     {
         const int s = -j;
         whole = detailAnchor.xyz >> s;
-        p = (q / unit + (float3)(detailAnchor.xyz & ((1 << s) - 1))) * exp2((float)j);
+        p = (q / unit + (float3)(detailAnchor.xyz & (int)((1u << (uint)s) - 1u))) * exp2((float)j);
     }
     const float3 c = floor(p);
     cell = uint3(whole + (int3)c);
@@ -87,16 +87,19 @@ float3 NoiseGradient(uint3 cell, float3 w)
 float3 Noise3(uint3 cell, float3 w)
 {
     const float3 u = w * w * w * (w * (w * 6.0 - 15.0) + 10.0);
+    const float3 w1 = 1.0 - u;
+    const float4 wxy = float4(w1.x * w1.y, u.x * w1.y, w1.x * u.y, u.x * u.y);
     float3 sum = 0.0;
     [unroll]
     for (uint k = 0; k < 8; ++k)
     {
         const uint3 o = uint3(k & 1u, (k >> 1) & 1u, k >> 2);
-        const float3 d = w - (float3)o, weights = lerp(1.0 - u, u, (float3)o);
+        const float3 d = w - (float3)o;
+        const float wt = wxy[k & 3u] * ((k & 4u) ? u.z : w1.z);
         const uint3 h = Hash(cell + o);
         const float3 a = asfloat(((h << 11u) & 0x7FE000u) | 0x3F800000u), b = asfloat(((h << 1u) & 0x7FE000u) | 0x3F800000u);
         const float3 c = asfloat(((h >> 9u) & 0x7FE000u) | 0x3F800000u);
-        sum += weights.x * weights.y * weights.z * (2.0 * float3(dot(a, d), dot(b, d), dot(c, d)) - 3.0 * (d.x + d.y + d.z)); // in [-1, 1)
+        sum += wt * (2.0 * float3(dot(a, d), dot(b, d), dot(c, d)) - 3.0 * (d.x + d.y + d.z)); // in [-1, 1)
     }
     return 2.09 * sum;
 }
@@ -105,15 +108,18 @@ float3 Noise3(uint3 cell, float3 w)
 float Noise1(uint3 cell, float3 w)
 {
     const float3 u = w * w * w * (w * (w * 6.0 - 15.0) + 10.0);
+    const float3 w1 = 1.0 - u;
+    const float4 wxy = float4(w1.x * w1.y, u.x * w1.y, w1.x * u.y, u.x * u.y);
     float sum = 0.0;
     [unroll]
     for (uint k = 0; k < 8; ++k)
     {
         const uint3 o = uint3(k & 1u, (k >> 1) & 1u, k >> 2);
-        const float3 d = w - (float3)o, weights = lerp(1.0 - u, u, (float3)o);
+        const float3 d = w - (float3)o;
+        const float wt = wxy[k & 3u] * ((k & 4u) ? u.z : w1.z);
         const uint3 h = Hash(cell + o);
         const float3 a = asfloat(((h << 11u) & 0x7FE000u) | 0x3F800000u);
-        sum += weights.x * weights.y * weights.z * (2.0 * dot(a, d) - 3.0 * (d.x + d.y + d.z));
+        sum += wt * (2.0 * dot(a, d) - 3.0 * (d.x + d.y + d.z));
     }
     return 2.09 * sum;
 }
@@ -138,6 +144,28 @@ float3 Fbm3(float3 q, float widest, float finest, float pixel, float gain, uint 
         float3 w;
         LatticePoint(q, j, cell, w);
         sum += amplitude * smoothstep(pixel + 1.0, pixel + 2.0, wavelength) * Noise3(cell + (uint)j * 0x9E3779B9u + seed, w);
+        amplitude *= gain;
+    }
+    return sum * (1.0 - gain) / (1.0 - pow(gain, (float)(last - first + 1)));
+}
+
+// Scalar variant identical to Fbm3(...).x, calling Noise1 instead of Noise3.
+float Fbm1(float3 q, float widest, float finest, float pixel, float gain, uint seed)
+{
+    const float unitLog = log2(detailOrigin.w);
+    const int first = (int)ceil(unitLog - widest), last = (int)floor(unitLog - finest);
+    float sum = 0.0;
+    float amplitude = 1.0;
+    [loop]
+    for (int j = first; j <= min(last, first + 15); ++j)
+    {
+        const float wavelength = unitLog - j;
+        if (wavelength <= pixel + 1.0)
+            break;
+        uint3 cell;
+        float3 w;
+        LatticePoint(q, j, cell, w);
+        sum += amplitude * smoothstep(pixel + 1.0, pixel + 2.0, wavelength) * Noise1(cell + (uint)j * 0x9E3779B9u + seed, w);
         amplitude *= gain;
     }
     return sum * (1.0 - gain) / (1.0 - pow(gain, (float)(last - first + 1)));
@@ -255,6 +283,7 @@ Texture GrassTexture(float3 q, float pixel)
         const float3 n = Noise3(cell + 0x5A17u, w);
         t.color *= 1.0 + fade * (0.20 * n.x + float3(0.12, 0.04, -0.10) * n.y);
     }
+#ifdef PIXEL_NEAR_DETAIL
     fade = OctaveFade(-3.0, pixel); // tufts, on cells of 12.5 cm
     if (fade > 0.0)
     {
@@ -277,6 +306,7 @@ Texture GrassTexture(float3 q, float pixel)
         if (blades)
             t.color *= 1.0 + fade * 0.22 * Noise1(cell + (uint)j * 0x9E3779B9u + 0x2B7Du, w);
     }
+#endif
     return t;
 }
 
@@ -368,16 +398,16 @@ MaterialTaps ProjectMaterial(float2 q2, float2 dq2dx, float2 dq2dy, int2 anchor2
     const float2 g = q2 / cell, skew = float2(g.x - 0.5 * g.y, g.y);
     const int2 base = (int2)floor(skew);
     const float2 f = skew - base;
-    int2 v[3];
+    int2 v0, v1, v2;
     float3 bary;
     if (f.x + f.y < 1.0)
     {
-        v[0] = base; v[1] = base + int2(1, 0); v[2] = base + int2(0, 1);
+        v0 = base; v1 = base + int2(1, 0); v2 = base + int2(0, 1);
         bary = float3(1.0 - f.x - f.y, f.x, f.y);
     }
     else
     {
-        v[0] = base + int2(1, 1); v[1] = base + int2(0, 1); v[2] = base + int2(1, 0);
+        v0 = base + int2(1, 1); v1 = base + int2(0, 1); v2 = base + int2(1, 0);
         bary = float3(f.x + f.y - 1.0, 1.0 - f.x, 1.0 - f.y);
     }
     float3 w = bary * bary;
@@ -392,12 +422,14 @@ MaterialTaps ProjectMaterial(float2 q2, float2 dq2dx, float2 dq2dy, int2 anchor2
     [unroll]
     for (int k = 0; k < 3; ++k)
     {
-        [branch] if (w[k] <= 0.0) continue;
-        const uint3 h = Hash(uint3((uint2)(v[k] + anchorSkew), slice * 0x632BE5ABu + 0x1F3Du));
+        const float wk = k == 0 ? w.x : (k == 1 ? w.y : w.z);
+        [branch] if (wk <= 0.0) continue;
+        const int2 vk = k == 0 ? v0 : (k == 1 ? v1 : v2);
+        const uint3 h = Hash(uint3((uint2)(vk + anchorSkew), slice * 0x632BE5ABu + 0x1F3Du));
         const float2 offset = float2(h.xy >> 8) / 16777216.0;
         const float turn = angle + (alignUp ? 0.15 : 6.2831853) * (float(h.z >> 8) / 16777216.0 - 0.5);
         const float2 cs = float2(cos(turn), sin(turn));
-        const float2 d = q2 - float2(v[k].x + 0.5 * v[k].y, v[k].y) * cell; // from the vertex, m
+        const float2 d = q2 - float2(vk.x + 0.5 * vk.y, vk.y) * cell; // from the vertex, m
         // Change the physical calibre of each donor but keep its world-locked cell and barycentric weights.
         const float scale = lerp(sizeRange.x, sizeRange.y, float(h.x & 255u) / 255.0);
         const float sampleTile = tile * scale;
@@ -408,11 +440,11 @@ MaterialTaps ProjectMaterial(float2 q2, float2 dq2dx, float2 dq2dy, int2 anchor2
         const float4 s = heightLod >= 0.0 ? materialSurface.SampleLevel(materialSampler, float3(uv, slice), max(0.0, heightLod - log2(scale)))
                                          : materialSurface.SampleGrad(materialSampler, float3(uv, slice), uvdx, uvdy);
         const float2 slope = (s.xy - 0.5) * 4.0; // along the turned tile
-        r.color += w[k] * (c.rgb / meanColor.rgb - 1.0);
-        r.cavity += w[k] * (c.a / max(meanColor.a, 1.0 / 255.0) - 1.0);
-        r.height += w[k] * scale * (s.z - meanHeight);
-        r.roughness += w[k] * (s.w - 128.0 / 255.0);
-        r.slope += w[k] * float2(cs.x * slope.x - cs.y * slope.y, cs.y * slope.x + cs.x * slope.y);
+        r.color += wk * (c.rgb / meanColor.rgb - 1.0);
+        r.cavity += wk * (c.a / max(meanColor.a, 1.0 / 255.0) - 1.0);
+        r.height += wk * scale * (s.z - meanHeight);
+        r.roughness += wk * (s.w - 128.0 / 255.0);
+        r.slope += wk * float2(cs.x * slope.x - cs.y * slope.y, cs.y * slope.x + cs.x * slope.y);
     }
     // Colours keep their contrast where copies blend; heights and slopes do not: amplified up to 1.7 times,
     // crossing ledges of two copies would add up into blades, metres high on the 64 m tile.
@@ -444,17 +476,23 @@ Texture GeneratedTextureOriented(uint slice, float tile, uint fineSlice, float3 
                                  float3 alignAxis, float angle, bool alignCoarse, bool alignFine, float heightLod = -1.0,
                                  float2 sizeRange = float2(1.0, 1.0))
 {
-    // The fine tile, while the pixel is small enough to see it.
+    // The fine tile, while the pixel is small enough to see it (<= 2 cm footprint, only in PIXEL_NEAR_DETAIL).
     const float footprint = max(length(dqdx), length(dqdy));
+#ifdef PIXEL_NEAR_DETAIL
     const float fine = heightLod >= 0.0 ? 0.0 : TEXTURE_FINE * (1.0 - smoothstep(FINE_FADE.x, FINE_FADE.y, footprint));
+#else
+    const float fine = 0.0;
+#endif
     // Past a pixel of two tiles, a tile's mips hold nothing but its mean: skip all fetches immediately.
     const float coarse = 1.0 - smoothstep(tile, 2.0 * tile, footprint);
     [branch] if (coarse <= 0.0 && fine <= 0.0)
         return FlatTexture();
     const float4 meanColor = coarse > 0.0 ? materialColor.SampleLevel(materialSampler, float3(0.5, 0.5, slice), MATERIAL_LAST_MIP) : 1.0;
     const float meanHeight = coarse > 0.0 ? materialSurface.SampleLevel(materialSampler, float3(0.5, 0.5, slice), MATERIAL_LAST_MIP).z : 0.5;
+#ifdef PIXEL_NEAR_DETAIL
     const float4 fineMeanColor = fine > 0.0 ? materialColor.SampleLevel(materialSampler, float3(0.5, 0.5, fineSlice), MATERIAL_LAST_MIP) : 1.0;
     const float fineMeanHeight = fine > 0.0 ? materialSurface.SampleLevel(materialSampler, float3(0.5, 0.5, fineSlice), MATERIAL_LAST_MIP).z : 0.5;
+#endif
     float3 weights = max(abs(normalPlanet) - 0.45, 0.0);
     weights *= weights;
     weights /= weights.x + weights.y + weights.z; // at least 0.127^2 at the diagonal
@@ -466,13 +504,14 @@ Texture GeneratedTextureOriented(uint slice, float tile, uint fineSlice, float3 
     [unroll]
     for (int k = 0; k < 3; ++k)
     {
-        MaterialTaps m;
-        m.color = 1.0; m.cavity = 1.0; m.height = 0.5; m.slope = 0.0; m.roughness = 0.0;
-        const int a = k;
-        const float3 b = Axis(a == 2 ? 0 : a + 1), c = Axis(a == 0 ? 2 : a - 1);
+        const float wk = k == 0 ? weights.x : (k == 1 ? weights.y : weights.z);
         [branch]
-        if (weights[k] > 0.0)
+        if (wk > 0.0)
         {
+            MaterialTaps m;
+            m.color = 1.0; m.cavity = 1.0; m.height = 0.5; m.slope = 0.0; m.roughness = 0.0;
+            const float3 b = k == 0 ? float3(0, 1, 0) : (k == 1 ? float3(0, 0, 1) : float3(1, 0, 0));
+            const float3 c = k == 0 ? float3(0, 0, 1) : (k == 1 ? float3(1, 0, 0) : float3(0, 1, 0));
             float turn = angle;
             if (alignCoarse || alignFine) // the tile's y axis along alignAxis projected on this plane
             {
@@ -494,6 +533,7 @@ Texture GeneratedTextureOriented(uint slice, float tile, uint fineSlice, float3 
                 m.slope *= coarse;
                 m.roughness *= coarse;
             }
+#ifdef PIXEL_NEAR_DETAIL
             [branch] if (fine > 0.0) // the fine tile on the coarse one: factors multiplied, heights added
             {
                 const MaterialTaps f = ProjectMaterial(q2, dq2dx, dq2dy, anchor2, fineSlice, FINE_TILE, alignFine ? turn : angle, fineMeanColor, fineMeanHeight, alignFine);
@@ -503,13 +543,14 @@ Texture GeneratedTextureOriented(uint slice, float tile, uint fineSlice, float3 
                 m.slope += fine * f.slope;
                 m.roughness += fine * f.roughness;
             }
+#endif
+            const float3 slope = m.slope.x * b + m.slope.y * c;
+            t.color += wk * m.color;
+            t.cavity += wk * m.cavity;
+            t.relief += wk * (m.height - 0.5) * HEIGHT_RANGE[slice];
+            t.slope += wk * slope;
+            t.roughness += wk * m.roughness;
         }
-        const float3 slope = m.slope.x * b + m.slope.y * c;
-        t.color += weights[k] * m.color;
-        t.cavity += weights[k] * m.cavity;
-        t.relief += weights[k] * (m.height - 0.5) * HEIGHT_RANGE[slice];
-        t.slope += weights[k] * slope;
-        t.roughness += weights[k] * m.roughness;
     }
     return t;
 }
@@ -699,7 +740,7 @@ float BedLenses(float3 q, float cellSize)
         uint3 cell;
         float3 w;
         LatticePoint(q, unitLog - 8 + k, cell, w);
-        lens += (k == 0 ? 0.67 : 0.33) * OctaveFade(8.0 - k, log2(cellSize)) * Noise3(cell + 0x4E1Du * (uint)(k + 1), w).x;
+        lens += (k == 0 ? 0.67 : 0.33) * OctaveFade(8.0 - k, log2(cellSize)) * Noise1(cell + 0x4E1Du * (uint)(k + 1), w);
     }
     return lens;
 }
@@ -935,18 +976,19 @@ float CoastFetch(float3 normalPlanet, float3 upPlanet)
 // reference, where 3 x 3 Gauss-Hermite missed by up to 15 %. With sigma 0, the plain smoothstep.
 float SlopeShare1(float slope, float sigma, float2 limits)
 {
-    [branch] if (sigma < 0.005 || slope + 3.5 * sigma <= limits.x || slope - 3.5 * sigma >= limits.y)
+    [branch] if (sigma < 0.005 || slope + 2.23 * sigma <= limits.x || slope - 2.23 * sigma >= limits.y)
         return smoothstep(limits.x, limits.y, slope);
-    const float angles[5] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0 }, weights[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
+    const float angles[5] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0 }, sines[5] = { 0.0, 0.70710678, 1.0, 0.70710678, 0.0 }, weights[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
+    const float radii[6] = { 0.41716035, 0.75852762, 1.03826442, 1.32322994, 1.66510922, 2.22930781 };
     float share = 0.0;
     [unroll]
     for (int i = 0; i < 6; ++i)
     {
-        const float r = sigma * sqrt(-2.0 * log(1.0 - (i + 0.5) / 6.0));
+        const float r = sigma * radii[i];
         [unroll]
         for (int k = 0; k < 5; ++k)
         {
-            const float c = angles[k], magnitude = length(float2(slope + r * c, r * sqrt(1.0 - c * c)));
+            const float magnitude = length(float2(slope + r * angles[k], r * sines[k]));
             share += weights[k] * smoothstep(limits.x, limits.y, magnitude);
         }
     }
@@ -955,18 +997,19 @@ float SlopeShare1(float slope, float sigma, float2 limits)
 
 float2 SlopeShares(float slope, float sigma, float4 limits) // limits: (lo, hi) of two shares
 {
-    [branch] if (sigma < 0.005)
+    [branch] if (sigma < 0.005 || slope + 2.23 * sigma <= min(limits.x, limits.z) || slope - 2.23 * sigma >= max(limits.y, limits.w))
         return float2(smoothstep(limits.x, limits.y, slope), smoothstep(limits.z, limits.w, slope));
-    const float angles[5] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0 }, weights[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
+    const float angles[5] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0 }, sines[5] = { 0.0, 0.70710678, 1.0, 0.70710678, 0.0 }, weights[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
+    const float radii[6] = { 0.41716035, 0.75852762, 1.03826442, 1.32322994, 1.66510922, 2.22930781 };
     float2 share = 0.0;
     [unroll]
     for (int i = 0; i < 6; ++i)
     {
-        const float r = sigma * sqrt(-2.0 * log(1.0 - (i + 0.5) / 6.0));
+        const float r = sigma * radii[i];
         [unroll]
         for (int k = 0; k < 5; ++k)
         {
-            const float c = angles[k], magnitude = length(float2(slope + r * c, r * sqrt(1.0 - c * c)));
+            const float magnitude = length(float2(slope + r * angles[k], r * sines[k]));
             share += weights[k] * float2(smoothstep(limits.x, limits.y, magnitude), smoothstep(limits.z, limits.w, magnitude));
         }
     }
@@ -978,20 +1021,21 @@ float3 SlopeShares3(float slope, float sigma, float4 limits, float2 third)
 {
     const float loMin = min(min(limits.x, limits.z), third.x);
     const float hiMax = max(max(limits.y, limits.w), third.y);
-    [branch] if (sigma < 0.005 || slope + 3.5 * sigma <= loMin || slope - 3.5 * sigma >= hiMax)
+    [branch] if (sigma < 0.005 || slope + 2.23 * sigma <= loMin || slope - 2.23 * sigma >= hiMax)
         return float3(smoothstep(limits.x, limits.y, slope), smoothstep(limits.z, limits.w, slope),
                       smoothstep(third.x, third.y, slope));
-    const float angles[5] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0 }, weights[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
+    const float angles[5] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0 }, sines[5] = { 0.0, 0.70710678, 1.0, 0.70710678, 0.0 }, weights[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
+    const float radii[6] = { 0.41716035, 0.75852762, 1.03826442, 1.32322994, 1.66510922, 2.22930781 };
     float2 share = 0.0;
     float shareThird = 0.0;
     [unroll]
     for (int i = 0; i < 6; ++i)
     {
-        const float r = sigma * sqrt(-2.0 * log(1.0 - (i + 0.5) / 6.0));
+        const float r = sigma * radii[i];
         [unroll]
         for (int k = 0; k < 5; ++k)
         {
-            const float c = angles[k], magnitude = length(float2(slope + r * c, r * sqrt(1.0 - c * c)));
+            const float magnitude = length(float2(slope + r * angles[k], r * sines[k]));
             share += weights[k] * float2(smoothstep(limits.x, limits.y, magnitude), smoothstep(limits.z, limits.w, magnitude));
             shareThird += weights[k] * smoothstep(third.x, third.y, magnitude);
         }
@@ -1017,17 +1061,20 @@ float3 RockShares(float slope, float sigma, float2 rockLimits, float2 ledgeLimit
         return rock * float3(1.0, 1.0 - SpreadStep(ledgeLimits.x, ledgeLimits.y, slope, STONE_SLOPE_SIGMA),
                              1.0 - SpreadStep(soilLimits.x, soilLimits.y, slope, STONE_SLOPE_SIGMA));
     }
+    if (slope + 2.23 * sigma <= rockLimits.x)
+        return 0.0;
     // Same polar quadrature as SlopeShares. Averaged texture roughness restores angular symmetry.
-    const float angles[5] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0 }, weights[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
+    const float angles[5] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0 }, sines[5] = { 0.0, 0.70710678, 1.0, 0.70710678, 0.0 }, weights[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
+    const float radii[6] = { 0.41716035, 0.75852762, 1.03826442, 1.32322994, 1.66510922, 2.22930781 };
     float3 share = 0.0;
     [unroll]
     for (int i = 0; i < 6; ++i)
     {
-        const float r = sigma * sqrt(-2.0 * log(1.0 - (i + 0.5) / 6.0));
+        const float r = sigma * radii[i];
         [unroll]
         for (int k = 0; k < 5; ++k)
         {
-            const float c = angles[k], magnitude = length(float2(slope + r * c, r * sqrt(1.0 - c * c)));
+            const float magnitude = length(float2(slope + r * angles[k], r * sines[k]));
             const float rock = smoothstep(rockLimits.x, rockLimits.y, magnitude);
             share += weights[k] * rock * float3(1.0, 1.0 - SpreadStep(ledgeLimits.x, ledgeLimits.y, magnitude, STONE_SLOPE_SIGMA),
                                                1.0 - SpreadStep(soilLimits.x, soilLimits.y, magnitude, STONE_SLOPE_SIGMA));
@@ -1063,7 +1110,7 @@ float3 ClimateNoise(float3 q, float pixel)
 static const float CLIMATE_LOCAL = 0.035;
 float2 LocalRain(float3 q, float pixel)
 {
-    return CLIMATE_LOCAL / 0.146 * float2(Fbm3(q, log2(1.0e5), log2(6000.0), pixel, 0.6, 41u).x,
+    return CLIMATE_LOCAL / 0.146 * float2(Fbm1(q, log2(1.0e5), log2(6000.0), pixel, 0.6, 41u),
                                           0.146 * sqrt(FbmLostShare(log2(1.0e5), log2(6000.0), pixel, 0.6)));
 }
 
@@ -1083,7 +1130,7 @@ struct Materials
 {
     float3 coldCover; // wet mat, sheltered scrub, exposed heath
     float3 regional, local; // the regional and local noises
-    float temperature, humidity;
+    float temperature, humidity, climateRain, climateTemp;
     float grassSeason; // change in the live fraction of herbaceous leaves relative to the annual climate
     float amplitude, warmHalfRain; // seasonal temperature half-amplitude (C) and warm-half share of annual rainfall
     float coldSigma;        // how the temperature spreads within the pixel (C), for the limits drawn on it
@@ -1256,12 +1303,25 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     float soilAmount = TEXTURE_DETAIL * saturate(1.0 - grassAmount - sandAmount);
     const bool readUnderSnow = gMaterialTextures > 0.0 && !snowBlankets;
     Texture grass = FlatTexture();
-    [branch] if (grassAmount > 0.01 && rockBase < 0.99 && !beachBlankets && readUnderSnow)
-        grass = WithBands(GrassTexture(q, pixel), DetailBands(q, pixel, GRASS_BANDS.x, GRASS_BANDS.y, GRASS_BANDS.z, GRASS_BANDS.w, 0x6B3Du));
     Texture sand = FlatTexture();
+    Texture soil = FlatTexture();
+    Texture scree = FlatTexture();
+    Texture stone = FlatTexture();
+    float3 bedColor = 1.0;
+#if !defined(NO_MATERIAL_TEXTURES)
+    [branch] if (grassAmount > 0.01 && rockBase < 0.99 && !beachBlankets && readUnderSnow)
+    {
+#ifdef PIXEL_FAR_TERRAIN
+        grass = DetailBands(q, pixel, GRASS_BANDS.x, GRASS_BANDS.y, GRASS_BANDS.z, GRASS_BANDS.w, 0x6B3Du);
+#else
+        grass = WithBands(GrassTexture(q, pixel), DetailBands(q, pixel, GRASS_BANDS.x, GRASS_BANDS.y, GRASS_BANDS.z, GRASS_BANDS.w, 0x6B3Du));
+#endif
+    }
+#ifndef PIXEL_FAR_TERRAIN
     [branch] if (sandAmount > 0.01 && rockBase < 0.99 && readUnderSnow)
     {
         sand = GeneratedTexture(MATERIAL_SAND, SAND_TILE, MATERIAL_FINE + MATERIAL_SAND, q, dqdx, dqdy, normalPlanet, upPlanet, 8.0 * regional.z, false);
+#ifdef PIXEL_NEAR_DETAIL
         const float rippleKeep = 1.0 - max(beachBase, wetBand);
         [branch] if (rippleKeep > 0.01)
         {
@@ -1271,21 +1331,19 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
             sand.cavity *= lerp(1.0, ripples.cavity, rippleKeep);
             sand.relief += rippleKeep * ripples.relief;
         }
+#endif
         sand = WithBands(sand, DetailBands(q, pixel, SAND_BANDS.x, SAND_BANDS.y, SAND_BANDS.z, SAND_BANDS.w, 0x2C51u));
     }
-    Texture soil = FlatTexture();
     [branch] if (soilAmount > 0.01 && rockBase < 0.99 && !beachBlankets && readUnderSnow)
         soil = WithBands(GeneratedTexture(MATERIAL_SOIL, TILES[MATERIAL_SOIL], MATERIAL_FINE + MATERIAL_SAND, q, dqdx, dqdy, normalPlanet, upPlanet,
                                           8.0 * regional.z + 1.0, false),
                          DetailBands(q, pixel, SOIL_BANDS.x, SOIL_BANDS.y, SOIL_BANDS.z, SOIL_BANDS.w, 0x4D2Fu));
-    Texture scree = FlatTexture();
     [branch] if (screeBase > 0.01 && rockBase < 0.99 && !beachBlankets && readUnderSnow)
         scree = WithBands(GeneratedTexture(MATERIAL_SCREE, SCREE_TILE, MATERIAL_FINE + MATERIAL_SCREE, q, dqdx, dqdy, normalPlanet, upPlanet, 8.0 * regional.x, false),
                           DetailBands(q, pixel, SCREE_BANDS.x, SCREE_BANDS.y, SCREE_BANDS.z, SCREE_BANDS.w, 0x7A19u));
+#endif
     // The rock: its photos (docs/journal-planete.md, 2026-10-24, one rock), its detail bands, and its stratigraphic
     // column's colour. The column's risers drew lines across whole faces: colour only.
-    Texture stone = FlatTexture();
-    float3 bedColor = 1.0;
     [branch] if (TEXTURE_DETAIL > 0.0 && rockBase > 0.01 && !beachBlankets && readUnderSnow)
     {
         // The strata colour the rock's texture only: computed here alone (docs/optimisation.md, round 2); the pixels'
@@ -1293,12 +1351,14 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
         if (gStrataCell > 0.0)
             strata = PixelStrataShift(q) + float4(0.0, 0.0, 0.0, gStrataRaise);
         const float s = elevation - strata.w, ds = exp2(pixel);
+#ifndef PIXEL_FAR_TERRAIN
         if (ds < 0.25 * 23.0)
         {
             const float3 phase = 21.5 * Fbm3(q, log2(256.0), log2(32.0), pixel, 0.6, 61u); // about pi, deviation
             strata.w -= 1.65 * (1.0 - smoothstep(0.1, 0.2, ds / 23.0)) * sin(6.2831853 * s / 23.0 + phase.x)
                       + 0.52 * (1.0 - smoothstep(0.1, 0.2, ds / 7.3)) * sin(6.2831853 * s / 7.3 + phase.y);
         }
+#endif
         const float3 sGradient = upPlanet - strata.xyz;
         const float step = gMeshCell > 0.0 ? gMeshCell / 13.0 : exp2(pixel);
         const float columnStep = step * length(sGradient);
@@ -1309,6 +1369,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
             gBedLens += 3.0 * Fbm3(q, log2(128.0), log2(16.0), pixel, 0.6, 47u).y;
             gBedLensSigma = 3.0 * 0.146 * sqrt(FbmLostShare(log2(128.0), log2(16.0), pixel, 0.6));
         }
+#ifndef PIXEL_FAR_TERRAIN
         const float face = saturate(SlopeShare1(meshSlope, slopeSigma, float2(0.84, 1.19) * (1.0 + 1.5 * detailNoise.z)) / max(rockBase, 1e-4));
         const Texture bands = DetailBands(q, pixel, ROCK_BANDS.x, ROCK_BANDS.y, ROCK_BANDS.z, ROCK_BANDS.w, 0x3E71u);
         const float kind = geologyKind < -1.0 ? Geology(q, max(gCellSize, 1.0)).x : geologyKind;
@@ -1320,8 +1381,10 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
         stone = RockSurface(kind, face, q, 0.0, dqdx, dqdy, normalPlanet, upPlanet, 8.0 * regional.y);
 #endif
         stone = WithBands(stone, bands);
+#endif
         bedColor = StrataColumn(elevation - strata.w, columnStep);
     }
+#endif
 
     // Coastal step 2 wrack & intertidal rock belts (skipped on >95% of inland pixels).
     float wrack = 0.0, algae = 0.0, lichen = 0.0;
@@ -1335,7 +1398,11 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
           - ShoreBelow(WRACK_BELT.x * wrackScale, WRACK_BELT.z * wrackScale, exposure, elevation, shoreSigma, land));
         if (wrackBand > 0.001 && beachBase > 0.01)
         {
-            const float wn = Fbm3(q, log2(16.0), log2(0.5), pixel, 0.6, 0x61A3u).x;
+#ifdef PIXEL_FAR_TERRAIN
+            const float wn = 0.0;
+#else
+            const float wn = Fbm1(q, log2(16.0), log2(0.5), pixel, 0.6, 0x61A3u);
+#endif
             const float ws = 0.146 * sqrt(FbmLostShare(log2(16.0), log2(0.5), pixel, 0.6));
             wrack = wrackBand * beachBase * warmCoast * SpreadStep(0.04, 0.18, wn, ws);
         }
@@ -1347,7 +1414,11 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
               - ShoreBelow(LICHEN_BELT.x, LICHEN_BELT.z, exposure, elevation, shoreSigma, land));
             if (lichenBand > 0.001)
             {
-                const float ln = Fbm3(q, log2(32.0), 0.0, pixel, 0.6, 0x72C9u).x;
+#ifdef PIXEL_FAR_TERRAIN
+                const float ln = 0.0;
+#else
+                const float ln = Fbm1(q, log2(32.0), 0.0, pixel, 0.6, 0x72C9u);
+#endif
                 const float ls = 0.146 * sqrt(FbmLostShare(log2(32.0), 0.0, pixel, 0.6));
                 lichen = lichenBand * warmCoast * SpreadStep(-0.08, 0.14, ln, ls);
             }
@@ -1393,7 +1464,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
 
     Materials m;
     m.regional = regional; m.local = local;
-    m.temperature = temperature; m.humidity = humidity; m.coldSigma = coldSigma; m.amplitude = climate.z; m.warmHalfRain = climate.w;
+    m.temperature = temperature; m.humidity = humidity; m.climateRain = climate.x; m.climateTemp = climate.y; m.coldSigma = coldSigma; m.amplitude = climate.z; m.warmHalfRain = climate.w;
     m.grassSeason = GrassSeasonAnomaly(temperature, humidity, climate.z, climate.w, sinLat);
     m.grassAmount = grassAmount; m.sandAmount = sandAmount; m.soilAmount = soilAmount; m.soil = soil;
     stone.color *= bedColor;
@@ -1413,29 +1484,35 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     Texture snowTexture = FlatTexture();
     float snowCrust = 0.0;
     float snowClean = 1.0;
+#if !defined(NO_MATERIAL_TEXTURES)
     [branch] if (snow > 0.001 && gMaterialTextures > 0.0)
     {
         const float2 climateWind = ClimateAt(materialSampler, upPlanet, max(exp2(pixel), 4000.0), 1).xy;
-        const float3 eastPlanet = normalize(cross(float3(0.0, 1.0, 0.0), upPlanet) + 1e-6);
-        const float3 northPlanet = cross(upPlanet, eastPlanet);
         const float windSpeed = length(climateWind);
-        const float windFallbackAngle = 8.0 * regional.z;
-        const float3 windFallback = cos(windFallbackAngle) * eastPlanet + sin(windFallbackAngle) * northPlanet;
-        const float3 windUnit = windSpeed > 0.05 ? (climateWind.x * eastPlanet + climateWind.y * northPlanet) / windSpeed : windFallback;
-        const float3 windPlanet = normalize(lerp(windFallback, windUnit, smoothstep(0.5, 2.5, windSpeed)) + 1e-6);
-
-        const Texture bands = DetailBands(q, pixel, SNOW_BANDS.x, SNOW_BANDS.y, SNOW_BANDS.z, SNOW_BANDS.w, 0x5A0Bu);
-        const float patches = Fbm3(q, log2(1500.0), log2(25.0), pixel, 0.6, 0x5A1Du).x / 0.146; // about unit deviation
+        const float patches = Fbm1(q, log2(1500.0), log2(25.0), pixel, 0.6, 0x5A1Du) / 0.146; // about unit deviation
         const float cold = 1.0 - SpreadStep(SNOW_CLEAN.x, SNOW_CLEAN.y, temperature, coldSigma);
         snowClean = smoothstep(-0.5, 0.5, patches + SNOW_CLEAN.z * cold - SNOW_CLEAN.w * rockBase);
 
         // Regional + local wind-slab and melt-freeze crust share (0 = loose cold powder, 1 = glazed wind crust).
-        const float crustMacro = Fbm3(q, log2(600.0), log2(12.0), pixel, 0.6, 0x5C33u).x / 0.146;
-        const float crustLocal = Fbm3(q, log2(32.0), log2(2.0), pixel, 0.6, 0x5C79u).x / 0.146;
+        const float crustMacro = Fbm1(q, log2(600.0), log2(12.0), pixel, 0.6, 0x5C33u) / 0.146;
+#ifdef PIXEL_FAR_TERRAIN
+        const float crustLocal = 0.0;
+#else
+        const float crustLocal = Fbm1(q, log2(32.0), log2(2.0), pixel, 0.6, 0x5C79u) / 0.146;
+#endif
         const float warmCrust = SpreadStep(SNOW_CRUST.x, SNOW_CRUST.y, temperature, coldSigma);
         const float windPack = smoothstep(2.0, 9.0, windSpeed);
-        const float driftWeight = lerp(0.78, 1.32, smoothstep(-1.0, 1.0, crustLocal + 0.5 * windPack));
         snowCrust = smoothstep(-0.35, 1.35, 0.72 * crustMacro + 0.42 * crustLocal + 0.65 * warmCrust + SNOW_CRUST.z * windPack);
+
+#ifndef PIXEL_FAR_TERRAIN
+        const float3 eastPlanet = normalize(cross(float3(0.0, 1.0, 0.0), upPlanet) + 1e-6);
+        const float3 northPlanet = cross(upPlanet, eastPlanet);
+        const float windFallbackAngle = 8.0 * regional.z;
+        const float3 windFallback = cos(windFallbackAngle) * eastPlanet + sin(windFallbackAngle) * northPlanet;
+        const float3 windUnit = windSpeed > 0.05 ? (climateWind.x * eastPlanet + climateWind.y * northPlanet) / windSpeed : windFallback;
+        const float3 windPlanet = normalize(lerp(windFallback, windUnit, smoothstep(0.5, 2.5, windSpeed)) + 1e-6);
+        const Texture bands = DetailBands(q, pixel, SNOW_BANDS.x, SNOW_BANDS.y, SNOW_BANDS.z, SNOW_BANDS.w, 0x5A0Bu);
+        const float driftWeight = lerp(0.78, 1.32, smoothstep(-1.0, 1.0, crustLocal + 0.5 * windPack));
 
         Texture cleanTex = GeneratedTextureOriented(MATERIAL_SNOW_CLEAN, TILES[MATERIAL_SNOW_CLEAN], MATERIAL_FINE_SNOW,
             q, dqdx, dqdy, normalPlanet, windPlanet, windFallbackAngle, true, false);
@@ -1451,7 +1528,9 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
             snowTexture.cavity = lerp(worn.cavity, snowTexture.cavity, snowClean);
             snowTexture.roughness = lerp(worn.roughness, snowTexture.roughness, snowClean);
         }
+#endif
     }
+#endif
     m.snowColor = snowTexture.color;
     m.snowRoughness = snowTexture.roughness;
     m.snowCavity = clamp(snowTexture.cavity, 0.90, 1.0);

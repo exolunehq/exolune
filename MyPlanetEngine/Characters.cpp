@@ -418,18 +418,21 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
                                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mSkinnedReadable = false;
 
-    const size_t boneBytes = std::max<size_t>(size_t(mTotalBones) * sizeof(BoneMatrix), 256);
-    mBonesCurr = CreateBuffer(device, boneBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    mBonesPrev = CreateBuffer(device, boneBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    mInstances = CreateBuffer(device, std::max<size_t>(totalActors * sizeof(InstanceGpu), 256),
+    mBoneSlotBytes = (std::max<size_t>(size_t(mTotalBones) * sizeof(BoneMatrix), 256) + 255) & ~size_t(255);
+    mInstanceSlotBytes = (std::max<size_t>(totalActors * sizeof(InstanceGpu), 256) + 255) & ~size_t(255);
+    mBonesCurr = CreateBuffer(device, mBoneSlotBytes * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+    mBonesPrev = CreateBuffer(device, mBoneSlotBytes * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+    mInstances = CreateBuffer(device, mInstanceSlotBytes * 2,
                               D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    mConstants = CreateBuffer(device, 256, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+    mConstants = CreateBuffer(device, 512, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     CD3DX12_RANGE noRead(0, 0);
-    Check(mBonesCurr->Map(0, &noRead, reinterpret_cast<void**>(&mBonesCurrPtr)), "BonesCurr map failed.");
-    Check(mBonesPrev->Map(0, &noRead, reinterpret_cast<void**>(&mBonesPrevPtr)), "BonesPrev map failed.");
-    Check(mInstances->Map(0, &noRead, reinterpret_cast<void**>(&mInstancePtr)), "CharInstances map failed.");
-    Check(mConstants->Map(0, &noRead, reinterpret_cast<void**>(&mFramePtr)), "CharConstants map failed.");
-    *mFramePtr = {};
+    Check(mBonesCurr->Map(0, &noRead, reinterpret_cast<void**>(&mBonesCurrBase)), "BonesCurr map failed.");
+    Check(mBonesPrev->Map(0, &noRead, reinterpret_cast<void**>(&mBonesPrevBase)), "BonesPrev map failed.");
+    Check(mInstances->Map(0, &noRead, reinterpret_cast<void**>(&mInstanceBase)), "CharInstances map failed.");
+    Check(mConstants->Map(0, &noRead, reinterpret_cast<void**>(&mFrameBase)), "CharConstants map failed.");
+    SetFrameSlot(0);
+    *reinterpret_cast<FrameConstants*>(mFrameBase) = {};
+    *reinterpret_cast<FrameConstants*>(mFrameBase + 256) = {};
 
     // 4. Root signatures and PSOs.
     {
@@ -943,6 +946,14 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
     }
 }
 
+void Characters::SetFrameSlot(UINT slot) {
+    mFrameSlot = slot & 1u;
+    if (mBonesCurrBase) mBonesCurrPtr = reinterpret_cast<BoneMatrix*>(mBonesCurrBase + size_t(mFrameSlot) * mBoneSlotBytes);
+    if (mBonesPrevBase) mBonesPrevPtr = reinterpret_cast<BoneMatrix*>(mBonesPrevBase + size_t(mFrameSlot) * mBoneSlotBytes);
+    if (mInstanceBase) mInstancePtr = reinterpret_cast<InstanceGpu*>(mInstanceBase + size_t(mFrameSlot) * mInstanceSlotBytes);
+    if (mFrameBase) mFramePtr = reinterpret_cast<FrameConstants*>(mFrameBase + size_t(mFrameSlot) * 256);
+}
+
 void Characters::Skin(ID3D12GraphicsCommandList* cmd) {
     if (!mReady || !mVisible) return;
     if (mSkinnedReadable) {
@@ -954,9 +965,9 @@ void Characters::Skin(ID3D12GraphicsCommandList* cmd) {
     cmd->SetComputeRootSignature(mSkinRoot.Get());
     cmd->SetPipelineState(mSkinPso.Get());
     cmd->SetComputeRootShaderResourceView(1, mRestVertices->GetGPUVirtualAddress());
-    cmd->SetComputeRootShaderResourceView(2, mBonesCurr->GetGPUVirtualAddress());
-    cmd->SetComputeRootShaderResourceView(3, mBonesPrev->GetGPUVirtualAddress());
-    cmd->SetComputeRootShaderResourceView(4, mInstances->GetGPUVirtualAddress());
+    cmd->SetComputeRootShaderResourceView(2, mBonesCurr->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mBoneSlotBytes);
+    cmd->SetComputeRootShaderResourceView(3, mBonesPrev->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mBoneSlotBytes);
+    cmd->SetComputeRootShaderResourceView(4, mInstances->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mInstanceSlotBytes);
     cmd->SetComputeRootUnorderedAccessView(5, mSkinnedVertices->GetGPUVirtualAddress());
     for (uint32_t i = 0; i < uint32_t(mActors.size()); ++i) {
         const uint32_t vc = mModels[mActors[i].model].vertexCount;
@@ -987,7 +998,7 @@ void Characters::DrawShadows(ID3D12GraphicsCommandList* cmd) {
     cmd->RSSetScissorRects(1, &rc);
     cmd->SetGraphicsRootSignature(mDrawRoot.Get());
     cmd->SetPipelineState(mShadowPso.Get());
-    cmd->SetGraphicsRootConstantBufferView(1, mConstants->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootConstantBufferView(1, mConstants->GetGPUVirtualAddress() + UINT64(mFrameSlot) * 256);
     cmd->SetGraphicsRootShaderResourceView(2, mSkinnedVertices->GetGPUVirtualAddress());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetIndexBuffer(&mIndexView);
@@ -1011,9 +1022,9 @@ void Characters::Draw(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS 
     cmd->SetGraphicsRootSignature(mDrawRoot.Get());
     cmd->SetPipelineState(mDrawPso.Get());
     cmd->SetGraphicsRootConstantBufferView(0, frameCbv);
-    cmd->SetGraphicsRootConstantBufferView(1, mConstants->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootConstantBufferView(1, mConstants->GetGPUVirtualAddress() + UINT64(mFrameSlot) * 256);
     cmd->SetGraphicsRootShaderResourceView(2, mSkinnedVertices->GetGPUVirtualAddress());
-    cmd->SetGraphicsRootShaderResourceView(3, mInstances->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootShaderResourceView(3, mInstances->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mInstanceSlotBytes);
     cmd->SetGraphicsRootShaderResourceView(4, mMaterials->GetGPUVirtualAddress());
     cmd->SetGraphicsRootDescriptorTable(5, luts);
     cmd->SetGraphicsRootDescriptorTable(6, planetMap);

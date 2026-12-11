@@ -12,6 +12,7 @@
 #include "Climate.hlsli"
 #include "TreeLeafSeason.hlsli"
 #include "GroundFlower.hlsli"
+#include "WindGust.hlsli"
 #endif
 StructuredBuffer<ObjectInstance> finePlants:register(t0);
 StructuredBuffer<ObjectInstance> coarsePlants:register(t1);
@@ -20,6 +21,10 @@ StructuredBuffer<uint> modelLevels:register(t3);
 RWStructuredBuffer<ObjectInstance> outputPlants:register(u0);
 RWByteAddressBuffer arguments:register(u1);
 RWStructuredBuffer<uint> meshOrder:register(u2);
+#ifdef FOLIAGE_SCATTER
+struct FoliageMeshWind { float4 dirForce; float4 crossFreq; float4 waves; };
+RWStructuredBuffer<FoliageMeshWind> meshWind:register(u3);
+#endif
 cbuffer ClassifySettings:register(b1) { uint queueBaseLow,queueBaseHigh,orderBaseLow,orderBaseHigh; };
 static const uint SOURCE_CAPACITY=262144,QUEUE_CAPACITY=524288,ORDER_CAPACITY=2*QUEUE_CAPACITY,STRIDE=28;
 void Place(ObjectInstance plant,uint species,uint model,uint level,uint sourceId) {
@@ -139,6 +144,13 @@ void CSMain(uint thread:SV_DispatchThreadID) {
 #ifdef FOLIAGE_SCATTER
         // One object per source even when two neighbouring mesh levels draw it.
         outputPlants[(species*2)*QUEUE_CAPACITY+id]=plant;
+        const float3 windUp=normalize(plant.pos+float3(camPlane.xy,faceParams.y+faceParams.z));
+        const WindField wf=EvaluateWindField(plant.pos,windUp,foliageWind.w);
+        FoliageMeshWind mw;
+        mw.dirForce=float4(wf.dir,wf.force);
+        mw.crossFreq=float4(wf.crossDir,wf.freq);
+        mw.waves=float4(wf.gust,wf.ripple,wf.curl,0.0);
+        meshWind[id]=mw;
 #else
         uint ignored;arguments.InterlockedAdd(FOLIAGE_UNIQUE_COUNTS+model*4,1,ignored);
 #endif

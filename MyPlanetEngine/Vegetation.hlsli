@@ -155,22 +155,26 @@ float PresenceField(float3 q, float pixel, uint seed, float widest, float thresh
     const float unitLog = log2(detailOrigin.w), gain = widest == PRESENCE_SCALES.x ? 0.52 : 0.6;
     const int first = (int)ceil(unitLog - log2(widest)), last = (int)floor(unitLog - log2(8.0));
     const float count = float(last - first + 1);
+    const int loopEnd = min(min(last, first + 15), (int)ceil(unitLog - pixel - 1.0) - 1);
     // A broader octave spectrum retains the calibrated field variance at an unchanged cover threshold.
     const float norm = widest == PRESENCE_SCALES.x ? 0.5 * sqrt((1.0 - gain * gain) / (1.0 - pow(gain, 2.0 * count)))
                                                    : (1.0 - gain) / (1.0 - pow(gain,count));
+    const float invOneMinusGain = rcp(1.0 - gain);
     float sum = 0.0, amplitude = 1.0;
     [loop]
-    for (int j = first; j <= min(last, first + 15); ++j)
+    for (int j = first; j <= loopEnd; ++j)
     {
         const float wavelength = unitLog - j;
-        if (wavelength <= pixel + 1.0)
-            break;
         uint3 cell;
         float3 w;
         LatticePoint(q, j, cell, w);
-        sum += amplitude * smoothstep(pixel + 1.0, pixel + 2.0, wavelength) * Noise3(cell + (uint)j * 0x9E3779B9u + seed, w).x;
+        sum += amplitude * smoothstep(pixel + 1.0, pixel + 2.0, wavelength) * Noise1(cell + (uint)j * 0x9E3779B9u + seed, w);
         amplitude *= gain;
-        if (abs(sum * norm - threshold) > 1.01 * NOISE3_BOUND * amplitude / (1.0 - gain) * norm + reach)
+        const int rem = loopEnd - j;
+        if (rem <= 0)
+            break;
+        const float tail = amplitude * (1.0 - pow(gain, (float)rem)) * invOneMinusGain;
+        if (abs(sum * norm - threshold) > 1.01 * NOISE3_BOUND * tail * norm + reach)
             break;
     }
     return sum * norm;
@@ -248,6 +252,33 @@ void ApplyTropicalTreeLight(float2 climate, inout Vegetation v)
 {
     v.tropical = TropicalStand(climate,v.stand);
     v.lightTrees = WoodlandCover(v.lightTrees,TropicalTreeArea(v));
+}
+
+// Fast slab tree cover only: skips edge (regionSigma.y/patchSigma.y), shrubs, and shade light fields.
+void PlacedTreesOnlyAt(float3 q, float pixel, Materials m, float height, float grade, inout Vegetation v)
+{
+    float density = 1.0;
+    [branch] if (((uint)detailAnchor.w & WOODLAND_LAYOUT_FLAG) != 0u && GeneratedVegetationBank()) {
+        const float strength = WoodlandLayoutStrength(DrylandCrownHabitat(m,v),m,v,grade);
+        [branch] if (abs(strength) >= 0.002) {
+            const float3 up = normalize((float3)detailAnchor.xyz * detailOrigin.w + q);
+            q += WoodlandTransport(q-up*height,up,strength,pixel,true,density);
+        }
+    }
+    const float3 direction = normalize((float3)detailAnchor.xyz * detailOrigin.w + q);
+    const float drainage = planetMap.SampleLevel(materialSampler, direction, MapLevel(direction, max(16000.0, exp2(pixel)))).z;
+    const float valleyMoisture = 0.38 * smoothstep(7.0, 13.0, drainage) * (1.0 - saturate(v.exposure));
+    const float drive = valleyMoisture - EXPOSED_DRIVE * v.exposure;
+    const float woods = 1.0 - v.treeless, stands = Stands(v) / max(woods, 1e-3);
+    const float regionSigma = PresenceSigma(pixel, PRESENCE_SCALES.x);
+    const float patchSigma = PresenceSigma(pixel, PRESENCE_SCALES.y);
+    const float region = PresenceField(q, pixel, 79u, PRESENCE_SCALES.x, PresenceThreshold(woods, drive), PresenceReach(regionSigma));
+    v.wood = Presence(region, regionSigma, woods, drive);
+    const float patch = v.wood > 0.0
+                      ? PresenceField(q, pixel, 81u, PRESENCE_SCALES.y, PresenceThreshold(stands, drive), PresenceReach(patchSigma)) : 0.0;
+    v.stand = v.wood * Presence(patch, patchSigma, stands, drive);
+    v.layoutDensity = density;
+    v.tropical = TropicalStand(TropicalFormationClimate(m,v),v.stand);
 }
 
 void PlacedWoodsAt(float3 q, float pixel, Materials m, float height, float grade, inout Vegetation v)
@@ -332,8 +363,63 @@ float ForestPixelScale(float cover, float distance, float downAngle)
 // CROWN_BASE of its height to its top: three heights through them, from near the top of the tallest tenth of them down,
 // and the share of their crowns' depth at each, 1 in all: what a ray seen from the side meets first is the tallest.
 static const float CROWN_BASE = 0.45;
+// Lightweight drawn-share only (skips 28-element slab/depth array when only the drawn fraction is needed).
+float PlantsDrawnOnly(float height, float distance, float pixelAngle, float meshCell)
+{
+#ifdef PIXEL_FAR_TERRAIN
+    return 0.0;
+#else
+    float drawn = 0.0;
+    [branch]
+    if (!PlantsDisabled() && exp2(PLANT_OCTAVES.y + 1.0) > PlantPixelRange().x * distance * pixelAngle)
+    {
+        [unroll]
+        for (int k = PLANT_OCTAVES.x; k <= PLANT_OCTAVES.y; ++k)
+        {
+            const float w = 0.25 * OctaveShare(k, height);
+            [unroll]
+            for (int i = 0; i < 4; ++i)
+            {
+                const float f = w < 2.5e-4 ? 0.0 : PlantFade(exp2(k + (i + 0.5) / 4.0), distance, pixelAngle, meshCell);
+                drawn += w * (CanopyHandoffEnabled() ? MeanCrownAdmission(f) : f);
+            }
+        }
+    }
+    return drawn;
+#endif
+}
+
 float PlantsDrawn(float height, float distance, float pixelAngle, float meshCell, out float3 slabs, out float3 depth)
 {
+#ifdef PIXEL_FAR_TERRAIN
+    // Beyond 12.8 m pixel size, drawn == 0: compute exact top & depth from the 7 octave shares without a 28-float array.
+    float left = 0.0;
+    float octW[7];
+    [unroll]
+    for (int k = 0; k < 7; ++k)
+    {
+        octW[k] = 0.25 * OctaveShare(PLANT_OCTAVES.x + k, height);
+        left += 4.0 * octW[k];
+    }
+    float top = 0.0, below = 0.0;
+    [unroll]
+    for (int j = 0; j < 28; ++j)
+    {
+        below += octW[j >> 2];
+        if (top == 0.0 && below >= 0.9 * left)
+            top = exp2(PLANT_OCTAVES.x + (j + 0.5) / 4.0);
+    }
+    slabs = top * float3(0.95, 0.75, 0.55);
+    depth = 0.0;
+    [unroll]
+    for (int n = 0; n < 28; ++n)
+    {
+        const float h = exp2(PLANT_OCTAVES.x + (n + 0.5) / 4.0);
+        depth += octW[n >> 2] * step(CROWN_BASE * h, slabs) * step(slabs, h) / ((1.0 - CROWN_BASE) * h);
+    }
+    depth /= max(depth.x + depth.y + depth.z, 1e-6);
+    return 0.0;
+#else
     float rest[28]; // the share of the plants of each height left to the canopy: four per octave of PLANT_OCTAVES
     float drawn = 0.0, left = 0.0;
     // Far enough that even the tallest, under 2^(PLANT_OCTAVES.y + 1) m, stands under the drawn plants' pixels: their fades
@@ -388,6 +474,7 @@ float PlantsDrawn(float height, float distance, float pixelAngle, float meshCell
     }
     depth /= max(depth.x + depth.y + depth.z, 1e-6);
     return drawn;
+#endif
 }
 
 // The biome, for the measures (tools/banc_vegetation.py), from Holdridge's provinces of humidity, the aridity 1 and 0.25,

@@ -95,17 +95,31 @@ bool MeshChartCell(float2 xy, out uint4 ids, out float2 t)
         ids = uint4(i, i + 1, i + n + 1, i + n + 2);
         return true;
     }
-    const float ring = log2(s / halfWidth) / log2(ringParams.y); // 0 on the face's border
+    const float ring = log2(s * rcp(halfWidth)) * rcp(log2(ringParams.y)); // 0 on the face's border
     if (ring >= ringParams.x)
         return false;
     // Along the square's border, as BorderPoint goes round: bottom, right, top, left.
-    const float b = 0.5 * n * (-xy.y >= abs(xy.x) ? 1.0 + xy.x / s
-                             : xy.x >= abs(xy.y)  ? 3.0 + xy.y / s
-                             : xy.y >= abs(xy.x)  ? 5.0 - xy.x / s
-                             :                      7.0 - xy.y / s);
+    const float invS = rcp(s);
+    const float b = 0.5 * n * (-xy.y >= abs(xy.x) ? 1.0 + xy.x * invS
+                             : xy.x >= abs(xy.y)  ? 3.0 + xy.y * invS
+                             : xy.y >= abs(xy.x)  ? 5.0 - xy.x * invS
+                             :                      7.0 - xy.y * invS);
     const uint r = (uint)ring, k = (uint)b;
     t = float2(b - k, ring - r);
-    ids = uint4(RingVertex(r, k, n), RingVertex(r, k + 1, n), RingVertex(r + 1, k, n), RingVertex(r + 1, k + 1, n));
+    const uint perim = 4u * n;
+    const uint k0 = k >= perim ? 0u : k;
+    const uint k1 = k0 + 1u >= perim ? 0u : k0 + 1u;
+    const uint faceCount = (n + 1u) * (n + 1u);
+    if (r > 0u)
+    {
+        const uint base0 = faceCount + (r - 1u) * perim;
+        const uint base1 = base0 + perim;
+        ids = uint4(base0 + k0, base0 + k1, base1 + k0, base1 + k1);
+    }
+    else
+    {
+        ids = uint4(FaceBorderVertex(k0, n), FaceBorderVertex(k1, n), faceCount + k0, faceCount + k1);
+    }
     return true;
 }
 
@@ -135,10 +149,16 @@ uint4 MeshNeighbours(uint id, out float cellSize)
         return uint4(i > 0 ? id - 1 : outward, i < n ? id + 1 : outward,
                      j > 0 ? id - (n + 1) : outward, j < n ? id + (n + 1) : outward);
     }
-    const uint ring = (id - faceCount) / (4 * n) + 1, b = (id - faceCount) % (4 * n);
+    const uint perim = 4u * n;
+    const uint rel = id - faceCount;
+    const uint ring = rel / perim + 1u, b = rel - (ring - 1u) * perim;
     cellSize = 2.0 * faceParams.x * exp2(ring * log2(ringParams.y)) / n;
-    return uint4(RingVertex(ring, b + 4 * n - 1, n), RingVertex(ring, b + 1, n),
-                 RingVertex(ring - 1, b, n), ring < ringCount ? RingVertex(ring + 1, b, n) : id);
+    const uint base = faceCount + (ring - 1u) * perim;
+    const uint bPrev = b == 0u ? perim - 1u : b - 1u;
+    const uint bNext = b + 1u >= perim ? 0u : b + 1u;
+    const uint inward = ring == 1u ? FaceBorderVertex(b, n) : base - perim + b;
+    const uint outward = ring < ringCount ? base + perim + b : id;
+    return uint4(base + bPrev, base + bNext, inward, outward);
 }
 
 #endif

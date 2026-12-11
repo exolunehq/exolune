@@ -13,6 +13,7 @@
 #include "Mesh.hlsli"
 
 RWStructuredBuffer<FaceVertex> outVerts : register(u0);
+RWStructuredBuffer<float> outHeights : register(u1); // compact 4-byte clamped elevation sidecar (NaN when culled)
 
 [numthreads(64, 1, 1)]
 void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
@@ -21,29 +22,41 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     const uint n = (uint)faceParams.w;
     const uint faceVertexCount = (n + 1) * (n + 1);
     const uint ringCount = (uint)ringParams.x, vertexCount = faceVertexCount + ringCount * 4u * n;
+    const uint centreVertex = (n / 2) * (n + 1) + n / 2;
+    const bool nadirOnly = camPlane.z > 1.5;
     // By 8 x 8 tiles (D3DApp::Draw): the face's grid by squares, its rings by 8 vertices along 8 of them. A wave's
     // vertices are then neighbours on both axes and list their rivers' nodes together (Erosion.hlsli).
     uint id;
-    const uint across = (n + 8u) / 8u, faceTiles = across * across, group = groupId.x;
-    const uint alongTiles = n / 2u;
-    const bool probe = group == faceTiles + ((ringCount + 7u) / 8u) * alongTiles;
-    if (probe)
+    bool probe;
+    if (nadirOnly)
     {
-        if (threadInGroup != 0) return;
-        id = vertexCount;
-    }
-    else if (group < faceTiles)
-    {
-        const uint2 ij = uint2(group % across, group / across) * 8u + uint2(threadInGroup % 8u, threadInGroup / 8u);
-        id = any(ij > n) ? 0xffffffffu : ij.y * (n + 1) + ij.x;
+        if (threadInGroup >= 2u) return;
+        probe = (threadInGroup == 1u);
+        id = probe ? vertexCount : centreVertex;
     }
     else
     {
-        const uint g = group - faceTiles;
-        const uint ring = (g / alongTiles) * 8u + threadInGroup / 8u, along = (g % alongTiles) * 8u + threadInGroup % 8u;
-        id = ring >= ringCount ? 0xffffffffu : faceVertexCount + ring * 4u * n + along;
+        const uint across = (n + 8u) / 8u, faceTiles = across * across, group = groupId.x;
+        const uint alongTiles = n / 2u;
+        probe = group == faceTiles + ((ringCount + 7u) / 8u) * alongTiles;
+        if (probe)
+        {
+            if (threadInGroup != 0) return;
+            id = vertexCount;
+        }
+        else if (group < faceTiles)
+        {
+            const uint2 ij = uint2(group % across, group / across) * 8u + uint2(threadInGroup % 8u, threadInGroup / 8u);
+            id = any(ij > n) ? 0xffffffffu : ij.y * (n + 1) + ij.x;
+        }
+        else
+        {
+            const uint g = group - faceTiles;
+            const uint ring = (g / alongTiles) * 8u + threadInGroup / 8u, along = (g % alongTiles) * 8u + threadInGroup % 8u;
+            id = ring >= ringCount ? 0xffffffffu : faceVertexCount + ring * 4u * n + along;
+        }
+        if (!probe && id >= vertexCount) return;
     }
-    if (!probe && id >= vertexCount) return;
 
     const float halfWidth = faceParams.x;
     const float R = faceParams.y;
@@ -59,9 +72,11 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     }
     else
     {
-        const uint ring = (id - faceVertexCount) / (4 * n) + 1;
+        const uint perim = 4u * n;
+        const uint rel = id - faceVertexCount;
+        const uint ring = rel / perim + 1u;
         const float ringHalfWidth = halfWidth * pow(ringParams.y, (float)ring);
-        xy = BorderPoint((id - faceVertexCount) % (4 * n), n) * ringHalfWidth;
+        xy = BorderPoint(rel - (ring - 1u) * perim, n) * ringHalfWidth;
         cellSize = 2.0 * ringHalfWidth / n;
     }
     xy = probe ? camPlane.xy * (R / (R + camAltitude)) : MeshPlanePoint(xy);
@@ -74,24 +89,33 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     // Culling: a vertex that cannot be on screen gets no terrain, and a NaN position so that the
     // rasteriser drops its triangles. The dedicated nadir sample always gives the ground height.
     // The margin keeps the normal and spline stencils and the vertices that cast shadows on screen.
-    const uint centreVertex = (n / 2) * (n + 1) + n / 2;
     if (!probe && id != centreVertex)
     {
         const float3 low = RelativePosition(d, r2, L, R, camAltitude, TERRAIN_MIN_HEIGHT);
-        const float3 high = RelativePosition(d, r2, L, R, camAltitude, TERRAIN_MAX_HEIGHT);
+        const float3 high = low + d * (TERRAIN_MAX_HEIGHT - TERRAIN_MIN_HEIGHT);
         const float waves = waveAxisX.w * (1.0 - smoothstep(32.0, 64.0, cellSize));
         const float margin = 6.0 * cellSize + waves;
         float coverMargin = margin;
 #ifndef AIRLESS_SURFACE
         // Keep the 60 m material probes and their bilinear support around the view, independent of the sun.
-        coverMargin = SHORE_BASELINE + 3.0 * cellSize + waves;
+        coverMargin = max(margin, SHORE_BASELINE + 3.0 * cellSize + waves);
 #endif
-        if (!MaybeVisible(low, high, ShadowSweep(d), margin)
-            && (coverMargin <= margin || !MaybeVisible(low, high, 0.0, coverMargin)))
+        if (!MaybeVisible(low, high, 0.0, coverMargin)
+            && !MaybeVisible(low, high, ShadowSweep(d), margin))
         {
-            FaceVertex hidden = (FaceVertex)0;
-            hidden.pos = asfloat(0x7fc00000u).xxx;
-            outVerts[id] = hidden;
+            const float nanVal = asfloat(0x7fc00000u);
+            outHeights[id] = nanVal;
+            if (id < faceVertexCount)
+            {
+                FaceVertex hidden = (FaceVertex)0;
+                hidden.pos = nanVal.xxx;
+                outVerts[id] = hidden;
+            }
+            else
+            {
+                outVerts[id].pos = nanVal.xxx;
+                outVerts[id].elevation = 0.0;
+            }
             return;
         }
     }
@@ -99,14 +123,16 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     // These two samples are left to the exact shader dispatched next (D3DApp::Draw).
     if (probe || id == centreVertex)
     {
+        const float nanVal = asfloat(0x7fc00000u);
         FaceVertex none = (FaceVertex)0;
-        none.pos = asfloat(0x7fc00000u).xxx;
+        none.pos = nanVal.xxx;
         outVerts[id] = none;
+        outHeights[id] = nanVal;
         return;
     }
 #endif
     // The mesh is the previous frame's (D3DApp::Draw, camPlane.z): a vertex computed then has the same terrain.
-    if (camPlane.z > 0.0 && (asuint(outVerts[id].pos.x) & 0x7fffffffu) <= 0x7f800000u)
+    if (camPlane.z > 0.0 && !nadirOnly && (asuint(outVerts[id].pos.x) & 0x7fffffffu) <= 0x7f800000u)
         return;
 
     // Octave filtering: the cell size on the unit sphere (tangential, the largest) bounds the noise frequency.
@@ -144,4 +170,5 @@ void CSMain(uint3 groupId : SV_GroupID, uint threadInGroup : SV_GroupIndex)
     v.shadow = 0.0;
     v.skyVis = 1.0;
     outVerts[id] = v;
+    outHeights[id] = max(v.elevation, TERRAIN_MIN_HEIGHT);
 }

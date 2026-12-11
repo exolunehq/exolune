@@ -1,3 +1,4 @@
+#define NO_MATERIAL_TEXTURES
 #include "WaterGuardTerrain.hlsli"
 #define TERRAIN_BELOW_ATMOSPHERE
 #include "Atmosphere.hlsli"
@@ -75,10 +76,8 @@ GuardRadiance PSMain(WaterGuardVertex input)
     const float trees=TreesHere(vegetation);
     const float scale=ForestPixelScale(sourceView.z,sourceView.x,sourceView.y);
     float drawn=0.0;
-    [branch] if (filtered || scale>1.0 || vegetation.layoutDensity!=1.0) {
-        float3 slabs,depth;
-        drawn=PlantsDrawn(vegetation.height,sourceView.x,taa.w*scale/WaterGuardStride,input.meshScale.x,slabs,depth);
-    }
+    [branch] if (filtered || scale>1.0 || vegetation.layoutDensity!=1.0)
+        drawn=PlantsDrawnOnly(vegetation.height,sourceView.x,taa.w*scale/WaterGuardStride,input.meshScale.x);
     const float floorTrees=WoodlandFloorCover(vegetation,sourceView.z,trees,drawn);
     const float volcano = input.surface.y;
     const float3 rock = RockColor(input.geology, m.humidity) * (1.0 + 0.7 * m.local.z);
@@ -125,8 +124,7 @@ GuardRadiance PSMain(WaterGuardVertex input)
     float3 solar=albedo*(beam*(nl*forestSun+canopy.sunScatter));
     float3 diffuse=albedo*sky*ForestSkyTransmission(canopy);
     [branch] if (filtered) {
-        float3 slabs,depth;
-        const float shrubDrawn=PlantsDrawn(SHRUB_HEIGHT,sourceView.x,taa.w/WaterGuardStride,input.meshScale.x,slabs,depth);
+        const float shrubDrawn=PlantsDrawnOnly(SHRUB_HEIGHT,sourceView.x,taa.w/WaterGuardStride,input.meshScale.x);
         const float3 through=float3(OpticalThrough(1.0-trees,stand.trees.sun.a*(1.0-drawn)/max(0.2,down)),
             OpticalThrough(1.0-ShrubsHere(vegetation),stand.shrubs.sun.a*(1.0-shrubDrawn)/max(0.2,down)),
             HerbThrough(vegetation,stand,sourceView.x,taa.w/WaterGuardStride,input.meshScale.x,down));

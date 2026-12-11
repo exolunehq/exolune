@@ -5,13 +5,16 @@
 
 using Microsoft::WRL::ComPtr;
 
-void Adaptation::Initialize(ID3D12Device* device, UINT width, UINT height) {
+void Adaptation::Initialize(ID3D12Device* device, UINT width, UINT height,
+                            D3D12_CPU_DESCRIPTOR_HANDLE srvCpu, D3D12_GPU_DESCRIPTOR_HANDLE srvGpu, UINT srvStep) {
     mWidth = width;
     mHeight = height;
+    mSrvGpuBase = srvGpu;
+    mSrvSize = srvStep;
     mSeedWidth = std::max(width / 4, 1u);
     mSeedHeight = std::max(height / 4, 1u);
     mLevels = 0;
-    for (UINT side = std::min(mSeedWidth, mSeedHeight); side > 1 && mLevels < 6; side /= 2) ++mLevels;
+    for (UINT side = std::min(mSeedWidth, mSeedHeight); side > 1 && mLevels < MaxLevels; side /= 2) ++mLevels;
     mLevels = std::max(mLevels, 1u);
 
     CD3DX12_HEAP_PROPERTIES heapProps(D3D12_HEAP_TYPE_DEFAULT);
@@ -21,9 +24,6 @@ void Adaptation::Initialize(ID3D12Device* device, UINT width, UINT height) {
         nullptr, IID_PPV_ARGS(&mPyramid)), "Adaptation pyramid creation failed.");
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, mLevels };
     Check(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&mRtvHeap)), "Adaptation RTV heap creation failed.");
-    heapDesc = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, mLevels, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE };
-    Check(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&mSrvHeap)), "Adaptation SRV heap creation failed.");
-    mSrvSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     mRtvSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     for (UINT i = 0; i < mLevels; ++i) {
         D3D12_RENDER_TARGET_VIEW_DESC rtv = {};
@@ -39,7 +39,7 @@ void Adaptation::Initialize(ID3D12Device* device, UINT width, UINT height) {
         srv.Texture2D.MostDetailedMip = i;
         srv.Texture2D.MipLevels = 1;
         device->CreateShaderResourceView(mPyramid.Get(), &srv,
-            CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), i, mSrvSize));
+            CD3DX12_CPU_DESCRIPTOR_HANDLE(srvCpu, i, mSrvSize));
     }
 
     // Glare's signature and its 13-tap halving, on two channels: the pass's constants, its source.
@@ -85,14 +85,12 @@ void Adaptation::Release(ID3D12GraphicsCommandList* list) {
     list->ResourceBarrier(1, &b);
 }
 
-void Adaptation::Downsample(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap) {
+void Adaptation::Downsample(ID3D12GraphicsCommandList* list) {
     auto barrier = [&](UINT level) {
         const auto b = CD3DX12_RESOURCE_BARRIER::Transition(mPyramid.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, level);
         list->ResourceBarrier(1, &b);
     };
-    ID3D12DescriptorHeap* own[] = { mSrvHeap.Get() };
-    list->SetDescriptorHeaps(1, own);
     list->SetGraphicsRootSignature(mRootSignature.Get());
     list->SetPipelineState(mDownPSO.Get());
     barrier(0);
@@ -106,8 +104,7 @@ void Adaptation::Downsample(ID3D12GraphicsCommandList* list, ID3D12DescriptorHea
         list->RSSetScissorRects(1, &scissor);
         list->OMSetRenderTargets(1, &target, FALSE, nullptr);
         list->SetGraphicsRoot32BitConstants(0, 3, constants, 0);
-        list->SetGraphicsRootDescriptorTable(1,
-            CD3DX12_GPU_DESCRIPTOR_HANDLE(mSrvHeap->GetGPUDescriptorHandleForHeapStart(), i - 1, mSrvSize));
+        list->SetGraphicsRootDescriptorTable(1, CD3DX12_GPU_DESCRIPTOR_HANDLE(mSrvGpuBase, i - 1, mSrvSize));
         list->DrawInstanced(3, 1, 0, 0);
         barrier(i);
     }
@@ -115,6 +112,4 @@ void Adaptation::Downsample(ID3D12GraphicsCommandList* list, ID3D12DescriptorHea
     const CD3DX12_RECT scissor(0, 0, LONG(mWidth), LONG(mHeight));
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
-    ID3D12DescriptorHeap* mainHeap[] = { heap };
-    list->SetDescriptorHeaps(1, mainHeap);
 }

@@ -698,6 +698,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     mQuadView={mQuadIndices->GetGPUVirtualAddress(),sizeof(quadIndices),DXGI_FORMAT_R32_UINT};
     mQueues=CreateBuffer(device,UINT64(Queues)*QueueCapacity*64,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mMeshOrder=CreateBuffer(device,UINT64(3)*2*QueueCapacity*4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mMeshWind=CreateBuffer(device,UINT64(QueueCapacity)*48,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     const auto indexCount = [&](UINT model, UINT level) -> UINT {
         if (level == 0) return mModel[model].meshIndexCount;
         return level < mModel[model].levelCount ? mModel[model].details[level - 1u].indexCount : 0u;
@@ -728,7 +729,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     upload(mLevelCounts, levelData.data(), levelData.size() * sizeof(UINT));
     mArguments=CreateBuffer(device,CounterBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mReset=CreateBuffer(device,CounterBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-    mReadback=CreateBuffer(device,CounterBytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    for (UINT s=0;s<2;++s) mReadback[s]=CreateBuffer(device,CounterBytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
     UINT* reset=nullptr; CD3DX12_RANGE none(0,0); Check(mReset->Map(0,&none,reinterpret_cast<void**>(&reset)),"Planetary foliage reset map failed.");
     std::fill(reset,reset+CounterBytes/sizeof(UINT),0u);
     for (UINT m=0;m<MaxModels;++m) {
@@ -738,15 +739,16 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     }
     mReset->Unmap(0,nullptr);
 
-    CD3DX12_ROOT_PARAMETER cp[11]; cp[0].InitAsConstantBufferView(0); cp[1].InitAsShaderResourceView(0);
+    CD3DX12_ROOT_PARAMETER cp[12]; cp[0].InitAsConstantBufferView(0); cp[1].InitAsShaderResourceView(0);
     cp[2].InitAsShaderResourceView(1); cp[3].InitAsShaderResourceView(2); cp[4].InitAsUnorderedAccessView(0);
     cp[5].InitAsUnorderedAccessView(1); cp[6].InitAsConstants(4,1);cp[7].InitAsShaderResourceView(3);cp[8].InitAsUnorderedAccessView(2);
     cp[9].InitAsShaderResourceView(56);
     CD3DX12_DESCRIPTOR_RANGE climateRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,20);
     cp[10].InitAsDescriptorTable(1,&climateRange);
+    cp[11].InitAsUnorderedAccessView(3);
     const CD3DX12_STATIC_SAMPLER_DESC climateSampler(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,
         D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
-    mClassifyRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(11,cp,1,&climateSampler));
+    mClassifyRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(12,cp,1,&climateSampler));
     auto classify=LoadShader(L"PlanetFoliageClassify.cso"), finalize=LoadShader(L"PlanetFoliageFinalize.cso"), scatter=LoadShader(L"PlanetFoliageScatter.cso");
     D3D12_COMPUTE_PIPELINE_STATE_DESC c={}; c.pRootSignature=mClassifyRoot.Get(); c.CS=CD3DX12_SHADER_BYTECODE(classify.Get());
     Check(device->CreateComputePipelineState(&c,IID_PPV_ARGS(&mClassifyPso)),"Planetary foliage classifier failed.");
@@ -769,7 +771,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         for (UINT id=0;id<MaxModels;++id) models[id]=mModel[id].proxySettings; // la borne de profondeur comprise
         upload(mCullModels,models,sizeof(models));
         mCullStats=CreateBuffer(device,12,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        mCullReadback=CreateBuffer(device,12,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+        for (UINT s=0;s<2;++s) mCullReadback[s]=CreateBuffer(device,12,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         CD3DX12_DESCRIPTOR_RANGE hizRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,2);
         CD3DX12_ROOT_PARAMETER hp[7]; hp[0].InitAsConstantBufferView(0); hp[1].InitAsShaderResourceView(0);
         hp[2].InitAsShaderResourceView(1); hp[3].InitAsShaderResourceView(3);
@@ -855,7 +857,7 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
 void PlanetFoliage::Classify(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS frame,
                               ID3D12Resource* instances, ID3D12Resource* sourceCounters, D3D12_GPU_VIRTUAL_ADDRESS forestColumns, D3D12_GPU_DESCRIPTOR_HANDLE climate) {
     if (!Enabled()) return;
-    mHiZFrame=false;
+    mHiZSlot[mFrameSlot]=false;
     constexpr D3D12_RESOURCE_STATES inputCount = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE;
     const D3D12_RESOURCE_BARRIER before[2]={
         CD3DX12_RESOURCE_BARRIER::Transition(sourceCounters,inputCount,inputCount | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -876,6 +878,7 @@ void PlanetFoliage::Classify(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_
     list->SetComputeRootUnorderedAccessView(8,mMeshOrder->GetGPUVirtualAddress());
     list->SetComputeRootShaderResourceView(9,forestColumns);
     list->SetComputeRootDescriptorTable(10,climate);
+    list->SetComputeRootUnorderedAccessView(11,mMeshWind->GetGPUVirtualAddress());
     list->SetComputeRoot32BitConstants(6,4,classifyConstants,0);
     list->ExecuteIndirect(mDispatch.Get(),1,sourceCounters,PLANT_CLASSIFY_DISPATCH*4,nullptr,0);
     auto barrier=CD3DX12_RESOURCE_BARRIER::UAV(mArguments.Get()); list->ResourceBarrier(1,&barrier);
@@ -883,12 +886,13 @@ void PlanetFoliage::Classify(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_
     list->ResourceBarrier(1,&barrier);
     list->SetPipelineState(mScatterPso.Get());
     list->ExecuteIndirect(mDispatch.Get(),1,sourceCounters,PLANT_CLASSIFY_DISPATCH*4,nullptr,0);
-    const D3D12_RESOURCE_BARRIER after[4]={
+    const D3D12_RESOURCE_BARRIER after[5]={
         CD3DX12_RESOURCE_BARRIER::Transition(mMeshOrder.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::Transition(mMeshWind.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(mArguments.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,inputCount),
         CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(sourceCounters,inputCount | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,inputCount) };
-    list->ResourceBarrier(4,after); list->CopyResource(mReadback.Get(),mArguments.Get());
+    list->ResourceBarrier(5,after); list->CopyResource(mReadback[mFrameSlot].Get(),mArguments.Get());
 }
 
 void PlanetFoliage::DrawShadows(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS frame, UINT cascade) {
@@ -897,18 +901,28 @@ void PlanetFoliage::DrawShadows(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTU
     list->SetPipelineState(mMeshShadowPso.Get());
     const UINT cascadeData[4]={cascade,0,0,0};
     list->SetGraphicsRoot32BitConstants(12,4,cascadeData,0);
-    list->SetGraphicsRootShaderResourceView(8,mVisibility->GetGPUVirtualAddress());
+    list->SetGraphicsRootShaderResourceView(8,mMeshWind->GetGPUVirtualAddress());
+    list->SetGraphicsRootShaderResourceView(9,mMeshOrder->GetGPUVirtualAddress());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    const UINT64 queuesBase=mQueues->GetGPUVirtualAddress();
+    UINT lastSpecies=~0u;
+    UINT64 lastTable=0, lastVerts=0, lastLight=0, lastExtra=0;
     for (UINT modelId=0;modelId<mModelCount;++modelId) {
         const Model& model=mModel[modelId];
+        if (model.meshSettings.species!=lastSpecies) {
+            lastSpecies=model.meshSettings.species;
+            list->SetGraphicsRootShaderResourceView(1,queuesBase+UINT64(lastSpecies*2)*QueueCapacity*64);
+        }
         for (UINT level=0;level<model.levelCount;++level) {
             const Detail* detail=level?&model.details[level-1]:nullptr;
-            list->SetGraphicsRootShaderResourceView(1,mQueues->GetGPUVirtualAddress()+UINT64(model.meshSettings.species*2)*QueueCapacity*64);
-            list->SetGraphicsRootShaderResourceView(2,detail?detail->vertices->GetGPUVirtualAddress():model.meshVertices->GetGPUVirtualAddress());
-            list->SetGraphicsRootDescriptorTable(6,mImpostorTables[modelId][level]);
-            list->SetGraphicsRootShaderResourceView(7,detail?detail->lighting->GetGPUVirtualAddress():model.meshLighting->GetGPUVirtualAddress());
-            list->SetGraphicsRootShaderResourceView(9,mMeshOrder->GetGPUVirtualAddress());
-            list->SetGraphicsRootShaderResourceView(10,detail?detail->extra->GetGPUVirtualAddress():model.extra->GetGPUVirtualAddress());
+            const UINT64 verts=detail?detail->vertices->GetGPUVirtualAddress():model.meshVertices->GetGPUVirtualAddress();
+            const UINT64 light=detail?detail->lighting->GetGPUVirtualAddress():model.meshLighting->GetGPUVirtualAddress();
+            const UINT64 extra=detail?detail->extra->GetGPUVirtualAddress():model.extra->GetGPUVirtualAddress();
+            const D3D12_GPU_DESCRIPTOR_HANDLE tbl=mImpostorTables[modelId][level];
+            if (verts!=lastVerts) { list->SetGraphicsRootShaderResourceView(2,verts); lastVerts=verts; }
+            if (tbl.ptr!=lastTable) { list->SetGraphicsRootDescriptorTable(6,tbl); lastTable=tbl.ptr; }
+            if (light!=lastLight) { list->SetGraphicsRootShaderResourceView(7,light); lastLight=light; }
+            if (extra!=lastExtra) { list->SetGraphicsRootShaderResourceView(10,extra); lastExtra=extra; }
             Settings settings=model.meshSettings; settings.lodForm[0]=float(level);
             list->SetGraphicsRoot32BitConstants(3,sizeof(Settings)/4,&settings,0);
             const auto& view=detail?detail->view:model.meshView;
@@ -952,7 +966,8 @@ void PlanetFoliage::DrawWaterReflection(ID3D12GraphicsCommandList* list, D3D12_G
 
 void PlanetFoliage::DrawRepresentation(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS frame,
     D3D12_GPU_DESCRIPTOR_HANDLE atmosphere, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
-    D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow, UINT rep, bool masked) {
+    D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow, UINT rep, bool masked,
+    ID3D12QueryHeap* tsHeap, UINT tsDepthEnd) {
     list->SetGraphicsRootSignature(mDrawRoot.Get()); list->SetGraphicsRootConstantBufferView(0,frame);
     list->SetGraphicsRootDescriptorTable(4,atmosphere); list->SetGraphicsRootDescriptorTable(5,planetMap);
     list->SetGraphicsRootDescriptorTable(11,foliageShadow);
@@ -962,29 +977,56 @@ void PlanetFoliage::DrawRepresentation(ID3D12GraphicsCommandList* list, D3D12_GP
         list->SetGraphicsRoot32BitConstants(12,3,spans,0);
     }
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    const UINT64 queuesBase=mQueues->GetGPUVirtualAddress();
+    if (rep) {
+        list->SetPipelineState(mProxyPso.Get());
+        list->SetGraphicsRootShaderResourceView(1,queuesBase);
+        list->IASetIndexBuffer(&mQuadView);
+        UINT64 lastTable=0;
+        for (UINT modelId=0;modelId<mModelCount;++modelId) {
+            const D3D12_GPU_DESCRIPTOR_HANDLE tbl=mImpostorTables[modelId][0];
+            if (tbl.ptr!=lastTable) { list->SetGraphicsRootDescriptorTable(6,tbl); lastTable=tbl.ptr; }
+            Settings settings=mModel[modelId].proxySettings;
+            if (masked) settings.flags|=16u;
+            list->SetGraphicsRoot32BitConstants(3,sizeof(Settings)/4,&settings,0);
+            const UINT64 offset=UINT64(modelId*FOLIAGE_REPRESENTATIONS+FOLIAGE_MESH_LODS)*ArgStride;
+            list->ExecuteIndirect(mIndirect.Get(),1,mArguments.Get(),offset,mArguments.Get(),offset+12);
+        }
+        return;
+    }
+    list->SetGraphicsRootShaderResourceView(8,mMeshWind->GetGPUVirtualAddress());
+    list->SetGraphicsRootShaderResourceView(9,mMeshOrder->GetGPUVirtualAddress());
     // Les maillages en profondeur matérielle : leur profondeur d'abord, leur couleur ensuite, une fois par pixel montré
     // (optimisation.md, round 3).
-    for (UINT pass=0;pass<(rep ? 1u : 2u);++pass) {
-    list->SetPipelineState(rep ? mProxyPso.Get() : pass ? mMeshShadePso.Get() : mMeshDepthPso.Get());
-    for (UINT modelId=0;modelId<mModelCount;++modelId) {
-        const Model& model=mModel[modelId];
-        for (UINT level=0;level<(rep?1u:model.levelCount);++level) {
-            const Detail* detail=(!rep && level)?&model.details[level-1]:nullptr;
-            list->SetGraphicsRootShaderResourceView(1,mQueues->GetGPUVirtualAddress()+UINT64(model.meshSettings.species*2)*QueueCapacity*64);
-            list->SetGraphicsRootShaderResourceView(2,detail?detail->vertices->GetGPUVirtualAddress():model.meshVertices->GetGPUVirtualAddress());
-            list->SetGraphicsRootDescriptorTable(6,mImpostorTables[modelId][rep?0:level]);
-            list->SetGraphicsRootShaderResourceView(7,detail?detail->lighting->GetGPUVirtualAddress():model.meshLighting->GetGPUVirtualAddress());
-            list->SetGraphicsRootShaderResourceView(9,mMeshOrder->GetGPUVirtualAddress());
-            list->SetGraphicsRootShaderResourceView(10,detail?detail->extra->GetGPUVirtualAddress():model.extra->GetGPUVirtualAddress());
-            Settings settings=rep?model.proxySettings:model.meshSettings;settings.lodForm[0]=float(level);
-            if (masked && rep) settings.flags|=16u;
-            list->SetGraphicsRoot32BitConstants(3,sizeof(Settings)/4,&settings,0);
-            const auto& view=rep?mQuadView:detail?(pass?detail->reverseView:detail->view):(pass?model.meshReversedView:model.meshView);
-            list->IASetIndexBuffer(&view);
-            const UINT64 offset=UINT64(modelId*FOLIAGE_REPRESENTATIONS+(rep?FOLIAGE_MESH_LODS:level))*ArgStride;
-            list->ExecuteIndirect(rep?mIndirect.Get():mMeshIndirect.Get(),1,mArguments.Get(),offset,mArguments.Get(),offset+12);
+    for (UINT pass=0;pass<2u;++pass) {
+        list->SetPipelineState(pass ? mMeshShadePso.Get() : mMeshDepthPso.Get());
+        UINT lastSpecies=~0u;
+        UINT64 lastTable=0, lastVerts=0, lastLight=0, lastExtra=0;
+        for (UINT modelId=0;modelId<mModelCount;++modelId) {
+            const Model& model=mModel[modelId];
+            if (model.meshSettings.species!=lastSpecies) {
+                lastSpecies=model.meshSettings.species;
+                list->SetGraphicsRootShaderResourceView(1,queuesBase+UINT64(lastSpecies*2)*QueueCapacity*64);
+            }
+            for (UINT level=0;level<model.levelCount;++level) {
+                const Detail* detail=level?&model.details[level-1]:nullptr;
+                const UINT64 verts=detail?detail->vertices->GetGPUVirtualAddress():model.meshVertices->GetGPUVirtualAddress();
+                const UINT64 light=detail?detail->lighting->GetGPUVirtualAddress():model.meshLighting->GetGPUVirtualAddress();
+                const UINT64 extra=detail?detail->extra->GetGPUVirtualAddress():model.extra->GetGPUVirtualAddress();
+                const D3D12_GPU_DESCRIPTOR_HANDLE tbl=mImpostorTables[modelId][level];
+                if (verts!=lastVerts) { list->SetGraphicsRootShaderResourceView(2,verts); lastVerts=verts; }
+                if (tbl.ptr!=lastTable) { list->SetGraphicsRootDescriptorTable(6,tbl); lastTable=tbl.ptr; }
+                if (light!=lastLight) { list->SetGraphicsRootShaderResourceView(7,light); lastLight=light; }
+                if (extra!=lastExtra) { list->SetGraphicsRootShaderResourceView(10,extra); lastExtra=extra; }
+                Settings settings=model.meshSettings;settings.lodForm[0]=float(level);
+                list->SetGraphicsRoot32BitConstants(3,sizeof(Settings)/4,&settings,0);
+                const auto& view=detail?(pass?detail->reverseView:detail->view):(pass?model.meshReversedView:model.meshView);
+                list->IASetIndexBuffer(&view);
+                const UINT64 offset=UINT64(modelId*FOLIAGE_REPRESENTATIONS+level)*ArgStride;
+                list->ExecuteIndirect(mMeshIndirect.Get(),1,mArguments.Get(),offset,mArguments.Get(),offset+12);
+            }
         }
-    }
+        if (pass == 0 && tsHeap) list->EndQuery(tsHeap, D3D12_QUERY_TYPE_TIMESTAMP, tsDepthEnd);
     }
 }
 void PlanetFoliage::Draw(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTUAL_ADDRESS frame,
@@ -992,19 +1034,22 @@ void PlanetFoliage::Draw(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTUAL_ADDRE
     if (!Enabled()) return;
     DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,0,false);
     DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,1,false);
-    auto writable=CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    list->ResourceBarrier(1,&writable);
-    auto orderWritable=CD3DX12_RESOURCE_BARRIER::Transition(mMeshOrder.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    list->ResourceBarrier(1,&orderWritable);
+    const D3D12_RESOURCE_BARRIER back[3]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mMeshOrder.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mMeshWind.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+    list->ResourceBarrier(3,back);
 }
 void PlanetFoliage::DrawOccluders(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTUAL_ADDRESS frame,
-    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow) {
-    if (Enabled()) DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,0,false);
+    D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow,
+    ID3D12QueryHeap* tsHeap, UINT tsDepthEnd) {
+    if (Enabled()) DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,0,false,tsHeap,tsDepthEnd);
+    else if (tsHeap) list->EndQuery(tsHeap,D3D12_QUERY_TYPE_TIMESTAMP,tsDepthEnd);
 }
 void PlanetFoliage::CullOccluded(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTUAL_ADDRESS frame,
     D3D12_GPU_DESCRIPTOR_HANDLE hiz,UINT width,UINT height,UINT mips,UINT viewportWidth,UINT viewportHeight) {
     if (!Enabled()) return;
-    mHiZFrame=true;
+    mHiZSlot[mFrameSlot]=true;
     constexpr D3D12_RESOURCE_STATES indirectRead=D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE;
     const D3D12_RESOURCE_BARRIER before[2]={
         CD3DX12_RESOURCE_BARRIER::Transition(mVisibility.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
@@ -1032,7 +1077,7 @@ void PlanetFoliage::CullOccluded(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTU
         CD3DX12_RESOURCE_BARRIER::Transition(mVisibility.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(mArguments.Get(),indirectRead | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,indirectRead),
         CD3DX12_RESOURCE_BARRIER::Transition(mCullStats.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE)};
-    list->ResourceBarrier(3,after); list->CopyResource(mCullReadback.Get(),mCullStats.Get());
+    list->ResourceBarrier(3,after); list->CopyResource(mCullReadback[mFrameSlot].Get(),mCullStats.Get());
     auto statsWrite=CD3DX12_RESOURCE_BARRIER::Transition(mCullStats.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     list->ResourceBarrier(1,&statsWrite);
 }
@@ -1040,30 +1085,41 @@ void PlanetFoliage::DrawRemaining(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRT
     D3D12_GPU_DESCRIPTOR_HANDLE atmosphere,D3D12_GPU_DESCRIPTOR_HANDLE planetMap,D3D12_GPU_DESCRIPTOR_HANDLE foliageShadow) {
     if (!Enabled()) return;
     DrawRepresentation(list,frame,atmosphere,planetMap,foliageShadow,1,true);
-    auto writable=CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    list->ResourceBarrier(1,&writable);
-    auto orderWritable=CD3DX12_RESOURCE_BARRIER::Transition(mMeshOrder.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    list->ResourceBarrier(1,&orderWritable);
+    const D3D12_RESOURCE_BARRIER back[3]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mQueues.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mMeshOrder.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mMeshWind.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+    list->ResourceBarrier(3,back);
 }
 
-void PlanetFoliage::ReadStats() {
+void PlanetFoliage::ClearStats() {
+    std::fill_n(mStats, _countof(mStats), 0u);
+    std::fill_n(mModelStats, _countof(mModelStats), 0u);
+    std::fill_n(mLevelStats, _countof(mLevelStats), 0u);
+    mTested=mRejectedCandidates=mRejected=0;
+    mHiZFrame=false;
+}
+
+void PlanetFoliage::ReadStats(UINT slot) {
     if (!Enabled()) return;
+    slot &= 1u;
     UINT* values=nullptr; CD3DX12_RANGE range(0,CounterBytes);
-    if (SUCCEEDED(mReadback->Map(0,&range,reinterpret_cast<void**>(&values)))) {
+    if (SUCCEEDED(mReadback[slot]->Map(0,&range,reinterpret_cast<void**>(&values)))) {
         for (UINT q=0;q<Queues;++q) { mStats[q*5+1]=values[FOLIAGE_AGGREGATE_COUNTS/4+q]; mStats[30+q]=values[FOLIAGE_OVERFLOW/4+q]; }
         for (UINT model=0;model<MaxModels;++model) {
             mModelStats[model*2]=values[FOLIAGE_UNIQUE_COUNTS/4+model];
             mModelStats[model*2+1]=values[(model*FOLIAGE_REPRESENTATIONS+FOLIAGE_MESH_LODS)*7+3];
             for (UINT level=0;level<FOLIAGE_MESH_LODS;++level) mLevelStats[model*FOLIAGE_MESH_LODS+level]=values[(model*FOLIAGE_REPRESENTATIONS+level)*7+3];
         }
-        const CD3DX12_RANGE none(0,0); mReadback->Unmap(0,&none);
+        const CD3DX12_RANGE none(0,0); mReadback[slot]->Unmap(0,&none);
     }
     mTested=mRejectedCandidates=mRejected=0;
+    mHiZFrame=mHiZSlot[slot];
     if (mHiZFrame) {
         UINT* h=nullptr; CD3DX12_RANGE cullRange(0,12);
-        if (SUCCEEDED(mCullReadback->Map(0,&cullRange,reinterpret_cast<void**>(&h)))) {
+        if (SUCCEEDED(mCullReadback[slot]->Map(0,&cullRange,reinterpret_cast<void**>(&h)))) {
             mTested=h[0]; mRejectedCandidates=h[1]; mRejected=h[2];
-            const CD3DX12_RANGE none(0,0); mCullReadback->Unmap(0,&none);
+            const CD3DX12_RANGE none(0,0); mCullReadback[slot]->Unmap(0,&none);
         }
     }
 }

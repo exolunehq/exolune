@@ -87,6 +87,7 @@ public:
     // Where D3DApp puts the climate map's view, for the canopy's temperature (ShipWeather.hlsl).
     D3D12_CPU_DESCRIPTOR_HANDLE ClimateDescriptor() const { return Cpu(MaxImages + 9); }
     void ReleaseUploads() { mUploads.clear(); }
+    void SetFrameSlot(UINT slot) { mFrameSlot = slot & 1u; mUploaded[0] = mUploaded[1] = false; }
     bool Ready() const { return mReady; }
     Constants& Frame() { return *mConstants; }
     // A parked twin of the shuttle: the same pack drawn a second time, with its own frame and shadow maps. Its frame
@@ -187,7 +188,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mDsvHeap, mRtvHeap;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> mOpaquePSO, mReflectionPSO, mShadowPSO, mMaskedShadowPSO, mGlassPSO, mEntryParticlesPSO, mEntryVolumePSO, mPlumePSO, mWeatherPSO, mWaterPSO[3];
-    Constants* mConstants = nullptr, *mTwinConstants = nullptr;
+    Constants mCpuConstants = {}, mCpuTwinConstants = {};
+    Constants* mConstants = &mCpuConstants, *mTwinConstants = &mCpuTwinConstants;
+    char* mConstantsBase = nullptr, *mTwinConstantsBase = nullptr;
+    UINT mConstantsStride = 0, mFrameSlot = 0;
+    mutable bool mUploaded[2] = {};
     bool mTwinShadowsReadable = false;
     bool mShadowsReadable = false, mWaterReadable = false, mResetSurfaceWeather = true;
 };

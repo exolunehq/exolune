@@ -324,6 +324,10 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
         || altitudeKm - 0.5 * profileSpanKm >= CLOUD_LOW_TOP_KM)
         return result;
 
+    const float coverage = weather.r;
+    if (coverage <= 0.03)
+        return result;
+
     // World-anchored, camera-independent 32/128 km shape and 4 km erosion fields.
     const float3 shapeUv = frac(context.shapeBase + pointOffsetKm / 32.0);
     // Permute axes so the two shape tilings do not align.
@@ -332,6 +336,7 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
     float2 shape = 0.0;
     float3 shapeBig = 0.0; // R: macro shape, G: wispy margin breakup, B: subtexel sigma
     float2 detail = 0.0;
+    // When inCloud (e.g. CloudChord), overlap all 3D fetches with cloudProfiles to hide latency.
     [branch]
     if (inCloud)
     {
@@ -339,9 +344,6 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
         shapeBig = cloudShape.SampleLevel(cloudWrap, shapeBigUv, max(macroLod - 2.0, 0.0)).rgb;
         detail = cloudDetail.SampleLevel(cloudWrap, detailUv, min(detailLod, 5.0)).rb;
     }
-    const float coverage = weather.r;
-    if (coverage <= 0.03)
-        return result;
 
     const float type = saturate(weather.g);
     // The span within the layer, read at its middle in the slice of its width (D3DApp, UploadCloudVolume): a long light
@@ -359,13 +361,32 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
     if (profile.r <= 0.0)
         return result;
 
+    // In clear air (!inCloud), fetch macro shape first so deep clear air skips cloudDetail + fineDetail + Gaussian math.
     [branch]
     if (!inCloud)
     {
         shape = cloudShape.SampleLevel(cloudWrap, shapeUv, macroLod).rb;
         shapeBig = cloudShape.SampleLevel(cloudWrap, shapeBigUv, max(macroLod - 2.0, 0.0)).rgb;
-        detail = cloudDetail.SampleLevel(cloudWrap, detailUv, min(detailLod, 5.0)).rb;
     }
+
+    const float p = saturate(profile.r), g = saturate(profile.g);
+    const float shapeMean = 0.889; // Measured mean R of the shape volume.
+    const float lowEdge = saturate((coverage - 0.03) / 0.25);
+    // Wispy margin breakup softens hard weather-map contours at low coverage and convective borders.
+    const float wispBias = (shapeBig.y - 0.5) * 0.14 * (1.0 - lowEdge) * smoothstep(0.30, 0.85, type);
+    const float m = shape.x + (shapeBig.x - shapeMean) + wispBias - (1.0 - coverage);
+    // X ~ N(mu, sigma): include scales below the texture even at mip 0, then threshold its two moments.
+    const float shapeVariance = 0.25 * shape.y * shape.y
+        + 0.25 * shapeBig.z * shapeBig.z
+        + CLOUD_SHAPE_UNRESOLVED_SIGMA * CLOUD_SHAPE_UNRESOLVED_SIGMA;
+    const float sigma = sqrt(shapeVariance);
+    // Deep clear air (Gaussian tail < 2e-8): skip detail/fine 3D fetches and Gaussian moment math.
+    if (m < -5.5 * sigma)
+        return result;
+
+    [branch]
+    if (!inCloud)
+        detail = cloudDetail.SampleLevel(cloudWrap, detailUv, min(detailLod, 5.0)).rb;
     // Near cumulus billow crispness (31.25 m detail + divergence-free 1.6 km curl + slow vertical boil); skipped far.
     [branch]
     if (fineLod < 4.5 && type > 0.12)
@@ -381,21 +402,10 @@ CloudDensitySample CloudLowDensity(float3 pointOffsetKm, CloudContext context,
         detail.x = lerp(detail.x, 0.68 * detail.x + 0.32 * fineDetail.x, fineWeight);
         detail.y = sqrt(detail.y * detail.y + (0.32 * fineWeight * fineDetail.y) * (0.32 * fineWeight * fineDetail.y));
     }
-    const float p = saturate(profile.r), g = saturate(profile.g);
-    const float shapeMean = 0.889; // Measured mean R of the shape volume.
-    const float lowEdge = saturate((coverage - 0.03) / 0.25);
-    // Wispy margin breakup softens hard weather-map contours at low coverage and convective borders.
-    const float wispBias = (shapeBig.y - 0.5) * 0.14 * (1.0 - lowEdge) * smoothstep(0.30, 0.85, type);
-    const float m = shape.x + (shapeBig.x - shapeMean) + wispBias - (1.0 - coverage);
-    // X ~ N(mu, sigma): include scales below the texture even at mip 0, then threshold its two moments.
-    const float shapeVariance = 0.25 * shape.y * shape.y
-        + 0.25 * shapeBig.z * shapeBig.z
-        + CLOUD_SHAPE_UNRESOLVED_SIGMA * CLOUD_SHAPE_UNRESOLVED_SIGMA;
-    const float sigma = sqrt(shapeVariance);
     const float alpha = -m / sigma, beta = (coverage - m) / sigma;
     const float cdfAlpha = CloudNormalCdf(alpha), cdfBeta = CloudNormalCdf(beta);
     const float pdfAlpha = CloudNormalPdf(alpha), pdfBeta = CloudNormalPdf(beta);
-    const float interval = cdfBeta - cdfAlpha, upperTail = CloudNormalCdf(-beta);
+    const float interval = cdfBeta - cdfAlpha, upperTail = 1.0 - cdfBeta;
     float baseMean = clamp(m * interval + sigma * (pdfAlpha - pdfBeta)
         + coverage * upperTail, 0.0, coverage);
     const float expectedSquare = m * m * interval + 2.0 * m * sigma * (pdfAlpha - pdfBeta)
@@ -493,6 +503,24 @@ float CloudCirrusDensity(float3 pointOffsetKm, CloudContext context,
         (altitudeKm - context.altitudeAnchorKm) / 8.0));
     const float fibers = cloudShape.SampleLevel(cloudWrap, cirrusUv, macroLod).g;
     return fibers * coverage * heightEnvelope * CLOUD_CIRRUS_DENSITY_SCALE;
+}
+
+CloudDensitySample CloudDensityCached(float3 pointOffsetKm, CloudContext context,
+                   float detailLod, float macroLod, bool inCloud,
+                   float altitudeKm, float4 weather, out bool cirrus, out float clearanceKm,
+                   float fineLod = 5.0)
+{
+    clearanceKm = 0.0;
+    cirrus = altitudeKm > CLOUD_CIRRUS_BOTTOM_KM
+        && altitudeKm < CLOUD_CIRRUS_TOP_KM;
+    if (cirrus)
+    {
+        CloudDensitySample result;
+        result.fraction = 1.0; // thin cirrus retain their mean density
+        result.density = CloudCirrusDensity(pointOffsetKm, context, macroLod, altitudeKm, weather, clearanceKm);
+        return result;
+    }
+    return CloudLowDensity(pointOffsetKm, context, detailLod, macroLod, inCloud, weather, altitudeKm, 0.0, fineLod);
 }
 
 CloudDensitySample CloudDensity(float3 pointOffsetKm, CloudContext context,
@@ -747,6 +775,13 @@ void CloudMarch(double3 originQKm, double3 viewQ, double3 sunQ,
     float segmentDepth = 0.0, segmentDepthSq = 0.0, segmentDepthWeight = 0.0;
 
     bool inCloud = false;
+    // Ray-constant phase functions and cached 39-km-texel weather (refreshed every 1.5 km along the ray).
+    const float sunPhase = CloudHenyeyGreenstein(dot(context.viewQ, context.sunQ), 0.85);
+    const float moonPhase = CloudHenyeyGreenstein(dot(context.viewQ, gCloudMoonQ), 0.85);
+    float lastWeatherDist = -1.0e9;
+    float4 cachedWeather = 0.0;
+    float lastAtmoAlt = -1.0e9, lastAtmoMu = -1.0e9;
+    float3 cachedSunRad = 0.0, cachedSkyIrr = 0.0, cachedMultiScat = 0.0;
     // The exact shell interval is consumed; there is no fixed iteration cap that lengthens the step.
     [loop]
     while (traveledKm < segmentKm
@@ -799,17 +834,21 @@ void CloudMarch(double3 originQKm, double3 viewQ, double3 sunQ,
             segmentKm - traveledKm), opticalStepKm);
         const float sampleDistanceKm = traveledKm + 0.5 * stepKm;
         const float3 pointOffsetKm = context.entryOffsetKm + context.viewQ * sampleDistanceKm;
-        float altitudeKm;
-        float4 weather;
+        const float altitudeKm = CloudAltitude(pointOffsetKm, context);
+        if (abs(sampleDistanceKm - lastWeatherDist) >= 1.5)
+        {
+            cachedWeather = CloudSampleWeather(pointOffsetKm, context);
+            lastWeatherDist = sampleDistanceKm;
+        }
+        const float4 weather = cachedWeather;
         bool cirrus;
-        const float lodAltitudeKm = CloudAltitude(pointOffsetKm, context);
-        const float shapeTexelsPerKm = lodAltitudeKm >= CLOUD_CIRRUS_BOTTOM_KM
+        const float shapeTexelsPerKm = altitudeKm >= CLOUD_CIRRUS_BOTTOM_KM
             ? CLOUD_CIRRUS_SHAPE_TEXELS_PER_KM
             : CLOUD_SHAPE_TEXELS_PER_KM;
         const float macroLod = clamp(log2(max(CLOUD_BAND_LIMIT * footprintKm * shapeTexelsPerKm, 1.0)), 0.0, 7.0);
         const float fineLod = clamp(log2(max(CLOUD_BAND_LIMIT * footprintKm * CLOUD_FINE_DETAIL_TEXELS_PER_KM, 1.0)), 0.0, 5.0);
         float clearanceKm;
-        const CloudDensitySample sample = CloudDensity(pointOffsetKm, context, detailLod,
+        const CloudDensitySample sample = CloudDensityCached(pointOffsetKm, context, detailLod,
             macroLod, inCloud, altitudeKm, weather, cirrus, clearanceKm, fineLod);
         if (filterCirrusStep && clearanceKm > 0.002 && stepKm < 4.0)
         {
@@ -881,7 +920,15 @@ void CloudMarch(double3 originQKm, double3 viewQ, double3 sunQ,
                 const float moonDepth = moonChord.x, moonLeak = moonChord.z;
 
                 const float3 directTransmittance = exp(-sunDepth * 80.0);
-                const float3 sunRadiance = SUN_ILLUMINANCE * SunTransmittance(altitudeKm, muSun);
+                if (abs(altitudeKm - lastAtmoAlt) > 0.25 || abs(muSun - lastAtmoMu) > 0.002)
+                {
+                    cachedSunRad = SUN_ILLUMINANCE * SunTransmittance(altitudeKm, muSun);
+                    cachedSkyIrr = SkyIrradiance(altitudeKm, muSun);
+                    cachedMultiScat = MultiScattering(altitudeKm, muSun);
+                    lastAtmoAlt = altitudeKm;
+                    lastAtmoMu = muSun;
+                }
+                const float3 sunRadiance = cachedSunRad;
                 // The moon's beam leaves the sky's light as it becomes the key light: SkyIrradiance holds it at the
                 // camera's vertical (Atmosphere.hlsli).
                 float3 moonRadiance = 0.0, moonBeam = 0.0;
@@ -892,17 +939,14 @@ void CloudMarch(double3 originQKm, double3 viewQ, double3 sunQ,
                     moonBeam = moonWeight * gCloudMoonLight * SunTransmittance(altitudeKm, gCloudMoonMuCamera)
                         * saturate(gCloudMoonMuCamera);
                 }
-                const float3 skyIrradiance = max(SkyIrradiance(altitudeKm, muSun) - moonBeam, 0.0);
-                const float3 ambientRadiance = 0.18 * SUN_ILLUMINANCE * MultiScattering(altitudeKm, muSun)
+                const float3 skyIrradiance = max(cachedSkyIrr - moonBeam, 0.0);
+                const float3 ambientRadiance = 0.18 * SUN_ILLUMINANCE * cachedMultiScat
                     + 0.04 * skyIrradiance;
-                // Water-droplet anisotropy (Bohren and Huffman).
-                const float phase = CloudHenyeyGreenstein(dot(context.viewQ, context.sunQ), 0.85);
-                const float moonPhase = CloudHenyeyGreenstein(dot(context.viewQ, gCloudMoonQ), 0.85);
-                const float3 scatteringPerKm = extinctionPerKm;
-                const float3 oneOrderSource = scatteringPerKm * (sunRadiance * directTransmittance * phase
-                    + moonRadiance * exp(-moonDepth * 80.0) * moonPhase + ambientRadiance / (4.0 * PI));
-                const float3 oneOrderIntegral = oneOrderSource * (1.0 - attenuation)
-                    / max(extinctionPerKm, 1.0e-5);
+                // Water-droplet anisotropy (Bohren and Huffman); phase hoisted outside march loop.
+                const float extScale = extinctionPerKm > 1.0e-5
+                    ? (1.0 - attenuation) : extinctionPerKm * (1.0 - attenuation) / 1.0e-5;
+                const float3 oneOrderIntegral = (sunRadiance * directTransmittance * sunPhase
+                    + moonRadiance * exp(-moonDepth * 80.0) * moonPhase + ambientRadiance / (4.0 * PI)) * extScale;
 
                 // The multiple scattering of this point, from the cloud around it: what the sun's chord through it
                 // holds, both sides, builds it up (F); the light falls toward the sun as a slab's diffuse transmission
@@ -926,10 +970,8 @@ void CloudMarch(double3 originQKm, double3 viewQ, double3 sunQ,
                 const float nightShape = (1.0 - exp(-CLOUD_NIGHT_THICKNESS * 80.0 * nightChord))
                     / (1.0 + 2.0 * CLOUD_MULTI_SUN_FALLOFF * skywardDepth * 80.0);
                 const float skyShape = lerp(sunShape, nightShape, 1.0 - smoothstep(-0.12, 0.02, muSun));
-                const float3 multiSource = scatteringPerKm * (sunRadiance * mu * sunShape + skyIrradiance * skyShape
-                    + moonRadiance * moonMu * moonShape) * CLOUD_MULTI_WEIGHT / (4.0 * PI);
-                const float3 multiIntegral = multiSource * (1.0 - attenuation)
-                    / max(extinctionPerKm, 1.0e-5);
+                const float3 multiIntegral = (sunRadiance * mu * sunShape + skyIrradiance * skyShape
+                    + moonRadiance * moonMu * moonShape) * (CLOUD_MULTI_WEIGHT / (4.0 * PI) * extScale);
 
                 columnLight += columnT * (oneOrderIntegral + multiIntegral);
             }
@@ -1049,11 +1091,11 @@ CloudTraceResult CloudTraceRay(double3 originQKm, double3 viewQ, double3 sunQ,
         }
 
         [loop]
-        for (uint i = 0u; i < segmentCount; ++i)
+        for (uint sIdx = 0u; sIdx < segmentCount; ++sIdx)
         {
-            if (segments[i].endKm > segments[i].beginKm)
+            if (segments[sIdx].endKm > segments[sIdx].beginKm)
                 CloudMarch(originQKm, viewQ, sunQ, size,
-                    segments[i].beginKm, segments[i].endKm,
+                    segments[sIdx].beginKm, segments[sIdx].endKm,
                     result.cloudLight, result.transmission,
                     result.weightedDepth, result.depthWeightSum, result.weightedDepthSq);
         }
@@ -1097,6 +1139,8 @@ float CloudShadowSegment(double3 receiverQKm, double3 sunQ,
     float traveledKm = 0.0;
     float transmittance = 1.0;
     bool inCloud = false;
+    float lastWeatherDist = -1.0e9;
+    float4 cachedWeather = 0.0;
 
     // Deterministic world-space midpoint samples; the step is bounded by 256 samples per shell.
     [loop]
@@ -1106,17 +1150,24 @@ float CloudShadowSegment(double3 receiverQKm, double3 sunQ,
         const float sampleDistanceKm = traveledKm + 0.5 * step;
         const float3 pointOffsetKm = context.entryOffsetKm + context.viewQ * sampleDistanceKm;
         const float altitudeKm = CloudAltitude(pointOffsetKm, context);
+        if (abs(sampleDistanceKm - lastWeatherDist) >= 1.5)
+        {
+            cachedWeather = CloudSampleWeather(pointOffsetKm, context);
+            lastWeatherDist = sampleDistanceKm;
+        }
+        const float4 weather = cachedWeather;
         const float shapeTexelsPerKm = altitudeKm >= CLOUD_CIRRUS_BOTTOM_KM
             ? CLOUD_CIRRUS_SHAPE_TEXELS_PER_KM
             : CLOUD_SHAPE_TEXELS_PER_KM;
         const float detailLod = clamp(log2(max(step * CLOUD_DETAIL_TEXELS_PER_KM, 1.0)),
             0.0, 5.0);
         const float shapeLod = clamp(log2(max(step * shapeTexelsPerKm, 1.0)), 0.0, 7.0);
-        float densityAltitudeKm;
-        float4 weather;
         bool cirrus;
-        const float density = CloudMeanDensity(pointOffsetKm, context,
-            detailLod, shapeLod, inCloud, densityAltitudeKm, weather, cirrus);
+        float unusedClearance;
+        const CloudDensitySample s = CloudDensityCached(pointOffsetKm, context,
+            detailLod, shapeLod, inCloud, altitudeKm, weather, cirrus, unusedClearance);
+        const float density = s.fraction * s.density;
+        const float densityAltitudeKm = altitudeKm;
         inCloud = density > 0.0;
         if (density > 0.0)
         {
@@ -1195,10 +1246,10 @@ float CloudTraceShadow(double3 receiverQKm, double3 sunQ)
 
     float transmittance = 1.0;
     [loop]
-    for (uint i = 0u; i < segmentCount && transmittance >= 0.003; ++i)
+    for (uint sIdx = 0u; sIdx < segmentCount && transmittance >= 0.003; ++sIdx)
     {
         transmittance *= CloudShadowSegment(receiverQKm, sunQ,
-            segments[i].beginKm, segments[i].endKm);
+            segments[sIdx].beginKm, segments[sIdx].endKm);
     }
     return transmittance;
 }
@@ -1308,60 +1359,37 @@ float4 CloudComposite(float4 scene, float2 pixel, float2 size, CloudPixel clouds
     const float endKm = scene.a > 0.0 ? scene.a : 1.0e9;
     float3 airTransmission = 1.0;
     bool hitsGround;
-    // 12 steps to a surface and 24 to the sky, as the atmosphere pass, along the air the view crosses
-    // (IntegrateScattering). The cloud cuts in two only the step it lies in; the others keep the samples of a single
-    // march. The air is then continuous in the cloud's distance: where the cloud is faint, it shows no seam as that
-    // distance changes (the temporal pass reprojects an older one; split into two halves of the steps, the air's own
-    // samples moved with it and drew plates).
+    // Single continuous IntegrateScattering loop (replaces 4 inlined CloudAirPiece calls, zero DP ops):
+    // analytically splits step k at clouds.depthKm when clouds are present.
     const uint steps = scene.a > 0.0 ? 12u : 24u;
-    float3 light = 0.0;
     const float h0 = camVertical.w, r0 = BOTTOM + h0;
-    const float mu0 = dot(normalize((float3)cloudCameraKm.xyz), view);
-    const float topDisc = r0 * r0 * (mu0 * mu0 - 1.0) + TOP * TOP;
-    float airBeginKm = 0.0, airEndKm = 0.0;
+    const float3 up0 = normalize((float3)cloudCameraKm.xyz);
+    const float mu0 = dot(up0, view), muSun0 = dot(up0, sun), nu = dot(view, sun);
     const float groundDisc = r0 * r0 * mu0 * mu0 - h0 * (2.0 * BOTTOM + h0);
     const bool seesGround = mu0 < 0.0 && groundDisc >= 0.0; // the view meets the planet at sea level
-    if (topDisc >= 0.0)
-    {
-        airBeginKm = h0 > ATMOSPHERE_HEIGHT_KM ? max(0.0, -r0 * mu0 - sqrt(topDisc)) : 0.0;
-        airEndKm = min(endKm, -r0 * mu0 + sqrt(topDisc));
-        if (seesGround)
-            airEndKm = min(airEndKm, -r0 * mu0 - sqrt(groundDisc));
-    }
-    const float dt = (airEndKm - airBeginKm) / steps;
-    if (clouds.depthKm > 0.0 && dt > 0.0)
-    {
-        const float cloudKm = clamp(clouds.depthKm, airBeginKm, airEndKm);
-        const uint k = (uint)min(floor((cloudKm - airBeginKm) / dt), steps - 1.0);
-        const float stepBeginKm = airBeginKm + k * dt, stepEndKm = stepBeginKm + dt;
-        if (k > 0u)
-            light += CloudAirPiece(view, viewFace, sun, 0.0, stepBeginKm, k, airTransmission, hitsGround);
-        // Evaluate step k at the exact same unsplit midpoint as its cloud-free neighbours, then partition its optical
-        // path analytically at cloudKm so a faint cloud margin (transmission -> 1) reproduces the unsplit air exactly.
-        float3 stepT = 1.0;
-        const float3 stepLight = CloudAirPiece(view, viewFace, sun, stepBeginKm, stepEndKm, 1u, stepT, hitsGround);
-        const float f = saturate((cloudKm - stepBeginKm) / max(stepEndKm - stepBeginKm, 1.0e-6));
-        const float3 clampedStepT = max(stepT, 1.0e-6);
-        const float3 frontT = pow(clampedStepT, f);
-        const float3 backT = pow(clampedStepT, 1.0 - f);
-        const float3 hasTau = step(1.0e-4, 1.0 - stepT);
-        const float3 frontShare = lerp(f.xxx, (1.0 - frontT) / max(1.0 - stepT, 1.0e-6), hasTau);
-        const float3 backShare = lerp((1.0 - f).xxx, (1.0 - backT) / max(1.0 - stepT, 1.0e-6), hasTau);
-        light += airTransmission * (stepLight * frontShare);
-        airTransmission *= frontT;
-        light += airTransmission * clouds.cloudLight;
-        airTransmission *= CloudBeyond(clouds.transmission);
-        light += airTransmission * (stepLight * backShare);
-        airTransmission *= backT;
-        if (k + 1u < steps)
-            light += CloudAirPiece(view, viewFace, sun, stepEndKm, endKm, steps - k - 1u, airTransmission, hitsGround);
-    }
-    else
+    ShadowRay shadow = (ShadowRay)0;
+    shadow.origin = camVertical.xyz * (BOTTOM + camVertical.w);
+    shadow.direction = viewFace;
+    shadow.on = true;
+    shadow.rayStartKm = 0.0;
+#ifdef ATMOSPHERE_CLOUD_SHAFTS
+    shadow.weatherOriginKm = CloudWeatherBackF((float3)cloudCameraKm.xyz);
+    shadow.weatherViewQ = normalize(CloudWeatherBackF(view));
+    shadow.weatherSunQ = normalize(CloudWeatherBackF(sun));
+    shadow.cloudsOn = ((float)cloudCameraKm.w) > 0.5;
+#endif
+    const float3 cloudBeyondT = CloudBeyond(clouds.transmission);
+    const bool hasCloud = clouds.depthKm > 0.0;
+    float3 light = 0.0;
+    if (!hasCloud)
     {
         light += airTransmission * clouds.cloudLight;
-        airTransmission *= CloudBeyond(clouds.transmission);
-        light += CloudAirPiece(view, viewFace, sun, 0.0, endKm, steps, airTransmission, hitsGround);
+        airTransmission *= cloudBeyondT;
     }
+    float3 pieceT = 1.0;
+    light += airTransmission * IntegrateScattering(h0, mu0, muSun0, nu, endKm, steps, true, shadow, pieceT, hitsGround,
+                                                   hasCloud, clouds.depthKm, clouds.cloudLight, cloudBeyondT);
+    airTransmission *= pieceT;
     if (scene.a > 0.0) {
         light += airTransmission * surfaceSceneRgb;
         // The Sun has a finite depth. Preserve its optical path for glass lighting even though it occludes the stars.

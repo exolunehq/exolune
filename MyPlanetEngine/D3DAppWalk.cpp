@@ -67,7 +67,9 @@ void D3DApp::InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics,D3D12_GPU_DES
     desc.pRootSignature=mWorldSoundRoot.Get(); desc.CS=CD3DX12_SHADER_BYTECODE(shader.Get());
     Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mWorldSoundPSO)),"World sound PSO failed.");
     mWorldSound=CreateBuffer(md3dDevice.Get(),sizeof(mHabitat),D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    mWorldReadback=CreateBuffer(md3dDevice.Get(),sizeof(mHabitat),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    for (UINT s = 0; s < InFlightCount; ++s)
+        mWorldReadbacks[s]=CreateBuffer(md3dDevice.Get(),sizeof(mHabitat),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    mWorldReadback = mWorldReadbacks[mFrameSlot];
 }
 
 void D3DApp::QueueWalkGround() {
@@ -436,18 +438,19 @@ void D3DApp::QueueWorldSound() {
     mWorldNextProbe=mClock+(mView==View::Walk?0.0:0.1); // resolve small surface patches at walking speed
 }
 
-void D3DApp::ReadWorldSound() {
-    if (!mWorldPending) return;
-    mWorldPending=false; mWorldValid=false; mWorldWeatherValid=false;
+void D3DApp::ReadWorldSound(UINT slot) {
+    slot &= 1u;
+    const SlotMeta& meta = mSlots[slot];
+    mWorldValid=false; mWorldWeatherValid=false;
     XMFLOAT4* values=nullptr; CD3DX12_RANGE read(0,sizeof(mHabitat)), noWrite(0,0);
-    Check(mWorldReadback->Map(0,&read,reinterpret_cast<void**>(&values)),"World habitat read failed.");
-    std::memcpy(mHabitat,values,sizeof(mHabitat)); mWorldReadback->Unmap(0,&noWrite);
+    Check(mWorldReadbacks[slot]->Map(0,&read,reinterpret_cast<void**>(&values)),"World habitat read failed.");
+    std::memcpy(mHabitat,values,sizeof(mHabitat)); mWorldReadbacks[slot]->Unmap(0,&noWrite);
     for (const auto& v:mHabitat) for (float f:{v.x,v.y,v.z,v.w}) if (!std::isfinite(f)) return;
-    const double probeDist = Length(mCamPos-mWorldProbePos);
+    const double probeDist = Length(mCamPos-meta.worldProbePos);
     mWorldValid = probeDist < 250.0;
     mWorldWeatherValid = probeDist < 6000.0;
-    mWorldMeasuredPos = mWorldProbePos;
-    mWorldMeasuredWeatherTime = mWorldProbeWeatherTime;
+    mWorldMeasuredPos = meta.worldProbePos;
+    mWorldMeasuredWeatherTime = meta.worldProbeWeatherTime;
 }
 
 void D3DApp::ToggleAudio() {

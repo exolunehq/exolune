@@ -918,9 +918,8 @@ ReliefGround ReliefSampleGround(double3 position, bool valleys, bool courses, bo
     // river floor manufactured rectangular marine pools and disconnected the water from its drainage stage.
     const float coastHeight = h;
     // Step B's corridors on that ground (ErosionRivers): floodplains, walls; their channels after the finish (ReliefElevation).
-    ErosionRiver river;
-    river.fill = 0.0, river.carve = 0.0, river.bed = 1e9, river.stage = -1e9, river.cut = 0.0, river.weight = 0.0, river.edge = -1e9;
-    river.distance = 1e9, river.flow = 0.0, river.lakeLevel = 0.0, river.coverage = 0.0, river.bank = 0.0;
+    ErosionRiver river = (ErosionRiver)0;
+    river.bed = 1e9, river.stage = -1e9, river.edge = -1e9, river.distance = 1e9;
     [branch] if (!deferRivers && valleys && courses && ErosionRivers() && h > -500.0)
     {
         river = ErosionRivers(position, max(cellKm, gRiverCellKm), h, large, detail * fine.x + fine.y);

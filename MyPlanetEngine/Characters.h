@@ -69,6 +69,7 @@ public:
     void Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, ID3D12DescriptorHeap* heap, UINT baseDescriptor,
                     const std::wstring& folder, DXGI_FORMAT hdrFormat, DXGI_FORMAT sunFormat, DXGI_FORMAT velocityFormat);
     void ReleaseUploads() { mUploads.clear(); }
+    void SetFrameSlot(UINT slot);
 
     void Update(double dt, bool historyValid, const Vec3d& camPos, const Vec3d& faceX, const Vec3d& faceY,
                 const Vec3d& faceZ, DirectX::FXMMATRIX viewProj, const DirectX::XMFLOAT3& sunFace,
@@ -183,10 +184,16 @@ private:
     std::vector<Resource> mTextures;
     std::vector<Resource> mUploads;
 
+    char* mBonesCurrBase = nullptr;
+    char* mBonesPrevBase = nullptr;
+    char* mInstanceBase = nullptr;
+    char* mFrameBase = nullptr;
     BoneMatrix* mBonesCurrPtr = nullptr;
     BoneMatrix* mBonesPrevPtr = nullptr;
     InstanceGpu* mInstancePtr = nullptr;
     FrameConstants* mFramePtr = nullptr;
+    UINT64 mBoneSlotBytes = 0, mInstanceSlotBytes = 0;
+    UINT mFrameSlot = 0;
 
     D3D12_INDEX_BUFFER_VIEW mIndexView = {};
     D3D12_GPU_DESCRIPTOR_HANDLE mShadowSrv = {}, mTextureTable = {};

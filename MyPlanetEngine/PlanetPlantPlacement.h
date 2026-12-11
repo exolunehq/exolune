@@ -15,10 +15,11 @@ public:
              D3D12_GPU_VIRTUAL_ADDRESS frame, ID3D12Resource* mesh, ID3D12Resource* instances, ID3D12Resource* counters,
               D3D12_GPU_DESCRIPTOR_HANDLE materials, D3D12_GPU_DESCRIPTOR_HANDLE planetMap, D3D12_GPU_DESCRIPTOR_HANDLE tectonics,
              const void* placementConstants, UINT constantWords, UINT planes, UINT activeSlices = 7,
-             D3D12_GPU_DESCRIPTOR_HANDLE foldTable = {});
+             D3D12_GPU_DESCRIPTOR_HANDLE foldTable = {}, ID3D12QueryHeap* tsHeap = nullptr, UINT tsBase = 0);
     // A jump of the camera: the kept ground starts again, its tables cleared at the next Run, so that a place's plants do
     // not depend on the places seen before it, to the last bit.
-    void Reset() { mGroundReset = true; }
+    void Reset() { mGroundReset = true; ++mResetEpoch; }
+    UINT Epoch() const { return mResetEpoch; }
 private:
     using Resource = Microsoft::WRL::ComPtr<ID3D12Resource>;
     using Pso = Microsoft::WRL::ComPtr<ID3D12PipelineState>;
@@ -27,12 +28,12 @@ private:
     Resource mTiles, mTileDispatch, mMasks, mScratch;
     // The tiles' exact ground, kept from frame to frame (PlantPlacement.hlsli, GroundCached): two tables, read and
     // written in turn, and this frame's claims of their slots, cleared from a zeroed buffer.
-    static const UINT GroundSlots = 1u << 20;
+    static const UINT GroundSlots = 1u << 21; // GROUND_BUCKETS (1<<18) * 8 slots/bucket
     Resource mGround, mGroundClaims, mGroundZero;
     // The light pass's tiles without a kept ground, and their dispatch (groups, 1, 1, count), reset from an upload buffer.
     static const UINT MissCapacity = 262144; // ObjectPlacement.hlsl, CANDIDATES
     Resource mMisses, mMissArgs, mMissArgsReset;
-    UINT mGroundParity = 0;
+    UINT mGroundParity = 0, mResetEpoch = 0;
     bool mGroundReset = true;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mScanRoot, mCompactRoot;
     Pso mCull, mGroundPass, mPlacement, mScan, mAdd, mCompact, mClear, mScatter;
