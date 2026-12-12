@@ -297,7 +297,7 @@ void WorldAudio::Step(const FootContact& contact,float strength) {
 void WorldAudio::Update(const WorldSound& s,float dt) {
     const float insulation=s.listener==SoundListener::Cockpit?1.0f:s.listener==SoundListener::Helmet?.48f:0.0f;
     const float gustNorm=Clamp(s.windGust-0.5f);
-    const float fields[TargetCount]={s.wind,s.rain,s.snow,s.snowDryness,s.snowCover,gustNorm,s.surfaceSand,s.surfaceSnow,s.surf,s.insects,s.presence,insulation};
+    const float fields[TargetCount]={s.wind,s.rain,s.snow,s.snowDryness,s.snowCover,gustNorm,s.surfaceSand,s.surfaceSnow,s.downwash,s.surf,s.insects,s.presence,insulation};
     for (unsigned i=0;i<TargetCount;++i) mTarget[i]=Clamp(fields[i]);
     UpdateImmersion(s);
     for (int i=0;i<3;++i) { mPosition[i]=s.position[i]; mRight[i]=s.right[i]; mForward[i]=s.forward[i]; }
@@ -377,6 +377,7 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
     const float smooth=1-std::exp(-1.0f/(Rate*0.6f)), presenceSmooth=1-std::exp(-1.0f/(Rate*0.1f));
     const float kl=Coefficient(140),ka=Coefficient(1400),kwater=Coefficient(800),kSnowLow=Coefficient(420);
     const float kSandLow=Coefficient(2200),kSandHigh=Coefficient(7200),kDriftLow=Coefficient(1400),kDriftHigh=Coefficient(4800);
+    const float kWashLow=Coefficient(85),kWashMid=Coefficient(460);
     const float hull=Coefficient(1800+14000*(1-target[Insulation]));
     for (unsigned i=0;i<frames;++i) {
         for (unsigned j=0;j<TargetCount;++j) mLevel[j]+=(target[j]-mLevel[j])*(j==Presence?presenceSmooth:smooth);
@@ -394,6 +395,7 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         const float driftLevel=mLevel[SurfaceSnow]*(0.55f+0.55f*gustDrive);
         mInsectPhase=std::fmod(mInsectPhase+Tau*4100.0/Rate,Tau);
         mInsectPulse=std::fmod(mInsectPulse+Tau*27.3/Rate,Tau);
+        mWashPhase=std::fmod(mWashPhase+Tau*6.4/Rate,Tau);
         const float insects=float(std::sin(mInsectPhase))*std::max(0.0f,float(std::sin(mInsectPulse)))*0.007f*mLevel[Insects];
         float out[2]={}, direct[2]={};
         for (int c=0;c<2;++c) {
@@ -402,6 +404,7 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             mSnowLow[c]+=(n-mSnowLow[c])*kSnowLow; mSnowHigh[c]+=(n-mSnowHigh[c])*kSnowHigh;
             mSandLow[c]+=(n-mSandLow[c])*kSandLow; mSandHigh[c]+=(n-mSandHigh[c])*kSandHigh;
             mDriftLow[c]+=(n-mDriftLow[c])*kDriftLow; mDriftHigh[c]+=(n-mDriftHigh[c])*kDriftHigh;
+            mWashLow[c]+=(n-mWashLow[c])*kWashLow; mWashMid[c]+=(n-mWashMid[c])*kWashMid;
             // Stereo-detuned 2-pole resonant band-pass gives rushing gusts a soft aerodynamic howl.
             const float fc=(c==0 ? 250.0f+290.0f*gustDrive+45.0f*mGust : 295.0f+330.0f*gustDrive-40.0f*mGust);
             const float f=2.0f*Pi*fc/float(Rate);
@@ -419,8 +422,11 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             // Drifting ground snow (spindrift): silky cooler icy whisper (1.4-4.8 kHz) rising cleanly with blue-sky gusts.
             const float driftCrystals=(mDriftHigh[c]-mDriftLow[c])*(0.68f+0.32f*std::min(1.0f,2.6f*std::abs(mSnowLow[c])));
             const float driftAir=(driftCrystals*0.036f + mSnowLow[c]*0.022f)*driftLevel;
+            // Thruster ground downwash: deep turbulent ground-reflection buffet (85-460 Hz) with slow pressure throb.
+            const float washThrob=0.76f+0.24f*float(std::sin(mWashPhase+c*1.1));
+            const float downwash=((mWashMid[c]-mWashLow[c])*0.15f + mWashLow[c]*0.26f)*washThrob*mLevel[Downwash];
             const float surf=mWater[c]*mLevel[Surf]*(0.35f+0.18f*mSurf);
-            const float raw=(air+rain+snow+sandAir+driftAir+surf+insects)*mLevel[Presence]*ambienceMix;
+            const float raw=(air+rain+snow+sandAir+driftAir+downwash+surf+insects)*mLevel[Presence]*ambienceMix;
             mDamp[c]+=(raw-mDamp[c])*kDamp;
             out[c]=mDamp[c];
         }

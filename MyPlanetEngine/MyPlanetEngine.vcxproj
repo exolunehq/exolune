@@ -179,6 +179,7 @@
     <ClInclude Include="AirlessTerrain.h" />
     <ClInclude Include="NavigatorSound.h" />
     <ClInclude Include="WorldAudio.h" />
+    <ClInclude Include="DownwashSim.h" />
     <ClInclude Include="FootContact.h" />
     <ClInclude Include="WalkController.h" />
     <ClInclude Include="FlightContact.h" />

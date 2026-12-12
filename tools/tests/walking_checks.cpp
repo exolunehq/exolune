@@ -3,6 +3,7 @@
 #include "../../MyPlanetEngine/WorldAudio.h"
 #include "../../MyPlanetEngine/Audio.h"
 #include "../../MyPlanetEngine/CelestialManifest.h"
+#include "../../MyPlanetEngine/DownwashSim.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
@@ -451,6 +452,88 @@ int wmain(int argc,wchar_t** argv) {
             if (argc > 2) WriteAudition(std::wstring(argv[2]) + L"\\surface-vent-sable-neige.wav", surfAudition);
             std::printf("Surface wind audio: sand (rms %.4f, HF %.3f) vs snow spindrift (rms %.4f, HF %.3f) vs calm (%.4f) pass.\n",
                         sandRms, sandHf, driftRms, driftHf, calmRms);
+
+            // Thruster ground downwash audio: rich low-mid ground buffet outside, hull-damped in cockpit, silent in vacuum.
+            WorldSound washOut; washOut.presence = 1; washOut.downwash = 0.85f; washOut.surfaceSand = 0.75f; washOut.listener = SoundListener::Chase;
+            WorldSound washCab = washOut; washCab.listener = SoundListener::Cockpit;
+            WorldSound washVac = washOut; washVac.presence = 0;
+            double washOutRms = 0, washOutHf = 0, washCabRms = 0, washCabHf = 0, washVacRms = 0, washVacHf = 0;
+            weather.Reset();
+            weather.SetMix(1.0f, 1.0f, 0.0f); // isolate exterior ambience bus from cabin stem
+            measure(washOut, 140, washOutRms, washOutHf, nullptr);
+            measure(washCab, 140, washCabRms, washCabHf, nullptr);
+            measure(washVac, 80, washVacRms, washVacHf, nullptr);
+            weather.SetMix(1.0f, 1.0f, 1.0f);
+            Require(washOutRms > calmRms * 2.2, "thruster ground downwash generates strong turbulent wash energy");
+            Require(washCabRms > 0.002 && washCabRms < washOutRms * 0.45, "cockpit insulation damps exterior thruster downwash cleanly");
+            Require(washVacRms < 1e-4, "vacuum silences aerodynamic thruster downwash");
+            std::printf("Downwash audio: chase (rms %.4f) vs cockpit (rms %.4f) and vacuum pass.\n", washOutRms, washCabRms);
+        }
+        {
+            // World-space Lagrangian downwash physics: exact nozzle ray-ground placement, pitch gating,
+            // gradual buildup (no pop-in), and lingering wind-drifted dissipation after throttle cut.
+            DownwashSim sim;
+            const double R = 6371000.0;
+            const Vec3d up = { 0.0, 1.0, 0.0 };
+            const Vec3d fwd = { 0.0, 0.0, 1.0 }; // ship forward (+Z), aft (-Z), crosswind (+X)
+            const Vec3d crossWind = { 6.0, 0.0, 0.0 };
+            const Vec3d shipPos = { 0.0, R + 10.0, 0.0 };
+            const Vec3d camPos = { 0.0, R + 14.0, -18.0 };
+
+            // 1. Nose pitched DOWN 30 deg -> aft engine points UP into sky -> ZERO ground impact or emission!
+            DownwashJet skyJet = {};
+            skyJet.mouthWorld = { 0.0, R + 10.0, -4.5 };
+            skyJet.dirWorld = Normalize(Vec3d{ 0.0, 0.5, -0.8660254 });
+            skyJet.radius = 0.31; skyJet.power = 1.0; skyJet.speed = 32.0; skyJet.weight = 1.0;
+            DownwashSim::StepInput in = {};
+            in.jets = &skyJet; in.jetCount = 1; in.shipPos = shipPos; in.shipForward = fwd;
+            in.camPos = camPos; in.localWind = crossWind; in.planetRadius = R; in.groundElevation = 0.0;
+            for (int k = 0; k < 30; ++k) sim.Step(1.0 / 30.0, in);
+            Require(sim.AliveCount() == 0 && !sim.HasActiveImpact() && sim.AudioIntensity() < 1e-4f,
+                    "aft exhaust aimed up into the sky produces zero ground blast");
+
+            // 2. Nose pitched UP 30 deg -> aft engine strikes ground ~17 m BEHIND tail, not beneath ship!
+            DownwashJet aftHit = skyJet;
+            aftHit.dirWorld = Normalize(Vec3d{ 0.0, -0.5, -0.8660254 });
+            in.jets = &aftHit;
+            sim.Step(1.0 / 30.0, in);
+            Require(sim.HasActiveImpact() && sim.ImpactCenter().z < -16.0,
+                    "pitched-up aft exhaust hits terrain far behind the tail nozzle");
+            const uint32_t earlyAlive = sim.AliveCount();
+            Require(earlyAlive > 0 && earlyAlive < 25, "downwash builds up gradually rather than popping in");
+
+            // 3. Run 1.5 s of steady hover blast -> rich particle cloud, then CUT engines completely!
+            for (int k = 0; k < 45; ++k) sim.Step(1.0 / 30.0, in);
+            const uint32_t fullAlive = sim.AliveCount();
+            Require(fullAlive > 40 && sim.AudioIntensity() > 0.25f, "sustained low blast builds full cloud and audio");
+
+            std::vector<DownwashParticleGpu> gpu(DownwashSim::MaxParticles);
+            auto meanX = [&](uint32_t count) {
+                double sx = 0.0;
+                for (uint32_t i = 0; i < count; ++i) sx += gpu[i].posAge.x;
+                return count > 0 ? sx / count : 0.0;
+            };
+            const uint32_t upCut = sim.Upload(gpu.data(), camPos, { 1,0,0 }, { 0,0,1 }, { 0,1,0 });
+            Require(upCut == fullAlive, "compact upload writes exact alive count");
+            const double xAtCut = meanX(upCut);
+
+            // Cut engines for 1.2 s: particles must linger independently in world space & drift downwind (+X)!
+            in.jetCount = 0; in.allowEmit = false;
+            for (int k = 0; k < 36; ++k) sim.Step(1.0 / 30.0, in);
+            const uint32_t lingerAlive = sim.AliveCount();
+            const uint32_t upDrift = sim.Upload(gpu.data(), camPos, { 1,0,0 }, { 0,0,1 }, { 0,1,0 });
+            const double xAfterDrift = meanX(upDrift);
+            Require(lingerAlive > fullAlive / 3 && lingerAlive < fullAlive,
+                    "particles linger and dissipate non-uniformly after engine cutoff");
+            Require(xAfterDrift > xAtCut + 1.5, "lingering world-space cloud drifts downwind after throttle cut");
+
+            // After 7 s total without thrust, every particle finishes dissolving cleanly and Upload writes 0.
+            for (int k = 0; k < 210; ++k) sim.Step(1.0 / 30.0, in);
+            Require(sim.AliveCount() == 0 && sim.AudioIntensity() < 0.01f
+                    && sim.Upload(gpu.data(), camPos, { 1,0,0 }, { 0,0,1 }, { 0,1,0 }) == 0,
+                    "lingering downwash cloud and audio eventually clear completely");
+            std::printf("Downwash physics: sky-aimed zero, pitched impact z=%.1f m, buildup (%u -> %u), linger (%u, drift +%.1f m) pass.\n",
+                        aftHit.mouthWorld.z - 17.3, earlyAlive, fullAlive, lingerAlive, xAfterDrift - xAtCut);
         }
         ImmersionChecks(argv[1],argc>2?argv[2]:nullptr);
     }

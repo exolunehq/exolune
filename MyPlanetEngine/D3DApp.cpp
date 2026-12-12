@@ -581,6 +581,8 @@ void D3DApp::PlaceCamera(double latitude, double longitude, double pitchDown, do
     FlightFrame::FromHeading(up,north*std::cos(cap)+east*std::sin(cap),pitch,mCamForward,mCamUp);
     mWaveReset = true;
     mWorldPending = mWorldValid = mWorldWeatherValid = mWeatherFilterValid = mWalkProbePending = mWalkPatchValid = false;
+    mShipWashAudio = 0.0f;
+    mDownwashSim.Reset();
     mStorm = {};
     mVisorWater = 0;
     mVisorRainReset = true;
@@ -1552,22 +1554,23 @@ bool D3DApp::InitDirect3D() {
         CD3DX12_DESCRIPTOR_RANGE ambClim(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 20);
         CD3DX12_DESCRIPTOR_RANGE ambShad(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 55);
         CD3DX12_DESCRIPTOR_RANGE ambDepth(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 53);
-        CD3DX12_ROOT_PARAMETER ambParams[8];
+        CD3DX12_ROOT_PARAMETER ambParams[9];
         ambParams[0].InitAsConstantBufferView(0);
         ambParams[1].InitAsShaderResourceView(0); // face vertex mesh
         ambParams[2].InitAsDescriptorTable(1, &ambLut);
         ambParams[3].InitAsDescriptorTable(1, &ambMap);
         ambParams[4].InitAsDescriptorTable(1, &ambClim);
         ambParams[5].InitAsDescriptorTable(1, &ambShad);
-        ambParams[6].InitAsConstants(4, 1); // ambientWeather: rain, snow, clearance, windGust
+        ambParams[6].InitAsConstants(5, 1); // ambientWeather (4 floats) + particleBase (1 uint)
         ambParams[7].InitAsDescriptorTable(1, &ambDepth, D3D12_SHADER_VISIBILITY_PIXEL); // scene depth SRV for soft particles
+        ambParams[8].InitAsShaderResourceView(54, 0, D3D12_SHADER_VISIBILITY_VERTEX); // world-space Lagrangian downwash pool
         const CD3DX12_STATIC_SAMPLER_DESC ambSamplers[2] = {
             linearClamp,
             CD3DX12_STATIC_SAMPLER_DESC(5, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
                 D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
                 0.0f, 1, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE)
         };
-        mAmbientRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(8, ambParams, 2, ambSamplers));
+        mAmbientRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(9, ambParams, 2, ambSamplers));
         ComPtr<ID3DBlob> birdVs = LoadShader(L"AmbientBirdsVS.cso"), birdPs = LoadShader(L"AmbientBirdsPS.cso");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC birdDesc = psoDesc;
         birdDesc.pRootSignature = mAmbientRoot.Get();
@@ -1950,6 +1953,10 @@ bool D3DApp::InitDirect3D() {
         mConstantBuffers[s] = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ);
         mConstantBuffers[s]->Map(0, &noRead, reinterpret_cast<void**>(&mConstantSlots[s]));
+        mDownwashBuffers[s] = CreateBuffer(md3dDevice.Get(), sizeof(DownwashParticleGpu) * DownwashSim::MaxParticles,
+            D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        Check(mDownwashBuffers[s]->Map(0, &noRead, reinterpret_cast<void**>(&mDownwashGpuSlots[s])), "Mapping downwash particle buffer failed.");
+        for (uint32_t i = 0; i < DownwashSim::MaxParticles; ++i) mDownwashGpuSlots[s][i].posAge = { 0.0f, 0.0f, 0.0f, -1.0f };
         mNadirConstantBuffers[s] = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ);
         mNadirConstantBuffers[s]->Map(0, &noRead, reinterpret_cast<void**>(&mNadirConstantSlots[s]));
@@ -3704,9 +3711,303 @@ void D3DApp::Draw() {
     }
     const Vec3d localWind = airless ? Vec3d{} : ClimateWindAt(mCamPos);
     const double effectsDt = mSettings.Automated() && mCine.empty() ? 1.0 / 60.0 : dt;
+    if (mShip.Ready()) UpdateShipFrame(dt, faceX, faceY, faceZ);
+    // True world-space Lagrangian ship thruster downwash & wingtip wake (C3), driven by each active nozzle's
+    // exact mouth position, exhaust axis, and thrust power from Ship::Frame().
+    {
+        const bool jumped = !mHistoryValid || Length(mCamPos - mPrevCamPos) > 4000.0;
+        if (airless || jumped) {
+            mDownwashSim.Reset();
+            mDownwashUploaded = 0;
+        }
+        const bool shipActive = !airless && mShip.Ready()
+            && (shipDrawn || mView == View::Bare || mView == View::Cockpit || mView == View::Chase)
+            && Length(mShipPos - mCamPos) < 320.0;
+        if (!airless && mDownwashGpu && (shipActive || mDownwashSim.AliveCount() > 0)) {
+            const double shipFloor = (mShip.HasTransportRig() && mTransportGroundKnown)
+                ? std::max(mTransportGround, 0.0) : std::max(mGroundHeight, 0.0);
+            const double shipClearance = shipActive ? std::max(SurfaceAltitude(mShipPos) - shipFloor, 0.3) : 1000.0;
+            const bool overWater = shipFloor <= 0.35;
+            const bool overSnow = (mWorldValid && (mHabitat[0].w > 0.35f || mHabitat[4].y > 0.35f)) || (mSmoothSnow > 0.25f);
+            const double shipSpeed = Length(mShipVelocity);
+            const bool autoStill = mSettings.Automated() && mCine.empty();
+
+            auto collectJets = [&](Vec3d shipPosAt, std::array<DownwashJet, DownwashSim::MaxJets>& jets) -> uint32_t {
+                uint32_t count = 0;
+                if (!shipActive) return 0;
+                const auto& sc = mShip.Frame();
+                const auto& prof = mShip.Profile();
+                const Vec3d sLeft = Cross(mShipUp, mShipForward);
+                const Vec3d sBack = mShipForward * -1.0;
+                const Vec3d sUp = mShipUp;
+                const Vec3d surfUp = SurfaceUp(shipPosAt);
+                auto toWorldPos = [&](double lx, double ly, double lz) {
+                    return shipPosAt + sLeft * lx + sBack * ly + sUp * lz;
+                };
+                auto toWorldDir = [&](double dx, double dy, double dz) {
+                    const Vec3d v = sLeft * dx + sBack * dy + sUp * dz;
+                    const double l = Length(v);
+                    return l > 1e-6 ? v * (1.0 / l) : (surfUp * -1.0);
+                };
+                auto addJet = [&](Vec3d mouth, Vec3d dir, double radius, double power, double speed, double wingSide, double weight) {
+                    if (count >= DownwashSim::MaxJets || power <= 0.015) return;
+                    jets[count++] = { mouth, dir, radius, FlightDynamics::Clamp(power, 0.0, 1.0), speed, wingSide, weight };
+                };
+
+                const double mainRaw = mShip.HasTransportRig() ? mTransportExhaust.MainPower() : mPlume;
+                const double mainP = (autoStill && shipSpeed > 18.0) ? std::max(mainRaw, 0.42) : mainRaw;
+                const double supportAcc = Length(mFlightLoads.supportThrust);
+                const double supportRaw = FlightDynamics::Clamp(supportAcc / 11.5, 0.0, 1.0);
+                const double supportP = (autoStill && shipClearance > 2.0 && shipSpeed < 22.0) ? std::max(supportRaw, 0.78) : supportRaw;
+                const double retroP = mShip.HasTransportRig() ? std::max(0.0, -mTransportExhaust.ahead) : std::max(0.0, mFlightLoads.retroJet);
+                const bool parked = mShip.HasTransportRig() && mTransport.GroundLocked() && supportP < 0.05 && mainP < 0.05 && mTransportExhaust.lift < 0.05;
+                if (parked) return 0;
+
+                if (prof.model == ShipModel::Navette) {
+                    if (mShip.HasTransportRig()) {
+                        // V9 Transport: 2 real vectoring main grilles rotating cleanly between aft cruise and vertical hover!
+                        const double angle = FlightDynamics::Clamp(double(sc.automation.z), 0.0, 1.570796327);
+                        const double downF = std::sin(angle), aftF = std::max(0.0, std::cos(angle));
+                        const double grilleP = (autoStill && shipClearance > 2.0 && shipSpeed < 22.0) ? std::max(mainP, 0.78) : mainP;
+                        const double effDown = (autoStill && shipClearance > 2.0 && shipSpeed < 22.0 && angle < 0.2) ? 1.0 : downF;
+                        const double effAft = (autoStill && shipClearance > 2.0 && shipSpeed < 22.0 && angle < 0.2) ? 0.0 : aftF;
+                        for (int k = 0; k < 2; ++k) {
+                            const auto& n = sc.nozzles[k];
+                            const Vec3d aft = { n.axisHeight.x, n.axisHeight.y, n.axisHeight.z };
+                            const Vec3d wAx = { n.widthAxis.x, n.widthAxis.y, n.widthAxis.z };
+                            Vec3d nUp = Cross(aft, wAx);
+                            if (nUp.z < 0.0) nUp = nUp * -1.0;
+                            const Vec3d jLocal = Normalize(aft * effAft - nUp * effDown);
+                            const double mouthR = std::max(0.35, double(n.mouthWidth.w));
+                            addJet(toWorldPos(n.mouthWidth.x, n.mouthWidth.y, n.mouthWidth.z),
+                                   toWorldDir(jLocal.x, jLocal.y, jLocal.z), mouthR, grilleP, 28.0, 0.0, 1.15);
+                        }
+                        if (retroP > 0.02) {
+                            const auto& rp = sc.ports[0];
+                            for (int side : { 1, -1 }) {
+                                addJet(toWorldPos(rp.mouthRadius.x * side, rp.mouthRadius.y, rp.mouthRadius.z),
+                                       toWorldDir(rp.axis.x * side, rp.axis.y, rp.axis.z),
+                                       std::max(0.15, double(rp.mouthRadius.w)), retroP, 22.0, 0.0, 0.55);
+                            }
+                        }
+                        // Transport V9 ventral trim & reaction-control ports (exact mirror of ShipPlume.hlsli TransportPort).
+                        const Vec3d tSlide = { -double(sc.thrust.w), 0.0, std::min(0.0, double(sc.thrust.z)) + double(sc.automation.w) };
+                        const Vec3d tTorque = { -double(sc.turn.x), -double(sc.thrust.y), -double(sc.turn.y) };
+                        const double tReact = double(sc.supportExhaust.w);
+                        const Vec3d tCentre = { 0.0, double(prof.centreY), double(prof.centreZ) };
+                        for (int p = 1; p < SHIP_TRANSPORT_PORT_PAIRS; ++p) {
+                            const auto& tp = sc.ports[p];
+                            for (int side : { 1, -1 }) {
+                                const Vec3d pAt = { double(tp.mouthRadius.x) * side, double(tp.mouthRadius.y), double(tp.mouthRadius.z) };
+                                const Vec3d pTo = { double(tp.axis.x) * side, double(tp.axis.y), double(tp.axis.z) };
+                                const Vec3d push = pTo * -1.0;
+                                const Vec3d levRaw = Cross(pAt - tCentre, push);
+                                const double levL = Length(levRaw);
+                                const double dem = tReact > 0.0
+                                    ? FlightDynamics::Clamp(Dot(push, tSlide) + (levL > 1e-4 ? tReact * Dot(levRaw * (1.0 / levL), tTorque) : 0.0), 0.0, 1.0)
+                                    : 0.0;
+                                const double portP = FlightDynamics::Smooth(0.02, 0.65, dem);
+                                if (portP > 0.03) {
+                                    addJet(toWorldPos(pAt.x, pAt.y, pAt.z), toWorldDir(pTo.x, pTo.y, pTo.z),
+                                           std::max(0.12, double(tp.mouthRadius.w)), portP, 20.0, 0.0, 0.42);
+                                }
+                            }
+                        }
+                    } else {
+                        for (int k = 0; k < 2; ++k) {
+                            const auto& n = sc.nozzles[k];
+                            addJet(toWorldPos(n.mouthWidth.x, n.mouthWidth.y, n.mouthWidth.z),
+                                   toWorldDir(n.axisHeight.x, n.axisHeight.y, n.axisHeight.z),
+                                   std::max(0.30, double(n.mouthWidth.w)), mainP, 30.0, 0.0, 1.0);
+                        }
+                        const double shutVertP = std::max(supportP, std::max(0.0, mJets[1]) * 0.85);
+                        if (shutVertP > 0.03) {
+                            const Vec3d supDir = supportAcc > 0.25 ? (mFlightLoads.supportThrust * (-1.0 / supportAcc)) : (sUp * -1.0);
+                            for (int side : { 1, -1 }) {
+                                for (int row : { -1, 1 }) {
+                                    addJet(toWorldPos(sc.supportOutlet.x * side, sc.supportOutlet.y + row * sc.supportOutlet.w, sc.supportOutlet.z),
+                                           Normalize(supDir + sLeft * (0.08 * side)), 0.24, shutVertP, 23.0, 0.0, 0.55);
+                                }
+                            }
+                        }
+                        if (retroP > 0.02) {
+                            for (int side : { 1, -1 }) {
+                                addJet(toWorldPos(sc.retroOutlet.x * side, sc.retroOutlet.y, sc.retroOutlet.z),
+                                       toWorldDir(0.28 * side, -1.0, -0.07), 0.16, retroP, 21.0, 0.0, 0.45);
+                            }
+                        }
+                    }
+                } else if (prof.model == ShipModel::Chasseur) {
+                    // Chasseur: 4 exact rear main nozzles (FIGHTER_NOZZLE), 4 ventral belly support outlets,
+                    // 2 nose retro outlets, and all 10 small vertical / translation / attitude RCS jets (FIGHTER_JET_AT).
+                    static constexpr double kNoz[4][4] = {
+                        {  0.93, 4.78, 0.50, 0.31 }, { -0.93, 4.78, 0.50, 0.31 },
+                        {  1.85, 3.60, 0.36, 0.20 }, { -1.85, 3.60, 0.36, 0.20 }
+                    };
+                    if (mainP > 0.02) {
+                        for (int k = 0; k < 4; ++k) {
+                            addJet(toWorldPos(kNoz[k][0], kNoz[k][1], kNoz[k][2]),
+                                   sBack, kNoz[k][3], mainP, 32.0, 0.0, k < 2 ? 0.90 : 0.45);
+                        }
+                    }
+                    if (supportP > 0.03) {
+                        const Vec3d supDir = supportAcc > 0.25 ? (mFlightLoads.supportThrust * (-1.0 / supportAcc)) : (surfUp * -1.0);
+                        for (int side : { 1, -1 }) {
+                            for (int row : { -1, 1 }) {
+                                addJet(toWorldPos(sc.supportOutlet.x * side, sc.supportOutlet.y + row * sc.supportOutlet.w, sc.supportOutlet.z),
+                                       Normalize(supDir + sLeft * (0.10 * side)), 0.22, supportP, 23.0, 0.0, 0.55);
+                            }
+                        }
+                    }
+                    if (retroP > 0.02) {
+                        for (int side : { 1, -1 }) {
+                            addJet(toWorldPos(sc.retroOutlet.x * side, sc.retroOutlet.y, sc.retroOutlet.z),
+                                   toWorldDir(0.28 * side, -1.0, -0.07), 0.15, retroP, 20.0, 0.0, 0.45);
+                        }
+                    }
+                    // Exact 10 small RCS / vertical / attitude thrusters matching ShipPlume.hlsli & ShipChasseur.hlsli!
+                    static constexpr double kFighterJetAt[10][3] = {
+                        {  3.05,  1.632, 0.297 }, {  3.05,  1.632, 0.220 }, {  1.378,  4.28, 0.500 },
+                        { -3.05,  1.632, 0.297 }, { -3.05,  1.632, 0.220 }, { -1.378,  4.28, 0.500 },
+                        {  0.00, -4.120, 0.542 }, {  0.00, -4.120, 0.032 }, {  0.450, -4.12, 0.310 }, { -0.450, -4.12, 0.310 }
+                    };
+                    static constexpr double kJetTo[10][3] = {
+                        { 0, 0,  1 }, { 0, 0, -1 }, {  1, 0, 0 },
+                        { 0, 0,  1 }, { 0, 0, -1 }, { -1, 0, 0 },
+                        { 0, 0,  1 }, { 0, 0, -1 }, {  1, 0, 0 }, { -1, 0, 0 }
+                    };
+                    const double supSuppress = 1.0 - FlightDynamics::Smooth(0.07, 0.21, double(sc.supportExhaust.w));
+                    const Vec3d slide = { -mJets[0] * supSuppress, 0.0, mJets[1] * supSuppress };
+                    const Vec3d torque = { -mJets[3], -mJets[2], -mJets[4] };
+                    const double aheadSpd = std::abs(Dot(mShipVelocity, mShipForward));
+                    const double rcsHover = 1.0 - FlightDynamics::Smooth(4.0, 18.0, aheadSpd);
+                    if (rcsHover > 0.02 && (Length(slide) > 0.04 || Length(torque) > 0.04)) {
+                        const Vec3d fCentre = { 0.0, double(prof.centreY), double(prof.centreZ) };
+                        for (int k = 0; k < 10; ++k) {
+                            const Vec3d at = { kFighterJetAt[k][0], kFighterJetAt[k][1], kFighterJetAt[k][2] };
+                            const Vec3d to = { kJetTo[k][0], kJetTo[k][1], kJetTo[k][2] };
+                            const Vec3d push = to * -1.0;
+                            const Vec3d lev = Cross(at - fCentre, push);
+                            const double levL = Length(lev);
+                            const double want = Dot(push, slide) + (levL > 1e-3 ? Dot(lev, torque) / levL : 0.0);
+                            const double rcsP = FlightDynamics::Clamp(2.0 * want - 0.15, 0.0, 1.0) * rcsHover;
+                            if (rcsP > 0.03) {
+                                addJet(toWorldPos(at.x, at.y, at.z), toWorldDir(to.x, to.y, to.z),
+                                       0.16, rcsP, 20.0, 0.0, 0.52);
+                            }
+                        }
+                    }
+                } else if (prof.model == ShipModel::Classique) {
+                    if (mainP > 0.02) {
+                        for (int k = 0; k < 3; ++k) {
+                            addJet(toWorldPos(1.25 * (k - 1), 2.774, 0.022), sBack, 0.30, mainP, 30.0, 0.0, 0.75);
+                        }
+                    }
+                    if (supportP > 0.03) {
+                        const Vec3d supDir = supportAcc > 0.25 ? (mFlightLoads.supportThrust * (-1.0 / supportAcc)) : (surfUp * -1.0);
+                        addJet(toWorldPos(0.0, 0.8, -0.6), supDir, 0.35, supportP, 22.0, 0.0, 1.0);
+                    }
+                    static constexpr double kClassicJetAt[10][3] = {
+                        {  3.00,  2.40,  0.15 }, {  3.00,  2.40, -0.05 }, {  3.05,  2.40, 0.05 },
+                        { -3.00,  2.40,  0.15 }, { -3.00,  2.40, -0.05 }, { -3.05,  2.40, 0.05 },
+                        {  0.00, -5.60,  0.52 }, {  0.00, -5.60, -0.47 }, {  0.72, -5.60, 0.02 }, { -0.72, -5.60, 0.02 }
+                    };
+                    static constexpr double kJetTo[10][3] = {
+                        { 0, 0,  1 }, { 0, 0, -1 }, {  1, 0, 0 },
+                        { 0, 0,  1 }, { 0, 0, -1 }, { -1, 0, 0 },
+                        { 0, 0,  1 }, { 0, 0, -1 }, {  1, 0, 0 }, { -1, 0, 0 }
+                    };
+                    const double supSuppress = 1.0 - FlightDynamics::Smooth(0.07, 0.21, double(sc.supportExhaust.w));
+                    const Vec3d slide = { -mJets[0] * supSuppress, 0.0, mJets[1] * supSuppress };
+                    const Vec3d torque = { -mJets[3], -mJets[2], -mJets[4] };
+                    const double aheadSpd = std::abs(Dot(mShipVelocity, mShipForward));
+                    const double rcsHover = 1.0 - FlightDynamics::Smooth(4.0, 18.0, aheadSpd);
+                    if (rcsHover > 0.02 && (Length(slide) > 0.04 || Length(torque) > 0.04)) {
+                        const Vec3d cCentre = { 0.0, double(prof.centreY), double(prof.centreZ) };
+                        for (int k = 0; k < 10; ++k) {
+                            const Vec3d at = { kClassicJetAt[k][0], kClassicJetAt[k][1], kClassicJetAt[k][2] };
+                            const Vec3d to = { kJetTo[k][0], kJetTo[k][1], kJetTo[k][2] };
+                            const Vec3d push = to * -1.0;
+                            const Vec3d lev = Cross(at - cCentre, push);
+                            const double levL = Length(lev);
+                            const double want = Dot(push, slide) + (levL > 1e-3 ? Dot(lev, torque) / levL : 0.0);
+                            const double rcsP = FlightDynamics::Clamp(2.0 * want - 0.15, 0.0, 1.0) * rcsHover;
+                            if (rcsP > 0.03) {
+                                addJet(toWorldPos(at.x, at.y, at.z), toWorldDir(to.x, to.y, to.z),
+                                       0.16, rcsP, 20.0, 0.0, 0.52);
+                            }
+                        }
+                    }
+                }
+
+                // Aerodynamic wingtip wake vortices during fast low-altitude passes (peeling off real wingtips!).
+                const double airDens = mFlightCues.density > 1e-4
+                    ? mFlightCues.density
+                    : FlightDynamics::DensityAtAltitude(SurfaceAltitude(shipPosAt));
+                const double aeroP = FlightDynamics::Smooth(16.0, 58.0, shipSpeed) * std::min(airDens, 1.0);
+                if (aeroP > 0.03 && shipClearance < 22.0) {
+                    const double halfSpan = prof.model == ShipModel::Navette ? (2.32 + 1.49 * double(sc.airframe.x))
+                                          : prof.model == ShipModel::Chasseur ? 3.05 : 2.60;
+                    const double wingY = prof.model == ShipModel::Chasseur ? 1.63 : 1.57;
+                    const double wingZ = prof.model == ShipModel::Navette ? -0.59 : 0.24;
+                    addJet(toWorldPos( halfSpan, wingY, wingZ), sBack, 0.40, aeroP, 13.5 + 0.12 * std::min(shipSpeed, 90.0),  1.0, 0.90);
+                    addJet(toWorldPos(-halfSpan, wingY, wingZ), sBack, 0.40, aeroP, 13.5 + 0.12 * std::min(shipSpeed, 90.0), -1.0, 0.90);
+                }
+                return count;
+            };
+
+            std::array<DownwashJet, DownwashSim::MaxJets> jets = {};
+            if (autoStill && shipActive && mDownwashSim.NeedsPrewarm(shipFloor)) {
+                // Automated static captures freeze dt = 0: replay 2.6 s of real world-space Lagrangian physics
+                // along the ship's true trajectory ending at mShipPos once GPU ground readback settles!
+                mDownwashSim.Reset();
+                constexpr int kSteps = 78;
+                constexpr double kStepDt = 1.0 / 30.0;
+                for (int s = 0; s < kSteps; ++s) {
+                    const double backT = double(kSteps - 1 - s) * kStepDt;
+                    const Vec3d posAt = mShipPos - mShipVelocity * backT;
+                    const uint32_t jc = collectJets(posAt, jets);
+                    DownwashSim::StepInput in = {};
+                    in.jets = jets.data();
+                    in.jetCount = jc;
+                    in.shipPos = posAt;
+                    in.shipForward = mShipForward;
+                    in.shipVelocity = mShipVelocity;
+                    in.camPos = mCamPos;
+                    in.localWind = localWind;
+                    in.planetRadius = PlanetRadius;
+                    in.groundElevation = shipFloor;
+                    in.overWater = overWater;
+                    in.overSnow = overSnow;
+                    in.allowEmit = (jc > 0);
+                    mDownwashSim.Step(kStepDt, in);
+                }
+                mDownwashSim.MarkPrewarmed(shipFloor);
+            } else if (!autoStill) {
+                const uint32_t jc = collectJets(mShipPos, jets);
+                DownwashSim::StepInput in = {};
+                in.jets = jets.data();
+                in.jetCount = jc;
+                in.shipPos = mShipPos;
+                in.shipForward = mShipForward;
+                in.shipVelocity = mShipVelocity;
+                in.camPos = mCamPos;
+                in.localWind = localWind;
+                in.planetRadius = PlanetRadius;
+                in.groundElevation = shipFloor;
+                in.overWater = overWater;
+                in.overSnow = overSnow;
+                in.allowEmit = (jc > 0);
+                mDownwashSim.Step(dt, in);
+            }
+            mDownwashUploaded = mDownwashSim.Upload(mDownwashGpu, mCamPos, faceX, faceY, faceZ);
+        } else {
+            mDownwashUploaded = 0;
+        }
+        mShipWashAudio = airless ? 0.0f : mDownwashSim.AudioIntensity();
+    }
     UpdateLocalWeather(effectsDt, airless, clearance, localWind, faceX, faceY, faceZ);
     UpdateWorldSound(dt);
-    if (mShip.Ready()) UpdateShipFrame(dt, faceX, faceY, faceZ);
     UpdateCityFrame(faceX,faceY,faceZ,view*proj);
     const bool forestCityActive=mConstants->cityLandGrid.w>0.5f;
     if (mForestErosionMode!=mErosionMode || forestCityActive!=mForestCityActive) {
@@ -5192,6 +5493,7 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(PlanetMapSrv));
         mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(TectonicSrv + 2));
         mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(FoliageShadowSrv));
+        mCommandList->SetGraphicsRootShaderResourceView(8, mDownwashBuffer->GetGPUVirtualAddress());
         mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         mCommandList->DrawInstanced(6, 968, 0, 0);
     }
@@ -5344,34 +5646,54 @@ void D3DApp::Draw() {
         mCommandList->DrawInstanced(3, 1, 0, 0);
     }
     endQuery(19);
-    // Stateless GPU soft-depth wind transport (blowing snow, sand streamers, soil dust, surf mist) & micro-life.
-    if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 260.0) {
-        const float cloudSunT = mCloudsOn ? mSmoothCloudSunT : 1.0f;
-        const float ambWeather[4] = {
-            mWeatherVisuals.airborne.x, mWeatherVisuals.snowState.x, float(clearance), cloudSunT
-        };
-        const auto depthToRead = CD3DX12_RESOURCE_BARRIER::Transition(
-            mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        mCommandList->ResourceBarrier(1, &depthToRead);
-        mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, nullptr);
-        mCommandList->RSSetViewports(1, &viewport);
-        mCommandList->RSSetScissorRects(1, &scissor);
-        mCommandList->SetDescriptorHeaps(1, shipHeaps);
-        mCommandList->SetGraphicsRootSignature(mAmbientRoot.Get());
-        mCommandList->SetPipelineState(mAmbientParticlesPSO.Get());
-        mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
-        mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
-        mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(LutSrv));
-        mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(PlanetMapSrv));
-        mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(TectonicSrv + 2));
-        mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(FoliageShadowSrv));
-        mCommandList->SetGraphicsRoot32BitConstants(6, 4, ambWeather, 0);
-        mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(SceneDepthSrv));
-        mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        mCommandList->DrawInstanced(6, 16376, 0, 0);
-        const auto depthToWrite = CD3DX12_RESOURCE_BARRIER::Transition(
-            mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        mCommandList->ResourceBarrier(1, &depthToWrite);
+    // Soft-depth wind transport (blowing snow, sand streamers, soil dust, surf mist),
+    // world-space Lagrangian thruster downwash (C3), convective dust/snow devils (B5) & woodland micro-life.
+    // Exact per-pass CPU culling + 4-vertex triangle-strip quads eliminate idle vertices & barriers completely.
+    if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f) {
+        const float windSpd = float(Length(localWind));
+        const float rainNow = mWeatherVisuals.airborne.x;
+        const bool drawA = (windSpd >= 2.8f && clearance < 130.0);
+        const bool drawB = (windSpd >= 2.6f && clearance < 36.0);
+        const bool drawC = (clearance < 45.0 && rainNow <= 0.25f);
+        const bool drawD = (mDownwashUploaded > 0);
+        const bool drawE = (clearance < 330.0 && rainNow <= 0.05f);
+        if (drawA || drawB || drawC || drawD || drawE) {
+            const float cloudSunT = mCloudsOn ? mSmoothCloudSunT : 1.0f;
+            const float ambConstants[4] = {
+                rainNow, mWeatherVisuals.snowState.x, float(clearance), cloudSunT
+            };
+            const auto depthToRead = CD3DX12_RESOURCE_BARRIER::Transition(
+                mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            mCommandList->ResourceBarrier(1, &depthToRead);
+            mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, nullptr);
+            mCommandList->RSSetViewports(1, &viewport);
+            mCommandList->RSSetScissorRects(1, &scissor);
+            mCommandList->SetDescriptorHeaps(1, shipHeaps);
+            mCommandList->SetGraphicsRootSignature(mAmbientRoot.Get());
+            mCommandList->SetPipelineState(mAmbientParticlesPSO.Get());
+            mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+            mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
+            mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(LutSrv));
+            mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(PlanetMapSrv));
+            mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(TectonicSrv + 2));
+            mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(FoliageShadowSrv));
+            mCommandList->SetGraphicsRoot32BitConstants(6, 4, ambConstants, 0);
+            mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(SceneDepthSrv));
+            mCommandList->SetGraphicsRootShaderResourceView(8, mDownwashBuffer->GetGPUVirtualAddress());
+            mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            auto drawSlice = [&](UINT baseId, UINT count) {
+                mCommandList->SetGraphicsRoot32BitConstant(6, baseId, 4);
+                mCommandList->DrawInstanced(4, count, 0, 0);
+            };
+            if (drawA) drawSlice(0u, 6400u);
+            if (drawB) drawSlice(6456u, 8192u);
+            if (drawC) drawSlice(14648u, 1728u);
+            if (drawD) drawSlice(16376u, mDownwashUploaded);
+            if (drawE) drawSlice(18424u, 1024u);
+            const auto depthToWrite = CD3DX12_RESOURCE_BARRIER::Transition(
+                mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            mCommandList->ResourceBarrier(1, &depthToWrite);
+        }
     }
     // Transparent architectural glass & garden water (CITYLIB1 v4) over the lit atmosphere & interiors, before physical glare.
     if (!mWireframe && mDiagnosticView == 0.0f) {
@@ -5991,6 +6313,8 @@ void D3DApp::SelectFrameSlot(UINT slot) {
     slot &= 1u;
     mCommandAllocator = mCommandAllocators[slot];
     mConstantBuffer = mConstantBuffers[slot];
+    mDownwashBuffer = mDownwashBuffers[slot];
+    mDownwashGpu = mDownwashGpuSlots[slot];
     mNadirConstantBuffer = mNadirConstantBuffers[slot];
     mNadirConstants = mNadirConstantSlots[slot];
     mCloudConstantBuffer = mCloudConstantBuffers[slot];

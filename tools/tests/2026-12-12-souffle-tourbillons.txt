@@ -1,0 +1,10 @@
+# Seed 0 — Itération 4 : souffle des propulseurs au sol (C3 : sable, neige, mer, sol) et tourbillons convectifs (B5 : dust devils & snow whirls).
+# Conseil : lancer avec -Vaisseau poursuite (ou appuyer sur Retour arrière / V en jeu pour basculer Cockpit / Poursuite) pour voir l'anneau de souffle sous le vaisseau !
+Souffle propulseurs · désert saharien en stationnaire bas (10 m) | 79 14.59 32.17 4 140 v=0 | 10 92
+Souffle propulseurs · neige froide alpine en stationnaire bas (10 m) | 2218 -48.70269 -35.34574 4 30 mois=7 v=0 | -20 25
+Souffle propulseurs · embruns marins en rase-mottes sur océan (9 m) | 9 -13.88 25.92 4 90 v=35 | -8 80
+Souffle propulseurs · vol rapide rasant sur dunes (55 m/s, sillage) | 75 14.59 32.17 3 290 v=55 | 12 96
+Tourbillon de poussière · désert saharien ensoleillé (dust devil) | 90 14.59317 32.17538 3 58.7 | 12 96
+Tourbillon de poussière · plaine aride intérieure à pied (marche) | 285 17.75347 39.54883 -4 342.2 marche | 18 105
+Tourbillon de neige · plateau alpin hivernal venté (snow whirl) | 2205 -48.70020 -35.34940 3 298 mois=7 | -20 25
+Témoin calme · désert sans vent (altitude de contrôle) | 150 29.36 59.59 4 120 | 12 10

@@ -538,6 +538,7 @@ void D3DApp::UpdateWorldSound(float dt) {
         sound.snowDryness=mWeatherVisuals.snowState.y;
         sound.windGust=mWeatherVisuals.snowState.z;
         sound.rain=mWeatherVisuals.airborne.x;
+        sound.downwash=mShipWashAudio;
         if (mWorldValid) {
             const float altitude=float(std::max(Length(mCamPos)-PlanetRadius,0.0)), ground=mHabitat[1].w;
             const float clearance=std::max(altitude-std::max(ground,0.0f),0.0f), nearGround=std::exp(-clearance/120.0f);
@@ -550,12 +551,15 @@ void D3DApp::UpdateWorldSound(float dt) {
             const float effWind=wind*shelter*(0.76f+0.80f*std::min(std::max(sound.windGust-0.5f,0.0f),1.0f));
             const float dryLand=(ground>0.3f?1.0f:0.0f)*(1.0f-Smooth(0.04f,0.28f,mWeatherVisuals.airborne.x));
             const float sandDustShare=mHabitat[4].x+(mHabitat[3].x+0.45f*mHabitat[3].z)*(1.0f-Smooth(0.28f,0.64f,mHabitat[1].y))*0.85f;
-            sound.surfaceSand=std::min(sandDustShare,1.0f)*dryLand*nearSurface*Smooth(2.3f,6.8f,effWind);
+            const float wash=mShipWashAudio;
+            const float washWater=(ground<=0.35f?1.0f:0.0f)*wash;
             const float coldSnow=std::max(mHabitat[4].y*Smooth(0.05f,0.65f,sound.snowDryness+0.25f),sound.snow*0.65f);
-            sound.surfaceSnow=std::min(coldSnow,1.0f)*(ground>0.3f?1.0f:0.0f)*nearSurface*Smooth(2.4f,7.2f,effWind);
+            sound.downwash=wash;
+            sound.surfaceSand=std::min(std::min(sandDustShare,1.0f)*dryLand*nearSurface*Smooth(2.3f,6.8f,effWind) + wash*dryLand*std::min(sandDustShare+0.22f,1.0f)*(1.0f-coldSnow)*0.85f, 1.0f);
+            sound.surfaceSnow=std::min(std::min(coldSnow,1.0f)*(ground>0.3f?1.0f:0.0f)*nearSurface*Smooth(2.4f,7.2f,effWind) + wash*(ground>0.3f?1.0f:0.0f)*coldSnow*0.90f, 1.0f);
             sound.wind=std::min((wind*(1-cover*0.55f)*(1.0f+0.25f*sound.snow+0.15f*std::max(sound.surfaceSand,sound.surfaceSnow))+shore*mOceanSpeed*0.4f)/18.0f,1.0f);
             sound.leaves=cover*nearGround*Smooth(0,10,wind)*(1.0f-mHabitat[0].w);
-            sound.surf=shore*nearGround*std::min(0.4f+mOceanSpeed/20,1.0f);
+            sound.surf=std::min(shore*nearGround*std::min(0.4f+mOceanSpeed/20,1.0f) + washWater*0.75f, 1.0f);
             const float precip=std::max(sound.rain,sound.snow);
             const float life=nearGround*Smooth(-2,10,temperature)*(1-Smooth(0.25f,0.9f,precip));
             sound.birds=day*life*std::min(cover+0.25f*mHabitat[0].x,1.0f);

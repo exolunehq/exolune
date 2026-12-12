@@ -21,6 +21,9 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Keep `IntegrateScattering` strictly invariant under `CloudComposite` ray splitting: evaluate regional climate, surface temperature, camera distance (`tCam = rayStartKm + t`) and band-limited cloud mip levels from camera-anchored ray constants, and partition the cloud-containing air step analytically from its unsplit sample so faint cloud margins never form a silhouette seam.
 - Decouple macro weather probe validity from short-range footstep contact radius, smooth weather transitions over time in interactive flight, and cap local precipitation screen veiling past foreground relief so landscapes stay legible and flicker-free.
 - Drive distant volumetric rain/snow curtains and arid virga strictly beyond the foreground (`tCam > 2.2 km`) from step-band-limited macro cloud shapes with physical high-albedo water and ice scattering.
+- Emit ship downwash in world space from each active nozzle's physical mouth, exhaust axis and conical ray-ground intersection (main, ventral support, retro, small RCS translation/attitude jets and low-pass wingtip wake vortices), conforming each particle to real terrain or sea level with independent lifecycles, wind-drifted dissipation and coherent ground-reflection audio.
+- Anchor convective desert dust devils and alpine snow whirls to an invariant planetary grid driven by insolation, wind, aridity and winter snowpack, using varied column morphologies, upward-climbing birth, base-detaching dissolution and domain-warped relief shading.
+- Cull inactive ambient particle passes and compact downwash uploads per frame slot on the CPU, and skip long-range climate and cloud-shaft lookups on short foreground rays below cloud base while keeping atmosphere shading invariant.
 
 **Vegetation across viewing scales**
 

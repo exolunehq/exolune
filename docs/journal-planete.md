@@ -2,6 +2,15 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-12 · Ship thruster downwash, convective dust devils, snow whirls and atmosphere/particle performance pass**
+
+- Added a world-space double-precision Lagrangian downwash simulation (`DownwashSim.h`) driven by exact per-ship nozzle positions and exhaust axes (`D3DApp.cpp`: main, ventral support, retro and all small RCS translation/attitude jets across Chasseur, Classique, Transport V9 and legacy Navette, plus fast low-pass wingtip wake vortices).
+- Each active nozzle projects a conical ray-ground impact footprint with organic azimuthal turbulent lobes, oblique wall-jet fans, buoyant eddies, sheared spray sheets and ballistic grains/droplets that build up gradually, conform per-particle to terrain or analytic sea level (`AmbientParticles.hlsli`, `t54`), split naturally across shorelines/snowlines, and linger while drifting with local wind.
+- Added planetary-grid convective desert dust devils and alpine snow whirls (`AmbientParticles.hlsli`, Pass E) with varied column morphologies, upward-climbing birth, travelling helical waves, base-detaching dissolution, domain-warped erosion silhouettes and single-tap 2D sun-gradient 3D relief shading.
+- Added ground-reflection downwash buffet audio (`WorldAudio.h`, `WorldAudio.cpp`, `D3DAppWalk.cpp`) with coherent sand, snow and sea-spray coupling, cockpit hull damping and silence in vacuum.
+- Optimized ambient particles and atmosphere passes (`D3DApp.cpp`, `AmbientParticles.hlsli`, `Atmosphere.hlsli`): compacted zero-idle double-buffered downwash uploads, 4-vertex triangle strips (`-33%` VS), per-pass CPU culling, `-55%` pixel noise ALU, foreground climate early-outs and paired `CloudPrecipShaft` caching; `tools/banc_perf.py` (1920 × 1080) measured `-1.47 ms` on `lisiere` (`-12%` total frame time), `-0.64 ms` on `foret_sol` and `-0.40 ms` on `montagne` with `0.00%` image difference.
+- Release x64, `tools/tests/check_walking.ps1` (including Lagrangian nozzle physics and downwash audio checks) and native review captures pass. Review route: [Downwash and whirls route](../tools/tests/2026-12-12-souffle-tourbillons.txt). Milestone `jalon/souffle-tourbillons-main-2026-12-12`.
+
 **2026-12-10 · Regional aerosols, distant precipitation curtains and flight weather continuity**
 
 - Added regional boundary-layer aerosol scaling and spectral tinting (`Atmosphere.hlsli`) for Saharan desert dust, crystalline polar/alpine air and humid marine air, plus luminous coastal surf mist ribbons (`B4`) and surf-zone spray cleanup (`AmbientParticles.hlsli`).

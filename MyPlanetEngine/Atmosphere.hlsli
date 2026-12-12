@@ -438,8 +438,8 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
     float rayMieScale = 1.0;
     float3 rayMieTint = float3(1.0, 1.0, 1.0);
     float3 rayWindDirP = float3(1.0, 0.0, 0.0);
-    const bool rayHasMist = shadow.on && erosionMode.w == 0u && camVertical.w < 12.0 && (shadow.rayStartKm + end > 0.15);
-    const bool rayNeedClimate = shadow.on && erosionMode.w == 0u && camVertical.w < 60.0;
+    const bool rayHasMist = shadow.on && erosionMode.w == 0u && camVertical.w < 12.0 && (shadow.rayStartKm + end > 0.16);
+    const bool rayNeedClimate = shadow.on && erosionMode.w == 0u && camVertical.w < 60.0 && (shadow.rayStartKm + end > 0.16 || camVertical.w > 0.5);
     bool rayHasAeolian = false;
     bool rayHasSurfMist = false;
     [branch] if (rayNeedClimate)
@@ -537,6 +537,8 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
     float lastShaftT = -1e9;
     float cachedCloudT = 1.0;
+    float cachedPrecipShaft = 0.0;
+    bool hasCachedPrecip = false;
 #endif
     [loop]
     for (uint i = 0; i < steps; ++i)
@@ -583,11 +585,11 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
         }
         float cloudT = 1.0;
 #ifdef ATMOSPHERE_CLOUD_SHAFTS
-        // Crepuscular cloud sun shafts through boundary-layer haze & valley mist (skipped in high orbit / far rays).
+        // Crepuscular cloud sun shafts through boundary-layer haze & valley mist (skipped in terrain shadow unless aeolian haze is active).
         // Refresh at most every 0.25 km along the ray: the 3.2 km deck shape mip is >= 500 m wide.
         [branch] if (shadow.cloudsOn && h < 3.8 && muS > 0.03 && tCam < 35.0 && camVertical.w < 18.0 && (lit > 0.01
 #ifdef ATMOSPHERE_LOCAL_MIST
-            || rayHasAeolian || (h < 2.45 && tCam > 0.22)
+            || (rayHasAeolian && h < max(meshElevKm, 0.0) + 0.22)
 #endif
             ))
         {
@@ -709,7 +711,13 @@ float3 IntegrateScattering(float h0, float mu, float muS0, float nu, float maxDi
             const float airTStep = raySeaTemp + raySeasonal - 6.5 * max(h, 0.0);
             const float snowFrac = 1.0 - smoothstep(-1.5, 1.5, airTStep);
             const float slantScale = lerp(clamp(rayWind / 7.5, 0.08, 0.55), clamp(rayWind / 2.2, 0.20, 1.25), snowFrac);
-            const float shaft = CloudPrecipShaft(shadow.weatherOriginKm + shadow.weatherViewQ * t, rayWindDirQ, h, slantScale, max(tCam * 0.16, 0.45));
+            // Band-limited storm cores span 2..6 km: sample every second step when dt < 2.4 km (-50% 3D cloudShape fetches!).
+            if (!hasCachedPrecip || (i & 1u) == 0u || dt >= 2.4)
+            {
+                cachedPrecipShaft = CloudPrecipShaft(shadow.weatherOriginKm + shadow.weatherViewQ * t, rayWindDirQ, h, slantScale, max(tCam * 0.16, 0.45));
+                hasCachedPrecip = true;
+            }
+            const float shaft = cachedPrecipShaft;
             if (shaft > 0.005)
             {
                 // Virga: in hot arid desert air, rain curtains evaporate cleanly before touching the dry ground.

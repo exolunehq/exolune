@@ -18,7 +18,7 @@ enum class ShipCue { HatchOpen, HatchClose, GearDown, GearUp, Wings, Ignition, T
 struct WorldSound {
     float wind = 0, leaves = 0, rain = 0, snow = 0, surf = 0, birds = 0, insects = 0, frogs = 0;
     float snowDryness = 0.5f, snowCover = 0, windGust = 1.0f;
-    float surfaceSand = 0, surfaceSnow = 0; // wind-driven blowing sand/dust & drifting ground snow (spindrift)
+    float surfaceSand = 0, surfaceSnow = 0, downwash = 0; // wind-driven sand/dust, drifting snow, thruster ground downwash
     float presence = 0;
     SoundListener listener = SoundListener::Observer;
     float engine = 0, flightDensity = 0, equivalentAirspeed = 0, heat = 0, exertion = 0;
@@ -48,7 +48,7 @@ public:
 private:
     static constexpr unsigned FootVariants=6, BirdCount=6, Bird0=FootContact::Count*FootVariants,
         Frog=Bird0+BirdCount, Thunder=Frog+1, Cue0=Thunder+1, ClipCount=Cue0+unsigned(ShipCue::Count);
-    enum { Wind, Rain, Snow, SnowDry, SnowCover, Gust, SurfaceSand, SurfaceSnow, Surf, Insects, Presence, Insulation, TargetCount };
+    enum { Wind, Rain, Snow, SnowDry, SnowCover, Gust, SurfaceSand, SurfaceSnow, Downwash, Surf, Insects, Presence, Insulation, TargetCount };
     struct Clip { std::vector<float> samples; };
     std::array<Clip,ClipCount> mClips;
     std::array<float,unsigned(ShipCue::Count)> mCueGain = {}, mCueReach = {};
@@ -74,10 +74,10 @@ private:
     bool mLeftFoot = false;
     float mLow[2] = {}, mAir[2] = {}, mWater[2] = {}, mHull[2] = {};
     float mSnowLow[2] = {}, mSnowHigh[2] = {}, mHowlBp[2] = {}, mHowlLp[2] = {}, mDamp[2] = {};
-    float mSandLow[2] = {}, mSandHigh[2] = {}, mDriftLow[2] = {}, mDriftHigh[2] = {};
+    float mSandLow[2] = {}, mSandHigh[2] = {}, mDriftLow[2] = {}, mDriftHigh[2] = {}, mWashLow[2] = {}, mWashMid[2] = {};
     float mGust = 0, mGustTarget = 0, mSurf = 0, mSurfTarget = 0;
     unsigned mControl = 0;
-    double mInsectPhase = 0, mInsectPulse = 0;
+    double mInsectPhase = 0, mInsectPulse = 0, mWashPhase = 0;
 
     // The manifest owns each channel count, nominal gain and source take. Only targets cross threads.
     enum Layer { Reactor, Cabin, Airflow, Entry, Foliage, Breath, Radio, LayerCount };

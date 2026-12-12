@@ -35,6 +35,7 @@
 #include "AirlessTerrain.h"
 #include "FlightFrame.h"
 #include "FlightDynamics.h"
+#include "DownwashSim.h"
 #include "GroundMaterialPalette.h"
 #include "GroundObjectLayout.h"
 #include "Meadow.hlsli"
@@ -392,9 +393,12 @@ protected:
     bool mForestCityActive=false;
     ComPtr<ID3D12DescriptorHeap> mFoliageShadowDsvHeap;
     ComPtr<ID3D12PipelineState> mObjectShadowPSO;
-    // Stateless GPU ambient micro-life (soaring bird flocks, pollen motes, falling leaves, sea spray).
+    // Ambient micro-life (soaring bird flocks, aeolian surface transport, Lagrangian thruster downwash, vortices).
     ComPtr<ID3D12RootSignature> mAmbientRoot;
     ComPtr<ID3D12PipelineState> mAmbientBirdsPSO, mAmbientParticlesPSO;
+    ComPtr<ID3D12Resource> mDownwashBuffers[InFlightCount], mDownwashBuffer;
+    DownwashParticleGpu* mDownwashGpuSlots[InFlightCount] = {};
+    DownwashParticleGpu* mDownwashGpu = nullptr;
 
     // Temporal smoothing (key T, MYPLANETENGINE_TAA at startup): the tone map pass blends the composite image with the
     // previous result, reprojected, and writes the new result into the other history image.
@@ -1032,6 +1036,9 @@ protected:
     void DrawLocalWeather(D3D12_CPU_DESCRIPTOR_HANDLE depth, const Ship::Tables& tables);
     float mObserverCanopy=0;
     float mSmoothRain = 0.0f, mSmoothSnow = 0.0f, mSmoothCloud = 0.0f, mSmoothCloudExt = 0.0f, mSmoothCloudSunT = 1.0f;
+    float mShipWashAudio = 0.0f;
+    DownwashSim mDownwashSim;
+    uint32_t mDownwashUploaded = 0;
     bool mWeatherFilterValid = false;
     FootContact CurrentFootContact() const;
     bool mWorldPending = false, mWorldValid = false, mWorldWeatherValid = false;
