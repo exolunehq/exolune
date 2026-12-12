@@ -3870,6 +3870,17 @@ void D3DApp::Draw() {
         mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         mCommandList->DrawInstanced(6, 1536, 0, 0);
     }
+    // Transparent architectural glass & garden water (CITYLIB1 v4) over the lit atmosphere & interiors, before physical glare.
+    if (!mWireframe && mDiagnosticView == 0.0f) {
+        mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, &dsvHandle);
+        mCommandList->RSSetViewports(1, &viewport);
+        mCommandList->RSSetScissorRects(1, &scissor);
+        mCommandList->SetDescriptorHeaps(1, shipHeaps);
+        mCity.DrawGlass(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+            GpuDescriptor(HdrSrv), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), mCharacters.ShadowSrv());
+        mMoonCity.DrawGlass(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+            GpuDescriptor(HdrSrv), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), mCharacters.ShadowSrv());
+    }
     // Physical optics, read from the composite and added by the tone map: stellar visibility reads the sky without it.
     const bool glareDrawn = mSettings.glare && mDiagnosticView == 0.0f;
     if (glareDrawn) mGlare.Draw(mCommandList.Get(), mSrvHeap.Get());

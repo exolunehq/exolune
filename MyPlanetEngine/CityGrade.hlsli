@@ -90,9 +90,24 @@ float CityBank(float3 direction, float elevation)
     }
     return bank;
 }
+// Signed distance (m) to the nearest graded pad edge (negative inside the flat pad, large positive outside).
+float CityPadProximity(float3 direction)
+{
+    float2 p;
+    uint first;
+    const uint count = CityGradeCell(direction - (float3)cityUp.xyz, p, first);
+    float best = 1e4;
+    for (uint k = 0; k < count; ++k)
+    {
+        float level, talus;
+        best = min(best, CityPadDistance(p, first + k, level, talus));
+    }
+    return best;
+}
 #else
 float CityGrade(double3 position, float h) { return h; }
 float CityBank(float3 direction, float elevation) { return 0.0; }
+float CityPadProximity(float3 direction) { return 1e4; }
 #endif
 
 #endif

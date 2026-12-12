@@ -3,13 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 
 struct WalkTerrain {
     static constexpr int Side = 9, Count = Side * Side;
     static constexpr double Cell = 0.5;
     std::array<float, Count> heights = {};
+    // Explicit walk meshes can overlap in plan. Query them at the foot point,
+    // after interpolating only the continuous ground underneath.
+    std::function<bool(double,double,double&)> support;
 
-    bool Sample(double x, double y, double& h, double& sx, double& sy) const {
+    bool Sample(double x, double y, double& h, double& sx, double& sy, bool* onDeck=nullptr) const {
         const double gx = x / Cell + Side / 2, gy = y / Cell + Side / 2;
         if (gx < 0 || gy < 0 || gx >= Side - 1 || gy >= Side - 1) return false;
         const int ix = int(gx), iy = int(gy);
@@ -19,13 +23,16 @@ struct WalkTerrain {
         h = (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
         sx = ((b - a) * (1 - v) + (d - c) * v) / Cell;
         sy = ((c - a) * (1 - u) + (d - b) * u) / Cell;
+        const bool deck = support && support(x, y, h);
+        if (deck) sx = sy = 0;
+        if (onDeck) *onDeck = deck;
         return std::isfinite(h) && std::isfinite(sx) && std::isfinite(sy);
     }
 };
 
 struct Walker {
     static constexpr double Eye = 1.68, CrouchEye = 1.05, Radius = 0.25, MaxSlope = 1.0;
-    static constexpr double RunSpeed = 3.6;
+    static constexpr double RunSpeed = 3.6, MaxStep = 0.30;
     struct Input { double x = 0, y = 0; bool sprint = false, crouch = false, jump = false; };
     double x = 0, y = 0, elevation = 0, vx = 0, vy = 0, vertical = 0, eye = Eye;
     double stride = 0, distance = 0;
@@ -56,7 +63,7 @@ struct Walker {
                 if (!terrain.Sample(nx, ny, h, sx, sy) || h < waterFloor) return false; // swimming is a separate mode
                 double edge, dx, dy;
                 for (const auto& p : std::array<std::array<double, 2>, 4>{{{{Radius,0}},{{-Radius,0}},{{0,Radius}},{{0,-Radius}}}})
-                    if (!terrain.Sample(nx + p[0], ny + p[1], edge, dx, dy) || edge > std::max(elevation, h) + 0.30)
+                    if (!terrain.Sample(nx + p[0], ny + p[1], edge, dx, dy) || edge > std::max(elevation, h) + MaxStep)
                         return false;
                 // A steep face blocks ascent; downhill motion and motion along the face remain possible.
                 return !(std::hypot(sx, sy) > MaxSlope && sx * (nx - x) + sy * (ny - y) > 1e-6
@@ -71,10 +78,12 @@ struct Walker {
                 if (!allowed(nx, ny)) { nx = x; ny = y; vx = vy = 0; }
             }
             x = nx; y = ny;
-            if (!terrain.Sample(x, y, h, sx, sy)) { x = oldX; y = oldY; vx = vy = 0; break; }
+            bool onDeck=false;
+            if (!terrain.Sample(x, y, h, sx, sy, &onDeck)) { x = oldX; y = oldY; vx = vy = 0; break; }
             const double travel = std::hypot(x - oldX, y - oldY);
-            // Stay attached on ordinary descending slopes; a ledge starts a gravitational fall.
-            if (grounded && h >= elevation - (0.04 + 1.2 * travel)) {
+            // Explicit treads permit the same step down as up. Keep the
+            // continuous terrain's slope and ledge rule everywhere else.
+            if (grounded && h >= elevation - (onDeck ? MaxStep : 0.04 + 1.2 * travel)) {
                 elevation = h; vertical = 0;
             } else {
                 grounded = false;

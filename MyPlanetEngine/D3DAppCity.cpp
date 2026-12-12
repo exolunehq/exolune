@@ -94,6 +94,7 @@ void D3DApp::UpdateCityFrame(const Vec3d& faceX,const Vec3d& faceY,const Vec3d& 
 }
 
 void D3DApp::ApplyCityWalking() {
+    mWalkTerrain.support={};
     Vec3d centre;City* city=mWalkPatchValid?CityAt(mWalkPatchCentre,centre):nullptr;
     // A moon's surface already carries its bank's grading (Airless::MoonGrades): only Exolune's probe is natural.
     if(!city||city!=&mCity)return;
@@ -102,10 +103,27 @@ void D3DApp::ApplyCityWalking() {
     for(int y=0;y<WalkTerrain::Side;++y)for(int x=0;x<WalkTerrain::Side;++x){
         const Vec3d point=mWalkPatchCentre+mWalkPatchX*((x-WalkTerrain::Side/2)*WalkTerrain::Cell)+mWalkPatchY*((y-WalkTerrain::Side/2)*WalkTerrain::Cell);
         const Vec3d offset=point-origin;const double cx=Dot(offset,k.east),cy=Dot(offset,k.north);
-        // The walking probe reads the natural relief: grade it as the rendered ground, then add paths and decks.
+        // Only continuous relief and paths belong on the half-metre terrain grid.
         double height=city->Grade(cx,cy,mWalkTerrain.heights[y*WalkTerrain::Side+x]);
-        city->Surface(cx,cy,height,height);mWalkTerrain.heights[y*WalkTerrain::Side+x]=float(height);
+        double surf=height;
+        if(city->StreetSurface(cx,cy,surf))height=std::max(height,surf);
+        mWalkTerrain.heights[y*WalkTerrain::Side+x]=float(height);
     }
+    // A single grid cell can cross a stairwell or two different storeys. Resolve
+    // the actual deck at every substep, including on initial disembarkation.
+    mWalkTerrain.support=[this,city,centre,origin,k](double x,double y,double& height){
+        const Vec3d offset=mWalkPatchCentre-origin+mWalkPatchX*x+mWalkPatchY*y;
+        const double ceiling=mView==View::Walk?mWalker.elevation+Walker::MaxStep:
+            std::max(height,Length(mCamPos-centre)-city->Radius()-Walker::Eye)+1.15;
+        const double cx=Dot(offset,k.east),cy=Dot(offset,k.north);
+        double z,path;
+        if(!city->BuildingSurface(cx,cy,ceiling,z))return false;
+        // A path may overlap the first tread. Keep the higher of both surfaces.
+        if(city->StreetSurface(cx,cy,path))z=std::max(z,path);
+        if(z<height)return false;
+        height=z;
+        return true;
+    };
 }
 
 void D3DApp::ConstrainCityWalking(Vec3d& next) {
@@ -114,11 +132,17 @@ void D3DApp::ConstrainCityWalking(Vec3d& next) {
     const Anchor k=AnchorOf(*city);const double radius=city->Radius();
     const Vec3d origin=k.up*radius,old=mWalkFoot-centre-origin,wanted=next*radius-origin;
     double x=Dot(wanted,k.east),y=Dot(wanted,k.north);
-    if(!city->ResolveMovement(Dot(old,k.east),Dot(old,k.north),x,y,mWalker.elevation))return;
-    next=Normalize(origin+k.east*x+k.north*y);
-    const Vec3d foot=next*radius-(mWalkPatchCentre-centre);
-    mWalker.x=Dot(foot,mWalkPatchX);mWalker.y=Dot(foot,mWalkPatchY);
-    mWalker.vx=mWalker.vy=0;
+    const bool hit=city->ResolveMovement(Dot(old,k.east),Dot(old,k.north),x,y,mWalker.elevation);
+    if(hit){
+        next=Normalize(origin+k.east*x+k.north*y);
+        const Vec3d foot=next*radius-(mWalkPatchCentre-centre);
+        mWalker.x=Dot(foot,mWalkPatchX);mWalker.y=Dot(foot,mWalkPatchY);
+        mWalker.vx=mWalker.vy=0;
+    }
+    // Exact per-step multi-storey floor & stair seating so climbing curved stairs never waits for a walk-patch rebuild.
+    double exactZ=mWalker.elevation;
+    if(mWalker.grounded&&city->Surface(x,y,mWalker.elevation,exactZ,Walker::MaxStep)&&exactZ>mWalker.elevation-0.65&&exactZ<mWalker.elevation+0.95)
+        mWalker.elevation=exactZ;
 }
 
 void D3DApp::ExportCityGround(D3D12_GPU_DESCRIPTOR_HANDLE tectonics) {

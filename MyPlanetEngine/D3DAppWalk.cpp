@@ -52,6 +52,7 @@ void D3DApp::QueueWalkGround() {
     mWalkPatchX=Normalize(Length(east)>1e-6?east:Cross(Vec3d{1,0,0},up));
     mWalkPatchY=Cross(up,mWalkPatchX);
     if(NearMoon(mWalkFoot)) {
+        mWalkTerrain.support={};
         const auto surface=Airless::MoonSurface(unsigned(MoonAt(mWalkFoot)));
         for(int y=0;y<WalkTerrain::Side;++y)for(int x=0;x<WalkTerrain::Side;++x) {
             const Vec3d p=mWalkPatchCentre-centre+mWalkPatchX*((x-WalkTerrain::Side/2)*WalkTerrain::Cell)

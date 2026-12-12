@@ -108,7 +108,7 @@ around it, standing on flat light grey ground. Landscape format, at the highest 
 - Review near and far, by day and at dusk: `tools/tests/2026-11-10-maison-de-pres.txt`.
 - Reject foliage-obstructed cameras. `review_native.py --poses <file>` captures other placements of the same model.
 - A bank placed on another terrain export floats or sinks. Export the terrain with the current executable first; see [probe the planet](#probe-the-planet).
-- Keep a furnished room as a [baked interior](../../docs/spec-ville-procedurale.md#baked-interiors), never as geometry. Bake it from a draft that shows it, then pin the image hash and the window box under `interiors`:
+- For exterior-only assets, keep a furnished room as a [baked interior](../../docs/spec-ville-procedurale.md#baked-interiors). Pin the image hash and the window box under `interiors`.
 
 ```powershell
 & 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --factory-startup --python-exit-code 1 `
@@ -450,7 +450,7 @@ python tools/city/produce.py --recipe G:/ExoluneAssets/city-tripo-2026-11-11/del
 - Small vents, sockets and control markings use shared generated PBR sheets. They do not require separate meshes.
 - `verify_delivery.py --out <production directory>` checks both native routes against exact production hashes and writes the dated review palettes.
 - `record_art_review.py --out <production directory> --notes <judgements.json>` binds one explicit judgement per view to its exact capture and protocol. Its output keeps artistic and performance acceptance open.
-- Native room shading adds exterior parallax behind windows; it does not create visitable rooms.
+- Exterior parallax behind windows stays separate from [walkable interiors](#furnished-house).
 - `production.json` identifies each source method and fingerprint.
 - `library.json` contains exact LOD counts, sampled deviations and retained-level fallbacks.
 - `layout.json` contains the approved density plan, protected habitat corridors, footprints, access paths, support ranges and rejected candidates.
@@ -461,9 +461,47 @@ python tools/city/produce.py --recipe G:/ExoluneAssets/city-tripo-2026-11-11/del
 - The dated palette is copied from the final review route after checking the views.
 - No tool in this command marks artistic or performance acceptance.
 
+<a id="furnished-house"></a>
+
+**Furnished house**
+
+- Use the original H3.1 GLB and the matching base delivery. Keep all intermediate files outside Git. Set `$b` to Blender 5.2, `$d` to a new external directory, `$base` to the earlier delivery and `$cc0` to the prepared CC0 bank.
+- The shell uses the existing draft and the same metric scale as the city. Require a clear photovoltaic surface over the entire roof. Retain the original custom furniture meshes in Blender and glTF.
+- Keep fingerprints for the assembly, floor and wall triangles, prop layout, individual models, scan profiles and lighting. Rebuild the furniture contact layer after every placement change.
+
+```powershell
+$a = "$d/arch"
+$p = "$d/prepared"
+$bank = "$d/delivery/bank"
+$argsBlender = @('-b', '--factory-startup', '--python-exit-code', '1')
+& $b @argsBlender -P tools/city/hero_shell_tripo.py -- --out $a --no-render --bake --bake-samples 160
+& $b @argsBlender "$a/master.blend" -P tools/city/check_fitted_shell.py
+& $b @argsBlender -P tools/city/prepare_prop_bank.py -- --out $p --reuse-cc0 $cc0
+& $b @argsBlender -P tools/city/assemble_furnished_house.py -- --arch $a --bank $p --garden --save-furnished --no-render --no-preview-glb
+& $b @argsBlender "$a/maison.blend" -P tools/city/check_furnished_house.py
+& $b @argsBlender "$a/maison.blend" -P tools/city/furnished_contacts.py
+python tools/city/deliver_furnished.py --blender $b --base $base --arch $a --out "$d/delivery" --atlas-cache "$d/cache" --jobs 6
+python tools/city/check_fitted_lods.py $bank "$a/master.glb" --out "$d/panels.json"
+python tools/tests/check_furnished_walk.py $bank "$a/collision.json"
+& $b @argsBlender "$a/maison.blend" -P tools/city/review_furnished.py -- --bank $bank --out "$d/rendus" --width 2400 --samples 72 --export --save
+python tools/city/check_furnished_export.py "$d/rendus/Maison.glb" --repair
+python tools/city/review_house_native.py --bank $bank --out "$d/natif" --clear-sky --envelope --route tools/tests/2026-12-12-maison-v10.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Ville $bank -Parcours tools/tests/2026-12-12-maison-v10.txt -DepartTest 8 -Camera libre -Resolution fenetre -SansNuages
+```
+
+- Check each command's exit status. The prepared CC0 models remain unchanged. The generated garden reuses the installed Exolune vegetation meshes.
+- The standalone GLB omits the buried retaining skirt and review scenery. The packaged Blender scene includes the site, cameras and lighting. Native captures use the game executable and the exact binary bank.
+- With `--envelope`, F4 to F6 inspect the rear elevation and kitchen reveal. F7 and F8 show the porch and upper return. F9 looks across the ceramic saddle at dusk. F10 to F12 show both roofs, a second site and the neighbourhood. Enter on foot through the open terrace bay on F3. The timber door remains fixed.
+- The envelope review adds seven native views. Check the daylight and dusk pairs against the same source, then review the rear openings in Cycles. The lighting unwrap must have zero shared texels between unrelated surfaces.
+- For a lighting-only iteration on a local review bank, retain the previous source, texture2.bin and provenance in a separate folder. Rerun the contact pass. Run the same materials cooker in a staging folder. `relight_furnished.py --root $d --arch $a --previous $prior --staged $staged` checks the sources, geometry, material slots and all bytes outside the lightmap layer. Recapture the native views after installation.
+- With `--details`, F6 to F10 inspect the lower laminate, porch, louvers, saddle and both roofs. F11 and F12 retain the second site and the distant view.
+- Keep `roof_laminate.py` in both the authoring and cooking fingerprints. The independent panel audit reads CITYLIB1 with NumPy and Shapely 2. Require one sheet per field and one matching frame at each LOD.
+- The contact test covers the main structure, fixed glass, guards and island. The player can pass through loose furnishings.
+- Review on the original board, at ground level, at dusk, inside and from a second site. Keep the delivery local until the exact version is accepted.
+
 **Native formats**
 
-- `CITYLIB1` version 3: model names, bounds, LOD index ranges, 48-byte material records, 40-byte vertices including ambient visibility and 32-bit indices.
+- `CITYLIB1` version 5 stores model bounds, opaque and transparent LOD ranges, walk and wall triangles, local prop transforms, 48-byte material records, 48-byte vertices with visibility and two UV sets, and 32-bit indices.
 - `CITYTEX1`: square RGBA8 mip chains, layer-major; colour is sRGB, normal and metal/roughness are linear.
 - `CITYATL1`: displayed draft atlases, block compressed, layer-major mip chains: `atlas0` BC1 sRGB colour, `atlas1` BC5 normal (X, Y), `atlas2` BC1 linear metal-roughness.
 - `CITYSCN1` version 4: planet seed, anchor, 256 × 256 occupancy bits, 24-byte placements, manufactured ground triangles and the walkable index count. Step risers and cables follow the walkable triangles.

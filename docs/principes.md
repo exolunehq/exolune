@@ -213,6 +213,8 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - A site's chosen places (farms, a cliff, the city's region) are stated beside its export, never coded as coordinates.
 - Only top surfaces are walkable; step risers and cables are structure.
 - Keep building access and earthworks consistent with walking contact.
+- For a building with interior collision, select the highest reachable tread at each foot position. Never interpolate across storeys. Clip sloping walls to the body's height before projecting them into the walking plane.
+- Keep furnished sources at authoring detail. Apply the furniture budget per reusable model in the native library and check the assembled route from both directions.
 - Apply ground-occupation exclusion to natural objects through one shared mask.
 - Preserve exact source provenance and reject reduced shells that fail surface or visual review.
 - Approve a manufactured master against the original design in neutral views before production promotion. Explicitly requested exploratory series may compare variants while that art gate remains open; review every exact source before cooking it.
@@ -718,7 +720,12 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Verify design fidelity before material finishing, variants and LOD production. Compare silhouette, volume depth, overhangs, opening proportions and junction curvature with the canonical art reference; closed topology cannot compensate for architectural drift.
 - Keep art references and cleaned generation inputs distinct. Record design changes introduced by image preparation; a cleaner conditioning image does not replace the original design without review.
 - Derive close surface laminates from the actual supporting triangles. Matching sampled points on two independently tessellated curves does not prevent crossings between those points.
-- Keep a generated furnished interior as a baked room behind its glazing, never as geometry: colour and depth seen from the window plane, drawn by parallax (`spec-ville-procedurale.md`, 2026-11-11).
+- Keep each field and its flashing on one shared edge loop. Refit coupled parts together to every reduced support. Check the packed draw ranges for open edges, folds and loss of clearance.
+- Test lightmap coverage before correcting seams. Match filtered edge samples only across a shared smooth surface. Keep discontinuous normals and separate sheets independent.
+- Verify lost sky on thin charts against the actual geometry. Reconstruct only from compatible tangent planes where traced visibility contradicts the bake.
+- Separate missing irradiance from darkness. Reconstruct unsupported filter samples from measured neighbours on the same surface. Keep low-resolution vertex probes off continuously baked finishes.
+- Fit both returns of a window to the measured wall. Keep glazing planar within each bay. Inspect the silhouette from oblique views on both elevations.
+- Bake interiors depicted by an exterior-only draft as window-plane colour and depth. A [walkable interior](spec-ville-procedurale.md#walkable-interiors) requires a hollow envelope, separate fitted floors, explicit collision and individually prepared furniture. Do not retain a generated draft's fused interior triangles.
 - Reduce a generated draft ourselves to the asset's full budget. A hosted reduction capped below that budget discards detail the budget pays for (`spec-ville-procedurale.md#generated-first-draft-buildings`, 2026-11-11).
 - Block-compress displayed colour and normal atlases; keep data layers uncompressed. Signed-distance masks and split 16-bit depth do not survive block compression.
 - A generated atlas names materials; the runtime does not display it. Read one class per texel and render each class with a shared metric material. Close-range sharpness must not depend on the atlas resolution.

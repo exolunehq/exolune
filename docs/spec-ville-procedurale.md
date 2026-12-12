@@ -3,6 +3,7 @@
 **Scope and status**
 
 - The first settlement prioritizes building exteriors and pedestrian spaces.
+- The [walkable house](#walkable-interiors) uses a separate local review bank. The [city history](log/ville-procedurale-historique.md) records the previous exterior-only limit.
 - The implementation is a finite 1,024 m city on the existing planet; global settlement streaming is separate work.
 - The base kit has 41 generated recipes. The mapped neutral series brings the review city to 42 models: seven replacements and one additional model.
 - Four houses, two civic buildings and two greenhouses derive from exact directed neutral sources.
@@ -148,7 +149,7 @@
 
 **Baked interiors**
 
-- A draft made from a view with visible interiors keeps furnished rooms behind its glazing. The city shows them as baked rooms, never as geometry: the tested living room alone holds 313,000 triangles, 17 % of its draft.
+- For an exterior-only draft, bake the room behind its glazing. The tested living room alone holds 313,000 triangles, 17 % of its draft.
 - `tools/city/interior_bake.py` looks into one room orthogonally from its window plane, inside an oriented box. The layer's RGB holds the draft's colour; A holds the first-hit depth over the box depth.
 - The cooker also packs that depth on 16 bits into the normal layer: high byte in R, low byte in G. Eight bits step by 2.7 cm over a 7 m room, and a grazing ray turns those steps into rings.
 - Crop the box inside the room. A curved shell surface grazing the window plane leaves rings too: the current bake skips the sibling draft's curved end and stretches by 1.18 into the window.
@@ -348,13 +349,30 @@
 - Path and step triangles supply walking height; curbs' steps and sides are structure.
 - Segment polygon boundaries before triangulation; split only long edges, with a maximum 4.5 m span.
 - Thin stone borders must not trigger uniform four-way triangle subdivision.
-- Buildings taller than 6 m use conservative exterior bounding hulls for walking collision.
+- Buildings taller than 6 m without explicit collision use conservative exterior bounding hulls for walking collision.
 - Those hulls deliberately do not model interior openings, porches or accessible hangar interiors.
 - Small furniture currently has no detailed collision hull.
 - Terrain frequency changes can invalidate a cooked site; regenerate the probe and scene.
 - Erosion routes a 36 m river through the former site at −11.04, 49.784. The flat review bank of 2026-11-10 uses the anchor −11.04, 49.7776, about 700 m west.
 - The engine does not export river water yet. Without a stated water level, the planner sees only the sea.
 - The present scene header enforces the planet seed, but does not enforce a complete runtime terrain-shader hash.
+
+<a id="walkable-interiors"></a>
+
+**Walkable interiors**
+
+- The [furnished route](../tools/city/README.md#furnished-house) requires an actual hollow draft derivative, fitted openings, explicit floor and wall triangles and a hashed furniture layout. The exterior room approximation remains available to other sources.
+- Keep the support datum, walkable threshold and open terrace connected. A fixed door remains a wall. Test closed glass, stair guards and kitchen fittings as barriers.
+- Resolve each foot position against reachable floors at the current height. A coarse terrain patch crossing a stair opening cannot choose the storey.
+- The building has five visual levels. Its instanced furniture has three. Enforce the 12,000 triangle furniture ceiling even when a prop is referenced only inside another model.
+- The second UV set carries ambient visibility, sky irradiance, encoded warm irradiance and furniture visibility in RGBA. Recompute furniture contacts whenever the layout changes.
+- Keep the exterior valley continuous before hollowing. Fair both window lips before fitting the blades. Seat both ends on the reveal and check the full blade against the outer skin.
+- Each photovoltaic field uses one connected exposed region of the painted draft. The glazing, rolled edge and flashing share a perimeter. Refit on every reduced roof. Solve clearance at all vertices of the projected triangle intersections and audit the packed index ranges separately.
+- Trace the rear window returns against the inner and outer skin. Check overlap between stations and measure the distance of each glazing vertex to its pane plane.
+- Fit the ceramic normals on adjacent smooth edges after simplification. Keep the floor and sharp edges fixed. Test the porch for flips and intersections.
+- Reject conflicting second-UV samples on the lighting grid before baking and after assembly. Propagate measured lighting across paired smooth edges to fill unsupported filter footprints. Match bilinear values after baking furniture contacts. Record coverage and residuals in the source metadata.
+- For lightmapped ceramic, read sky and visibility from the continuous bake. A vertex visibility probe below an overhanging laminate can shade a whole exposed triangle. Props retain their independent probes.
+- Keep the native view set and the Cycles photographs separate. Review each exact library before promotion. Art and performance approval remain independent.
 
 **Hill sites**
 

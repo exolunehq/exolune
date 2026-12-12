@@ -13,7 +13,7 @@
 
 class City {
 public:
-    static constexpr UINT DescriptorCount=7, ShadowSize=4096, MaskSide=256;
+    static constexpr UINT DescriptorCount=8, ShadowSize=4096, NearShadowSize=2048, MaskSide=256;
     static constexpr float PlanetRadiusM=6378000.0f; // D3DApp::PlanetRadius
     bool Ready() const { return mReady; }
     double Latitude() const { return mLatitude; }
@@ -43,25 +43,30 @@ public:
                 const DirectX::XMFLOAT3& sun,UINT screenHeight);
     void DrawShadows(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS);
     void Draw(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE);
+    void DrawGlass(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE);
     D3D12_GPU_DESCRIPTOR_HANDLE ShadowSrv() const { return mTable; }
-    // The exact cooked street mesh supplies walking contact. Solid buildings
-    // remain exterior obstacles until a separately validated interior exists.
-    bool Surface(double x,double y,double current,double& height) const;
+    // Walkable street meshes plus optional per-model walkable interior floors & wall collision hulls (CITYLIB1 v4).
+    bool StreetSurface(double x,double y,double& height) const;
+    bool BuildingSurface(double x,double y,double ceiling,double& height) const;
+    bool Surface(double x,double y,double current,double& height,double maxRise=1.15) const;
     bool ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation) const;
     void SaveStats(const std::wstring&) const;
 private:
     using Resource=Microsoft::WRL::ComPtr<ID3D12Resource>;
-    struct Vertex { float p[3],n[3],uv[2],material,ambient; };
-    struct Instance { DirectX::XMFLOAT4 originYaw,detail; };
-    struct Level { UINT first,count; };
-    struct Model { std::string name; DirectX::XMFLOAT3 lo,hi;std::vector<Level> levels; };
+    struct Vertex { float p[3],n[3],uv[2],material,ambient,uv2[2]; };
+    struct Instance { DirectX::XMFLOAT4 originYaw,detail,propLight; };
+    struct Level { UINT first,count,glassFirst,glassCount; };
+    struct Tri { DirectX::XMFLOAT3 a,b,c; };
+    struct PropRef { UINT model; DirectX::XMFLOAT3 pos; float yaw,scale,skyVis,warmLamp,ao; };
+    struct Model { std::string name; DirectX::XMFLOAT3 lo,hi;std::vector<Level> levels;std::vector<Tri> walkTris,wallTris;std::vector<PropRef> props; };
     struct Placement { UINT model;Instance instance; };
     struct Batch { UINT model,level,first,count; };
-    struct Frame { DirectX::XMFLOAT4X4 model,shadow;DirectX::XMFLOAT4 sun,camera; };
+    struct Frame { DirectX::XMFLOAT4X4 model,shadow,nearShadow;DirectX::XMFLOAT4 sun,camera,shadowInfo; };
     std::vector<Model> mModels;
     std::vector<Placement> mPlacements;
     std::vector<Batch> mBatches;
     std::vector<Batch> mShadowBatches;
+    std::vector<Batch> mNearShadowBatches;
     std::vector<Vertex> mRoadVertices;
     std::vector<UINT> mRoadIndices;
     UINT mWalkIndices=0; // the walkable prefix of mRoadIndices
@@ -78,15 +83,15 @@ private:
     DirectX::XMFLOAT4 mLandGrid={};
     DirectX::XMFLOAT3 mBoundsLo={},mBoundsHi={};
     double mLatitude=0,mLongitude=0;
-    bool mReady=false,mVisible=false,mShadowReadable=false;
-    UINT mCapacity=0,mVisibleCount=0;UINT64 mTriangles=0,mShadowTriangles=0,mBytes=0;
-    Resource mVertices,mIndices,mMaterials,mInstances,mShadow,mConstants,mTextures[3],mAtlases[3];
+    bool mReady=false,mVisible=false,mShadowReadable=false,mNearShadowReadable=false,mHasGlass=false;
+    UINT mCapacity=0,mVisibleCount=0,mDsvStride=0;UINT64 mTriangles=0,mShadowTriangles=0,mBytes=0;
+    Resource mVertices,mIndices,mMaterials,mInstances,mShadow,mNearShadow,mConstants,mTextures[3],mAtlases[3];
     std::vector<Resource> mUploads;
-    Instance* mInstanceData=nullptr;Frame* mFrame=nullptr;
+    Instance* mInstanceData=nullptr;Frame* mFrame=nullptr;Frame* mNearFrame=nullptr;
     D3D12_INDEX_BUFFER_VIEW mIndexView={};
-    D3D12_GPU_DESCRIPTOR_HANDLE mTable={},mImageTable={};
+    D3D12_GPU_DESCRIPTOR_HANDLE mTable={},mImageTable={},mNearShadowTable={};
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mDsv;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mRoot;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> mDrawPso,mShadowPso;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> mDrawPso,mShadowPso,mGlassPso;
     void Bind(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS);
 };

@@ -1,3 +1,20 @@
+**Furnished roof and joinery · 2026-12-12**
+
+- An earlier fitting spanned two disconnected fields across the saddle. The frame started 12 mm above the cells. Independent reductions broke the frame into multiple sheets at LOD3 and let the roof pass through the cells at LOD4.
+- The previous scan retained cast fin roots and narrow tunnels at the planted crease. Seven blades intersected the envelope.
+- A 78° lightmap projection placed remote surfaces on the same texels. Matching edge samples alone could not separate them.
+
+**Furnished envelope · 2026-12-12**
+
+- In V9 the rear surround projected a median 204 mm past the wall. Its interior return stopped inside the wall at 223 of 560 samples. The side window continued past the curved upper jamb.
+- With the previous bank, a shader-only test removed the triangular mark under the array. Blotches above the planting persisted. Missing smooth-edge samples had been treated as measured darkness.
+- A first V10 packing shared 12 texels between the curtain and a distant receiver near the kitchen window. The revised packing passed the coverage check before baking.
+
+**Exterior rooms and earlier native layout**
+
+- Exterior-only production discarded all interior geometry after baking the window views. The separate walkable route now retains reusable physical props and explicit contact surfaces.
+- The version 3 city library carried 40-byte vertices with a single UV set and ambient visibility. It had one index interval per LOD. Version 5 adds glass intervals, the lightmap UV set, collision surfaces and per-building prop lists.
+
 **City production experiments, 2026-11-07**
 
 - Local evidence remains under `E:/ExoluneAssets/city-2026-11-07`.

@@ -1021,7 +1021,12 @@
     </FxCompile>
     <FxCompile Include="CityPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
-      <AdditionalInputs>City.hlsli;CityInteriors.hlsli;CityGenerated.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>City.hlsli;CityInteriors.hlsli;CityGenerated.hlsli;SceneExposure.hlsli;Planet.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;FoliageLighting.hlsli;SurfaceLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="CityGlass.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>City.hlsli;Planet.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;OpticalSurface.hlsli;Materials.hlsli;Sea.hlsli;OceanSurface.hlsli;OceanGlint.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CharacterSkin.hlsl">
       <ShaderType>Compute</ShaderType>

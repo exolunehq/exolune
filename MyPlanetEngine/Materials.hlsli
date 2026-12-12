@@ -44,7 +44,7 @@ void LatticePoint(float3 q, int j, out uint3 cell, out float3 w)
     {
         const int s = -j;
         whole = detailAnchor.xyz >> s;
-        p = (q / unit + (float3)(detailAnchor.xyz & ((1 << s) - 1))) * exp2((float)j);
+        p = (q / unit + (float3)(detailAnchor.xyz & int((1u << s) - 1u))) * exp2((float)j);
     }
     const float3 c = floor(p);
     cell = uint3(whole + (int3)c);
