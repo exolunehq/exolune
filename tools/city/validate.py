@@ -90,13 +90,20 @@ def validate(terrain,library,seed):
     return report,bits
 
 
+def validate_case(terrain_path,library,seed):
+    report,bits=validate(Terrain(terrain_path),library,seed)
+    print('Checked placement',seed,flush=True)
+    return report,bits
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--terrain',type=Path,required=True)
     p.add_argument('--library',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--recipe',type=Path,default=Path(__file__).resolve().parents[2]/'assets/city/solarpunk.json')
+    p.add_argument('--jobs',type=int,default=1,help='Independent CPU placement workers')
     a=p.parse_args();terrain=Terrain(a.terrain);library=json.loads(a.library.read_text())
     recipe=json.loads(a.recipe.read_text(encoding='utf8'));budgets=recipe['source_geometry_budgets']
-    small={'bench','lamp','fountain','planter','growing_bed','canopy','irrigation','cabinet','wayfinding','beacon','cable_cabin','sorting','insect_hotel'}
+    small={'bench','lamp','fountain','planter','growing_bed','canopy','irrigation','cabinet','wayfinding','beacon','cable_cabin','sorting','insect_hotel','interior_prop'}
     geometry=[]
     for model in library['models']:
         limit=budgets['furniture_lod0_triangles' if model['kind'] in small else 'building_lod0_triangles']
@@ -115,12 +122,20 @@ def main():
                 lo,hi=model['bounds_z_up'];entry=model['entrance_z_up']
                 assert lo[0]-.5<=entry[0]<=hi[0]+.5 and lo[1]-.5<=entry[1]<=hi[1]+.5
     results=[]
-    for seed in [11072026,17,33,2048]:
-        report,bits=validate(terrain,library,seed)
+    seeds=[11072026,17,33,2048,11072026,11072026]
+    if a.jobs>1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(len(seeds),a.jobs)) as pool:
+            tasks=[pool.submit(validate_case,a.terrain,library,seed) for seed in seeds]
+            cases=[task.result() for task in tasks]
+    else:
+        cases=[validate(terrain,library,seed) for seed in seeds]
+    for seed,(report,bits) in zip(seeds[:4],cases):
         results.append({'seed':seed,'instances':len(report['instances']),'buildings':len(report['parcels']),
                         'built_surface_fraction':report['land_use']['built_surface_fraction']})
-    left,lb=validate(terrain,library,11072026);right,rb=validate(terrain,library,11072026)
-    assert left==right and np.array_equal(lb,rb),'Seeded output changed'
+    left,lb=cases[0]
+    for right,rb in cases[4:]:
+        assert left==right and np.array_equal(lb,rb),'Seeded output changed'
     invalid=copy.copy(terrain)
     # Sea everywhere, then a 60 % plane: steeper than any stair the planner may build.
     for values in [np.full_like(terrain.values,-1),np.broadcast_to(np.arange(terrain.side)*terrain.cell*.6+1000,terrain.values.shape)]:

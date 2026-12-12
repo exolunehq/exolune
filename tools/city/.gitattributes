@@ -1,0 +1,21 @@
+# The furnished house records SHA-256 over the exact authoring scripts.
+# Keep their reviewed bytes on checkout, including on Windows.
+assemble_furnished_house.py text eol=crlf
+check_fitted_lods.py text eol=lf
+check_fitted_shell.py text eol=lf
+check_furnished_export.py text eol=lf
+check_furnished_house.py text eol=crlf
+deliver_furnished.py text eol=lf
+download_prop_bank.py text eol=lf
+furnished_contacts.py text eol=lf
+hero_shell_tripo.py text eol=crlf
+house_garden.py text eol=lf
+house_site.py text eol=lf
+lightmap_seams.py text eol=lf
+prepare_prop_bank.py text eol=crlf
+relight_furnished.py text eol=lf
+review_furnished.py text eol=lf
+review_house_native.py text eol=lf
+roof_laminate.py text eol=lf
+shell_finish.py text eol=lf
+shell_joinery.py text eol=crlf

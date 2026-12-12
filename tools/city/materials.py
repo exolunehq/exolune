@@ -215,15 +215,60 @@ def mip(image,srgb):
     return Image.fromarray(np.rint(np.clip(a,0,1)*255).astype('u1'))
 
 
+class AtlasCache:
+    """Keep one uncompressed PBR set resident during a large or repeated cook."""
+    def __init__(self, path):
+        import bc
+        self.path=path
+        path.mkdir(parents=True,exist_ok=True)
+        self.version=hashlib.sha256(Path(__file__).read_bytes()+Path(bc.__file__).read_bytes()).digest()
+        self.layers=[]
+
+    def __len__(self):
+        return len(self.layers)
+
+    def append(self, images):
+        import bc
+        paths=[]
+        for channel,image in enumerate(images):
+            side=ATLAS_ORM_SIZE if channel==2 else ATLAS_SIZE
+            assert image.mode=='RGBA' and image.size==(side,side)
+            digest=hashlib.sha256(self.version+struct.pack('<2I',channel,side))
+            digest.update(image.tobytes())
+            dest=self.path/(digest.hexdigest()+'.bc')
+            expected=sum(max(1,side>>i>>2)**2 for i in range(side.bit_length()))*(16 if channel==1 else 8)
+            if not dest.is_file() or dest.stat().st_size!=expected+32 or not self.valid(dest):
+                blocks=bytearray()
+                for level in range(side.bit_length()):
+                    pixels=np.asarray(image)
+                    blocks.extend(bc.bc5(pixels[...,:2]) if channel==1 else bc.bc1(pixels[...,:3]))
+                    if level+1<side.bit_length():image=mip(image,channel==0)
+                assert len(blocks)==expected
+                dest.write_bytes(hashlib.sha256(blocks).digest()+blocks)
+            paths.append(dest)
+        self.layers.append(paths)
+        print('PBR',len(self.layers),flush=True)
+
+    @staticmethod
+    def valid(path):
+        with path.open('rb') as f:
+            return f.read(32)==hashlib.sha256(f.read()).digest()
+
+
 def write_atlases(out,atlases):
     """CITYATL1: block-compressed layer-major mip chains. Channel 0 BC1 sRGB colour, 1 BC5 normal, 2 BC1 linear metal-roughness."""
     import bc
     atlases=atlases or [[Image.new('RGBA',(ATLAS_SIZE,)*2,(255,255,255,255)),Image.new('RGBA',(ATLAS_SIZE,)*2,(128,128,255,255)),
                          Image.new('RGBA',(ATLAS_ORM_SIZE,)*2,(255,255,255,255))]]
     for channel in range(3):
-        side=atlases[0][channel].size[0];levels=side.bit_length()
+        side=ATLAS_ORM_SIZE if channel==2 else ATLAS_SIZE
+        levels=side.bit_length()
         with (out/f'atlas{channel}.bin').open('wb') as f:
             f.write(struct.pack('<8s4I',b'CITYATL1',side,len(atlases),levels,channel))
+            if isinstance(atlases,AtlasCache):
+                for layer in atlases.layers:
+                    f.write(layer[channel].read_bytes()[32:])
+                continue
             for layer in atlases:
                 current=layer[channel]
                 for level in range(levels):
@@ -233,18 +278,120 @@ def write_atlases(out,atlases):
     return {f'atlas{k}.bin':hashlib.sha256((out/f'atlas{k}.bin').read_bytes()).hexdigest() for k in range(3)}
 
 
-def prepare(recipe,sources,out,size=1024,overrides=None):
-    out.mkdir(parents=True,exist_ok=True);entries=[];mapping={};layers=[];known={};atlases=[]
+def load_scan_atlas(scans_dir: Path, scan_prefix: str, tex_mix: float = 1.0):
+    """Load a 2K Poly Haven CC0 PBR scan into [2048 sRGB colour, 2048 DX normal, 1024 linear ORM]."""
+    folder = scans_dir / scan_prefix
+    if not folder.is_dir():
+        raise ValueError(f'Missing PBR scan folder: {folder}')
+
+    def pick(*patterns):
+        for pat in patterns:
+            hits = sorted(folder.glob(pat))
+            if hits:
+                return hits[0]
+        return None
+
+    diff_p = pick('*diff_2k.*', '*col_2k.*')
+    nor_dx_p = pick('*nor_dx_2k.*')
+    nor_gl_p = pick('*nor_gl_2k.*')
+    arm_p = pick('*arm_2k.*')
+    rough_p = pick('*rough_2k.*')
+    ao_p = pick('*ao_2k.*')
+
+    # Colour: blend linear diffuse toward 1.0 by (1 - tex_mix) so m.color.rgb * tex matches Blender's Mix node.
+    if diff_p:
+        col_img = Image.open(diff_p).convert('RGBA').resize((ATLAS_SIZE, ATLAS_SIZE), Image.Resampling.LANCZOS)
+        if tex_mix < 0.995:
+            a = np.asarray(col_img, dtype=np.float32) / 255.0
+            rgb = np.where(a[:, :, :3] <= 0.04045, a[:, :, :3] / 12.92, ((a[:, :, :3] + 0.055) / 1.055) ** 2.4)
+            rgb = 1.0 * (1.0 - tex_mix) + rgb * tex_mix
+            enc = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.maximum(rgb, 0.0) ** (1.0 / 2.4) - 0.055)
+            out = np.full((ATLAS_SIZE, ATLAS_SIZE, 4), 255, dtype='u1')
+            out[:, :, :3] = np.rint(np.clip(enc, 0.0, 1.0) * 255.0).astype('u1')
+            col_img = Image.fromarray(out, 'RGBA')
+    else:
+        col_img = Image.new('RGBA', (ATLAS_SIZE, ATLAS_SIZE), (255, 255, 255, 255))
+
+    # DirectX tangent normal (+Y down matches D3D +V tangent basis in CityPixel.hlsl).
+    if nor_dx_p:
+        nor_img = Image.open(nor_dx_p).convert('RGBA').resize((ATLAS_SIZE, ATLAS_SIZE), Image.Resampling.LANCZOS)
+    elif nor_gl_p:
+        nor_img = Image.open(nor_gl_p).convert('RGBA').resize((ATLAS_SIZE, ATLAS_SIZE), Image.Resampling.LANCZOS)
+        arr = np.asarray(nor_img, dtype='u1').copy()
+        arr[:, :, 1] = 255 - arr[:, :, 1]
+        nor_img = Image.fromarray(arr, 'RGBA')
+    else:
+        nor_img = Image.new('RGBA', (ATLAS_SIZE, ATLAS_SIZE), (128, 128, 255, 255))
+
+    # Linear ORM (R=micro-AO clamped gently, G=roughness variation centered near 0.90, B=255 so metallicFactor drives metal).
+    orm_arr = np.full((ATLAS_ORM_SIZE, ATLAS_ORM_SIZE, 4), 255, dtype='u1')
+    ao_f = None
+    rough_f = None
+    if arm_p:
+        arm = np.asarray(Image.open(arm_p).convert('RGB').resize((ATLAS_ORM_SIZE, ATLAS_ORM_SIZE), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+        ao_f = arm[:, :, 0]
+        rough_f = arm[:, :, 1]
+    if ao_p and ao_f is None:
+        ao_f = np.asarray(Image.open(ao_p).convert('L').resize((ATLAS_ORM_SIZE, ATLAS_ORM_SIZE), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+    if rough_p and rough_f is None:
+        rough_f = np.asarray(Image.open(rough_p).convert('L').resize((ATLAS_ORM_SIZE, ATLAS_ORM_SIZE), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+    if ao_f is not None:
+        orm_arr[:, :, 0] = np.rint(np.clip(0.55 + 0.45 * ao_f, 0.0, 1.0) * 255.0).astype('u1')
+    if rough_f is not None:
+        centered = np.clip(0.92 + (rough_f - float(rough_f.mean())) * 0.70, 0.35, 1.0)
+        orm_arr[:, :, 1] = np.rint(centered * 255.0).astype('u1')
+    orm_img = Image.fromarray(orm_arr, 'RGBA')
+    return [col_img, nor_img, orm_img]
+
+
+def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None):
+    out.mkdir(parents=True,exist_ok=True);entries=[];mapping={};layers=[];known={};atlases=[];scan_cache={}
+    if atlas_cache is not None:atlases=AtlasCache(atlas_cache)
     # The shared white/flat layer makes procedural materials texture independent.
     layers.append([Image.new('RGBA',(size,size),(255,255,255,255)),Image.new('RGBA',(size,size),(128,128,255,255)),Image.new('RGBA',(size,size),(255,255,255,255))])
     base_names=['ceramic','teal','timber','solar','glazing','bronze','light','stone','leaf','soil','flower','water']
     roles={name:i for i,name in enumerate(base_names)}
     roles.update(room_glass=15,cabin_glass=16,door_glass=17,rubber=18,satin_metal=19,control_screen=20)
     roles.update(service_panel=21,control_panel=22,slatted_timber=23)
-    shells=[];surfaces={}
+    roles.update(arch_glass=28,arch_water=29,linen=30,prop_pbr=31)
+    shells=[];surfaces={};prop_assets=[];seen_props=set()
     for asset in recipe['assets']:
         source=Path((overrides or {}).get(asset['id'],sources/asset['id']/'master.glb'))
+        smeta_p=source.parent/'source.json'
+        if smeta_p.exists():
+            smeta=json.loads(smeta_p.read_text(encoding='utf8'))
+            if smeta.get('props'):
+                ppath=Path(smeta['props'])
+                if smeta.get('props_sha256') and hashlib.sha256(ppath.read_bytes()).hexdigest()!=smeta['props_sha256']:
+                    raise ValueError('Props hash mismatch: '+str(ppath))
+                pdoc=json.loads(ppath.read_text(encoding='utf8'))
+                pbank=Path(pdoc['prop_bank'])
+                for item in pdoc.get('placements',[]):
+                    pid=item['prop']
+                    if pid not in seen_props:
+                        seen_props.add(pid)
+                        prop_assets.append({'id':'prop_'+pid,'kind':'interior_prop','_override_path':str(pbank/pid/'master.glb')})
+    all_assets=list(recipe['assets'])+prop_assets
+    for asset in all_assets:
+        source=Path(asset['_override_path']) if '_override_path' in asset else Path((overrides or {}).get(asset['id'],sources/asset['id']/'master.glb'))
         doc,blob=load_glb(source);local={}
+        source_meta_path=source.parent/'source.json'
+        source_meta=json.loads(source_meta_path.read_text(encoding='utf8')) if source_meta_path.exists() else {}
+        # Optional Cycles UV1 lightmap (R=AO, G=SkyGI, B=sqrt(LampGI/2.5)) stored in linear CITYTEX1 channel 2 (cityOrm).
+        lm_layer=0
+        if source_meta.get('lightmap'):
+            lm_path=Path(source_meta['lightmap'])
+            if source_meta.get('lightmap_sha256') and hashlib.sha256(lm_path.read_bytes()).hexdigest()!=source_meta['lightmap_sha256']:
+                raise ValueError('Lightmap hash mismatch: '+str(lm_path))
+            lm_img=Image.open(lm_path).convert('RGBA')
+            if lm_img.size!=(size,size):
+                lm_img=lm_img.resize((size,size),Image.Resampling.LANCZOS)
+            lm_layer=len(layers)
+            layers.append([Image.new('RGBA',(size,size),(255,255,255,255)),
+                           Image.new('RGBA',(size,size),(128,128,255,255)),
+                           lm_img])
+        scans_dir=Path(source_meta['scans_dir']) if source_meta.get('scans_dir') else None
+        mat_profiles=source_meta.get('material_profiles') or {}
         def image(info,fallback,side=size):
             if not info:return Image.new('RGBA',(side,side),fallback)
             item=doc['images'][doc['textures'][info['index']]['source']]
@@ -255,7 +402,9 @@ def prepare(recipe,sources,out,size=1024,overrides=None):
             name=mat.get('name',f'material_{j}');pbr=mat.get('pbrMetallicRoughness',{})
             # Blender adds .001 when a second master is authored in one
             # process. Stable source semantics must survive that display name.
-            canonical=mat.get('extras',{}).get('city_material',re.sub(r'\.\d{3}$','',name))
+            base_name=re.sub(r'\.\d{3}$','',name)
+            profile=mat_profiles.get(name) or mat_profiles.get(base_name)
+            canonical=(profile['city_material'] if profile else mat.get('extras',{}).get('city_material',base_name))
             semantic=roles.get(canonical,100)
             maps=any(k in pbr for k in ['baseColorTexture','metallicRoughnessTexture']) or 'normalTexture' in mat
             surface=asset.get('surface') if canonical=='generated_shell' else None
@@ -272,16 +421,55 @@ def prepare(recipe,sources,out,size=1024,overrides=None):
                 covered=labels<surface_classes.UNKNOWN
                 surfaces[asset['id']]={kind:round(float((labels==k).sum()/covered.sum()),4) for k,kind in enumerate(surface_classes.CLASSES)}
                 continue
-            signature=json.dumps({**mat,'name':canonical},sort_keys=True) if not maps else hashlib.sha256(source.read_bytes()).hexdigest()+':'+str(j)
+            if profile is not None:
+                use_lm=0 if semantic in (28,29) else lm_layer
+                scan_prefix=profile.get('scan','')
+                tex_mix=float(profile.get('tex_mix',1.0))
+                sig_obj={'profile':profile,'lm':use_lm,'scans':str(scans_dir) if scan_prefix else ''}
+                signature=json.dumps(sig_obj,sort_keys=True)
+                if signature not in known:
+                    if scan_prefix and scans_dir:
+                        skey=(str(scans_dir),scan_prefix,round(tex_mix,3))
+                        if skey not in scan_cache:
+                            scan_cache[skey]=len(atlases)
+                            atlases.append(load_scan_atlas(scans_dir,scan_prefix,tex_mix))
+                        layer=scan_cache[skey]
+                        atlas_flag=-1
+                        norm_scale=float(profile.get('normal_scale',0.35))
+                    else:
+                        layer=0
+                        atlas_flag=0
+                        norm_scale=1.0
+                    emit_str=float(profile.get('emission_strength',0.0))
+                    tint=list(profile.get('tint',[1.0,1.0,1.0]))
+                    if emit_str>0 and any(c>0 for c in profile.get('emission',[0,0,0])):
+                        tint=list(profile['emission'])
+                    entry={'name':base_name,'color':[tint[0],tint[1],tint[2],1.0],
+                           'properties':[float(profile.get('rough',0.5)),float(profile.get('metal',0.0)),emit_str,semantic],
+                           'texture':[layer,norm_scale,use_lm,atlas_flag]}
+                    known[signature]=len(entries);entries.append(entry)
+                local[name]=known[signature]
+                continue
+            signature=json.dumps({**mat,'name':canonical,'lm':lm_layer},sort_keys=True) if not maps else hashlib.sha256(source.read_bytes()).hexdigest()+':'+str(j)+':'+str(lm_layer)
             if signature not in known:
-                layer=0
-                if maps and canonical=='generated_shell':
-                    # A displayed draft atlas goes to the block-compressed arrays: 2048 colour and
-                    # normal, 1024 metal-roughness. texture.w = -1 names those arrays.
+                layer=0;is_prop=asset.get('kind')=='interior_prop' or canonical=='prop_pbr'
+                # The habitat's small generated plant maps use the regular colour
+                # array, preserving the same UVs as the baked foliage bank.
+                atlas_maps=maps and (canonical=='generated_shell' or (is_prop and canonical not in ('leaf','flower')))
+                if atlas_maps:
+                    # Generated shells & shared AAA props go to block-compressed CITYATL1 arrays (BC1/BC5):
+                    # 2048 colour & DX normal, 1024 linear ORM. texture.w = -1 names those arrays.
                     layer=len(atlases)
-                    atlases.append([image(pbr.get('baseColorTexture'),(255,255,255,255),ATLAS_SIZE),
-                                    image(mat.get('normalTexture'),(128,128,255,255),ATLAS_SIZE),
-                                    image(pbr.get('metallicRoughnessTexture'),(255,255,255,255),ATLAS_ORM_SIZE)])
+                    col_a=image(pbr.get('baseColorTexture'),(255,255,255,255),ATLAS_SIZE)
+                    nor_a=image(mat.get('normalTexture'),(128,128,255,255),ATLAS_SIZE)
+                    if is_prop and mat.get('normalTexture'):
+                        # glTF normal maps use OpenGL +Y up; CityPixel DX tangent basis expects +Y down!
+                        na=np.asarray(nor_a,dtype='u1').copy();na[:,:,1]=255-na[:,:,1];nor_a=Image.fromarray(na,'RGBA')
+                    orm_a=image(pbr.get('metallicRoughnessTexture'),(255,255,255,255),ATLAS_ORM_SIZE)
+                    if is_prop and mat.get('occlusionTexture'):
+                        oa=np.asarray(image(mat.get('occlusionTexture'),(255,255,255,255),ATLAS_ORM_SIZE),dtype='u1')
+                        ma=np.asarray(orm_a,dtype='u1').copy();ma[:,:,0]=oa[:,:,0];orm_a=Image.fromarray(ma,'RGBA')
+                    atlases.append([col_a,nor_a,orm_a])
                 elif maps:
                     layer=len(layers)
                     color=image(pbr.get('baseColorTexture'),(255,255,255,255))
@@ -293,9 +481,11 @@ def prepare(recipe,sources,out,size=1024,overrides=None):
                 elif canonical in ['ceramic','timber','stone','slatted_timber']:
                     layer=len(layers);layers.append(generated_surface(canonical,size))
                 emission=mat.get('emissiveFactor',[0,0,0]);emit=max(emission)*mat.get('extensions',{}).get('KHR_materials_emissive_strength',{}).get('emissiveStrength',1)
+                use_lm=0 if (semantic in (28,29) or is_prop) else lm_layer
+                use_atlas=-1 if atlas_maps else 0
                 entry={'name':canonical,'color':pbr.get('baseColorFactor',[1,1,1,1]),
                        'properties':[pbr.get('roughnessFactor',1),pbr.get('metallicFactor',1),emit,semantic],
-                       'texture':[layer,mat.get('normalTexture',{}).get('scale',1),0,-1 if maps and canonical=='generated_shell' else 0]}
+                       'texture':[layer,mat.get('normalTexture',{}).get('scale',1),use_lm,use_atlas]}
                 known[signature]=len(entries);entries.append(entry)
             local[name]=known[signature]
         mapping[asset['id']]=local
@@ -344,6 +534,7 @@ def prepare(recipe,sources,out,size=1024,overrides=None):
                     if level+1<levels:current=mip(current,channel==0)
     atlas_hashes=write_atlases(out,atlases)
     report={'materials':entries,'mapping':mapping,'layers':len(layers),'texture_size':size,'mips':levels,
+            'props':[{'id':p['id'],'glb':p['_override_path']} for p in prop_assets],
             'atlases':{'layers':len(atlases),'colour_and_normal':ATLAS_SIZE,'metal_roughness':ATLAS_ORM_SIZE,'files':atlas_hashes},
             'generated_surfaces':surfaces,
             'textures':{f'texture{k}.bin':hashlib.sha256((out/f'texture{k}.bin').read_bytes()).hexdigest() for k in range(3)}}
@@ -354,9 +545,10 @@ def prepare(recipe,sources,out,size=1024,overrides=None):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--recipe',type=Path,required=True)
     p.add_argument('--sources',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--atlas-cache',type=Path,help='External cache of compressed mip chains')
     p.add_argument('--overrides',type=Path);a=p.parse_args()
     prepare(json.loads(a.recipe.read_text(encoding='utf8')),a.sources,a.out,
-            overrides=json.loads(a.overrides.read_text()) if a.overrides else None)
+            overrides=json.loads(a.overrides.read_text()) if a.overrides else None,atlas_cache=a.atlas_cache)
 
 
 if __name__=='__main__':main()

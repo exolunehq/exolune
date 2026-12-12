@@ -1054,6 +1054,19 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                                        mobileBank, filterShore ? coastHeights : float2(elevation, 0.0), input.shingleHeight);
         albedo = ground.albedo;
         cavity = ground.cavity;
+        // Organic garden-apron & foundation contact transition around graded city building pads (all buildings, planetary rule).
+        [branch] if (cityNorth.w > 0.5)
+        {
+            const float padDist = CityPadProximity(PlanetDirection(up));
+            if (padDist < 3.2)
+            {
+                const float organic = (sin(q.x * 0.72 + q.y * 0.58) * 0.45 + sin(q.x * 1.9 - q.y * 1.6) * 0.25) * 0.85;
+                const float apron = 1.0 - smoothstep(-0.35, 2.15, padDist + organic);
+                const float contactAo = lerp(0.76, 1.0, smoothstep(-0.5, 1.5, padDist + organic * 0.4));
+                albedo = lerp(albedo, albedo * float3(0.70, 0.64, 0.54), apron * 0.42);
+                cavity *= contactAo;
+            }
+        }
         under = ground.under * (1.0 - sea);
         canopy = ground.canopy * (1.0 - sea);
         nearer = ground.nearer * (1.0 - sea);

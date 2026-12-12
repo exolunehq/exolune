@@ -5373,6 +5373,17 @@ void D3DApp::Draw() {
             mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         mCommandList->ResourceBarrier(1, &depthToWrite);
     }
+    // Transparent architectural glass & garden water (CITYLIB1 v4) over the lit atmosphere & interiors, before physical glare.
+    if (!mWireframe && mDiagnosticView == 0.0f) {
+        mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, &dsvHandle);
+        mCommandList->RSSetViewports(1, &viewport);
+        mCommandList->RSSetScissorRects(1, &scissor);
+        mCommandList->SetDescriptorHeaps(1, shipHeaps);
+        mCity.DrawGlass(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+            GpuDescriptor(HdrSrv), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), mCharacters.ShadowSrv());
+        mMoonCity.DrawGlass(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+            GpuDescriptor(HdrSrv), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), mCharacters.ShadowSrv());
+    }
     // Transition composite/sky/velocity/backbuffer once before Glare, Galaxy, Adaptation, and ToneMap.
     const UINT next = 1 - mHistoryIndex;
     CD3DX12_RESOURCE_BARRIER toResolve[] = {

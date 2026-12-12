@@ -3,12 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 
 struct WalkTerrain {
     static constexpr int Side = 9, Count = Side * Side;
     static constexpr double Cell = 0.5;
     static constexpr float OpenSky = 1e20f;
     std::array<float, Count> heights = {};
+    // Explicit walk meshes can overlap in plan. Query them at the foot point,
+    // after interpolating only the continuous ground underneath.
+    std::function<bool(double,double,double&)> support;
+
     std::array<float, Count> ceilings;
     std::array<bool, Count> inflated = {};
 
@@ -47,7 +52,7 @@ struct WalkTerrain {
         }
     }
 
-    bool Sample(double x,double y,double& h,double& sx,double& sy,double& ceiling,bool* capsule=nullptr) const {
+    bool Sample(double x,double y,double& h,double& sx,double& sy,double& ceiling,bool* capsule=nullptr,bool* onDeck=nullptr) const {
         const double gx = x / Cell + Side / 2, gy = y / Cell + Side / 2;
         if (gx < 0 || gy < 0 || gx >= Side - 1 || gy >= Side - 1) return false;
         const int ix = int(gx), iy = int(gy);
@@ -65,7 +70,10 @@ struct WalkTerrain {
         h = (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
         sx = ((b - a) * (1 - v) + (d - c) * v) / Cell;
         sy = ((c - a) * (1 - u) + (d - b) * u) / Cell;
-        return std::isfinite(h) && std::isfinite(sx) && std::isfinite(sy) && highest<ceiling;
+        const bool deck = support && support(x, y, h);
+        if (deck) sx = sy = 0;
+        if (onDeck) *onDeck = deck;
+        return std::isfinite(h) && std::isfinite(sx) && std::isfinite(sy) && highest<ceiling && h<ceiling;
     }
 
     bool Sample(double x, double y, double& h, double& sx, double& sy) const {
@@ -76,7 +84,7 @@ struct WalkTerrain {
 
 struct Walker {
     static constexpr double Eye = 1.68, CrouchEye = 1.05, Radius = 0.25, MaxSlope = 1.0;
-    static constexpr double RunSpeed = 3.6;
+    static constexpr double RunSpeed = 3.6, MaxStep = 0.30;
     struct Input { double x = 0, y = 0; bool sprint = false, crouch = false, jump = false; };
     double x = 0, y = 0, elevation = 0, vx = 0, vy = 0, vertical = 0, eye = Eye;
     double stride = 0, distance = 0;
@@ -127,7 +135,7 @@ struct Walker {
                     for (const auto& p : std::array<std::array<double, 2>, 4>{{{{Radius,0}},{{-Radius,0}},{{0,Radius}},{{0,-Radius}}}}) {
                         bool edgePadded=false;
                         const bool valid=terrain.Sample(nx+p[0],ny+p[1],edge,dx,dy,cap,&edgePadded);
-                        if (!edgePadded && (!valid || edge>std::max(elevation,h)+.30)) return false;
+                        if (!edgePadded && (!valid || edge>std::max(elevation,h)+MaxStep)) return false;
                     }
                 }
                 // A steep face blocks ascent; downhill motion and motion along the face remain possible.
@@ -143,10 +151,12 @@ struct Walker {
                 if (!allowed(nx, ny)) { nx = x; ny = y; vx = vy = 0; }
             }
             x = nx; y = ny;
-            if (!terrain.Sample(x,y,h,sx,sy,ceiling)) { x=oldX; y=oldY; vx=vy=0; break; }
+            bool onDeck=false;
+            if (!terrain.Sample(x,y,h,sx,sy,ceiling,nullptr,&onDeck)) { x=oldX; y=oldY; vx=vy=0; break; }
             const double travel = std::hypot(x - oldX, y - oldY);
-            // Stay attached on ordinary descending slopes; a ledge starts a gravitational fall.
-            if (grounded && h >= elevation - (0.04 + 1.2 * travel)) {
+            // Explicit treads permit the same step down as up. Keep the
+            // continuous terrain's slope and ledge rule everywhere else.
+            if (grounded && h >= elevation - (onDeck ? MaxStep : 0.04 + 1.2 * travel)) {
                 elevation = h; vertical = 0;
             } else {
                 grounded = false;

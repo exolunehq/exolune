@@ -36,22 +36,44 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     }
     mRadius=radius;
     Reader lib(folder+L"\\library.bin");lib.magic("CITYLIB1");
-    const UINT version=lib.read<UINT>();if(version<1||version>3)throw std::runtime_error("Unsupported city library version.");
+    const UINT version=lib.read<UINT>();if(version<1||version>5)throw std::runtime_error("Unsupported city library version.");
     const UINT count=lib.read<UINT>(),materials=lib.read<UINT>(),nv=lib.read<UINT>(),ni=lib.read<UINT>();
-    if(!count||count>128||!materials||materials>128||!nv||nv>10000000||!ni||ni>30000000||ni%3)
+    if(!count||count>256||!materials||materials>512||!nv||nv>16000000||!ni||ni>48000000||ni%3)
         throw std::runtime_error("City library budget invalid.");
     for(UINT i=0;i<count;++i){
         char name[64];lib.bytes(name,64);if(!memchr(name,0,64))throw std::runtime_error("Invalid city model name.");
         Model m;m.name=name;m.lo=lib.read<XMFLOAT3>();m.hi=lib.read<XMFLOAT3>();
         const UINT levels=lib.read<UINT>();if(levels<1||levels>7)throw std::runtime_error("Invalid city LOD count.");
-        for(UINT k=0;k<levels;++k){auto l=lib.read<Level>();if(l.first>ni||l.count>ni-l.first||l.count%3)throw std::runtime_error("City index range invalid.");m.levels.push_back(l);}
+        for(UINT k=0;k<levels;++k){
+            Level l={};
+            if(version>=4){l=lib.read<Level>();}
+            else{l.first=lib.read<UINT>();l.count=lib.read<UINT>();l.glassFirst=l.first+l.count;l.glassCount=0;}
+            if(l.first>ni||l.count>ni-l.first||l.count%3||l.glassFirst>ni||l.glassCount>ni-l.glassFirst||l.glassCount%3)
+                throw std::runtime_error("City index range invalid.");
+            if(l.glassCount>0)mHasGlass=true;
+            m.levels.push_back(l);
+        }
+        if(version>=4){
+            const UINT nWalk=lib.read<UINT>(),nWall=lib.read<UINT>();
+            if(nWalk>65536||nWall>65536)throw std::runtime_error("City collision budget exceeded.");
+            m.walkTris.resize(nWalk);if(nWalk)lib.bytes(m.walkTris.data(),nWalk*sizeof(Tri));
+            m.wallTris.resize(nWall);if(nWall)lib.bytes(m.wallTris.data(),nWall*sizeof(Tri));
+        }
+        if(version>=5){
+            const UINT nProps=lib.read<UINT>();
+            if(nProps>2048)throw std::runtime_error("City prop budget exceeded.");
+            m.props.resize(nProps);if(nProps)lib.bytes(m.props.data(),nProps*sizeof(PropRef));
+            for(const auto& pr:m.props)if(pr.model>=count||!std::isfinite(pr.pos.x+pr.pos.y+pr.pos.z+pr.yaw+pr.scale)||!(pr.scale>0))
+                throw std::runtime_error("Invalid city prop reference.");
+        }
         mModels.push_back(std::move(m));
     }
     std::vector<XMFLOAT4> materialData(materials*3);
     for(UINT i=0;i<materials;++i){lib.bytes(materialData.data()+i*3,(version==1?2:3)*sizeof(XMFLOAT4));if(version==1)materialData[i*3+2]={0,1,0,0};}
     std::vector<Vertex> vertices(nv);std::vector<UINT> indices(ni);
-    if(version>=3)lib.bytes(vertices.data(),vertices.size()*sizeof(Vertex));
-    else for(auto& v:vertices){lib.bytes(&v,36);v.ambient=1;}
+    if(version>=4)lib.bytes(vertices.data(),vertices.size()*sizeof(Vertex));
+    else if(version>=3)for(auto& v:vertices){lib.bytes(&v,40);v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
+    else for(auto& v:vertices){lib.bytes(&v,36);v.ambient=1;v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
     lib.bytes(indices.data(),indices.size()*4);lib.end();
     for(auto& v:vertices){for(float f:v.p)if(!std::isfinite(f))throw std::runtime_error("Nonfinite city vertex.");if(v.material<0||v.material>=materials)throw std::runtime_error("Invalid city material.");}
     for(UINT i:indices)if(i>=nv)throw std::runtime_error("Invalid city index.");
@@ -73,7 +95,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     }
     for(UINT i=0;i<np;++i){
         Placement p={};p.model=scene.read<UINT>();p.instance.originYaw=scene.read<XMFLOAT4>();
-        p.instance.detail={scene.read<float>(),1,0,0};
+        p.instance.detail={scene.read<float>(),1,0,0};p.instance.propLight={0,0,0,0};
         if(p.model>=count)throw std::runtime_error("City placement model invalid.");
         const auto& q=p.instance.originYaw;
         if(!std::isfinite(q.x+q.y+q.z+q.w+p.instance.detail.x)||std::abs(q.x)>12000||std::abs(q.y)>12000)
@@ -81,8 +103,8 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         mPlacements.push_back(p);
     }
     mRoadVertices.resize(rv);mRoadIndices.resize(ri);
-    if(sceneVersion>=2)scene.bytes(mRoadVertices.data(),size_t(rv)*sizeof(Vertex));
-    else for(auto& v:mRoadVertices){scene.bytes(&v,36);v.ambient=1;}
+    if(sceneVersion>=2)for(auto& v:mRoadVertices){scene.bytes(&v,40);v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
+    else for(auto& v:mRoadVertices){scene.bytes(&v,36);v.ambient=1;v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
     scene.bytes(mRoadIndices.data(),size_t(ri)*4);scene.end();
     for(UINT i:mRoadIndices)if(i>=rv)throw std::runtime_error("City street index invalid.");
     if(rv&&ri){
@@ -94,14 +116,14 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         for(const auto& entry:chunks){const auto& cell=entry.first;const auto& chunk=entry.second;
             Model road;road.name="ground_"+std::to_string(cell.first)+"_"+std::to_string(cell.second);
             const float cx=(cell.first+.5f)*64,cy=(cell.second+.5f)*64;
-            road.lo={1e9f,1e9f,1e9f};road.hi={-1e9f,-1e9f,-1e9f};road.levels.push_back({UINT(indices.size()),UINT(chunk.size())});
+            road.lo={1e9f,1e9f,1e9f};road.hi={-1e9f,-1e9f,-1e9f};road.levels.push_back({UINT(indices.size()),UINT(chunk.size()),UINT(indices.size()+chunk.size()),0});
             std::map<UINT,UINT> remap;
             for(UINT source:chunk){auto result=remap.emplace(source,UINT(vertices.size()));const auto it=result.first;
                 if(result.second){Vertex v=mRoadVertices[source];v.p[0]-=cx;v.p[1]-=cy;vertices.push_back(v);
                     road.lo.x=std::min(road.lo.x,v.p[0]);road.lo.y=std::min(road.lo.y,v.p[1]);road.lo.z=std::min(road.lo.z,v.p[2]);
                     road.hi.x=std::max(road.hi.x,v.p[0]);road.hi.y=std::max(road.hi.y,v.p[1]);road.hi.z=std::max(road.hi.z,v.p[2]);}
                 indices.push_back(it->second);}
-            mPlacements.push_back({UINT(mModels.size()),{{cx,cy,0,0},{1,1,0,0}}});mModels.push_back(road);
+            mPlacements.push_back({UINT(mModels.size()),{{cx,cy,0,0},{1,1,0,0},{0,0,0,0}}});mModels.push_back(road);
         }
     }
     // The vertical extent follows the placements: a hill city stands hundreds of metres above sea level.
@@ -145,7 +167,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     if(mBoundsLo.z>mBoundsHi.z){mBoundsLo.z=0;mBoundsHi.z=20;}
     mByModel.assign(mModels.size(),{});
     for(UINT i=0;i<mPlacements.size();++i)mByModel[mPlacements[i].model].push_back(i);
-    mCapacity=UINT(mPlacements.size())*3+1;mBatches.reserve(mModels.size()*7);
+    mCapacity=UINT(mPlacements.size())*4+4096;mBatches.reserve(mModels.size()*7);
     auto upload=[&](const void* data,size_t bytes,D3D12_RESOURCE_STATES state){
         auto buffer=CreateBuffer(device,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
         auto stage=CreateBuffer(device,bytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -158,39 +180,55 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     mMaterials=upload(materialData.data(),materialData.size()*16,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     mIndexView={mIndices->GetGPUVirtualAddress(),UINT(indices.size()*4),DXGI_FORMAT_R32_UINT};
     mInstances=CreateBuffer(device,size_t(mCapacity)*sizeof(Instance)*2,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-    mConstants=CreateBuffer(device,512,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    mConstants=CreateBuffer(device,2*SlotBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     CD3DX12_RANGE noRead(0,0);Check(mInstances->Map(0,&noRead,reinterpret_cast<void**>(&mInstanceBase)),"City instance mapping failed.");
     Check(mConstants->Map(0,&noRead,reinterpret_cast<void**>(&mFrameBase)),"City constant mapping failed.");
-    mInstanceData=mInstanceBase;mFrame=reinterpret_cast<Frame*>(mFrameBase);
-    *reinterpret_cast<Frame*>(mFrameBase)={};*reinterpret_cast<Frame*>(mFrameBase+256)={};
+    std::memset(mFrameBase,0,2*SlotBytes);
+    SetFrameSlot(mFrameSlot);
     const UINT stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    mDsvStride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     auto cpu=heap->GetCPUDescriptorHandleForHeapStart();cpu.ptr+=SIZE_T(base)*stride;
     mTable=heap->GetGPUDescriptorHandleForHeapStart();mTable.ptr+=UINT64(base)*stride;
-    D3D12_DESCRIPTOR_HEAP_DESC dsv={D3D12_DESCRIPTOR_HEAP_TYPE_DSV,1,D3D12_DESCRIPTOR_HEAP_FLAG_NONE,0};
+    D3D12_DESCRIPTOR_HEAP_DESC dsv={D3D12_DESCRIPTOR_HEAP_TYPE_DSV,2,D3D12_DESCRIPTOR_HEAP_FLAG_NONE,0};
     Check(device->CreateDescriptorHeap(&dsv,IID_PPV_ARGS(&mDsv)),"City DSV failed.");
     CD3DX12_HEAP_PROPERTIES gpu(D3D12_HEAP_TYPE_DEFAULT);CD3DX12_CLEAR_VALUE clear(DXGI_FORMAT_D32_FLOAT,1,0);
     auto tex=CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_TYPELESS,ShadowSize,ShadowSize,1,1,1,0,D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
     Check(device->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&tex,D3D12_RESOURCE_STATE_DEPTH_WRITE,&clear,IID_PPV_ARGS(&mShadow)),"City shadow allocation failed.");
+    auto nearTex=CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_TYPELESS,NearShadowSize,NearShadowSize,1,1,1,0,D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+    Check(device->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&nearTex,D3D12_RESOURCE_STATE_DEPTH_WRITE,&clear,IID_PPV_ARGS(&mNearShadow)),"City near shadow allocation failed.");
     D3D12_DEPTH_STENCIL_VIEW_DESC depth={};depth.Format=DXGI_FORMAT_D32_FLOAT;depth.ViewDimension=D3D12_DSV_DIMENSION_TEXTURE2D;
-    device->CreateDepthStencilView(mShadow.Get(),&depth,mDsv->GetCPUDescriptorHandleForHeapStart());
-    // A city may load outside the camera's range. Its bound SRV must still
-    // contain a cleared, readable map before the first visible shadow pass.
-    cmd->ClearDepthStencilView(mDsv->GetCPUDescriptorHandleForHeapStart(),D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
-    auto shadowReady=CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    cmd->ResourceBarrier(1,&shadowReady);mShadowReadable=true;
+    auto dsvFar=mDsv->GetCPUDescriptorHandleForHeapStart(),dsvNear=dsvFar;dsvNear.ptr+=mDsvStride;
+    device->CreateDepthStencilView(mShadow.Get(),&depth,dsvFar);
+    device->CreateDepthStencilView(mNearShadow.Get(),&depth,dsvNear);
+    // A city may load outside the camera's range. Both shadow SRVs must still
+    // contain cleared, readable maps before the first visible shadow pass.
+    cmd->ClearDepthStencilView(dsvFar,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
+    cmd->ClearDepthStencilView(dsvNear,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
+    D3D12_RESOURCE_BARRIER shadowsReady[]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::Transition(mNearShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
+    cmd->ResourceBarrier(2,shadowsReady);mShadowReadable=true;mNearShadowReadable=true;
     D3D12_SHADER_RESOURCE_VIEW_DESC srv={};srv.Format=DXGI_FORMAT_R32_FLOAT;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
-    srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;device->CreateShaderResourceView(mShadow.Get(),&srv,cpu);
+    srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;
+    device->CreateShaderResourceView(mShadow.Get(),&srv,cpu);
+    auto nearCpu=cpu;nearCpu.ptr+=SIZE_T(7)*stride;
+    device->CreateShaderResourceView(mNearShadow.Get(),&srv,nearCpu);
+    mNearShadowTable=mTable;mNearShadowTable.ptr+=UINT64(7)*stride;
     for(UINT channel=0;channel<3;++channel){
         UINT size=1,layers=1,mips=1;std::vector<unsigned char> pixels={255,255,255,255};
         if(channel==1)pixels={128,128,255,255};
         if(version>=2){
             Reader texture(folder+L"\\texture"+std::to_wstring(channel)+L".bin");texture.magic("CITYTEX1");
             size=texture.read<UINT>();layers=texture.read<UINT>();mips=texture.read<UINT>();
-            if(texture.read<UINT>()!=channel||size<1||size>1024||(size&(size-1))||!layers||layers>32||mips<1||mips>11||mips!=UINT(log2(size))+1)
+            if(texture.read<UINT>()!=channel||size<1||size>1024||(size&(size-1))||!layers||layers>64||mips<1||mips>11||mips!=UINT(log2(size))+1)
                 throw std::runtime_error("City texture budget or format invalid.");
             size_t bytes=0;for(UINT mip=0;mip<mips;++mip)bytes+=size_t(std::max(size>>mip,1u))*std::max(size>>mip,1u)*4*layers;
             pixels.resize(bytes);texture.bytes(pixels.data(),bytes);texture.end();
-            for(UINT i=0;i<materials;++i)if(materialData[i*3+2].w>-.5f&&(materialData[i*3+2].x<0||materialData[i*3+2].x>=layers))throw std::runtime_error("City texture layer invalid.");
+            for(UINT i=0;i<materials;++i){
+                const UINT role=UINT(materialData[i*3+1].w+.5f);
+                if(materialData[i*3+2].w>-.5f&&(materialData[i*3+2].x<0||materialData[i*3+2].x>=layers))throw std::runtime_error("City texture layer invalid.");
+                if(role!=24&&role!=25&&materialData[i*3+2].z>.5f&&materialData[i*3+2].z>=layers)throw std::runtime_error("City lightmap layer invalid.");
+            }
         }
         auto desc=CD3DX12_RESOURCE_DESC::Tex2D(channel==0?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM,size,size,UINT16(layers),UINT16(mips));
         Check(device->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&mTextures[channel])),"City material texture failed.");
@@ -216,7 +254,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         if(atlased){
             Reader atlas(folder+L"\\atlas"+std::to_wstring(channel)+L".bin");atlas.magic("CITYATL1");
             size=atlas.read<UINT>();layers=atlas.read<UINT>();mips=atlas.read<UINT>();
-            if(atlas.read<UINT>()!=channel||size<4||size>4096||(size&(size-1))||!layers||layers>128||mips!=UINT(log2(size))+1)
+            if(atlas.read<UINT>()!=channel||size<4||size>4096||(size&(size-1))||!layers||layers>256||mips!=UINT(log2(size))+1)
                 throw std::runtime_error("City atlas budget or format invalid.");
             size_t bytes=0;for(UINT mip=0;mip<mips;++mip){const size_t n=std::max((size>>mip)+3,4u)/4;bytes+=n*n*block*layers;}
             data.resize(bytes);atlas.bytes(data.data(),bytes);atlas.end();
@@ -235,28 +273,38 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         image.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;image.Texture2DArray.MipLevels=mips;image.Texture2DArray.ArraySize=layers;
         device->CreateShaderResourceView(mAtlases[channel].Get(),&image,handle);
     }
-    CD3DX12_DESCRIPTOR_RANGE luts(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,3,1),planet(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),shadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,33),images(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,34),charShadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,40);
-    CD3DX12_ROOT_PARAMETER params[10];params[0].InitAsConstantBufferView(0);params[1].InitAsConstantBufferView(2);
+    CD3DX12_DESCRIPTOR_RANGE luts(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,3,1),planet(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),shadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,33),images(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,34),charShadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,40),nearShadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,41),sceneHdr(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0);
+    CD3DX12_ROOT_PARAMETER params[12];params[0].InitAsConstantBufferView(0);params[1].InitAsConstantBufferView(2);
     params[2].InitAsShaderResourceView(30);params[3].InitAsShaderResourceView(31);params[4].InitAsShaderResourceView(32);
     params[5].InitAsDescriptorTable(1,&luts);params[6].InitAsDescriptorTable(1,&planet);params[7].InitAsDescriptorTable(1,&shadow);
     params[8].InitAsDescriptorTable(1,&images);params[9].InitAsDescriptorTable(1,&charShadow);
+    params[10].InitAsDescriptorTable(1,&nearShadow);params[11].InitAsDescriptorTable(1,&sceneHdr);
     CD3DX12_STATIC_SAMPLER_DESC samplers[]={CD3DX12_STATIC_SAMPLER_DESC(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
         CD3DX12_STATIC_SAMPLER_DESC(4,D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,D3D12_TEXTURE_ADDRESS_MODE_BORDER,D3D12_TEXTURE_ADDRESS_MODE_BORDER,D3D12_TEXTURE_ADDRESS_MODE_BORDER,0,1,D3D12_COMPARISON_FUNC_LESS_EQUAL,D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE),
         CD3DX12_STATIC_SAMPLER_DESC(5,D3D12_FILTER_ANISOTROPIC)};
-    mRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(10,params,3,samplers));
+    mRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(12,params,3,samplers));
     mImageTable=mTable;mImageTable.ptr+=stride;
-    auto vs=LoadShader(L"CityVertex.cso"),ps=LoadShader(L"CityPixel.cso"),sv=LoadShader(L"CityShadow.cso");
+    auto vs=LoadShader(L"CityVertex.cso"),ps=LoadShader(L"CityPixel.cso"),sv=LoadShader(L"CityShadow.cso"),gp=LoadShader(L"CityGlass.cso");
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso={};pso.pRootSignature=mRoot.Get();pso.VS=CD3DX12_SHADER_BYTECODE(vs.Get());pso.PS=CD3DX12_SHADER_BYTECODE(ps.Get());
     pso.RasterizerState=CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);pso.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;
     pso.BlendState=CD3DX12_BLEND_DESC(D3D12_DEFAULT);pso.DepthStencilState=CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
     pso.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_GREATER;pso.SampleMask=UINT_MAX;pso.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pso.NumRenderTargets=2;pso.RTVFormats[0]=hdr;pso.RTVFormats[1]=sunFormat;pso.DSVFormat=DXGI_FORMAT_D32_FLOAT;pso.SampleDesc.Count=1;
     Check(device->CreateGraphicsPipelineState(&pso,IID_PPV_ARGS(&mDrawPso)),"City drawing PSO failed.");
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC glassPso=pso;glassPso.PS=CD3DX12_SHADER_BYTECODE(gp.Get());
+    glassPso.NumRenderTargets=1;glassPso.RTVFormats[0]=hdr;glassPso.RTVFormats[1]=DXGI_FORMAT_UNKNOWN;
+    glassPso.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+    auto& rt=glassPso.BlendState.RenderTarget[0];
+    rt.BlendEnable=TRUE;rt.SrcBlend=D3D12_BLEND_ONE;rt.DestBlend=D3D12_BLEND_SRC_ALPHA;rt.BlendOp=D3D12_BLEND_OP_ADD;
+    rt.SrcBlendAlpha=D3D12_BLEND_ZERO;rt.DestBlendAlpha=D3D12_BLEND_ONE;rt.BlendOpAlpha=D3D12_BLEND_OP_ADD;
+    Check(device->CreateGraphicsPipelineState(&glassPso,IID_PPV_ARGS(&mGlassPso)),"City glass PSO failed.");
     pso.VS=CD3DX12_SHADER_BYTECODE(sv.Get());pso.PS={};pso.NumRenderTargets=0;pso.RTVFormats[0]=pso.RTVFormats[1]=DXGI_FORMAT_UNKNOWN;
     pso.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_LESS;pso.RasterizerState.DepthBias=100;pso.RasterizerState.SlopeScaledDepthBias=1.5f;
     Check(device->CreateGraphicsPipelineState(&pso,IID_PPV_ARGS(&mShadowPso)),"City shadow PSO failed.");
     // Bounded 4 m bins index the exact cooked walkable triangles: paths, plazas, decks and steps.
     mRoadCells.resize(MaskSide*MaskSide);
+    mWalkPlacements.clear();
+    for(const auto& p:mPlacements)if(!mModels[p.model].walkTris.empty())mWalkPlacements.push_back(p);
     for(UINT t=0;t<mWalkIndices;t+=3){
         float lx=1e9f,ly=1e9f,hx=-1e9f,hy=-1e9f;
         for(UINT k=0;k<3;++k){const auto& v=mRoadVertices[mRoadIndices[t+k]];lx=std::min(lx,v.p[0]);ly=std::min(ly,v.p[1]);hx=std::max(hx,v.p[0]);hy=std::max(hy,v.p[1]);}
@@ -281,8 +329,20 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     stable._41+=(roundf(stable._41*ShadowSize*.5f)-stable._41*ShadowSize*.5f)*2/ShadowSize;
     stable._42+=(roundf(stable._42*ShadowSize*.5f)-stable._42*ShadowSize*.5f)*2/ShadowSize;
     XMStoreFloat4x4(&mFrame->shadow,XMMatrixTranspose(XMLoadFloat4x4(&stable)));
+    // High-resolution near shadow cascade (2048^2 over 56 m -> 2.7 cm/texel, cast from LOD0) for razor-sharp
+    // architectural louvers, overhangs, glazing bars and interior sunbeams without affecting distant shadow reach.
+    const bool nearActive=std::hypot(camera.x-sx,camera.y-sy)<220.0f&&std::abs(camera.z-sz)<160.0f;
+    const float nearSpan=56.0f;
+    XMVECTOR nearCentre=XMVectorSet(camera.x,camera.y,sz,1);
+    XMMATRIX nearMatrix=XMMatrixLookToLH(nearCentre+s*300,-s,up)*XMMatrixOrthographicLH(nearSpan,nearSpan,.1f,600);
+    XMFLOAT4X4 nearStable;XMStoreFloat4x4(&nearStable,nearMatrix);
+    nearStable._41+=(roundf(nearStable._41*NearShadowSize*.5f)-nearStable._41*NearShadowSize*.5f)*2/NearShadowSize;
+    nearStable._42+=(roundf(nearStable._42*NearShadowSize*.5f)-nearStable._42*NearShadowSize*.5f)*2/NearShadowSize;
+    XMStoreFloat4x4(&mFrame->nearShadow,XMMatrixTranspose(XMLoadFloat4x4(&nearStable)));
+    mFrame->shadowInfo={nearActive?1.0f:0.0f,nearSpan*.5f,1.0f/NearShadowSize,0.0f};
+    *mNearFrame=*mFrame;mNearFrame->shadow=mFrame->nearShadow;
     mVisible=std::hypot(camera.x,camera.y)<18000&&std::abs(camera.z)<18000;
-    mBatches.clear();mShadowBatches.clear();mVisibleCount=0;mTriangles=0;mShadowTriangles=0;
+    mBatches.clear();mShadowBatches.clear();mNearShadowBatches.clear();mVisibleCount=0;mTriangles=0;mShadowTriangles=0;
     if(!mVisible)return;
     // Offscreen casters inside the local light volume batch by shared mesh.
     UINT at=0;
@@ -291,8 +351,41 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
         for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
             const float extent=Size(m.lo,m.hi);if(std::hypot(q.x-sx,q.y-sy)>550+extent*.5f)continue;
             if(extent<5&&std::hypot(q.x-camera.x,q.y-camera.y)>230)continue;
+            if(at>=mCapacity)throw std::runtime_error("City shadow capacity exceeded.");
             mInstanceData[at++]=p.instance;++batch.count;}
         if(batch.count){mShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*m.levels[batch.level].count/3;}
+    }
+    if(nearActive){
+        for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(Ground(m.name))continue;
+            Batch batch={i,0,at,0};
+            for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+                const float extent=Size(m.lo,m.hi);
+                if(std::hypot(q.x-camera.x,q.y-camera.y)>48.0f+extent*.6f)continue;
+                if(at>=mCapacity)throw std::runtime_error("City near shadow capacity exceeded.");
+                mInstanceData[at++]=p.instance;++batch.count;}
+            if(batch.count){mNearShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*m.levels[0].count/3;}
+        }
+        // Near-range instanced props also cast crisp 2048^2 shadows inside rooms & terraces (< 32 m).
+        std::map<std::pair<UINT,UINT>,std::vector<Instance>> propShadows;
+        for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(m.props.empty())continue;
+            for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+                const float dist=std::hypot(q.x-camera.x,q.y-camera.y);if(dist>34.0f)continue;
+                const float c=cosf(q.w),s=sinf(q.w);
+                for(const auto& pr:m.props){const auto& pm=mModels[pr.model];
+                    const UINT pLod=UINT(std::min<size_t>(dist<18.0f?0:1,pm.levels.size()-1));
+                    Instance inst={};
+                    inst.originYaw={q.x+c*pr.pos.x-s*pr.pos.y,q.y+s*pr.pos.x+c*pr.pos.y,q.z+pr.pos.z,q.w+pr.yaw};
+                    inst.detail={1,1,0,0};inst.propLight={pr.skyVis,pr.warmLamp,pr.ao,pr.scale};
+                    propShadows[{pr.model,pLod}].push_back(inst);
+                }
+            }
+        }
+        for(const auto& kv:propShadows){const UINT pm=kv.first.first,pl=kv.first.second;const auto& vec=kv.second;
+            if(at+vec.size()>mCapacity)break;
+            Batch batch={pm,pl,at,UINT(vec.size())};
+            for(const auto& inst:vec)mInstanceData[at++]=inst;
+            mNearShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*mModels[pm].levels[pl].count/3;
+        }
     }
     const UINT shadowCount=at;
     const XMMATRIX cityClip=model*viewProj;
@@ -321,40 +414,106 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
             if(batch.count)mBatches.push_back(batch);
         }
     }
+    // Dynamic near-range expansion of shared AAA interior/garden props (< 56 m from camera -> 0 distant GPU cost!).
+    std::map<std::pair<UINT,UINT>,std::vector<Instance>> propVisible;
+    for(UINT modelIndex=0;modelIndex<mModels.size();++modelIndex){const auto& m=mModels[modelIndex];if(m.props.empty())continue;
+        for(UINT index:mByModel[modelIndex]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+            const float bDist=std::hypot(q.x-camera.x,q.y-camera.y);
+            if(bDist>56.0f)continue;
+            const float c=cosf(q.w),s=sinf(q.w);
+            for(const auto& pr:m.props){const auto& pm=mModels[pr.model];
+                const float wx=q.x+c*pr.pos.x-s*pr.pos.y,wy=q.y+s*pr.pos.x+c*pr.pos.y,wz=q.z+pr.pos.z;
+                const float wzBend=wz-(wx*wx+wy*wy)/(2*mRadius);
+                const float pDist=sqrtf(powf(wx-camera.x,2)+powf(wy-camera.y,2)+powf(wzBend-camera.z,2));
+                if(pDist>54.0f)continue;
+                const float pRad=0.5f*Size(pm.lo,pm.hi)*pr.scale+0.6f;
+                XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(wx,wy,wzBend+pRad*.4f,1),cityClip));
+                if(clip.w+pRad<=0||std::abs(clip.x)>clip.w+pRad*2.2f||std::abs(clip.y)>clip.w+pRad*2.2f)continue;
+                const UINT desired=pDist<18.0f?0:(pDist<34.0f?1:2);
+                const UINT pLod=UINT(std::min<size_t>(desired,pm.levels.size()-1));
+                const float fade=pDist>44.0f?std::max(0.0f,1.0f-(pDist-44.0f)/10.0f):1.0f;
+                if(fade<=0.01f)continue;
+                Instance inst={};
+                inst.originYaw={wx,wy,wz,q.w+pr.yaw};
+                inst.detail={p.instance.detail.x,fade,0.0f,0.0f};
+                inst.propLight={pr.skyVis,pr.warmLamp,pr.ao,pr.scale};
+                propVisible[{pr.model,pLod}].push_back(inst);
+            }
+        }
+    }
+    for(const auto& kv:propVisible){const UINT pm=kv.first.first,pl=kv.first.second;const auto& vec=kv.second;
+        if(at+vec.size()>mCapacity)break;
+        Batch batch={pm,pl,at,UINT(vec.size())};
+        for(const auto& inst:vec)mInstanceData[at++]=inst;
+        mBatches.push_back(batch);mTriangles+=UINT64(batch.count)*mModels[pm].levels[pl].count/3;
+    }
     mVisibleCount=at-shadowCount;
 }
 
 void City::Bind(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame){
     const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
     cmd->SetGraphicsRootSignature(mRoot.Get());cmd->SetGraphicsRootConstantBufferView(0,frame);
-    cmd->SetGraphicsRootConstantBufferView(1,mConstants->GetGPUVirtualAddress()+UINT64(mFrameSlot)*256);cmd->SetGraphicsRootShaderResourceView(2,mVertices->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootConstantBufferView(1,mConstants->GetGPUVirtualAddress()+UINT64(mFrameSlot)*SlotBytes);cmd->SetGraphicsRootShaderResourceView(2,mVertices->GetGPUVirtualAddress());
     cmd->SetGraphicsRootShaderResourceView(3,instBase);cmd->SetGraphicsRootShaderResourceView(4,mMaterials->GetGPUVirtualAddress());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);cmd->IASetIndexBuffer(&mIndexView);
 }
 
 void City::DrawShadows(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame){
     if(!mReady||!mVisible)return;
-    if(mShadowReadable){auto b=CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_DEPTH_WRITE);cmd->ResourceBarrier(1,&b);}
-    auto depth=mDsv->GetCPUDescriptorHandleForHeapStart();cmd->OMSetRenderTargets(0,nullptr,FALSE,&depth);cmd->ClearDepthStencilView(depth,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
+    D3D12_RESOURCE_BARRIER toWrite[2];UINT wc=0;
+    if(mShadowReadable)toWrite[wc++]=CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    if(mNearShadowReadable)toWrite[wc++]=CD3DX12_RESOURCE_BARRIER::Transition(mNearShadow.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    if(wc)cmd->ResourceBarrier(wc,toWrite);
+    auto dsvFar=mDsv->GetCPUDescriptorHandleForHeapStart(),dsvNear=dsvFar;dsvNear.ptr+=mDsvStride;
+    cmd->OMSetRenderTargets(0,nullptr,FALSE,&dsvFar);cmd->ClearDepthStencilView(dsvFar,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
     CD3DX12_VIEWPORT viewport(0.0f,0.0f,float(ShadowSize),float(ShadowSize));CD3DX12_RECT rect(0,0,ShadowSize,ShadowSize);
     cmd->RSSetViewports(1,&viewport);cmd->RSSetScissorRects(1,&rect);Bind(cmd,frame);cmd->SetPipelineState(mShadowPso.Get());
     const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
     for(const auto& batch:mShadowBatches){const auto& lod=mModels[batch.model].levels[batch.level];
+        if(!lod.count)continue;
         cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(batch.first)*sizeof(Instance));
         cmd->DrawIndexedInstanced(lod.count,batch.count,lod.first,0,0);}
-    auto b=CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);cmd->ResourceBarrier(1,&b);mShadowReadable=true;
+    cmd->OMSetRenderTargets(0,nullptr,FALSE,&dsvNear);cmd->ClearDepthStencilView(dsvNear,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
+    if(!mNearShadowBatches.empty()){
+        CD3DX12_VIEWPORT nearVp(0.0f,0.0f,float(NearShadowSize),float(NearShadowSize));CD3DX12_RECT nearRect(0,0,NearShadowSize,NearShadowSize);
+        cmd->RSSetViewports(1,&nearVp);cmd->RSSetScissorRects(1,&nearRect);
+        cmd->SetGraphicsRootConstantBufferView(1,mConstants->GetGPUVirtualAddress()+UINT64(mFrameSlot)*SlotBytes+FrameStride);
+        for(const auto& batch:mNearShadowBatches){const auto& lod=mModels[batch.model].levels[batch.level];
+            if(!lod.count)continue;
+            cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(batch.first)*sizeof(Instance));
+            cmd->DrawIndexedInstanced(lod.count,batch.count,lod.first,0,0);}
+    }
+    D3D12_RESOURCE_BARRIER toRead[2]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::Transition(mNearShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
+    cmd->ResourceBarrier(2,toRead);mShadowReadable=true;mNearShadowReadable=true;
 }
 
 void City::Draw(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame,D3D12_GPU_DESCRIPTOR_HANDLE luts,D3D12_GPU_DESCRIPTOR_HANDLE planet,D3D12_GPU_DESCRIPTOR_HANDLE charShadow){
     if(!mReady||!mVisible)return;Bind(cmd,frame);cmd->SetPipelineState(mDrawPso.Get());
     cmd->SetGraphicsRootDescriptorTable(5,luts);cmd->SetGraphicsRootDescriptorTable(6,planet);cmd->SetGraphicsRootDescriptorTable(7,mTable);
     cmd->SetGraphicsRootDescriptorTable(8,mImageTable);cmd->SetGraphicsRootDescriptorTable(9,charShadow);
+    cmd->SetGraphicsRootDescriptorTable(10,mNearShadowTable);cmd->SetGraphicsRootDescriptorTable(11,mTable);
     // SV_InstanceID starts at zero in Direct3D even with StartInstanceLocation.
     // Vertex pulling therefore offsets the SRV, not the input-assembler stream.
     const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
     for(const auto& b:mBatches){const auto& l=mModels[b.model].levels[b.level];
+        if(!l.count)continue;
         cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(b.first)*sizeof(Instance));
         cmd->DrawIndexedInstanced(l.count,b.count,l.first,0,0);}
+}
+
+void City::DrawGlass(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame,D3D12_GPU_DESCRIPTOR_HANDLE sceneHdr,
+                     D3D12_GPU_DESCRIPTOR_HANDLE luts,D3D12_GPU_DESCRIPTOR_HANDLE planet,D3D12_GPU_DESCRIPTOR_HANDLE charShadow){
+    if(!mReady||!mVisible||!mHasGlass)return;Bind(cmd,frame);cmd->SetPipelineState(mGlassPso.Get());
+    cmd->SetGraphicsRootDescriptorTable(5,luts);cmd->SetGraphicsRootDescriptorTable(6,planet);cmd->SetGraphicsRootDescriptorTable(7,mTable);
+    cmd->SetGraphicsRootDescriptorTable(8,mImageTable);cmd->SetGraphicsRootDescriptorTable(9,charShadow);
+    cmd->SetGraphicsRootDescriptorTable(10,mNearShadowTable);cmd->SetGraphicsRootDescriptorTable(11,sceneHdr);
+    const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
+    for(const auto& b:mBatches){const auto& l=mModels[b.model].levels[b.level];
+        if(!l.glassCount)continue;
+        cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(b.first)*sizeof(Instance));
+        cmd->DrawIndexedInstanced(l.glassCount,b.count,l.glassFirst,0,0);}
 }
 
 // The earthworks on a natural height, as CityGrade.hlsli computes them on the GPU.
@@ -378,52 +537,141 @@ double City::Grade(double x,double y,double h) const {
     return h;
 }
 
-bool City::Surface(double x,double y,double current,double& height) const {
+bool City::StreetSurface(double x,double y,double& height) const {
     if(!mReady||mLandGrid.z<=0)return false;
     const int ix=int(floor((x-mLandGrid.x)/mLandGrid.z)),iy=int(floor((y-mLandGrid.y)/mLandGrid.z));
-    if(ix<0||iy<0||ix>=int(MaskSide)||iy>=int(MaskSide))return false;bool found=false;height=current;
-    for(UINT t:mRoadCells[iy*MaskSide+ix]){
-        const auto& a=mRoadVertices[mRoadIndices[t]];const auto& b=mRoadVertices[mRoadIndices[t+1]];const auto& c=mRoadVertices[mRoadIndices[t+2]];
-        const double d=(b.p[1]-c.p[1])*(a.p[0]-c.p[0])+(c.p[0]-b.p[0])*(a.p[1]-c.p[1]);if(fabs(d)<1e-10)continue;
-        const double u=((b.p[1]-c.p[1])*(x-c.p[0])+(c.p[0]-b.p[0])*(y-c.p[1]))/d;
-        const double v=((c.p[1]-a.p[1])*(x-c.p[0])+(a.p[0]-c.p[0])*(y-c.p[1]))/d;
-        if(u>=-1e-5&&v>=-1e-5&&u+v<=1.00001){height=std::max(height,u*a.p[2]+v*b.p[2]+(1-u-v)*c.p[2]);found=true;}
+    double best=-1e12;
+    if(ix>=0&&iy>=0&&ix<int(MaskSide)&&iy<int(MaskSide)){
+        for(UINT t:mRoadCells[iy*MaskSide+ix]){
+            const auto& a=mRoadVertices[mRoadIndices[t]];const auto& b=mRoadVertices[mRoadIndices[t+1]];const auto& c=mRoadVertices[mRoadIndices[t+2]];
+            const double d=(b.p[1]-c.p[1])*(a.p[0]-c.p[0])+(c.p[0]-b.p[0])*(a.p[1]-c.p[1]);if(fabs(d)<1e-10)continue;
+            const double u=((b.p[1]-c.p[1])*(x-c.p[0])+(c.p[0]-b.p[0])*(y-c.p[1]))/d;
+            const double v=((c.p[1]-a.p[1])*(x-c.p[0])+(a.p[0]-c.p[0])*(y-c.p[1]))/d;
+            if(u>=-1e-5&&v>=-1e-5&&u+v<=1.00001)best=std::max(best,u*a.p[2]+v*b.p[2]+(1-u-v)*c.p[2]);
+        }
     }
-    return found;
+    if(best>-1e11){height=best;return true;}
+    return false;
+}
+
+bool City::BuildingSurface(double x,double y,double ceiling,double& height) const {
+    if(!mReady||mLandGrid.z<=0)return false;
+    double best=-1e12;
+    // Keep higher storeys out of the support query until the feet can reach them.
+    for(const auto& p:mWalkPlacements){
+        const auto& m=mModels[p.model];
+        const auto& q=p.instance.originYaw;const double dx=x-q.x,dy=y-q.y;
+        const double c=cos(q.w),s=sin(q.w),lx=c*dx+s*dy,ly=-s*dx+c*dy;
+        if(lx<m.lo.x-.5||lx>m.hi.x+.5||ly<m.lo.y-.5||ly>m.hi.y+.5)continue;
+        for(const auto& tri:m.walkTris){
+            const double d=(tri.b.y-tri.c.y)*(tri.a.x-tri.c.x)+(tri.c.x-tri.b.x)*(tri.a.y-tri.c.y);if(fabs(d)<1e-10)continue;
+            const double u=((tri.b.y-tri.c.y)*(lx-tri.c.x)+(tri.c.x-tri.b.x)*(ly-tri.c.y))/d;
+            const double v=((tri.c.y-tri.a.y)*(lx-tri.c.x)+(tri.a.x-tri.c.x)*(ly-tri.c.y))/d;
+            if(u>=-1e-4&&v>=-1e-4&&u+v<=1.0001){
+                const double z=double(q.z)+u*tri.a.z+v*tri.b.z+(1.0-u-v)*tri.c.z;
+                if(z<=ceiling)best=std::max(best,z);
+            }
+        }
+    }
+    if(best>-1e11){height=best;return true;}
+    return false;
+}
+
+bool City::Surface(double x,double y,double current,double& height,double maxRise) const {
+    const bool street=StreetSurface(x,y,height);
+    double building;
+    if(!BuildingSurface(x,y,current+maxRise,building))return street;
+    height=street?std::max(height,building):building;
+    return true;
 }
 
 bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation) const {
     if(!mReady)return false;
     const double minX=std::min(fromX,x),maxX=std::max(fromX,x),minY=std::min(fromY,y),maxY=std::max(fromY,y);
-    if(maxX<mBoundsLo.x-250.0||minX>mBoundsHi.x+250.0||maxY<mBoundsLo.y-250.0||minY>mBoundsHi.y+250.0)return false;
-    struct Hull { double qx,qy,c,s,loX,hiX,loY,hiY; };
+    if(maxX<mLandGrid.x-250.0||minX>mLandGrid.x+MaskSide*mLandGrid.z+250.0||
+       maxY<mLandGrid.y-250.0||minY>mLandGrid.y+MaskSide*mLandGrid.z+250.0)return false;
+    struct Hull { double qx,qy,c,s,loX,hiX,loY,hiY,base;const Model* model; };
     std::vector<Hull> nearby;
     for(const auto& p:mPlacements){
         const auto& m=mModels[p.model];
         const auto& q=p.instance.originYaw;
-        if(Ground(m.name)||m.hi.z-m.lo.z<6||elevation>q.z+m.hi.z+.1||elevation+1.8<q.z+m.lo.z)continue;
+        if((m.wallTris.empty()&&(Ground(m.name)||m.hi.z-m.lo.z<6))||elevation>q.z+m.hi.z+.1||elevation+1.8<q.z+m.lo.z)continue;
         const double r=std::hypot(std::max(fabs(double(m.lo.x)),fabs(double(m.hi.x)))+.35,
                                   std::max(fabs(double(m.lo.y)),fabs(double(m.hi.y)))+.35);
         if(q.x+r<minX||q.x-r>maxX||q.y+r<minY||q.y-r>maxY)continue;
         const double c=cos(double(q.w)),s=sin(double(q.w));
         const double loX=m.lo.x-.30,hiX=m.hi.x+.30,loY=m.lo.y-.30,hiY=m.hi.y+.30;
         const double fx=fromX-q.x,fy=fromY-q.y,fu=c*fx+s*fy,fv=-s*fx+c*fy;
-        if(fu>loX&&fu<hiX&&fv>loY&&fv<hiY)continue; // exterior-only conservative hull
-        nearby.push_back({q.x,q.y,c,s,loX,hiX,loY,hiY});
+        if(m.wallTris.empty()&&fu>loX&&fu<hiX&&fv>loY&&fv<hiY)continue; // exterior-only conservative hull
+        nearby.push_back({q.x,q.y,c,s,loX,hiX,loY,hiY,q.z,&m});
     }
     if(nearby.empty())return false;
-    auto blocked=[&](double px,double py){
+    auto segDist2=[](double px,double py,double ax,double ay,double bx,double by){
+        const double vx=bx-ax,vy=by-ay,wx=px-ax,wy=py-ay,l2=vx*vx+vy*vy;
+        const double t=l2>1e-12?std::min(1.0,std::max(0.0,(wx*vx+wy*vy)/l2)):0.0;
+        const double cx=ax+t*vx-px,cy=ay+t*vy-py;return cx*cx+cy*cy;
+    };
+    auto triDist2=[&](double px,double py,const Tri& t){
+        const double d=(t.b.y-t.c.y)*(t.a.x-t.c.x)+(t.c.x-t.b.x)*(t.a.y-t.c.y);
+        if(fabs(d)>1e-10){
+            const double u=((t.b.y-t.c.y)*(px-t.c.x)+(t.c.x-t.b.x)*(py-t.c.y))/d;
+            const double v=((t.c.y-t.a.y)*(px-t.c.x)+(t.a.x-t.c.x)*(py-t.c.y))/d;
+            if(u>=0&&v>=0&&u+v<=1)return 0.0;
+        }
+        return std::min({segDist2(px,py,t.a.x,t.a.y,t.b.x,t.b.y),
+                         segDist2(px,py,t.b.x,t.b.y,t.c.x,t.c.y),
+                         segDist2(px,py,t.c.x,t.c.y,t.a.x,t.a.y)});
+    };
+    // Clip slanted walls to the vertical extent of the body before projecting
+    // them. Otherwise a soffit or an adjacent storey can block an open passage.
+    using Slice=std::array<DirectX::XMFLOAT3,6>;
+    auto clip=[](const Slice& in,int n,Slice& out,double z,bool above){
+        int count=0;
+        for(int i=0;i<n;++i){
+            const auto& a=in[i];const auto& b=in[(i+1)%n];
+            const bool keepA=above?a.z>=z:a.z<=z,keepB=above?b.z>=z:b.z<=z;
+            if(keepA)out[count++]=a;
+            if(keepA!=keepB){
+                const double t=(z-a.z)/(b.z-a.z);
+                out[count++]={float(a.x+(b.x-a.x)*t),float(a.y+(b.y-a.y)*t),float(z)};
+            }
+        }
+        return count;
+    };
+    auto sliceDist2=[&](double px,double py,const Slice& poly,int n){
+        double d2=1e12;
+        for(int i=2;i<n;++i)d2=std::min(d2,triDist2(px,py,{poly[0],poly[i-1],poly[i]}));
+        return d2;
+    };
+    auto blocked=[&](double prevX,double prevY,double px,double py){
+        constexpr double r=0.28,r2=r*r;
         for(const auto& h:nearby){
-            const double ddx=px-h.qx,ddy=py-h.qy,u=h.c*ddx+h.s*ddy,v=-h.s*ddx+h.c*ddy;
-            if(u>h.loX&&u<h.hiX&&v>h.loY&&v<h.hiY)return true;
+            const auto& m=*h.model;
+            const double u=h.c*(px-h.qx)+h.s*(py-h.qy),v=-h.s*(px-h.qx)+h.c*(py-h.qy);
+            if(u<=h.loX||u>=h.hiX||v<=h.loY||v>=h.hiY)continue;
+            if(m.wallTris.empty())return true;
+            const double fu=h.c*(prevX-h.qx)+h.s*(prevY-h.qy),fv=-h.s*(prevX-h.qx)+h.c*(prevY-h.qy);
+            const double z0=elevation-h.base+0.35,z1=elevation-h.base+1.68;
+            for(const auto& tri:m.wallTris){
+                const double tMin=std::min({double(tri.a.z),double(tri.b.z),double(tri.c.z)});
+                const double tMax=std::max({double(tri.a.z),double(tri.b.z),double(tri.c.z)});
+                if(tMax<z0||tMin>z1)continue;
+                if(u+r<std::min({tri.a.x,tri.b.x,tri.c.x})||u-r>std::max({tri.a.x,tri.b.x,tri.c.x})||
+                   v+r<std::min({tri.a.y,tri.b.y,tri.c.y})||v-r>std::max({tri.a.y,tri.b.y,tri.c.y}))continue;
+                Slice poly={tri.a,tri.b,tri.c},temp;
+                const int lower=clip(poly,3,temp,z0,true);
+                const int n=clip(temp,lower,poly,z1,false);
+                const double d2=sliceDist2(u,v,poly,n);
+                if(d2<r2&&d2<sliceDist2(fu,fv,poly,n)+1e-6)return true;
+            }
         }
         return false;
     };
-    const double dx=x-fromX,dy=y-fromY;const int steps=std::min(256,std::max(1,int(ceil(std::hypot(dx,dy)/.15))));
+    const double dx=x-fromX,dy=y-fromY;const int steps=std::min(256,std::max(1,int(ceil(std::hypot(dx,dy)/.12))));
     double px=fromX,py=fromY;bool hit=false;
     for(int k=0;k<steps;++k){const double nx=px+dx/steps,ny=py+dy/steps;
-        if(!blocked(nx,ny)){px=nx;py=ny;continue;}
-        hit=true;if(!blocked(nx,py))px=nx;if(!blocked(px,ny))py=ny;
+        if(!blocked(px,py,nx,ny)){px=nx;py=ny;continue;}
+        hit=true;if(!blocked(px,py,nx,py))px=nx;if(!blocked(px,py,px,ny))py=ny;
     }
     x=px;y=py;return hit;
 }
