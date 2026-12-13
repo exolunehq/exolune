@@ -77,6 +77,17 @@ float3 CityFurnishedLight(CityPixel input,float4 lm,bool prop,float lampDrive,
     return cavity*((daylight+warm)*diffuse/PI+reflection*sheen*(1-.5*rough));
 }
 
+// Smooth non-axial world-space variation (~7 m, ~23 m, ~58 m wavelengths) in [-1, 1]
+// so large plazas, winding footpaths, masonry walls and crop terraces never show tile repetition.
+float2 CityGroundMacro(float2 p){
+    const float w7 =sin(dot(p,float2( .74, .46)))*.5+sin(dot(p,float2(-.51, .71))+1.3)*.5;
+    const float w23=sin(dot(p,float2( .24,-.14))+2.1)*.5+sin(dot(p,float2( .13, .23))+4.2)*.5;
+    const float w58=sin(dot(p,float2(-.09, .06))+.7);
+    const float a=.42*w7+.40*w23+.18*w58;
+    const float b=.50*sin(dot(p,float2(-.68,-.53))+3.4)+.50*sin(dot(p,float2(.21,.17))+5.1);
+    return float2(a,b);
+}
+
 struct Output {float4 radiance:SV_TARGET0;float4 sunPart:SV_TARGET1;};
 Output PSMain(CityPixel input){
     uint2 pixel=uint2(input.position.xy);uint hash=pixel.x*0x8da6b343u^pixel.y*0xd8163841u;
@@ -90,10 +101,14 @@ Output PSMain(CityPixel input){
     // The manufactured border owns the path edge. Interpolated distance from
     // boundary-only vertices is zero across a narrow polygon and must never
     // be used to discard its interior.
-    float2 uv=input.uv;
-    if(role==12||role==13||role==14)uv=input.local.xy*.5;
-    const float3 texcoord=float3(uv,m.texture.x);
     const bool atlas=m.texture.w<-.5;
+    float2 uv=input.uv;
+    if(role==12)uv=input.local.xy*(atlas?(1./2.2):.5);
+    else if(role==13)uv=input.local.xy*.5;
+    else if(role==14)uv=input.local.xy*(atlas?(1./2.8):.5);
+    else if(atlas&&role==26)uv=input.uv*(2./2.4);
+    else if(atlas&&role==27)uv=input.uv*(2./2.5);
+    const float3 texcoord=float3(uv,m.texture.x);
     const float4 colour=atlas?cityAtlasColor.Sample(citySampler,texcoord):cityColor.Sample(citySampler,texcoord);
     float3 albedo=m.color.rgb*input.detail.x*colour.rgb;
     float3 orm=atlas?cityAtlasOrm.Sample(citySampler,texcoord).rgb:cityOrm.Sample(citySampler,texcoord).rgb;
@@ -112,6 +127,7 @@ Output PSMain(CityPixel input){
         albedo=shell.albedo*input.detail.x;orm=1;rough=max(.05,shell.rough);metal=shell.metal;
     }
     const float3 pane=n;
+    float3 surfT=0,surfB=0;bool hasBasis=false;
     if(m.texture.x>.5||atlas){
         float3 dp1=ddx(input.pos),dp2=ddy(input.pos);float2 du1=ddx(uv),du2=ddy(uv);
         float determinant=du1.x*du2.y-du1.y*du2.x;
@@ -119,6 +135,7 @@ Output PSMain(CityPixel input){
             float3 t=(dp1*du2.y-dp2*du1.y)/determinant,b=(dp2*du1.x-dp1*du2.x)/determinant;
             t-=n*dot(n,t);b-=n*dot(n,b);
             t*=rsqrt(max(1e-12,dot(t,t)));b*=rsqrt(max(1e-12,dot(b,b)));
+            surfT=t;surfB=b;hasBasis=true;
             float3 detail;
             if(atlas){detail.xy=cityAtlasNormal.Sample(citySampler,texcoord)*2-1;detail.z=sqrt(saturate(1-dot(detail.xy,detail.xy)));}
             else detail=cityNormal.Sample(citySampler,texcoord).xyz*2-1;
@@ -157,40 +174,125 @@ Output PSMain(CityPixel input){
         rough=clamp(rough+.055*weft,.55,.98);
         albedo*=1+.065*weft;
     }
+    // Ground-role derivatives stay outside branches for clean quad-coherent filtering.
+    const float2 groundLocalFw=fwidth(input.local.xy);
+    const float groundEdgeFw=fwidth(input.uv.x);
+    const float cropRowFw=fwidth(input.uv.y*(2./.75));
     // Ceramic joints use the same height-derived normal/albedo/roughness tile.
     // Timber grain uses the same generated PBR sheet in every channel.
     if(role==7){float joint=max(CityLine(input.uv.x*1.2,.006),CityLine(input.uv.y*1.2,.006));albedo*=1-.22*joint;}
-    if(role==12){float grain=frac(sin(dot(floor(input.local.xy*32),float2(12.9898,78.233)))*43758.5453);
-        albedo*=1+(grain-.5)*.20*saturate(1-length(fwidth(input.local.xy))*12);}
-    if(role==13){float joint=max(CityLine(uv.x*3.6,.025),CityLine(uv.y*3.6,.025));albedo*=1-.25*joint;}
-    if(role==14){float joint=max(CityLine(uv.x*1.6,.012),CityLine(uv.y*1.6,.012));albedo*=1-.28*joint;}
+    if(role==12){
+        if(atlas){
+            const float2 macro=CityGroundMacro(input.local.xy);
+            const float3 mineralTint=lerp(float3(.97,.98,1.02),float3(1.03,1.,.96),.5+.5*macro.y);
+            albedo*=(1+.10*macro.x)*mineralTint;
+            // Subtle close-up quartz grit fade over the 2K gravel scan; converges cleanly at distance.
+            const float grit=frac(sin(dot(floor(input.local.xy*36),float2(12.9898,78.233)))*43758.5453);
+            albedo*=1+(grit-.5)*.09*saturate(1-length(groundLocalFw)*18);
+            // Natural settled dust & subtle moss-earth darkening within ~0.25 m of stone curbs.
+            // Distance-invariant gradient gate ignores narrow boundary-only triangles where uv.x == 0 throughout.
+            const float edgeGrad=saturate(groundEdgeFw/max(length(groundLocalFw)*.35,1e-4));
+            const float curbEdge=(1-smoothstep(.02,.28,input.uv.x))*edgeGrad;
+            const float mossPatch=saturate(.45+.55*macro.y);
+            const float3 edgeTint=lerp(float3(.84,.82,.78),float3(.74,.80,.66),mossPatch*.55);
+            albedo*=lerp(float3(1,1,1),edgeTint,curbEdge*.85);
+            rough=clamp(rough+.055*macro.y+.04*curbEdge,.80,.99);
+        }else{
+            float grain=frac(sin(dot(floor(input.local.xy*32),float2(12.9898,78.233)))*43758.5453);
+            albedo*=1+(grain-.5)*.20*saturate(1-length(groundLocalFw)*12);
+        }
+    }
+    if(role==13){
+        if(atlas){
+            const float2 macro=CityGroundMacro(input.local.xy);
+            const float3 stoneTint=lerp(float3(.98,.99,1.02),float3(1.02,1.,.97),.5+.5*macro.y);
+            albedo*=(1+.085*macro.x)*stoneTint;
+            rough=clamp(rough+.055*macro.y,.72,.97);
+        }else{
+            float joint=max(CityLine(uv.x*3.6,.025),CityLine(uv.y*3.6,.025));albedo*=1-.25*joint;
+        }
+    }
+    if(role==14){
+        if(atlas){
+            const float2 macro=CityGroundMacro(input.local.xy);
+            const float3 slabTint=lerp(float3(.97,.99,1.02),float3(1.03,1.,.96),.5+.5*macro.y);
+            albedo*=(1+.095*macro.x)*slabTint;
+            rough=clamp(rough+.06*macro.y,.70,.97);
+        }else{
+            float joint=max(CityLine(uv.x*1.6,.012),CityLine(uv.y*1.6,.012));albedo*=1-.28*joint;
+        }
+    }
     if(role==19){float brushing=sin(uv.y*440)*saturate(1-fwidth(uv.y*440));rough=saturate(rough+.07*brushing);}
     if(role==8){float variation=.90+.10*sin(input.local.x*19+input.local.y*13);albedo*=variation;}
     if(role==26){
-        // Coursed stone in metres: 0.32 m courses, staggered blocks of 0.45-1.1 m,
-        // a tint per block and recessed mortar joints, box-filtered like every seam.
-        const float2 q=uv*2;const float course=floor(q.y/.32);
-        const float row=frac(sin(course*12.9898)*43758.5453);
-        const float along=q.x/(.45+.65*row)+row*7.3;
-        const float tint=frac(sin(dot(float2(floor(along),course),float2(12.9898,78.233)))*43758.5453);
-        const float joint=max(CityLine(q.y/.32,.045),CityLine(along,.035));
-        // A weathered, darker stone: built path sides and risers read as masonry, not as white render.
-        albedo*=.62*(.84+.24*tint)*(1-.55*joint);rough=saturate(rough+.10*joint);
+        if(atlas){
+            // Real 2K coursed dry-stone masonry on stair risers & retaining curb skirts,
+            // with 3D-offset macro variation so long flights and retaining walls stay organic.
+            const float2 macro=CityGroundMacro(input.local.xy+float2(input.local.z*1.7,-input.local.z*1.1));
+            const float3 rockTint=lerp(float3(.96,.98,1.02),float3(1.03,1.,.95),.5+.5*macro.y);
+            albedo*=(1+.11*macro.x)*rockTint;
+            rough=clamp(rough+.06*macro.y,.78,.99);
+        }else{
+            // Coursed stone in metres: 0.32 m courses, staggered blocks of 0.45-1.1 m,
+            // a tint per block and recessed mortar joints, box-filtered like every seam.
+            const float2 q=uv*2;const float course=floor(q.y/.32);
+            const float row=frac(sin(course*12.9898)*43758.5453);
+            const float along=q.x/(.45+.65*row)+row*7.3;
+            const float tint=frac(sin(dot(float2(floor(along),course),float2(12.9898,78.233)))*43758.5453);
+            const float joint=max(CityLine(q.y/.32,.045),CityLine(along,.035));
+            // A weathered, darker stone: built path sides and risers read as masonry, not as white render.
+            albedo*=.62*(.84+.24*tint)*(1-.55*joint);rough=saturate(rough+.10*joint);
+        }
     }
     if(role==27){
-        // Crop rows 0.75 m apart along the terrace (uv x) over tilled brown soil, darker in the furrows between them;
-        // plants swell and thin along each row; each 40 m of field ripens on its own. Matte and box-filtered: at
-        // distance a field keeps its mean colour, without the sky's sheen at grazing angles.
-        const float2 q=uv*2;const float row=q.y/.75;const float lane=floor(row);
-        const float plant=.5+.5*sin(q.x*5.3+lane*2.1)*sin(q.x*1.7+lane*.9);
-        const float cover=CityLine(row,.27),furrow=CityLine(row+.5,.12);
-        // Each 40 m of field has its own state: a quarter freshly tilled, the rest bright green to ripe gold, so a field
-        // reads apart from the meadow around it.
-        const float field=frac(sin(dot(floor(input.local.xy/40),float2(39.346,11.135)))*43758.5453);
-        const float ripe=saturate((field-.45)*2.5);const float grown=field<.25?0:cover;
-        const float3 leaf=lerp(float3(.055,.12,.022),float3(.30,.24,.07),ripe)*(.70+.6*plant);
-        const float3 soil=float3(.095,.066,.042)*(.75+.5*dot(colour.rgb,float3(.3,.4,.3)))*(1-.35*furrow);
-        albedo=lerp(soil,leaf,grown);rough=.95;
+        if(atlas){
+            // 0.75 m terrace-aligned crop rows layered over real 2K tilled loam soil (diffuse + DX normal + AO).
+            // Exact box-filtered coverage and smooth fwidth convergence keep aerial farmland patchwork crisp and alias-free.
+            const float2 q=input.uv*2;const float row=q.y/.75;const float lane=floor(row);
+            const float detailFade=1-smoothstep(.18,.85,max(cropRowFw,1e-4));
+            const float2 macro=CityGroundMacro(input.local.xy);
+            const float cover=CityLine(row,.28),furrow=CityLine(row+.5,.15);
+            const float laneHash=frac(sin(lane*127.1+19.3)*43758.5453);
+            const float clumpRaw=saturate(.50+.26*sin(q.x*4.7+laneHash*6.2831853)
+                                          +.15*sin(q.x*11.3+lane*2.37+1.1)
+                                          +.09*sin(q.x*23.9-lane*3.11+2.7));
+            const float clump=lerp(.50,clumpRaw,detailFade);
+            // Each 40 m agricultural plot carries its own crop stage: ~20% freshly tilled loam,
+            // the remainder a natural botanical gradient from young emerald green to ripe golden grain.
+            const float2 plotId=floor(input.local.xy/40);
+            const float field=frac(sin(dot(plotId,float2(39.346,11.135)))*43758.5453);
+            const float variety=frac(sin(dot(plotId,float2(17.13,83.71)))*43758.5453);
+            const float ripe=saturate((field-.46)*2.2);
+            const float grown=field<.20?0:cover;
+            const float3 greenPalette=lerp(float3(.062,.135,.028),float3(.098,.158,.042),variety);
+            const float3 goldPalette=lerp(float3(.245,.190,.065),float3(.288,.232,.074),variety);
+            const float3 leaf=lerp(greenPalette,goldPalette,ripe)*(.68+.56*clump)*(.92+.14*macro.x);
+            const float3 soilMacro=lerp(float3(.95,.97,1.02),float3(1.04,1.,.94),.5+.5*macro.y);
+            const float3 soil=albedo*(1+.11*macro.x)*soilMacro*(1-.34*furrow)*(1+.07*(1-furrow)*detailFade);
+            albedo=lerp(soil,leaf,grown);
+            rough=lerp(clamp(rough+.05*macro.y,.90,.99),.96,grown);
+            if(hasBasis){
+                // Subtle 3D furrow/ridge slope across each 0.75 m cycle plus canopy billow along the row.
+                const float ridgeTilt=lerp(.26,.38,grown)*sin(6.2831853*row)*detailFade;
+                const float canopyTilt=.16*grown*cos(q.x*4.7+laneHash*6.2831853)*detailFade;
+                const float3 baseN=lerp(n,pane,grown*.65);
+                n=normalize(baseN+surfB*ridgeTilt+surfT*canopyTilt);
+            }
+        }else{
+            // Crop rows 0.75 m apart along the terrace (uv x) over tilled brown soil, darker in the furrows between them;
+            // plants swell and thin along each row; each 40 m of field ripens on its own. Matte and box-filtered: at
+            // distance a field keeps its mean colour, without the sky's sheen at grazing angles.
+            const float2 q=uv*2;const float row=q.y/.75;const float lane=floor(row);
+            const float plant=.5+.5*sin(q.x*5.3+lane*2.1)*sin(q.x*1.7+lane*.9);
+            const float cover=CityLine(row,.27),furrow=CityLine(row+.5,.12);
+            // Each 40 m of field has its own state: a quarter freshly tilled, the rest bright green to ripe gold, so a field
+            // reads apart from the meadow around it.
+            const float field=frac(sin(dot(floor(input.local.xy/40),float2(39.346,11.135)))*43758.5453);
+            const float ripe=saturate((field-.45)*2.5);const float grown=field<.25?0:cover;
+            const float3 leaf=lerp(float3(.055,.12,.022),float3(.30,.24,.07),ripe)*(.70+.6*plant);
+            const float3 soil=float3(.095,.066,.042)*(.75+.5*dot(colour.rgb,float3(.3,.4,.3)))*(1-.35*furrow);
+            albedo=lerp(soil,leaf,grown);rough=.95;
+        }
     }
     // Subtle ground-contact moisture & earth-splash weathering on exterior bases/plinths below z=0.38 m (never on indoor/instanced props).
     if(!generated&&input.propLight.w<=0.0&&role!=6&&role!=12&&role!=13&&role!=14&&role!=20&&role!=22&&role!=26&&role!=27){
@@ -209,7 +311,10 @@ Output PSMain(CityPixel input){
     float3 halfv=normalize(lightDir.xyz+v);float nh=saturate(dot(n,halfv)),vh=saturate(dot(v,halfv));
     float alpha=rough*rough,a2=alpha*alpha,d=a2/(PI*pow(nh*nh*(a2-1)+1,2));
     float k=(rough+1)*(rough+1)/8;float visibility=1/max(4*(nl*(1-k)+k)*(nv*(1-k)+k),1e-5);
+    const bool groundPbr=atlas&&(role==12||role==13||role==14||role==26||role==27);
     float3 f0=lerp(.04,albedo,metal);
+    // Porous matte soil, gravel and dry stone suppress plastic Fresnel sheen at grazing angles.
+    if(groundPbr)f0=role==27?.008:role==12?.016:.026;
     // An insulated, coated unit reflects about three times a single pane.
     if(generated)f0=lerp(f0,.12,shell.glass);
     float3 f=f0+(1-f0)*pow(1-vh,5);
@@ -220,7 +325,7 @@ Output PSMain(CityPixel input){
     const bool roomGlass=role==15||role==16||role==17;
     const float3 diffuseColor=albedo*(1-(generated?shell.glass:roomGlass?1.:0.));
     const float lv=dot(lightDir.xyz,v);
-    const float diffuseFactor=furnished?RoughDiffuseFactor(nl,nv,lv,rough):1;
+    const float diffuseFactor=(furnished||groundPbr)?RoughDiffuseFactor(nl,nv,lv,rough):1;
     float3 direct=(diffuseColor*(1-metal)*diffuseFactor/PI+d*visibility*f)*beam*nl*shadow;
     if(plant){
         // The garden reuses Exolune's ground flora. Thin leaves transmit
@@ -235,6 +340,7 @@ Output PSMain(CityPixel input){
     float3 r=reflect(-v,n);float ru=dot(r,vertical);
     float3 env=lerp(ground/PI,sky/PI*(1.3-.65*saturate(ru)),smoothstep(-.08,.08,ru));
     float3 sheen=f0+(max(1-rough,f0)-f0)*pow(1-nv,5);
+    if(groundPbr)sheen*=role==27?0.:role==12?.15:.30;
     float3 ambient=0;float lampDrive=0;
     const float2 lmDx=ddx(input.uv2),lmDy=ddy(input.uv2);
     [branch]if(furnished){

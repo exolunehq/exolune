@@ -116,7 +116,11 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
             auto& chunk=chunks[{int(floor(x/64)),int(floor(y/64))}];for(UINT k=0;k<3;++k)chunk.push_back(mRoadIndices[t+k]);}
         for(const auto& entry:chunks){const auto& cell=entry.first;const auto& chunk=entry.second;
             Model road;road.name="ground_"+std::to_string(cell.first)+"_"+std::to_string(cell.second);
-            const float cx=(cell.first+.5f)*64,cy=(cell.second+.5f)*64;
+            float minX=1e9f,maxX=-1e9f,minY=1e9f,maxY=-1e9f;
+            for(UINT source:chunk){const auto& v=mRoadVertices[source];
+                minX=std::min(minX,v.p[0]);maxX=std::max(maxX,v.p[0]);
+                minY=std::min(minY,v.p[1]);maxY=std::max(maxY,v.p[1]);}
+            const float cx=.5f*(minX+maxX),cy=.5f*(minY+maxY);
             road.lo={1e9f,1e9f,1e9f};road.hi={-1e9f,-1e9f,-1e9f};road.levels.push_back({UINT(indices.size()),UINT(chunk.size()),UINT(indices.size()+chunk.size()),0});
             std::map<UINT,UINT> remap;
             for(UINT source:chunk){auto result=remap.emplace(source,UINT(vertices.size()));const auto it=result.first;
@@ -395,10 +399,12 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     };
     UINT at=0;
     for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(Ground(m.name))continue;
+        const float extent=Size(m.lo,m.hi),mx=.5f*(m.lo.x+m.hi.x),my=.5f*(m.lo.y+m.hi.y);
         Batch batch={i,UINT(std::min<size_t>(2,m.levels.size()-1)),at,0};
         for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
-            const float extent=Size(m.lo,m.hi);if(std::hypot(q.x-sx,q.y-sy)>550+extent*.5f)continue;
-            if(extent<5&&std::hypot(q.x-camera.x,q.y-camera.y)>230)continue;
+            const float c=cosf(q.w),sn=sinf(q.w),bx=q.x+c*mx-sn*my,by=q.y+sn*mx+c*my;
+            if(std::hypot(bx-sx,by-sy)>550+extent*.5f)continue;
+            if(extent<5&&std::hypot(bx-camera.x,by-camera.y)>230)continue;
             if(at>=mCapacity)throw std::runtime_error("City shadow capacity exceeded.");
             mInstanceData[at++]=p.instance;++batch.count;}
         if(batch.count){mShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*m.levels[batch.level].count/3;}
@@ -427,10 +433,11 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     }
     if(nearActive){
         for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(Ground(m.name))continue;
+            const float extent=Size(m.lo,m.hi),mx=.5f*(m.lo.x+m.hi.x),my=.5f*(m.lo.y+m.hi.y);
             Batch batch={i,0,at,0};
             for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
-                const float extent=Size(m.lo,m.hi);
-                if(std::hypot(q.x-camera.x,q.y-camera.y)>48.0f+extent*.6f)continue;
+                const float c=cosf(q.w),sn=sinf(q.w),bx=q.x+c*mx-sn*my,by=q.y+sn*mx+c*my;
+                if(std::hypot(bx-camera.x,by-camera.y)>48.0f+extent*.6f)continue;
                 if(at>=mCapacity)throw std::runtime_error("City near shadow capacity exceeded.");
                 mInstanceData[at++]=p.instance;++batch.count;}
             if(batch.count){mNearShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*m.levels[0].count/3;}
@@ -472,14 +479,18 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     const XMMATRIX cityClip=model*viewProj;
     for(UINT modelIndex=0;modelIndex<mModels.size();++modelIndex){const auto& m=mModels[modelIndex];
         const float extent=Size(m.lo,m.hi),radius=.5f*sqrtf(powf(m.hi.x-m.lo.x,2)+powf(m.hi.y-m.lo.y,2)+powf(m.hi.z-m.lo.z,2));
+        const float mx=.5f*(m.lo.x+m.hi.x),my=.5f*(m.lo.y+m.hi.y),mz=.5f*(m.lo.z+m.hi.z);
+        const bool isGround=Ground(m.name);
         for(UINT level=0;level<m.levels.size();++level){Batch batch={modelIndex,level,at,0};
-            for(UINT index:mByModel[modelIndex]){const auto& p=mPlacements[index];auto q=p.instance.originYaw;
-                q.z-=(q.x*q.x+q.y*q.y)/(2*mRadius); // instances stand on their body (City.hlsli CityBend)
-                const float distance=std::max(1.0f,sqrtf(powf(q.x-camera.x,2)+powf(q.y-camera.y,2)+powf(q.z+(m.hi.z+m.lo.z)*.5f-camera.z,2))-radius*.3f);
-                XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(q.x,q.y,q.z+(m.hi.z+m.lo.z)*.5f,1),cityClip));
-                if(clip.w+radius<=0||std::abs(clip.x)>clip.w+radius*2||std::abs(clip.y)>clip.w+radius*2)continue;
+            for(UINT index:mByModel[modelIndex]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+                const float c=cosf(q.w),sn=sinf(q.w),bx=q.x+c*mx-sn*my,by=q.y+sn*mx+c*my;
+                const float bz=q.z+mz-(bx*bx+by*by)/(2*mRadius); // instances stand on their body (City.hlsli CityBend)
+                const float distance=std::max(1.0f,sqrtf(powf(bx-camera.x,2)+powf(by-camera.y,2)+powf(bz-camera.z,2))-radius*.3f);
+                XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(bx,by,bz,1),cityClip));
+                if(clip.w+radius<=0||std::abs(clip.x)>clip.w+radius*2.5f||std::abs(clip.y)>clip.w+radius*2.5f)continue;
                 const float pixels=extent*screenHeight/distance;
-                if(pixels<.7f||(extent<5&&distance>650))continue;
+                if(!isGround&&(pixels<.7f||(extent<5&&distance>650)))continue;
+                if(isGround&&pixels<.35f)continue;
                 const float thresholds[4]={520,260,115,42};UINT desired=0;
                 while(desired+1<m.levels.size()&&desired<4&&pixels<thresholds[desired])++desired;
                 // A complementary screen-space dither relays adjacent levels.

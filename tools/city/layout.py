@@ -101,50 +101,174 @@ def build_plan(terrain,library,seed):
 # Built paths (docs/spec-ville-procedurale.md#ground-and-access): level across, PATH_LIFT above the highest graded
 # ground across them, so the relief never shows through; a CURB_M stone curb along every edge; a SKIRT_M stone side
 # down into the ground, so a path reads as a built course with its own thickness, not a strip laid on the slope.
-PATH_LIFT,CURB_M,SKIRT_M=.15,.06,.35
+PATH_LIFT,CURB_M,SKIRT_M=.15,.06,.75
+_RING8=tuple((math.cos(k*math.tau/8),math.sin(k*math.tau/8)) for k in range(8))
 
 
-def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=(),piers=()):
+def exact_sampler(terrain,grade=None):
+    """Fast scalar evaluator matching CityGrade.hlsli / City::Grade exactly when `grade` is provided."""
+    if grade is None or not getattr(grade,'pads',None):
+        return terrain.sample
+    from grading import KNEE,ROUND,CELLS
+    origin=(-terrain.half,-terrain.half);gcell=terrain.half*2/CELLS
+    cells,flat=grade.index(origin,gcell)
+    pads=grade.pads;reaches=grade.reach
+    # Precompute tight AABB per pad so scalar lookup skips distant pads in the same 32x32 cell.
+    pad_items=[]
+    for (cx,cy,c,s,a,b,r,lv,talus),reach in zip(pads,reaches):
+        ex=abs(a*c)+abs(b*s)+reach;ey=abs(a*s)+abs(b*c)+reach
+        pad_items.append((cx-ex,cy-ey,cx+ex,cy+ey,cx,cy,c,s,a,b,r,lv,talus))
+    cell_pads=[tuple(pad_items[k] for k in flat[(c&0xffff):(c&0xffff)+(c>>16)]) for c in cells]
+    nat=grade.natural.tolist();side=terrain.side;half=side//2;tcell=terrain.cell;inv_tcell=1.0/tcell
+    ox,oy=origin;inv_gcell=1.0/gcell;inv_2rnd=0.5/ROUND;half_rnd=0.5*ROUND;knee=KNEE;rnd=ROUND
+    cache={}
+    def sample(x,y):
+        key=(int(x*1000.0),int(y*1000.0))
+        hit=cache.get(key)
+        if hit is not None:return hit
+        gx=x*inv_tcell+half;gy=y*inv_tcell+half
+        i=int(gx) if gx>=0.0 else int(math.floor(gx))
+        j=int(gy) if gy>=0.0 else int(math.floor(gy))
+        if i<0:i=0
+        elif i>side-2:i=side-2
+        if j<0:j=0
+        elif j>side-2:j=side-2
+        u=gx-i;v=gy-j
+        r0=nat[j];r1=nat[j+1]
+        h=(r0[i]*(1.0-u)+r0[i+1]*u)*(1.0-v)+(r1[i]*(1.0-u)+r1[i+1]*u)*v
+        ix=int((x-ox)*inv_gcell);iy=int((y-oy)*inv_gcell)
+        if 0<=ix<CELLS and 0<=iy<CELLS:
+            for x0,y0,x1,y1,cx,cy,c,s,a,b,r,lv,talus in cell_pads[iy*CELLS+ix]:
+                if x<x0 or x>x1 or y<y0 or y>y1:continue
+                dx=x-cx;dy=y-cy
+                qx=dx*c+dy*s;qy=-dx*s+dy*c
+                ex=abs(qx)-a+r;ey=abs(qy)-b+r
+                mx=ex if ex>0.0 else 0.0;my=ey if ey>0.0 else 0.0
+                mxy=ex if ex>ey else ey
+                dist=math.hypot(mx,my)+(mxy if mxy<0.0 else 0.0)-r
+                if dist<=0.0:
+                    h=lv;continue
+                limit=talus*(dist*dist*inv_2rnd if dist<rnd else dist-half_rnd)
+                w=knee if knee<limit else limit
+                dv=h-lv;ad=-dv if dv<0.0 else dv
+                if ad>=limit+w:
+                    h=lv+(limit if dv>=0.0 else -limit)
+                elif ad>limit-w:
+                    t_=ad-(limit-w)
+                    clamped=(limit-w)+t_-t_*t_/(4.0*(w if w>1e-9 else 1e-9))
+                    h=lv+(clamped if dv>=0.0 else -clamped)
+        cache[key]=h
+        return h
+    return sample
+
+
+def make_level_fn(ground,lines=()):
+    """Continuous path-level field across all intersections, forks and bends.
+
+    Blends cross-section elevations over all centre-line segments within influence radius using a C1 smoothstep
+    weight, then floors against the local exact ground stencil so relief never pokes through and junctions never tear.
+    """
+    r_core,r_out=1.45,3.5
+    inv_span=1.0/(r_out-r_core)
+    cell=4.0;inv_cell=1.0/cell
+    seg_data=[];bins={}
+    for line in lines:
+        for a,b in zip(line,line[1:]):
+            dx,dy=b[0]-a[0],b[1]-a[1];ln=math.hypot(dx,dy)
+            if ln>1e-6:
+                idx=len(seg_data)
+                seg_data.append((a[0],a[1],dx/ln,dy/ln,ln))
+                x0=int(math.floor((min(a[0],b[0])-r_out)*inv_cell))
+                x1=int(math.floor((max(a[0],b[0])+r_out)*inv_cell))
+                y0=int(math.floor((min(a[1],b[1])-r_out)*inv_cell))
+                y1=int(math.floor((max(a[1],b[1])+r_out)*inv_cell))
+                for ix in range(x0,x1+1):
+                    for iy in range(y0,y1+1):
+                        bins.setdefault((ix,iy),[]).append(idx)
+    cache={};seg_cache={}
+    def level(x,y):
+        key=(int(x*1000.0),int(y*1000.0))
+        hit=cache.get(key)
+        if hit is not None:return hit
+        g_local=max(ground(x,y),ground(x+0.45,y),ground(x-0.45,y),ground(x,y+0.45),ground(x,y-0.45))
+        near=bins.get((int(math.floor(x*inv_cell)),int(math.floor(y*inv_cell))))
+        w_sum=0.0;h_sum=0.0
+        if near:
+            for idx in near:
+                ax,ay,ux,uy,ln=seg_data[idx]
+                proj=(x-ax)*ux+(y-ay)*uy
+                if proj<0.0:proj=0.0
+                elif proj>ln:proj=ln
+                cx=ax+ux*proj;cy=ay+uy*proj
+                d=math.hypot(x-cx,y-cy)
+                if d>=r_out:continue
+                if d<=r_core:w=1.0
+                else:
+                    t=(d-r_core)*inv_span
+                    w=1.0-t*t*(3.0-2.0*t)
+                # Cache cross-section max at 5 cm station resolution along each segment.
+                skey=(idx,int(proj*20.0+0.5))
+                h_cross=seg_cache.get(skey)
+                if h_cross is None:
+                    h_cross=max(ground(cx-uy*s,cy+ux*s) for s in (-1.15,-0.575,0.0,0.575,1.15))
+                    seg_cache[skey]=h_cross
+                h_seg=h_cross if h_cross>g_local else g_local
+                w_sum+=w;h_sum+=w*h_seg
+        if w_sum>=1.0:
+            h_blend=h_sum/w_sum
+        else:
+            h_common=max(g_local,ground(x+0.8,y),ground(x-0.8,y),ground(x,y+0.8),ground(x,y-0.8),
+                         ground(x+0.566,y+0.566),ground(x-0.566,y+0.566),ground(x+0.566,y-0.566),ground(x-0.566,y-0.566))
+            h_blend=h_sum+(1.0-w_sum)*h_common if w_sum>0.0 else h_common
+        val=(h_blend if h_blend>g_local else g_local)+PATH_LIFT
+        cache[key]=val
+        return val
+    return level
+
+
+def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=(),piers=(),grade=None):
     """Built paths and commons, crops on their terraces, then steps and cables (`foundations.py`).
     A path surface stands at its level (`lift` above it); a crop, which carries its angle as a fourth value, lies
     `lift` above its terrace with its UVs along it. `lines` are the paths' centre lines. Returns vertices,
     indices and the walkable index count: structure triangles follow the walkable ones."""
     import foundations as supports
-    from shapely import STRtree
     from shapely.geometry.polygon import orient
+    from shapely.prepared import prep
     vertices=[];indices=[]
-    edge_shape=None;turn=None;cache={}
-    segments=[LineString([a,b]) for line in lines for a,b in zip(line,line[1:]) if math.dist(a,b)>1e-6]
-    tree=STRtree(segments) if segments else None
-    def level(x,y):
-        """The highest graded ground across the path at (x, y), at its station on the nearest centre line, and
-        0.8 m along it; plus the lift. A common far from any line takes the highest ground within 0.8 m."""
-        key=(round(x,3),round(y,3))
-        if key not in cache:
-            heights=[terrain.sample(x,y)];point=Point(x,y)
-            nearest=segments[int(tree.nearest(point))] if tree is not None else None
-            if nearest is not None and nearest.distance(point)<3.5:
-                (ax,ay),(bx,by)=nearest.coords;dx,dy=bx-ax,by-ay;length=math.hypot(dx,dy);dx/=length;dy/=length
-                c=nearest.interpolate(nearest.project(point))
-                heights+=[terrain.sample(c.x-dy*t,c.y+dx*t) for t in (-1.6,-.8,0,.8,1.6)]
-                heights+=[terrain.sample(x+dx*t,y+dy*t) for t in (-.8,.8)]
-            else:heights+=[terrain.sample(x+ox,y+oy) for ox,oy in ((.8,0),(-.8,0),(0,.8),(0,-.8))]
-            cache[key]=max(heights)+PATH_LIFT
-        return cache[key]
+    edge_shape=None;turn=None
+    ground=exact_sampler(terrain,grade)
+    level=make_level_fn(ground,lines)
+    site_limit=terrain.half-terrain.cell
+    def crop_ground(p):
+        if abs(p[0])<site_limit and abs(p[1])<site_limit:return ground(*p)
+        return terrain.height(*p)
     def height(p,lift):
         # A turned surface on the site's edge reads the regional export beyond it, as the guideway does.
-        return terrain.height(*p)+lift if turn is not None else level(*p)+lift
+        return crop_ground(p)+lift if turn is not None else level(*p)+lift
     def triangle(a,b,c,material,lift):
         # Boundary segmentation makes long narrow borders triangulate locally.
         # Bisect only the longest edge; four-way splitting wastes most vertices
         # across a 0.18 m stone course while trying to refine its length.
         edges=[math.dist(a,b),math.dist(b,c),math.dist(c,a)]
-        if max(edges)>4.5:
+        max_e=max(edges)
+        if max_e>4.5:
             k=int(np.argmax(edges));p,q,r=[a,b,c][k:]+[a,b,c][:k]
-            midpoint=tuple((p[i]+q[i])/2 for i in range(2))
+            midpoint=((p[0]+q[0])*0.5,(p[1]+q[1])*0.5)
             triangle(p,midpoint,r,material,lift);triangle(midpoint,q,r,material,lift)
             return
-        xyz=[(p[0],p[1],height(p,lift)) for p in [a,b,c]]
+        za,zb,zc=height(a,lift),height(b,lift),height(c,lift)
+        # Adaptively bisect any built-path triangle whose linear plane dips close to a convex earthwork crest.
+        if turn is None and max_e>0.7:
+            probes=((((a[0]+b[0])*0.5,(a[1]+b[1])*0.5),(za+zb)*0.5),
+                    (((b[0]+c[0])*0.5,(b[1]+c[1])*0.5),(zb+zc)*0.5),
+                    (((c[0]+a[0])*0.5,(c[1]+a[1])*0.5),(zc+za)*0.5),
+                    (((a[0]+b[0]+c[0])/3.0,(a[1]+b[1]+c[1])/3.0),(za+zb+zc)/3.0))
+            if any(zt<ground(*pt)+0.035 for pt,zt in probes):
+                k=int(np.argmax(edges));p,q,r=[a,b,c][k:]+[a,b,c][:k]
+                midpoint=((p[0]+q[0])*0.5,(p[1]+q[1])*0.5)
+                triangle(p,midpoint,r,material,lift);triangle(midpoint,q,r,material,lift)
+                return
+        xyz=[(a[0],a[1],za),(b[0],b[1],zb),(c[0],c[1],zc)]
         n=np.cross(np.subtract(xyz[1],xyz[0]),np.subtract(xyz[2],xyz[0]));n/=max(float(np.linalg.norm(n)),1e-12)
         if n[2]<0:n=-n
         start=len(vertices)
@@ -167,23 +291,55 @@ def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=
                 a,b,c=list(tri.exterior.coords)[:3];triangle(a,b,c,material,lift)
             if turn is None and lift>=CURB_M:rims.append(orient(poly))
     mesh=supports.Mesh(vertices,indices)
-    # The curb's rings: on the paths' outer edge a stone side down into the ground, on its inner edge the curb's step.
-    inner=unary_union([shape for shape,_,lift,*angle in surfaces if not angle and lift<CURB_M])
+    # Classify every curb edge individually: inner curb steps face the lower paving surface, while outer
+    # edges (and any pinched outer edges of `whole` lacking a border ribbon) drop SKIRT_M into exact graded ground.
+    inner_shapes=[shape for shape,_,lift,*angle in surfaces if not angle and lift<CURB_M]
+    whole_shapes=[shape for shape,_,lift,*angle in surfaces if not angle]
+    inner=unary_union(inner_shapes) if inner_shapes else Polygon()
+    whole=unary_union(whole_shapes) if whole_shapes else Polygon()
+    p_inner=prep(inner);p_whole=prep(whole)
     wall=(materials or {}).get('wall',surfaces[0][1] if surfaces else 0)  # a plan without paths (the lunar spaceport)
+    def skirt_bottom(p,q,ox,oy):
+        mx,my=(p[0]+q[0])*0.5,(p[1]+q[1])*0.5
+        g_mid=min(ground(mx,my),ground(mx+ox*0.35,my+oy*0.35))
+        gp=min(ground(p[0],p[1]),ground(p[0]+ox*0.35,p[1]+oy*0.35),g_mid)
+        gq=min(ground(q[0],q[1]),ground(q[0]+ox*0.35,q[1]+oy*0.35),g_mid)
+        return gp-SKIRT_M,gq-SKIRT_M
     for poly in rims:
         for ring in [poly.exterior,*poly.interiors]:
             coords=list(ring.coords)
-            mid=coords[len(coords)//2]
-            step=inner.distance(Point(*mid))<.05
             for p,q in zip(coords,coords[1:]):
                 dx,dy=q[0]-p[0],q[1]-p[1];length=math.hypot(dx,dy)
                 if length<1e-6:continue
-                out=(dy/length,-dx/length,0.0)
+                ox,oy=dy/length,-dx/length;out=(ox,oy,0.0)
+                mx,my=(p[0]+q[0])*0.5,(p[1]+q[1])*0.5
+                step=(p_inner.contains(Point(mx+ox*0.04,my+oy*0.04))
+                      or p_inner.contains(Point(mx+ox*0.015,my+oy*0.015)))
                 top=[level(*p)+CURB_M,level(*q)+CURB_M]
-                # The band's outward normal faces the lower path surface on its inner ring, the open ground on its outer.
-                if step:mesh.face([(*p,level(*p)),(*q,level(*q)),(*q,top[1]),(*p,top[0])],out,wall)
-                else:mesh.face([(*p,terrain.sample(*p)-SKIRT_M),(*q,terrain.sample(*q)-SKIRT_M),(*q,top[1]),(*p,top[0])],out,wall)
-    supports.build(mesh,terrain,foundations,materials or {},cables,piers)
+                if step:
+                    # Drop slightly below the lower path surface so triangle interpolation never opens a hairline crack.
+                    mesh.face([(*p,level(*p)-0.04),(*q,level(*q)-0.04),(*q,top[1]),(*p,top[0])],out,wall)
+                else:
+                    bp,bq=skirt_bottom(p,q,ox,oy)
+                    mesh.face([(*p,bp),(*q,bq),(*q,top[1]),(*p,top[0])],out,wall)
+    # Seal any exposed outer edges of `inner` where `whole.buffer(-0.18)` pinched off the border ribbon.
+    if not inner.is_empty:
+        border_u=unary_union(rims) if rims else Polygon()
+        p_border_buf=prep(border_u.buffer(0.02))
+        for ipoly in (list(inner.geoms) if hasattr(inner,'geoms') else [inner]):
+            if ipoly.is_empty:continue
+            ipoly=orient(ipoly.segmentize(2.8))
+            for ring in [ipoly.exterior,*ipoly.interiors]:
+                coords=list(ring.coords)
+                for p,q in zip(coords,coords[1:]):
+                    dx,dy=q[0]-p[0],q[1]-p[1];length=math.hypot(dx,dy)
+                    if length<1e-6:continue
+                    ox,oy=dy/length,-dx/length;mx,my=(p[0]+q[0])*0.5,(p[1]+q[1])*0.5
+                    if p_border_buf.contains(Point(mx,my)):continue
+                    if p_whole.contains(Point(mx+ox*0.04,my+oy*0.04)):continue
+                    bp,bq=skirt_bottom(p,q,ox,oy)
+                    mesh.face([(*p,bp),(*q,bq),(*q,level(*q)+0.01),(*p,level(*p)+0.01)],(ox,oy,0.0),wall)
+    supports.build(mesh,terrain,foundations,materials or {},cables,piers,ground=ground)
     walkable=len(indices)
     return np.asarray(vertices,dtype='<f4'),np.asarray(indices+mesh.structure,dtype='<u4'),walkable
 
@@ -191,7 +347,7 @@ def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=
 def write_plan(out,report,surfaces,bits,terrain,grade):
     report['terrain_source']=str(terrain.path)
     vertices,indices,walkable=surface_mesh(terrain,surfaces,report['foundations'],report['foundation_materials'],report['cables'],
-                                           report['road_lines']+report['access_lines'],report.get('pier_members',()))
+                                           report['road_lines']+report['access_lines'],report.get('pier_members',()),grade=grade)
     out.mkdir(parents=True,exist_ok=True)
     # The guideway's tree-free corridor beyond the land grid (CITYCOR1): segment count, half width, segments.
     corridor=report['transport'].get('corridor') or {}
