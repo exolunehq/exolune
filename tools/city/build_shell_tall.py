@@ -38,6 +38,7 @@ from mathutils.bvhtree import BVHTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hero_shell_tripo as hst
+import interactive_doors
 import roof_laminate
 import shell_finish
 import shell_joinery as sj
@@ -49,40 +50,76 @@ RAW_TRIPO_DEFAULT = Path(
 SCANS_DEFAULT = Path(r'G:/ExoluneAssets/arch-scans')
 GPU_LOCK_PATH = Path(r'G:/ExoluneAssets/batiments-aaa-2026-12-12/.gpu.lock')
 
-# Architectural datum levels (metres, local +Z up, matching delivery-03 9.0 m height)
-Z_ENTRY_SILL = 0.15
-FLOOR_1_Z = 0.280
-FLOOR_1_OAK = 0.286
-SHELL_SUBBASE_Z = 0.195  # Keeps ceramic sub-base >= 85 mm below stone/oak floor (zero z-fighting!)
-CEIL_PAV_Z = 3.22
-FLOOR_2_SOFFIT = 2.68
-FLOOR_2_Z = 2.84
-FLOOR_3_SOFFIT = 5.04
-FLOOR_3_Z = 5.48
-CEIL_3_Z = 8.05
-SKIRT_BOTTOM_Z = -1.80
+# Uniform architectural human-scale calibration factor (V8: 9.0 m -> 10.98 m)
+SCALE = 1.22
 
-# Cylindrical 3-storey panoramic tower geometry (measured on normalized Tripo H3.1 draft)
-TOWER_C = Vector((6.46, -5.18, 0.0))
-TOWER_R_OUT = 3.53
-TOWER_R_GLASS = 3.30
-TOWER_R_FLOOR = 3.34
+# Canonical V7 datum levels used strictly inside Stage 1 OpenVDB carving before uniform 1.22x scaling
+_V7_FLOOR_1_Z = 0.280
+_V7_FLOOR_1_OAK = 0.286
+_V7_SHELL_SUBBASE_Z = 0.195
+_V7_CEIL_PAV_Z = 3.22
+_V7_FLOOR_2_SOFFIT = 2.68
+_V7_FLOOR_2_Z = 2.84
+_V7_FLOOR_3_SOFFIT = 5.04
+_V7_FLOOR_3_Z = 5.48
+_V7_CEIL_3_Z = 8.05
+_V7_TOWER_C = Vector((6.46, -5.18, 0.0))
+_V7_TOWER_R_OUT = 3.53
+_V7_TOWER_R_GLASS = 3.30
+_V7_TOWER_R_FLOOR = 3.34
+_V7_STAIR_WELL = Vector((6.20, -3.72, 0.0))
+_V7_STAIR_R_WELL = 1.24
 
-# Double-flight 3-storey helical staircase inside rear-north core of tower cylinder
-# (shifted east to x=6.20 so the pavilion-to-tower archway & L1 passage have >= 1.15 m clear width!)
-STAIR_WELL = Vector((6.20, -3.72, 0.0))
-STAIR_R_WELL = 1.24
-STAIR_R_OUT = 1.15
-STAIR_R_IN = 0.17
+# V8 1:1 human-scale calibrated architectural datum levels (metres, local +Z up, HEIGHT_M = 10.98 m)
+# 3-step curved stone arrival cascade: Step 1 (0.160 m) sits 2 cm proud of Exolune's 0.140 m garden path,
+# and Step 2 (0.212 m) keeps max non-deck step-down <= 0.052 m (< 0.055 m WalkController ledge limit)
+# so BOTH flat (0.140 m) and sloped uphill (0.197 m) yards achieve 0 buried steps & 0 air frames!
+Z_ENTRY_SILL_1 = 0.160    # Lower arrival step (+2.0 cm proud of 0.140 m city path; <= 0.16 m from Z=0)
+Z_ENTRY_SILL_2 = 0.212    # Middle arrival step (riser 0.052 m < 0.055 m WalkController ledge rule)
+Z_ENTRY_SILL_3 = 0.277    # Upper arrival step (riser 0.065 m)
+Z_ENTRY_SILL = Z_ENTRY_SILL_1
+FLOOR_1_Z = 0.342         # Travertine veranda plinth (riser 0.065 m from step 3, <= 0.16 m)
+FLOOR_1_OAK = 0.349       # Interior oak floor (7 mm flush transition)
+SHELL_SUBBASE_Z = 0.238   # Keeps ceramic sub-base 104 mm below stone/oak floor (zero z-fighting!)
+CEIL_PAV_Z = 3.928        # Ground pavilion clear ceiling ~3.58 m (3.53 m under oak medallion)
+FLOOR_2_SOFFIT = 3.270    # Tower L1 clear ceiling 2.92 m
+FLOOR_2_Z = 3.465         # Tower L2 oak floor
+FLOOR_3_SOFFIT = 6.150    # Tower L2 clear ceiling 2.685 m (>= 2.65 m)
+FLOOR_3_Z = 6.686         # Tower L3 structural slab datum (oak finish at +0.004 = 6.690 m)
+FLOOR_3_OAK = FLOOR_3_Z + 0.004
+CEIL_3_Z = 9.821          # Tower L3 clear ceiling 3.13 m
+SKIRT_BOTTOM_Z = -1.80    # Buried retaining skirt kept strictly at Z = -1.80 m
+
+# Cylindrical 3-storey panoramic tower geometry (scaled 1.22x)
+TOWER_C = _V7_TOWER_C * SCALE
+TOWER_R_OUT = _V7_TOWER_R_OUT * SCALE
+TOWER_R_GLASS = _V7_TOWER_R_GLASS * SCALE
+TOWER_R_FLOOR = _V7_TOWER_R_FLOOR * SCALE
+
+# Double-flight 3-storey helical staircase (1:1 human-scale risers <= 0.161 m & 1.02 m guardrails!)
+STAIR_WELL = _V7_STAIR_WELL * SCALE
+STAIR_R_WELL = _V7_STAIR_R_WELL * SCALE
+STAIR_R_OUT = STAIR_R_WELL - 0.095
+STAIR_R_IN = 0.19
 STAIR_START_DEG = 215.0
 STAIR_END_DEG = -45.0
-STAIR_RISERS_1 = 15
-STAIR_RISERS_2 = 16
+STAIR_RISERS_1 = 20       # (3.465 - 0.349) / 20 = 0.1558 m riser (<= 0.168 m)
+STAIR_RISERS_2 = 21       # (6.690 - 3.465) / 21 = 0.1536 m riser (<= 0.168 m)
+STAIR_HANDRAIL_H = 1.02   # 1:1 human-scale handrail & landing guard height in [1.00, 1.05] m
+DOOR_HANDLE_CENTER_Z = 1.05  # 1:1 pull handle center height above FLOOR_1_Z
+
+# Shared built-in shelf datums (exported so assemble_shell_tall.py seats props with zero drift)
+PAV_NICHE_X = 2.38 * SCALE
+PAV_REAR_WALL_Y = 6.38 * SCALE
+PAV_SHELF_ZS = (1.03, 1.53, 2.03, 2.53)          # half-thick 0.018 -> seat tops +0.018
+TOWER_L1_SHELF_ZS = (1.05, 1.55, 2.05, 2.55)     # half-thick 0.016 -> seat tops +0.016
+TOWER_L2_SHELF_ZS = (4.12, 4.62, 5.12, 5.62)     # half-thick 0.016 -> seat tops +0.016
+TOWER_SHELF_R_MID = TOWER_R_FLOOR - 0.36
 
 SHELL_WALL_M = 0.34
 SDF_VOXEL_M = 0.040
-SHELL_TRI_TARGET = 35000
-PRIMARY_ENTRY = [2.80, -9.40, 0.15]
+SHELL_TRI_TARGET = 34000
+PRIMARY_ENTRY = [round(2.80 * SCALE, 3), round(-9.64 * SCALE, 3), Z_ENTRY_SILL_1]
 
 Z_AXIS = Vector((0.0, 0.0, 1.0))
 
@@ -254,11 +291,16 @@ def pavilion_rear_window_curve(n: int = 36):
     return pts
 
 
-def diagonal_wave_cradle_z(ang_deg: float) -> float:
-    """Height of the sweeping diagonal white ceramic wave arm across the front of Tower Level 1."""
+def _v7_diagonal_wave_cradle_z(ang_deg: float) -> float:
+    """Canonical V7 height of the sweeping diagonal ceramic wave arm across Tower Level 1."""
     knots_a = [-158.0, -144.0, -128.0, -112.0, -96.0, -80.0, -64.0, -50.0, 40.0]
     knots_z = [  3.00,   2.78,   2.18,   1.42,  0.84,  0.46,  0.30,  0.28, 0.28]
     return float(np.interp(ang_deg, knots_a, knots_z))
+
+
+def diagonal_wave_cradle_z(ang_deg: float) -> float:
+    """Scaled V8 height of the sweeping diagonal ceramic wave arm across Tower Level 1."""
+    return _v7_diagonal_wave_cradle_z(ang_deg) * SCALE
 
 
 # ---------------------------------------------------------------------------
@@ -349,19 +391,19 @@ def build_tower_solid_healers():
     """Solidify the tower L3 ceramic fascia ring, crown cap, and cleanly-bounded curved back spine wall."""
     objs = []
     # 1. Crisp circular white ceramic fascia ring between Level 2 and Level 3 (Z=5.04..5.48)
-    objs.append(make_cylinder_cutter('Heal_TowerRingL3', TOWER_C, TOWER_R_OUT + 0.04,
-                                     FLOOR_3_SOFFIT, FLOOR_3_Z, segs=72))
+    objs.append(make_cylinder_cutter('Heal_TowerRingL3', _V7_TOWER_C, _V7_TOWER_R_OUT + 0.04,
+                                     _V7_FLOOR_3_SOFFIT, _V7_FLOOR_3_Z, segs=72))
     # 2. Crisp Level 3 crown cap core (Z=8.05..8.72, tucked inside Tripo's sculpted crown rim)
-    objs.append(make_cylinder_cutter('Heal_TowerCrownCore', TOWER_C, TOWER_R_OUT + 0.16,
-                                     CEIL_3_Z, 8.68, segs=72))
+    objs.append(make_cylinder_cutter('Heal_TowerCrownCore', _V7_TOWER_C, _V7_TOWER_R_OUT + 0.16,
+                                     _V7_CEIL_3_Z, 8.68, segs=72))
     # 3. Solid curved white ceramic back-right structural wall of the tower — cleanly split by tier
     #    so it NEVER protrudes past +16 deg on L1/L2 or +26 deg on L3!
-    objs.append(make_wedge_cutter('Heal_TowerBackL12', TOWER_C, TOWER_R_FLOOR - 0.10, TOWER_R_OUT + 0.02,
-                                  16.5, 130.0, 0.0, FLOOR_3_Z + 0.02, segs=36))
-    objs.append(make_wedge_cutter('Heal_TowerBackL3', TOWER_C, TOWER_R_FLOOR - 0.10, TOWER_R_OUT + 0.02,
-                                  26.5, 130.0, FLOOR_3_SOFFIT, 8.62, segs=36))
-    # 4. Solid ground base cylinder under the tower (Z=0.0..FLOOR_1_Z)
-    objs.append(make_cylinder_cutter('Heal_TowerBase', TOWER_C, TOWER_R_OUT + 0.18, 0.0, FLOOR_1_Z + 0.04, segs=72))
+    objs.append(make_wedge_cutter('Heal_TowerBackL12', _V7_TOWER_C, _V7_TOWER_R_FLOOR - 0.10, _V7_TOWER_R_OUT + 0.02,
+                                  16.5, 130.0, 0.0, _V7_FLOOR_3_Z + 0.02, segs=36))
+    objs.append(make_wedge_cutter('Heal_TowerBackL3', _V7_TOWER_C, _V7_TOWER_R_FLOOR - 0.10, _V7_TOWER_R_OUT + 0.02,
+                                  26.5, 130.0, _V7_FLOOR_3_SOFFIT, 8.62, segs=36))
+    # 4. Solid ground base cylinder under the tower (Z=0.0.._V7_FLOOR_1_Z)
+    objs.append(make_cylinder_cutter('Heal_TowerBase', _V7_TOWER_C, _V7_TOWER_R_OUT + 0.18, 0.0, _V7_FLOOR_1_Z + 0.04, segs=72))
     return objs
 
 
@@ -373,7 +415,7 @@ def build_arch_neck_healer():
         (4.65, -1.55), (2.70, -1.50),
     ]
     bm = bmesh.new()
-    sj.prism(bm, [Vector((x, y, 0.0)) for x, y in poly], Z_AXIS * (FLOOR_2_Z + 0.25))
+    sj.prism(bm, [Vector((x, y, 0.0)) for x, y in poly], Z_AXIS * (_V7_FLOOR_2_Z + 0.25))
     return make_obj_from_bm('Heal_ArchNeck', bm)
 
 
@@ -398,19 +440,19 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
         (-0.80, -4.75), (-4.50, -4.45), (-7.45, -2.70),
     ]
     bm_pr = bmesh.new()
-    sj.prism(bm_pr, [Vector((x, y, SHELL_SUBBASE_Z)) for x, y in pav_room_poly],
-             Z_AXIS * (CEIL_PAV_Z - SHELL_SUBBASE_Z))
+    sj.prism(bm_pr, [Vector((x, y, _V7_SHELL_SUBBASE_Z)) for x, y in pav_room_poly],
+             Z_AXIS * (_V7_CEIL_PAV_Z - _V7_SHELL_SUBBASE_Z))
     r_pav = make_obj_from_bm('Room_Pavilion', bm_pr)
 
     # Full-width (1.35 m wide x 2.45 m high) interior foyer-to-tower arched passage behind entry door!
     bm_conn = bmesh.new()
     conn_poly = [(1.60, -3.40), (5.30, -4.05), (5.30, -2.28), (4.15, -2.12), (1.70, -2.02)]
-    sj.prism(bm_conn, [Vector((x, y, SHELL_SUBBASE_Z)) for x, y in conn_poly],
-             Z_AXIS * (FLOOR_2_SOFFIT - SHELL_SUBBASE_Z))
+    sj.prism(bm_conn, [Vector((x, y, _V7_SHELL_SUBBASE_Z)) for x, y in conn_poly],
+             Z_AXIS * (_V7_FLOOR_2_SOFFIT - _V7_SHELL_SUBBASE_Z))
     r_conn = make_obj_from_bm('Room_PavToTower', bm_conn)
 
-    # Recess the curved front veranda sub-base to SHELL_SUBBASE_Z = 0.195 m strictly INSIDE the outer white lip
-    # so entry_steps_plinth (Z=0.280) sits 85 mm cleanly above ceramic with ZERO z-fighting!
+    # Recess the curved front veranda sub-base to _V7_SHELL_SUBBASE_Z = 0.195 m strictly INSIDE the outer white lip
+    # so entry_steps_plinth sits cleanly above ceramic with ZERO z-fighting!
     front_pts = pavilion_front_curve(36)
     veranda_outer = [
         (-8.80, -1.95), (-8.00, -3.50), (-6.65, -4.95), (-4.88, -6.18),
@@ -419,19 +461,18 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
     ]
     veranda_inner = [(float(p[0]), float(p[1])) for p in reversed(front_pts)]
     bm_ver = bmesh.new()
-    sj.prism(bm_ver, [Vector((x, y, SHELL_SUBBASE_Z)) for x, y in (veranda_outer + veranda_inner)],
+    sj.prism(bm_ver, [Vector((x, y, _V7_SHELL_SUBBASE_Z)) for x, y in (veranda_outer + veranda_inner)],
              Z_AXIS * 0.45)
     c_veranda = make_obj_from_bm('Cut_VerandaRecess', bm_ver)
 
     # Tower interior room cylinders (Level 1, Level 2, Level 3 + Stairwell void)
-    r_t1 = make_cylinder_cutter('Room_TowerL1', TOWER_C, TOWER_R_FLOOR - 0.04, SHELL_SUBBASE_Z, FLOOR_2_SOFFIT + 0.09, segs=64)
-    r_t2 = make_cylinder_cutter('Room_TowerL2', TOWER_C, TOWER_R_FLOOR - 0.04, FLOOR_2_Z - 0.08, FLOOR_3_SOFFIT + 0.06, segs=64)
-    r_t3 = make_cylinder_cutter('Room_TowerL3', TOWER_C, TOWER_R_FLOOR - 0.04, FLOOR_3_Z - 0.04, CEIL_3_Z, segs=64)
-    r_well = make_cylinder_cutter('Room_TowerStairWell', STAIR_WELL, STAIR_R_WELL + 0.04,
-                                  FLOOR_1_Z + 0.05, CEIL_3_Z - 0.10, segs=48)
+    r_t1 = make_cylinder_cutter('Room_TowerL1', _V7_TOWER_C, _V7_TOWER_R_FLOOR - 0.04, _V7_SHELL_SUBBASE_Z, _V7_FLOOR_2_SOFFIT + 0.09, segs=64)
+    r_t2 = make_cylinder_cutter('Room_TowerL2', _V7_TOWER_C, _V7_TOWER_R_FLOOR - 0.04, _V7_FLOOR_2_Z - 0.08, _V7_FLOOR_3_SOFFIT + 0.06, segs=64)
+    r_t3 = make_cylinder_cutter('Room_TowerL3', _V7_TOWER_C, _V7_TOWER_R_FLOOR - 0.04, _V7_FLOOR_3_Z - 0.04, _V7_CEIL_3_Z, segs=64)
+    r_well = make_cylinder_cutter('Room_TowerStairWell', _V7_STAIR_WELL, _V7_STAIR_R_WELL + 0.04,
+                                  _V7_FLOOR_1_Z + 0.05, _V7_CEIL_3_Z - 0.10, segs=48)
 
     # Direct pavilion floor recess cut (bypasses outer SDF_offset(-0.34) floor thickening at Z=0.34 m!)
-    # Keeps ceramic sub-base at Z=0.195 m (91 mm BELOW oak floor!) strictly inside outer shell walls!
     pav_floor_cut_poly = [
         (-8.30, -0.75), (-8.30,  1.20), (-7.65,  3.00), (-6.40,  4.70),
         (-4.70,  6.25), (-2.70,  7.40), (-0.70,  8.05), ( 1.15,  8.00),
@@ -440,12 +481,12 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
         (-7.45, -2.70),
     ]
     bm_pfc = bmesh.new()
-    sj.prism(bm_pfc, [Vector((x, y, SHELL_SUBBASE_Z)) for x, y in pav_floor_cut_poly], Z_AXIS * 0.65)
+    sj.prism(bm_pfc, [Vector((x, y, _V7_SHELL_SUBBASE_Z)) for x, y in pav_floor_cut_poly], Z_AXIS * 0.65)
     c_pav_floor = make_obj_from_bm('Cut_PavFloorRecess', bm_pfc)
 
     # --- Exterior Aperture Cutters ---
     n_f = len(front_pts)
-    z_f_lo = np.full(n_f, SHELL_SUBBASE_Z)
+    z_f_lo = np.full(n_f, _V7_SHELL_SUBBASE_Z)
     z_f_hi = np.empty(n_f)
     for i, (px, py) in enumerate(front_pts):
         t = i / (n_f - 1)
@@ -453,11 +494,11 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
         arch_z = 2.90 + 0.32 * math.sin(t * math.pi)
         hit = tripo_bvh.ray_cast(Vector((px, py - 0.65, 11.0)), Vector((0, 0, -1)), 12.0)[0]
         roof_lim = (hit.z - 0.48) if (hit is not None and hit.z > 2.2) else 3.20
-        z_f_hi[i] = max(FLOOR_1_Z + 0.55, min(arch_z, roof_lim))
+        z_f_hi[i] = max(_V7_FLOOR_1_Z + 0.55, min(arch_z, roof_lim))
         if t < 0.14:
-            mid = 0.5 * (FLOOR_1_Z + z_f_hi[i])
-            half = max(0.32, 0.5 * (z_f_hi[i] - FLOOR_1_Z) * left_taper)
-            z_f_lo[i] = max(SHELL_SUBBASE_Z, mid - half)
+            mid = 0.5 * (_V7_FLOOR_1_Z + z_f_hi[i])
+            half = max(0.32, 0.5 * (z_f_hi[i] - _V7_FLOOR_1_Z) * left_taper)
+            z_f_lo[i] = max(_V7_SHELL_SUBBASE_Z, mid - half)
             z_f_hi[i] = mid + half
     for _ in range(4):
         z_f_hi[1:-1] = 0.25 * z_f_hi[:-2] + 0.5 * z_f_hi[1:-1] + 0.25 * z_f_hi[2:]
@@ -466,14 +507,14 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
         'Cut_PavFront', front_pts, z_f_lo, z_f_hi, thickness=4.80, offset_n=1.20
     )
 
-    c_entry_alcove = hst.make_box_cutter('Cut_EntryAlcove', (1.20, -6.20, SHELL_SUBBASE_Z), (3.75, -2.55, 2.95))
+    c_entry_alcove = hst.make_box_cutter('Cut_EntryAlcove', (1.20, -6.20, _V7_SHELL_SUBBASE_Z), (3.75, -2.55, 2.95))
 
     # Rear curved panoramic pavilion window: smooth 36-station stadium/super-ellipse profile!
     rear_pts = pavilion_rear_window_curve(36)
     z_r_lo = np.empty(len(rear_pts))
     z_r_hi = np.empty(len(rear_pts))
-    z_r_mid = 0.5 * (FLOOR_1_Z + 0.34 + 2.74)
-    z_r_half_max = 0.5 * (2.74 - (FLOOR_1_Z + 0.34))
+    z_r_mid = 0.5 * (_V7_FLOOR_1_Z + 0.34 + 2.74)
+    z_r_half_max = 0.5 * (2.74 - (_V7_FLOOR_1_Z + 0.34))
     for i in range(len(rear_pts)):
         # Parameter u in [-1, +1]; smooth super-ellipse (|u|^3.2 + |v|^3.2 = 1) gives crisp rounded ends!
         u = 2.0 * (i / (len(rear_pts) - 1)) - 1.0
@@ -488,24 +529,24 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
     # and trimmed cleanly at +15.5 deg (L1/L2) and +25.5 deg (L3) so ZERO white spine bleeds inside glass!
     # Also stop 40 mm inside crown soffit & L3 ring soffit so ceramic rim edges NEVER notch!
     c_t3_glass = make_wedge_cutter(
-        'Cut_TowerL3Glass', TOWER_C, TOWER_R_FLOOR - 0.65, TOWER_R_OUT + 0.65,
-        -150.0, 25.5, FLOOR_3_Z + 0.01, CEIL_3_Z - 0.02, segs=44
+        'Cut_TowerL3Glass', _V7_TOWER_C, _V7_TOWER_R_FLOOR - 0.65, _V7_TOWER_R_OUT + 0.65,
+        -150.0, 25.5, _V7_FLOOR_3_Z + 0.01, _V7_CEIL_3_Z - 0.02, segs=44
     )
     c_t2_glass = make_wedge_cutter(
-        'Cut_TowerL2Glass', TOWER_C, TOWER_R_FLOOR - 0.65, TOWER_R_OUT + 0.65,
-        -150.0, 15.5, FLOOR_2_Z - 0.04, FLOOR_3_SOFFIT - 0.02, segs=44
+        'Cut_TowerL2Glass', _V7_TOWER_C, _V7_TOWER_R_FLOOR - 0.65, _V7_TOWER_R_OUT + 0.65,
+        -150.0, 15.5, _V7_FLOOR_2_Z - 0.04, _V7_FLOOR_3_SOFFIT - 0.02, segs=44
     )
     bm_t1g = bmesh.new()
     t1_angs = np.linspace(-134.0, 15.5, 40)
     t1_secs = []
     for ad in t1_angs:
         d = polar(ad)
-        z_bot = diagonal_wave_cradle_z(ad) + 0.05
-        z_top = FLOOR_2_Z + 0.02
+        z_bot = _v7_diagonal_wave_cradle_z(ad) + 0.05
+        z_top = _V7_FLOOR_2_Z + 0.02
         if z_top - z_bot < 0.08:
             z_bot = z_top - 0.08
-        p_in = TOWER_C + d * (TOWER_R_FLOOR - 0.70)
-        p_out = TOWER_C + d * (TOWER_R_OUT + 0.65)
+        p_in = _V7_TOWER_C + d * (_V7_TOWER_R_FLOOR - 0.70)
+        p_out = _V7_TOWER_C + d * (_V7_TOWER_R_OUT + 0.65)
         t1_secs.append([
             Vector((p_out.x, p_out.y, z_bot)),
             Vector((p_in.x, p_in.y, z_bot)),
@@ -549,8 +590,8 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
     # Shave Tripo's rough vertical rear tower ribs cleanly off the +Y curved back wall
     # so our rear cedar louvers sit on spotless smooth white ceramic (zero zebra striping!)
     c_rear_ribs = make_wedge_cutter(
-        'Cut_TowerRearRibs', TOWER_C, TOWER_R_OUT + 0.02, TOWER_R_OUT + 0.72,
-        42.0, 134.0, FLOOR_1_Z + 0.02, 8.15, segs=36
+        'Cut_TowerRearRibs', _V7_TOWER_C, _V7_TOWER_R_OUT + 0.02, _V7_TOWER_R_OUT + 0.72,
+        42.0, 134.0, _V7_FLOOR_1_Z + 0.02, 8.15, segs=36
     )
 
     c_ground = hst.make_box_cutter('Cut_Ground', (-12.0, -11.0, -3.0), (12.0, 11.0, 0.01))
@@ -675,6 +716,14 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
         dec.use_collapse_triangulate = True
         bpy.ops.object.modifier_apply(modifier=dec.name)
 
+    # Uniformly scale the spotless carved Class-A ceramic shell by SCALE = 1.22 BEFORE UV projection,
+    # fairing, PV fitting, millwork, helical stair rebuild, collision, and lightmap baking!
+    v_co = np.empty((len(shell_obj.data.vertices), 3), dtype='f4')
+    shell_obj.data.vertices.foreach_get('co', v_co.ravel())
+    v_co *= SCALE
+    shell_obj.data.vertices.foreach_set('co', v_co.ravel())
+    shell_obj.data.update()
+
     shell_obj.data.materials.clear()
     shell_obj.data.materials.append(mats['shell'])
     hst.box_project_uv(shell_obj, scale=0.35)
@@ -703,11 +752,11 @@ def build_tripo_hollow_shell(tripo_path: Path, mats):
     )
     print('Skin fairing:', finish_report, flush=True)
     mesh.calc_loop_triangles()
-    print(f'Class-A Tripo shell_tall: {len(mesh.loop_triangles)} tris', flush=True)
+    print(f'Class-A Tripo shell_tall (V8 x{SCALE:.2f}): {len(mesh.loop_triangles)} tris', flush=True)
 
     meta_geom = {
-        'front_pts': front_pts, 'front_zlo': z_f_lo, 'front_zhi': z_f_hi,
-        'rear_pts': rear_pts, 'rear_zlo': z_r_lo, 'rear_zhi': z_r_hi,
+        'front_pts': front_pts * SCALE, 'front_zlo': z_f_lo * SCALE, 'front_zhi': z_f_hi * SCALE,
+        'rear_pts': rear_pts * SCALE, 'rear_zlo': z_r_lo * SCALE, 'rear_zhi': z_r_hi * SCALE,
         'finish': finish_report,
     }
     return shell_obj, meta_geom
@@ -723,38 +772,43 @@ def build_pv_laminates(shell_obj, mats):
     faces = np.asarray([tri.vertices[:] for tri in shell_obj.data.loop_triangles])
     roof = surface_contacts.upward_triangles(xyz[faces].reshape(-1, 3))
 
-    def sample_roof_zone(x_range, y_range, z_band, mask_fn, step=0.075):
+    def sample_roof_zone(x_range, y_range, z_band, mask_fn, step=0.085):
         pts = []
         for x in np.arange(x_range[0], x_range[1], step):
             for y in np.arange(y_range[0], y_range[1], step):
                 if not mask_fn(x, y):
                     continue
-                p, n, _, _ = tree.ray_cast(Vector((float(x), float(y), z_band[1] + 5.0)), Vector((0, 0, -1)), 15.0)
+                p, n, _, _ = tree.ray_cast(Vector((float(x), float(y), z_band[1] + 5.0)), Vector((0, 0, -1)), 18.0)
                 if p is not None and z_band[0] < p.z < z_band[1] and n.z > 0.76:
                     pts.append([p.x, p.y, p.z])
         return np.asarray(pts, dtype=float)
 
-    # Enlarged lower wave pavilion oval + upper tower crown circle (clean white ceramic margin all around!)
+    # Enlarged lower wave pavilion oval + upper tower crown circle fitted AFTER scaling to 1.22x
+    # (keeps real-world 166 mm monocrystalline cell scale & >= 13.0 mm 5-LOD clearance!)
     pts_lower = sample_roof_zone(
-        (-8.0, -0.8), (-3.6, 4.9), (3.50, 4.95),
-        lambda x, y: ((x + 4.40) / 3.25) ** 2 + ((y - 0.65) / 3.30) ** 2 <= 1.0,
+        (-8.0 * SCALE, -0.8 * SCALE), (-3.6 * SCALE, 4.9 * SCALE), (3.50 * SCALE, 4.95 * SCALE),
+        lambda x, y: ((x + 4.40 * SCALE) / (3.25 * SCALE)) ** 2 + ((y - 0.65 * SCALE) / (3.30 * SCALE)) ** 2 <= 1.0,
     )
     pts_upper = sample_roof_zone(
-        (3.1, 9.8), (-8.6, -1.6), (8.25, 9.15),
-        lambda x, y: math.hypot(x - TOWER_C.x, y - TOWER_C.y) <= 2.82,
+        (3.1 * SCALE, 9.8 * SCALE), (-8.6 * SCALE, -1.6 * SCALE), (8.25 * SCALE, 9.15 * SCALE),
+        lambda x, y: math.hypot(x - TOWER_C.x, y - TOWER_C.y) <= 2.82 * SCALE,
     )
 
     specs = []
+    preflight_lods = []
     parts = [bmesh.new(), bmesh.new()]
     for key, points, band, inset, n, rings in [
-        ('pv_lower', pts_lower, (3.40, 5.05), 0.18, 68, 9),
-        ('pv_upper', pts_upper, (8.15, 9.25), 0.18, 68, 9),
+        ('pv_lower', pts_lower, (3.40 * SCALE, 5.05 * SCALE), 0.20, 68, 9),
+        ('pv_upper', pts_upper, (8.15 * SCALE, 9.25 * SCALE), 0.20, 68, 9),
     ]:
         print(f'  PV [{key}]: {len(points)} sampled roof points', flush=True)
         field = roof_laminate.fit(points, tree, band, inset, n, rings)
         panel, glass, rim, report = roof_laminate.construct(field, 0, tree, roof)
         field['contact'] = report
         print(f'  ROOF {key} LOD0: {report}', flush=True)
+        if report['clearance_guaranteed_m'] < 0.013:
+            raise ValueError(f'PV {key} LOD0 clearance below 13mm: {report["clearance_guaranteed_m"]*1000:.2f}mm')
+        preflight_lods.append({'field': key, 'lod': 0, 'clearance_m': float(report['clearance_guaranteed_m'])})
         specs.append(field)
         u = np.asarray(field['u'])
         axes = np.column_stack((u, [-u[1], u[0]]))
@@ -785,7 +839,11 @@ def build_pv_laminates(shell_obj, mats):
         lod_roof = surface_contacts.upward_triangles(raw_lod)
         for fi, field in enumerate(specs):
             _, _, _, rep = roof_laminate.construct(field, level, lod_tree, lod_roof)
-            print(f'  ROOF preflight field={fi} LOD{level}: clr={rep["clearance_guaranteed_m"]*1000:.1f}mm corr={rep["correction_m"]*1000:.1f}mm', flush=True)
+            clr = float(rep['clearance_guaranteed_m'])
+            print(f'  ROOF preflight field={fi} LOD{level}: clr={clr*1000:.1f}mm corr={rep["correction_m"]*1000:.1f}mm', flush=True)
+            if clr < 0.013:
+                raise ValueError(f'PV field {fi} LOD{level} clearance below 13mm: {clr*1000:.2f}mm')
+            preflight_lods.append({'field': f'pv_{fi}', 'lod': level, 'clearance_m': clr})
         bpy.data.objects.remove(dup, do_unlink=True)
 
     cells = hst.link_mesh('solar_pv_arrays', parts[0], mats['solar'], smooth=False, auto_uv=False)
@@ -794,22 +852,23 @@ def build_pv_laminates(shell_obj, mats):
     edging = hst.link_mesh('solar_pv_frames', parts[1], mats['frame'], sharp_deg=39.0, uv_scale=1.0)
     if BVHTree.FromObject(cells, bpy.context.evaluated_depsgraph_get()).overlap(tree):
         raise ValueError('Photovoltaic surface intersects roof')
-    laminate = dict(support=shell_obj.name, cells=cells.name, edging=edging.name, fields=specs)
+    laminate = dict(support=shell_obj.name, cells=cells.name, edging=edging.name,
+                    fields=specs, preflight_lods=preflight_lods)
     return [cells, edging], laminate
 
 
 # ---------------------------------------------------------------------------
 # Stage 3: Pavilion Curtain Wall, Tower Glazing, Entry Door, & Scribed Cedar Louvers
 # ---------------------------------------------------------------------------
-def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
+def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats, out_dir: Path):
     bvh = BVHTree.FromObject(shell_obj, bpy.context.evaluated_depsgraph_get())
     bm_frame = bmesh.new()
     bm_teal = bmesh.new()
     bm_glass = bmesh.new()
     bm_cedar = bmesh.new()
-    bm_door = bmesh.new()
     bm_led = bmesh.new()
     bm_steel = bmesh.new()
+    door_records = []
 
     def add_mullion(p0, p1, half_w=0.028, half_d=0.048, normal_dir=None):
         p0, p1 = Vector(p0), Vector(p1)
@@ -847,18 +906,18 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
         out_n = Vector((tang.y, -tang.x, 0.0)).normalized()
         zl = float(bay_zlo[k])
         zh = float(bay_zhi[k])
-        hit_up = bvh.ray_cast(Vector((px, py, max(zl + 0.4, zh - 0.5))), Z_AXIS, 1.8)[0]
-        if hit_up is not None and hit_up.z > zl + 0.45:
-            zh = min(zh + 0.18, hit_up.z + 0.03)
+        hit_up = bvh.ray_cast(Vector((px, py, max(zl + 0.5, zh - 0.6))), Z_AXIS, 2.2)[0]
+        if hit_up is not None and hit_up.z > zl + 0.55:
+            zh = min(zh + 0.22, hit_up.z + 0.03)
         bay_zhi[k] = zh
-        add_mullion((px, py, zl - 0.02), (px, py, zh + 0.04), half_w=0.030, half_d=0.052, normal_dir=out_n)
+        add_mullion((px, py, zl - 0.02), (px, py, zh + 0.04), half_w=0.032, half_d=0.056, normal_dir=out_n)
         p_top = Vector((px, py, zh))
         p_bot = Vector((px, py, zl))
         head_ring_f.append([p_top + out_n * dn + Z_AXIS * dz for dn, dz in (
-            (-0.060, -0.040), (0.060, -0.040), (0.060, 0.075), (-0.060, 0.075)
+            (-0.068, -0.045), (0.068, -0.045), (0.068, 0.088), (-0.068, 0.088)
         )])
         sill_ring_f.append([p_bot + out_n * dn + Z_AXIS * dz for dn, dz in (
-            (-0.065, -0.035), (0.065, -0.035), (0.065, 0.015), (-0.065, 0.015)
+            (-0.072, -0.040), (0.072, -0.040), (0.072, 0.018), (-0.072, 0.018)
         )])
     sj.sweep(bm_frame, head_ring_f)
     sj.sweep(bm_frame, sill_ring_f)
@@ -872,9 +931,37 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
         tang = (p1 - p0).normalized()
         out_n = Vector((tang.y, -tang.x, 0.0)).normalized()
         if k == open_bay:
-            for d_track in (-0.045, 0.045):
+            for d_track in (-0.055, 0.055):
                 hst.add_beam(bm_steel, p0 + out_n * d_track + Z_AXIS * (FLOOR_1_OAK + 0.003),
                              p1 + out_n * d_track + Z_AXIS * (FLOOR_1_OAK + 0.003), 0.012, 0.004)
+            # Interactive Pavilion Front Sliding Glass Bay Door (bay 8, slides left cleanly behind bay 7!)
+            p_zt = min(zh0, zh1) - 0.045
+            bm_sf, bm_sg, bm_ss = interactive_doors.build_sliding_glass_leaf_bms(
+                p0, p1, FLOOR_1_Z, p_zt, out_n, track_offset=-0.055, handle_height=1.05, handle_side=0.22,
+            )
+            s_piv = Vector((p0.x, p0.y, FLOOR_1_Z))
+            s_yaw = math.atan2(tang.y, tang.x)
+            s_slide = -(p1 - p0) * 0.94
+            s_glb, s_sha = interactive_doors.export_door_glb(
+                out_dir, 'pavilion_slide',
+                [
+                    ('frame', bm_sf, mats['frame'], False, 35.0, 1.0),
+                    ('glass', bm_sg, mats['glass'], False, 35.0, 0.5),
+                    ('steel', bm_ss, mats['steel'], True, 35.0, 1.0),
+                ],
+                pivot=s_piv, closed_yaw_rad=s_yaw, link_mesh_fn=hst.link_mesh,
+            )
+            door_records.append({
+                'id': 'pavilion_slide', 'glb': str(s_glb), 'glb_sha256': s_sha,
+                'kind': 'sliding', 'initial_open': False,
+                'pivot': [round(s_piv.x, 4), round(s_piv.y, 4), round(s_piv.z, 4)],
+                'closed_yaw_deg': round(math.degrees(s_yaw), 3),
+                'swing_deg': 0.0,
+                'slide': [round(s_slide.x, 4), round(s_slide.y, 4), 0.0],
+                'barrier': [[round(p0.x, 4), round(p0.y, 4)], [round(p1.x, 4), round(p1.y, 4)]],
+                'z_range': [round(FLOOR_1_Z, 3), round(p_zt, 3)],
+                'interact_radius': 2.6, 'sky_vis': 0.78, 'warm_lamp': 0.25, 'ao': 0.90,
+            })
             continue
         bm_glass.faces.new((
             bm_glass.verts.new(p0 + Z_AXIS * zl0),
@@ -919,18 +1006,18 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
 
     teal_loop, frame_loop = [], []
     for p, out_n, d_rad in zip(perim_pts, perim_out, perim_rad):
-        # Keep teal reveal tucked cleanly inside the ceramic wall aperture (zero protruding outer bar!)
+        # Keep teal reveal tucked cleanly inside the 1.22x ceramic wall aperture (zero protruding outer bar!)
         teal_loop.append([
-            p + d_rad * 0.01 + out_n * 0.12,
-            p + d_rad * 0.09 + out_n * 0.13,
-            p + d_rad * 0.10 - out_n * 0.24,
-            p + d_rad * 0.01 - out_n * 0.22,
+            p + d_rad * (0.01 * SCALE) + out_n * (0.12 * SCALE),
+            p + d_rad * (0.09 * SCALE) + out_n * (0.13 * SCALE),
+            p + d_rad * (0.10 * SCALE) - out_n * (0.24 * SCALE),
+            p + d_rad * (0.01 * SCALE) - out_n * (0.22 * SCALE),
         ])
         frame_loop.append([
-            p - d_rad * 0.025 + out_n * 0.055,
-            p + d_rad * 0.045 + out_n * 0.055,
-            p + d_rad * 0.045 - out_n * 0.055,
-            p - d_rad * 0.025 - out_n * 0.055,
+            p - d_rad * (0.025 * SCALE) + out_n * (0.055 * SCALE),
+            p + d_rad * (0.045 * SCALE) + out_n * (0.055 * SCALE),
+            p + d_rad * (0.045 * SCALE) - out_n * (0.055 * SCALE),
+            p - d_rad * (0.025 * SCALE) - out_n * (0.055 * SCALE),
         ])
     sj.sweep(bm_teal, teal_loop, loop=True)
     sj.sweep(bm_frame, frame_loop, loop=True)
@@ -963,53 +1050,83 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
         ))
 
     # 3. Iconic Vertical-Slatted Cedar Entrance Door + LED Strip + Sidelight + Closed Curved Cedar Arch Cheek!
-    door_c = Vector((2.58, -3.55, FLOOR_1_Z))
+    #    Door opening scales cleanly with the 1.22x portal while the pull handle stays at true 1:1 height (1.05 m)!
+    door_c = Vector((2.58 * SCALE, -3.55 * SCALE, FLOOR_1_Z))
     door_u = polar(-12.0)
     door_n = polar(-102.0)
-    dw = 1.18
-    dh = 2.66
+    dw = 1.18 * SCALE
+    dh = 2.66 * SCALE
+    sidelight_w = 0.56 * SCALE
 
     def dpt(x, d, z):
         return door_c + door_u * x + door_n * d + Z_AXIS * z
 
-    leaf_ring = [dpt(-dw * 0.5, 0.04, 0.012), dpt(dw * 0.5, 0.04, 0.012),
-                 dpt(dw * 0.5, 0.04, dh), dpt(-dw * 0.5, 0.04, dh)]
-    sj.prism(bm_door, leaf_ring, -door_n * 0.085)
-    for sign, face_d in ((1.0, 0.041), (-1.0, -0.046)):
-        for sx in np.linspace(-0.48, 0.48, 9):
-            if abs(sx) < 0.06:
+    bm_door = bmesh.new()
+    bm_door_frame = bmesh.new()
+    bm_door_led = bmesh.new()
+    leaf_ring = [dpt(-dw * 0.48, 0.04, 0.012), dpt(dw * 0.48, 0.04, 0.012),
+                 dpt(dw * 0.48, 0.04, dh), dpt(-dw * 0.48, 0.04, dh)]
+    sj.prism(bm_door, leaf_ring, -door_n * 0.082)
+    for sign, face_d in ((1.0, 0.041), (-1.0, -0.043)):
+        for sx in np.linspace(-0.46 * SCALE, 0.46 * SCALE, 11):
+            if abs(sx) < 0.065:
                 continue
-            hst.add_beam(bm_frame, dpt(sx, face_d, 0.02), dpt(sx, face_d, dh - 0.02), 0.003, 0.002, up=door_n)
+            hst.add_beam(bm_door_frame, dpt(sx, face_d, 0.02), dpt(sx, face_d, dh - 0.02), 0.003, 0.002, up=door_n)
         d_ch = face_d + sign * 0.006
-        hst.add_beam(bm_frame, dpt(0.0, d_ch, 0.04), dpt(0.0, d_ch, dh - 0.04), 0.024, 0.010, up=door_n)
-        hst.add_beam(bm_led, dpt(0.0, d_ch + sign * 0.011, 0.06), dpt(0.0, d_ch + sign * 0.011, dh - 0.06), 0.012, 0.003, up=door_n)
-        hx = -0.22
-        for hz in (0.86, 1.56):
-            hst.add_beam(bm_frame, dpt(hx, face_d, hz), dpt(hx, face_d + sign * 0.065, hz), 0.011, 0.011)
-        hst.add_beam(bm_frame, dpt(hx, face_d + sign * 0.065, 0.78), dpt(hx, face_d + sign * 0.065, 1.64), 0.016, 0.014, up=door_n)
-    hst.add_beam(bm_frame, dpt(-dw * 0.5 - 0.03, 0.0, 0.0), dpt(-dw * 0.5 - 0.03, 0.0, dh + 0.06), 0.032, 0.065, up=door_n)
-    hst.add_beam(bm_frame, dpt(dw * 0.5 + 0.03, 0.0, 0.0), dpt(dw * 0.5 + 0.03, 0.0, dh + 0.06), 0.032, 0.065, up=door_n)
-    hst.add_beam(bm_frame, dpt(-dw * 0.5 - 0.06, 0.0, dh + 0.03), dpt(dw * 0.5 + 0.56, 0.0, dh + 0.03), 0.035, 0.065, up=door_n)
-    hst.add_beam(bm_frame, dpt(dw * 0.5 + 0.54, 0.0, 0.0), dpt(dw * 0.5 + 0.54, 0.0, dh + 0.06), 0.032, 0.065, up=door_n)
+        hst.add_beam(bm_door_frame, dpt(0.0, d_ch, 0.04), dpt(0.0, d_ch, dh - 0.04), 0.024, 0.010, up=door_n)
+        hst.add_beam(bm_door_led, dpt(0.0, d_ch + sign * 0.011, 0.06), dpt(0.0, d_ch + sign * 0.011, dh - 0.06), 0.012, 0.003, up=door_n)
+        # True 1:1 adult ergonomic pull handle centered at DOOR_HANDLE_CENTER_Z = 1.05 m above FLOOR_1_Z!
+        hx = -0.24 * SCALE
+        for hz in (DOOR_HANDLE_CENTER_Z - 0.29, DOOR_HANDLE_CENTER_Z + 0.29):
+            hst.add_beam(bm_door_frame, dpt(hx, face_d, hz), dpt(hx, face_d + sign * 0.065, hz), 0.011, 0.011)
+        hst.add_beam(bm_door_frame, dpt(hx, face_d + sign * 0.065, DOOR_HANDLE_CENTER_Z - 0.37),
+                     dpt(hx, face_d + sign * 0.065, DOOR_HANDLE_CENTER_Z + 0.37), 0.016, 0.014, up=door_n)
+    e_piv = dpt(dw * 0.5, 0.0, 0.0)
+    e_u = -door_u
+    e_yaw = math.atan2(e_u.y, e_u.x)
+    e_p0 = dpt(-dw * 0.5, 0.0, 0.0)
+    e_p1 = dpt(dw * 0.5, 0.0, 0.0)
+    e_glb, e_sha = interactive_doors.export_door_glb(
+        out_dir, 'main_entry',
+        [
+            ('wood', bm_door, mats['cedar'], True, 35.0, 0.55),
+            ('frame', bm_door_frame, mats['frame'], False, 35.0, 1.0),
+            ('led', bm_door_led, mats['led'], False, 35.0, 1.0),
+        ],
+        pivot=e_piv, closed_yaw_rad=e_yaw, link_mesh_fn=hst.link_mesh,
+    )
+    door_records.append({
+        'id': 'main_entry', 'glb': str(e_glb), 'glb_sha256': e_sha,
+        'kind': 'hinged', 'initial_open': False,
+        'pivot': [round(e_piv.x, 4), round(e_piv.y, 4), round(e_piv.z, 4)],
+        'closed_yaw_deg': round(math.degrees(e_yaw), 3),
+        'swing_deg': -94.0,
+        'slide': [0.0, 0.0, 0.0],
+        'barrier': [[round(e_p0.x, 4), round(e_p0.y, 4)], [round(e_p1.x, 4), round(e_p1.y, 4)]],
+        'z_range': [round(FLOOR_1_Z, 3), round(FLOOR_1_Z + dh, 3)],
+        'interact_radius': 2.6, 'sky_vis': 0.72, 'warm_lamp': 0.30, 'ao': 0.88,
+    })
+    hst.add_beam(bm_frame, dpt(-dw * 0.5 - 0.03, 0.0, 0.0), dpt(-dw * 0.5 - 0.03, 0.0, dh + 0.06), 0.034, 0.070, up=door_n)
+    hst.add_beam(bm_frame, dpt(dw * 0.5 + 0.03, 0.0, 0.0), dpt(dw * 0.5 + 0.03, 0.0, dh + 0.06), 0.034, 0.070, up=door_n)
+    hst.add_beam(bm_frame, dpt(-dw * 0.5 - 0.06, 0.0, dh + 0.03), dpt(dw * 0.5 + sidelight_w, 0.0, dh + 0.03), 0.038, 0.070, up=door_n)
+    hst.add_beam(bm_frame, dpt(dw * 0.5 + sidelight_w - 0.02, 0.0, 0.0), dpt(dw * 0.5 + sidelight_w - 0.02, 0.0, dh + 0.06), 0.034, 0.070, up=door_n)
     bm_glass.faces.new((
         bm_glass.verts.new(dpt(dw * 0.5 + 0.04, 0.0, 0.02)),
-        bm_glass.verts.new(dpt(dw * 0.5 + 0.52, 0.0, 0.02)),
-        bm_glass.verts.new(dpt(dw * 0.5 + 0.52, 0.0, dh)),
+        bm_glass.verts.new(dpt(dw * 0.5 + sidelight_w - 0.04, 0.0, 0.02)),
+        bm_glass.verts.new(dpt(dw * 0.5 + sidelight_w - 0.04, 0.0, dh)),
         bm_glass.verts.new(dpt(dw * 0.5 + 0.04, 0.0, dh)),
     ))
-    hst.add_beam(bm_steel, dpt(-dw * 0.5 - 0.08, 0.0, 0.008), dpt(dw * 0.5 + 0.56, 0.0, 0.008), 0.14, 0.008)
+    hst.add_beam(bm_steel, dpt(-dw * 0.5 - 0.08, 0.0, 0.008), dpt(dw * 0.5 + sidelight_w, 0.0, 0.008), 0.14, 0.008)
 
     # Closed curved warm vertical-slatted cedar enclosure wall closing the right cheek of the entry arch
-    # (from sidelight right jamb at (3.68, -3.79) sweeping cleanly into the sloping diagonal ceramic wave arch!)
-    # Matches shell_tall-clean.png and seals Tower L1 & the spiral stair 100% weather-tight from the porch!
     cheek_ctrl = np.array([
         [3.66, -3.78],
         [3.92, -4.55],
         [4.12, -5.45],
         [4.28, -6.40],
         [4.38, -7.30],
-    ], dtype=float)
-    n_chk = 18
+    ], dtype=float) * SCALE
+    n_chk = 22
     chk_xy = np.column_stack([
         np.interp(np.linspace(0, 1, n_chk), np.linspace(0, 1, len(cheek_ctrl)), cheek_ctrl[:, 0]),
         np.interp(np.linspace(0, 1, n_chk), np.linspace(0, 1, len(cheek_ctrl)), cheek_ctrl[:, 1]),
@@ -1020,33 +1137,30 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
         p_prev = chk_xy[max(0, i - 1)]
         p_next = chk_xy[min(n_chk - 1, i + 1)]
         tang = Vector((p_next[0] - p_prev[0], p_next[1] - p_prev[1], 0.0)).normalized()
-        # tang points toward -Y (+dx, -dy) -> (-tang.y, tang.x) = (+dy, +dx) points +X (tower);
-        # porch-facing outward normal pointing -X toward front veranda is (tang.y, -tang.x)!
         out_n = Vector((tang.y, -tang.x, 0.0)).normalized()
-        h_up = bvh.ray_cast(Vector((cx, cy, FLOOR_1_Z + 0.25)), Z_AXIS, 3.6)[0]
-        zt = min(FLOOR_2_Z + 0.04, (h_up.z + 0.06) if (h_up and h_up.z > FLOOR_1_Z + 0.4) else 2.80)
+        h_up = bvh.ray_cast(Vector((cx, cy, FLOOR_1_Z + 0.30)), Z_AXIS, 4.6)[0]
+        zt = min(FLOOR_2_Z + 0.05, (h_up.z + 0.07) if (h_up and h_up.z > FLOOR_1_Z + 0.5) else 2.80 * SCALE)
         p = Vector((cx, cy, 0.0))
         chk_secs.append([
-            p + out_n * 0.04 + Z_AXIS * (FLOOR_1_Z - 0.02),
-            p - out_n * 0.14 + Z_AXIS * (FLOOR_1_Z - 0.02),
-            p - out_n * 0.14 + Z_AXIS * zt,
-            p + out_n * 0.04 + Z_AXIS * zt,
+            p + out_n * 0.045 + Z_AXIS * (FLOOR_1_Z - 0.02),
+            p - out_n * 0.16 + Z_AXIS * (FLOOR_1_Z - 0.02),
+            p - out_n * 0.16 + Z_AXIS * zt,
+            p + out_n * 0.045 + Z_AXIS * zt,
         ])
-        # Crisp vertical cedar battens facing the front porch (matching shell_tall-clean.png!)
-        if zt > FLOOR_1_Z + 0.35:
-            hst.add_beam(bm_cedar, p + out_n * 0.062 + Z_AXIS * FLOOR_1_Z,
-                         p + out_n * 0.062 + Z_AXIS * (zt - 0.02), 0.032, 0.028, up=out_n)
+        if zt > FLOOR_1_Z + 0.42:
+            hst.add_beam(bm_cedar, p + out_n * 0.068 + Z_AXIS * FLOOR_1_Z,
+                         p + out_n * 0.068 + Z_AXIS * (zt - 0.02), 0.034, 0.028, up=out_n)
     sj.sweep(bm_cedar, chk_secs)
 
     # Crisp recessed architectural warm cedar transom lintel flush above the entrance door + linear LED strip
     sof_ring = [
-        dpt(-dw * 0.5 - 0.10, 0.22, dh + 0.06),
-        dpt( dw * 0.5 + 0.56, 0.22, dh + 0.06),
-        dpt( dw * 0.5 + 0.56, -0.18, dh + 0.06),
-        dpt(-dw * 0.5 - 0.10, -0.18, dh + 0.06),
+        dpt(-dw * 0.5 - 0.12, 0.26, dh + 0.06),
+        dpt( dw * 0.5 + sidelight_w, 0.26, dh + 0.06),
+        dpt( dw * 0.5 + sidelight_w, -0.22, dh + 0.06),
+        dpt(-dw * 0.5 - 0.12, -0.22, dh + 0.06),
     ]
-    sj.prism(bm_cedar, sof_ring, Z_AXIS * 0.06)
-    hst.add_beam(bm_led, dpt(-dw * 0.48, 0.14, dh + 0.052), dpt(dw * 0.48, 0.14, dh + 0.052), 0.015, 0.007)
+    sj.prism(bm_cedar, sof_ring, Z_AXIS * 0.07)
+    hst.add_beam(bm_led, dpt(-dw * 0.48, 0.16, dh + 0.052), dpt(dw * 0.48, 0.16, dh + 0.052), 0.015, 0.007)
 
     # 4. 3-Storey Cylindrical Panoramic Tower Glazing (L2/L3 extended to -148 deg matching shell_tall-clean.png!)
     def build_tower_glazing_tier(ang0_deg, ang1_deg, nbays, z_bot_fn, z_top_val):
@@ -1085,40 +1199,36 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
     build_tower_glazing_tier(-148.0, 15.0, 10, FLOOR_2_Z, FLOOR_3_SOFFIT)
     build_tower_glazing_tier(-148.0, 25.0, 11, FLOOR_3_Z, CEIL_3_Z)
 
-    # Sleek architectural 90 mm dark-bronze transom band around Level 2 floor slab edge (harmonious with L3 ceramic ribbon!)
+    # Sleek architectural dark-bronze transom band around Level 2 floor slab edge
     f2_angs = np.linspace(-149.0, 16.0, 52)
     f2_secs = []
     for ad in f2_angs:
         d = polar(ad)
-        p = TOWER_C + d * (TOWER_R_GLASS + 0.015)
+        p = TOWER_C + d * (TOWER_R_GLASS + 0.018)
         f2_secs.append([p + d * dn + Z_AXIS * z for dn, z in (
-            (-0.18, FLOOR_2_SOFFIT), (-0.02, FLOOR_2_Z - 0.095), (0.048, FLOOR_2_Z - 0.088),
-            (0.048, FLOOR_2_Z + 0.008), (-0.18, FLOOR_2_Z + 0.008)
+            (-0.22, FLOOR_2_SOFFIT), (-0.02, FLOOR_2_Z - 0.115), (0.055, FLOOR_2_Z - 0.105),
+            (0.055, FLOOR_2_Z + 0.008), (-0.22, FLOOR_2_Z + 0.008)
         )])
     sj.sweep(bm_frame, f2_secs)
 
-    # 5. Sculptural Vertical Warm Cedar Louvers:
-    #    (a) Rising S-wave saddle screen (X = 0.85..3.25) PLUS
-    #    (b) Curved tower west-cheek vertical louvers wrapping seamlessly from saddle (3.25)
-    #        around the tower cylinder (-182 deg -> -150 deg) right up to the L2/L3 glazing mullion!
-    #    ZERO bare wood wall exposed outside!
-    def add_scribed_cedar_fin(cx, cy, z_probe, yaw_deg, half_t=0.044, half_d=0.22):
+    # 5. Sculptural Vertical Warm Cedar Louvers (all raycasts & roof margins scaled cleanly to 1.22x!)
+    def add_scribed_cedar_fin(cx, cy, z_probe, yaw_deg, half_t=0.044 * SCALE, half_d=0.22 * SCALE):
         rot = Matrix.Rotation(math.radians(yaw_deg), 3, 'Z')
         corners_2d = [(-half_t, -half_d), (half_t, -half_d), (half_t, half_d), (-half_t, half_d)]
         bot_pts, top_pts = [], []
         for dx, dy in corners_2d:
             off = rot @ Vector((dx, dy, 0.0))
             qx, qy = cx + off.x, cy + off.y
-            h_up = bvh.ray_cast(Vector((qx, qy, z_probe)), Z_AXIS, 5.2)[0]
-            h_dn = bvh.ray_cast(Vector((qx, qy, z_probe)), -Z_AXIS, 5.2)[0]
+            h_up = bvh.ray_cast(Vector((qx, qy, z_probe)), Z_AXIS, 6.5)[0]
+            h_dn = bvh.ray_cast(Vector((qx, qy, z_probe)), -Z_AXIS, 6.5)[0]
             if h_up is None or h_dn is None:
                 return False
-            h_roof = bvh.ray_cast(Vector((qx, qy, 11.0)), -Z_AXIS, 12.0)[0]
-            zt = h_up.z + 0.025
+            h_roof = bvh.ray_cast(Vector((qx, qy, 11.0 * SCALE)), -Z_AXIS, 12.0 * SCALE)[0]
+            zt = h_up.z + 0.025 * SCALE
             if h_roof is not None:
-                zt = min(zt, h_roof.z - 0.16)
-            zb = h_dn.z - 0.025
-            if zt - zb < 0.30:
+                zt = min(zt, h_roof.z - 0.16 * SCALE)
+            zb = h_dn.z - 0.025 * SCALE
+            if zt - zb < 0.30 * SCALE:
                 return False
             bot_pts.append(Vector((qx, qy, zb)))
             top_pts.append(Vector((qx, qy, zt)))
@@ -1129,50 +1239,49 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
     fins_placed = 0
     for k in range(n_front_fins):
         t = k / (n_front_fins - 1)
-        fx = 0.85 + t * 2.35
-        fy = -4.20 - 0.45 * t
-        h_top = bvh.ray_cast(Vector((fx, fy, 11.0)), -Z_AXIS, 12.0)[0]
-        if h_top is None or h_top.z < 4.75:
+        fx = (0.85 + t * 2.35) * SCALE
+        fy = (-4.20 - 0.45 * t) * SCALE
+        h_top = bvh.ray_cast(Vector((fx, fy, 11.0 * SCALE)), -Z_AXIS, 12.0 * SCALE)[0]
+        if h_top is None or h_top.z < 4.75 * SCALE:
             continue
-        z_mid = 0.5 * (4.20 + (h_top.z - 0.40))
-        if add_scribed_cedar_fin(fx, fy, z_mid, yaw_deg=14.0, half_t=0.044, half_d=0.22):
+        z_mid = 0.5 * (4.20 * SCALE + (h_top.z - 0.40 * SCALE))
+        if add_scribed_cedar_fin(fx, fy, z_mid, yaw_deg=14.0, half_t=0.044 * SCALE, half_d=0.22 * SCALE):
             fins_placed += 1
 
     # Curved tower west-cheek vertical cedar louvers wrapping from -184 deg to -151 deg (L2 & L3!)
-    # seamlessly bridging the front saddle louvers into the left jamb of the panoramic tower glazing!
     cheek_fins = 0
     for ad in np.linspace(-184.0, -151.0, 9):
         d = polar(ad)
-        p = TOWER_C + d * (TOWER_R_GLASS + 0.04)
+        p = TOWER_C + d * (TOWER_R_GLASS + 0.04 * SCALE)
         tang = Z_AXIS.cross(d).normalized()
         for z_bot_c, z_top_c in ((FLOOR_2_Z + 0.02, FLOOR_3_SOFFIT + 0.03), (FLOOR_3_Z - 0.01, CEIL_3_Z + 0.03)):
-            # Also check actual roof height above p so L3 cheek fins never poke out crown!
-            h_rf = bvh.ray_cast(Vector((p.x, p.y, 11.0)), -Z_AXIS, 12.0)[0]
-            zt = min(z_top_c, h_rf.z - 0.22) if (h_rf and h_rf.z > 6.5) else z_top_c
+            h_rf = bvh.ray_cast(Vector((p.x, p.y, 11.0 * SCALE)), -Z_AXIS, 12.0 * SCALE)[0]
+            zt = min(z_top_c, h_rf.z - 0.22 * SCALE) if (h_rf and h_rf.z > 6.5 * SCALE) else z_top_c
             ring = [p + tang * dt + d * dn + Z_AXIS * z_bot_c for dt, dn in (
-                (-0.044, -0.06), (0.044, -0.06), (0.044, 0.14), (-0.044, 0.14)
+                (-0.044 * SCALE, -0.06 * SCALE), (0.044 * SCALE, -0.06 * SCALE),
+                (0.044 * SCALE, 0.14 * SCALE), (-0.044 * SCALE, 0.14 * SCALE),
             )]
             sj.prism(bm_cedar, ring, Z_AXIS * (zt - z_bot_c))
         cheek_fins += 1
     print(f'  Front saddle louvers: {fins_placed}/{n_front_fins}, tower west-cheek louvers: {cheek_fins}', flush=True)
 
-    # Glazed clerestory wedge tucked strictly UNDERNEATH the rising S-wave saddle brow (zero roof poke-through!)
-    cl_xs = np.linspace(0.32, 0.80, 3)
-    cl_y = -3.72
+    # Glazed clerestory wedge tucked strictly UNDERNEATH the rising S-wave saddle brow
+    cl_xs = np.linspace(0.32 * SCALE, 0.80 * SCALE, 3)
+    cl_y = -3.72 * SCALE
     cl_pts = []
     for cx in cl_xs:
-        h_top = bvh.ray_cast(Vector((cx, cl_y, 11.0)), -Z_AXIS, 12.0)[0]
-        h_top_f = bvh.ray_cast(Vector((cx, cl_y - 0.22, 11.0)), -Z_AXIS, 12.0)[0]
-        if h_top is None or h_top_f is None or min(h_top.z, h_top_f.z) < 4.95:
+        h_top = bvh.ray_cast(Vector((cx, cl_y, 11.0 * SCALE)), -Z_AXIS, 12.0 * SCALE)[0]
+        h_top_f = bvh.ray_cast(Vector((cx, cl_y - 0.22 * SCALE, 11.0 * SCALE)), -Z_AXIS, 12.0 * SCALE)[0]
+        if h_top is None or h_top_f is None or min(h_top.z, h_top_f.z) < 4.95 * SCALE:
             continue
-        z_mid = 0.5 * (4.18 + (h_top.z - 0.42))
-        h_up = bvh.ray_cast(Vector((cx, cl_y, z_mid)), Z_AXIS, 4.0)[0]
-        h_dn = bvh.ray_cast(Vector((cx, cl_y, z_mid)), -Z_AXIS, 4.0)[0]
-        zt_cap = min(h_up.z - 0.01, min(h_top.z, h_top_f.z) - 0.30) if h_up else 0.0
-        if h_up and h_dn and zt_cap - h_dn.z > 0.32:
+        z_mid = 0.5 * (4.18 * SCALE + (h_top.z - 0.42 * SCALE))
+        h_up = bvh.ray_cast(Vector((cx, cl_y, z_mid)), Z_AXIS, 5.0)[0]
+        h_dn = bvh.ray_cast(Vector((cx, cl_y, z_mid)), -Z_AXIS, 5.0)[0]
+        zt_cap = min(h_up.z - 0.01, min(h_top.z, h_top_f.z) - 0.30 * SCALE) if h_up else 0.0
+        if h_up and h_dn and zt_cap - h_dn.z > 0.32 * SCALE:
             cl_pts.append((cx, cl_y, h_dn.z - 0.02, zt_cap))
     for i, (cx, cy, zb, zt) in enumerate(cl_pts):
-        add_mullion((cx, cy, zb), (cx, cy, zt), half_w=0.024, half_d=0.042, normal_dir=Vector((0, -1, 0)))
+        add_mullion((cx, cy, zb), (cx, cy, zt), half_w=0.026, half_d=0.046, normal_dir=Vector((0, -1, 0)))
         if i + 1 < len(cl_pts):
             nx, ny, nzb, nzt = cl_pts[i + 1]
             bm_glass.faces.new((
@@ -1183,37 +1292,37 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
             ))
 
     # Rear curved vertical cedar louver screen wrapping the smooth shaved +Y back of the tower
-    # (46..124 deg covers the full curved tower rear seamlessly into the neck!)
     rear_fins = 0
     for k in range(20):
         ad = 46.0 + k * (78.0 / 19.0)
         d = polar(ad)
-        p = TOWER_C + d * (TOWER_R_OUT + 0.10)
-        h_roof = bvh.ray_cast(Vector((p.x, p.y, 11.0)), -Z_AXIS, 12.0)[0]
-        z_top_fin = min(8.16, (h_roof.z - 0.28) if (h_roof and h_roof.z > 6.0) else 8.14)
+        p = TOWER_C + d * (TOWER_R_OUT + 0.10 * SCALE)
+        h_roof = bvh.ray_cast(Vector((p.x, p.y, 11.0 * SCALE)), -Z_AXIS, 12.0 * SCALE)[0]
+        z_top_fin = min(8.16 * SCALE, (h_roof.z - 0.28 * SCALE) if (h_roof and h_roof.z > 6.0 * SCALE) else 8.14 * SCALE)
         z_bot_fin = FLOOR_1_Z + 0.04
         tang = Z_AXIS.cross(d).normalized()
         ring = [p + tang * dt + d * dn + Z_AXIS * z_bot_fin for dt, dn in (
-            (-0.045, -0.04), (0.045, -0.04), (0.045, 0.15), (-0.045, 0.15)
+            (-0.045 * SCALE, -0.04 * SCALE), (0.045 * SCALE, -0.04 * SCALE),
+            (0.045 * SCALE, 0.15 * SCALE), (-0.045 * SCALE, 0.15 * SCALE),
         )]
         sj.prism(bm_cedar, ring, Z_AXIS * (z_top_fin - z_bot_fin))
-        for zb in (0.45, FLOOR_2_Z, FLOOR_3_Z, z_top_fin - 0.15):
-            hst.add_beam(bm_frame, p - d * 0.14 + Z_AXIS * zb, p + d * 0.04 + Z_AXIS * zb, 0.018, 0.018)
+        for zb in (0.45 * SCALE, FLOOR_2_Z, FLOOR_3_Z, z_top_fin - 0.18):
+            hst.add_beam(bm_frame, p - d * (0.14 * SCALE) + Z_AXIS * zb, p + d * (0.04 * SCALE) + Z_AXIS * zb, 0.020, 0.020)
         rear_fins += 1
     print(f'  Rear tower cedar louvers mounted: {rear_fins}', flush=True)
 
-    for bm in (bm_frame, bm_teal, bm_cedar, bm_door, bm_led, bm_steel):
+    for bm in (bm_frame, bm_teal, bm_cedar, bm_led, bm_steel):
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     # Orient every single-sided architectural glass quad consistently OUTWARD (never flipped inward!)
     bm_glass.normal_update()
     for f in bm_glass.faces:
         c = f.calc_center_median()
-        if c.x > 3.0 and c.y < -1.0:
+        if c.x > 3.0 * SCALE and c.y < -1.0 * SCALE:
             out_dir = Vector((c.x - TOWER_C.x, c.y - TOWER_C.y, 0.0))
-        elif c.y > 3.0:
-            out_dir = Vector((c.x + 2.5, c.y - 1.5, 0.0))  # rear window outward (+Y)
+        elif c.y > 3.0 * SCALE:
+            out_dir = Vector((c.x + 2.5 * SCALE, c.y - 1.5 * SCALE, 0.0))  # rear window outward (+Y)
         else:
-            out_dir = Vector((0.0, -1.0, 0.0))             # front pavilion & clerestory outward (-Y)
+            out_dir = Vector((0.0, -1.0, 0.0))                             # front pavilion & clerestory outward (-Y)
         if f.normal.dot(out_dir) < 0:
             f.normal_flip()
 
@@ -1222,10 +1331,9 @@ def build_exterior_glazing_door_and_louvers(shell_obj, meta_geom, mats):
         hst.link_mesh('glazing_frames', bm_frame, mats['frame'], smooth=False, uv_scale=1.0),
         hst.link_mesh('architectural_glass', bm_glass, mats['glass'], smooth=False, uv_scale=0.5),
         hst.link_mesh('cedar_louvers', bm_cedar, mats['cedar'], smooth=True, sharp_deg=35.0, uv_scale=0.6),
-        hst.link_mesh('entry_door_leaf', bm_door, mats['cedar'], smooth=True, sharp_deg=35.0, uv_scale=0.55),
         hst.link_mesh('arch_led_coves', bm_led, mats['led'], smooth=False, uv_scale=1.0),
         hst.link_mesh('arch_steel_hardware', bm_steel, mats['steel'], smooth=True, sharp_deg=35.0, uv_scale=1.0),
-    ]
+    ], door_records
 
 
 # ---------------------------------------------------------------------------
@@ -1239,13 +1347,13 @@ def build_plinth_and_foundation(shell_obj, meta_geom, mats):
     bm_boll_l = bmesh.new()
     bm_skirt = bmesh.new()
 
-    # 1. Sweeping pale-stone front entry veranda & plinth (Z = FLOOR_1_Z = 0.280 m, 85 mm above recessed ceramic!)
+    # 1. Sweeping pale-stone front entry veranda & plinth (Z = FLOOR_1_Z = 0.342 m, 104 mm above recessed ceramic!)
     f_pts = meta_geom['front_pts']
-    plinth_outer = [
+    plinth_outer = [(x * SCALE, y * SCALE) for x, y in [
         (-8.82, -1.94), (-8.02, -3.50), (-6.68, -4.96), (-4.90, -6.20),
         (-2.84, -7.24), (-0.66, -8.04), ( 1.42, -8.64), ( 3.42, -8.94),
         ( 4.46, -8.76), ( 4.20, -6.72), ( 3.65, -3.50),
-    ]
+    ]]
     plinth_inner = [(float(p[0]), float(p[1])) for p in reversed(f_pts)]
     plinth_ring = [Vector((x, y, FLOOR_1_Z)) for x, y in (plinth_outer + plinth_inner)]
     sj.floors(bm_plinth, plinth_ring)
@@ -1253,24 +1361,49 @@ def build_plinth_and_foundation(shell_obj, meta_geom, mats):
     plinth_bot_v = [bm_plinth.verts.new(Vector((p.x, p.y, 0.14))) for p in plinth_ring]
     sj.connect(bm_plinth, plinth_top_v, plinth_bot_v, loop=True)
 
-    # Wide curved arrival step/sill at Z = Z_ENTRY_SILL = 0.15 m receiving the city access path!
-    sill_poly = [
-        Vector((0.35, -9.20, 0.0)),
-        Vector((1.45, -9.52, 0.0)),
-        Vector((2.80, -9.58, 0.0)),
-        Vector((4.15, -9.48, 0.0)),
-        Vector((4.95, -9.12, 0.0)),
-        Vector((4.60, -8.35, 0.0)),
-        Vector((0.55, -7.90, 0.0)),
+    # Wide 3-step curved travertine arrival cascade (0.160 -> 0.212 -> 0.277 -> 0.342 m):
+    # Step 1 sits +2.0 cm proud of Exolune's 0.140 m access path; every riser <= 0.065 m,
+    # and Step 2->Step 1 drop (0.052 m) stays strictly below WalkController's 0.055 m non-deck ledge rule!
+    sill3_poly = [
+        Vector((0.40 * SCALE, -8.88 * SCALE, 0.0)),
+        Vector((1.45 * SCALE, -9.11 * SCALE, 0.0)),
+        Vector((2.80 * SCALE, -9.16 * SCALE, 0.0)),
+        Vector((4.12 * SCALE, -9.08 * SCALE, 0.0)),
+        Vector((4.80 * SCALE, -8.82 * SCALE, 0.0)),
+        Vector((4.55 * SCALE, -8.15 * SCALE, 0.0)),
+        Vector((0.60 * SCALE, -7.80 * SCALE, 0.0)),
     ]
-    sj.top_slab(bm_plinth, sill_poly, Z_ENTRY_SILL, -0.10, bevel=0.012)
+    sj.top_slab(bm_plinth, sill3_poly, Z_ENTRY_SILL_3, -0.10, bevel=0.010)
+
+    sill2_poly = [
+        Vector((0.30 * SCALE, -9.16 * SCALE, 0.0)),
+        Vector((1.45 * SCALE, -9.41 * SCALE, 0.0)),
+        Vector((2.80 * SCALE, -9.48 * SCALE, 0.0)),
+        Vector((4.16 * SCALE, -9.38 * SCALE, 0.0)),
+        Vector((4.92 * SCALE, -9.06 * SCALE, 0.0)),
+        Vector((4.62 * SCALE, -8.40 * SCALE, 0.0)),
+        Vector((0.48 * SCALE, -8.15 * SCALE, 0.0)),
+    ]
+    sj.top_slab(bm_plinth, sill2_poly, Z_ENTRY_SILL_2, -0.10, bevel=0.010)
+
+    sill1_poly = [
+        Vector((0.18 * SCALE, -9.44 * SCALE, 0.0)),
+        Vector((1.45 * SCALE, -9.72 * SCALE, 0.0)),
+        Vector((2.80 * SCALE, -9.79 * SCALE, 0.0)),
+        Vector((4.20 * SCALE, -9.68 * SCALE, 0.0)),
+        Vector((5.04 * SCALE, -9.30 * SCALE, 0.0)),
+        Vector((4.70 * SCALE, -8.70 * SCALE, 0.0)),
+        Vector((0.36 * SCALE, -8.50 * SCALE, 0.0)),
+    ]
+    sj.top_slab(bm_plinth, sill1_poly, Z_ENTRY_SILL_1, -0.10, bevel=0.010)
 
     for i in range(len(plinth_outer) - 3):
-        p0 = Vector((plinth_outer[i][0], plinth_outer[i][1], 0.15))
-        p1 = Vector((plinth_outer[i + 1][0], plinth_outer[i + 1][1], 0.15))
+        p0 = Vector((plinth_outer[i][0], plinth_outer[i][1], 0.20))
+        p1 = Vector((plinth_outer[i + 1][0], plinth_outer[i + 1][1], 0.20))
         hst.add_beam(bm_tled, p0, p1, 0.018, 0.012)
 
-    for bx, by in ((0.45, -9.25), (4.85, -9.15), (-4.20, -7.05)):
+    # True 1:1 human-scale garden bollards flanking the 3-step curved stone arrival cascade
+    for bx, by in ((0.05 * SCALE, -9.45 * SCALE), (5.12 * SCALE, -9.32 * SCALE), (-4.20 * SCALE, -7.05 * SCALE)):
         for bm_t, rad, z1, z2 in (
             (bm_boll_m, 0.056, -0.10, 0.39),
             (bm_boll_l, 0.042, 0.385, 0.52),
@@ -1280,16 +1413,16 @@ def build_plinth_and_foundation(shell_obj, meta_geom, mats):
             sj.prism(bm_t, [Vector((bx + rad * math.cos(a), by + rad * math.sin(a), z1))
                             for a in np.linspace(0, math.tau, 14, endpoint=False)], Z_AXIS * (z2 - z1))
 
-    # 2. Buried hillside retaining skirt (foundation_plinth, Z = +0.18 down to SKIRT_BOTTOM_Z = -1.80 m)
+    # 2. Buried hillside retaining skirt (foundation_plinth, top below steps/shell, bottom strictly SKIRT_BOTTOM_Z = -1.80 m)
     sk_top, sk_bot = [], []
     for k in range(84):
         a = math.tau * k / 84
         d = Vector((-math.cos(a), -math.sin(a), 0.0))
-        origin = Vector((14.0 * math.cos(a), 14.0 * math.sin(a), 0.22))
-        hit = bvh.ray_cast(origin, d, 22.0)[0]
+        origin = Vector((14.5 * SCALE * math.cos(a), 14.5 * SCALE * math.sin(a), 0.22 * SCALE))
+        hit = bvh.ray_cast(origin, d, 28.0)[0]
         if hit is not None:
-            p = hit + d * 0.24
-            head_z = 0.08 if (p.y < -7.5 and 0.0 < p.x < 5.2) else 0.18
+            p = hit + d * (0.24 * SCALE)
+            head_z = 0.07 if (p.y < -7.5 * SCALE and 0.0 < p.x < 5.2 * SCALE) else 0.20
             sk_top.append(bm_skirt.verts.new((p.x, p.y, head_z)))
             sk_bot.append(bm_skirt.verts.new((p.x * 0.99, p.y * 0.99, SKIRT_BOTTOM_Z)))
     if len(sk_top) >= 8:
@@ -1326,71 +1459,75 @@ def build_interior_millwork(shell_obj, meta_geom, mats):
     bm_st_glass = bmesh.new()
     bm_curt = bmesh.new()
 
-    # 1. Continuous Ground Interior Warm Oak Floor (Z = FLOOR_1_OAK = 0.286 m, 91 mm above ceramic sub-base!)
+    # 1. Continuous Ground Interior Warm Oak Floor (Z = FLOOR_1_OAK = 0.349 m, 111 mm above ceramic sub-base!)
     f_pts = meta_geom['front_pts']
     gf_poly = [(float(p[0]), float(p[1])) for p in f_pts]
-    gf_poly.extend([(3.55, -3.55), (3.92, -4.55), (4.15, -5.60)])
+    gf_poly.extend([(x * SCALE, y * SCALE) for x, y in ((3.55, -3.55), (3.92, -4.55), (4.15, -5.60))])
     for ad in np.linspace(-138.0, 118.0, 32):
         p = TOWER_C + polar(ad) * TOWER_R_FLOOR
         gf_poly.append((p.x, p.y))
-    gf_poly.extend([
+    gf_poly.extend([(x * SCALE, y * SCALE) for x, y in (
         ( 2.80,  0.50), ( 2.75,  4.80), ( 2.40,  7.40), ( 1.20,  8.65),
         (-0.90,  8.75), (-3.20,  8.00), (-5.25,  6.75), (-6.95,  5.10),
         (-8.20,  3.25), (-8.85,  1.25), (-8.80, -0.75),
-    ])
+    )])
     sj.floors(bm_gf, [Vector((x, y, FLOOR_1_OAK)) for x, y in gf_poly])
     objs.append(hst.link_mesh('interior_ground_floor', bm_gf, mats['oak'], smooth=False, uv_scale=0.45))
 
     # 2. Tower Level 2 & Level 3 Circular Oak Floor Slabs with Exact 260-deg Open Stairwell Cutout
-    #    (Seamless flush oak floor & soffit over the solid -145..-45 deg landing sector — zero floating pie-slice!)
     def stair_well_hole(z_val, r_out=STAIR_R_WELL - 0.02, r_in=STAIR_R_IN + 0.01, cw=True):
         pts = [STAIR_WELL + polar(a) * r_out + Z_AXIS * z_val for a in np.linspace(STAIR_END_DEG, STAIR_START_DEG, 36)]
         pts.extend(STAIR_WELL + polar(a) * r_in + Z_AXIS * z_val for a in np.linspace(STAIR_START_DEG, STAIR_END_DEG, 16))
         return list(reversed(pts)) if cw else pts
 
     def make_tower_floor_with_well(bm_target, z_top, z_bot, r_floor=TOWER_R_FLOOR, trim_porch=False):
+        from mathutils.geometry import tessellate_polygon
+
         def ring_pt(k, z_val):
             p = TOWER_C + polar(k * 7.5) * r_floor + Z_AXIS * z_val
-            if trim_porch and p.x < 3.72 and p.y < -3.45:
-                p.x = 3.72
+            if trim_porch and p.x < 3.72 * SCALE and p.y < -3.45 * SCALE:
+                p.x = 3.72 * SCALE
             return p
 
         outer_ring = [ring_pt(k, z_top) for k in range(48)]
         well_ring = stair_well_hole(z_top, cw=True)
         sj.floors(bm_target, outer_ring, well_ring)
-        outer_bot = [ring_pt(-k, z_bot) for k in range(48)]
-        well_bot = stair_well_hole(z_bot, cw=False)
-        bm_tmp = bmesh.new()
-        sj.floors(bm_tmp, outer_bot, well_bot)
-        for f in bm_tmp.faces:
-            f.normal_flip()
-        vmap = {v.index: bm_ceil_oak.verts.new(v.co) for v in bm_tmp.verts}
-        for f in bm_tmp.faces:
+
+        # Solid, watertight downward-facing oak ceiling soffit at exact z_bot (zero dropped faces / loose verts!)
+        outer_bot = [ring_pt(k, z_bot) for k in range(48)]
+        well_bot = stair_well_hole(z_bot, cw=True)
+        loops = [outer_bot, well_bot]
+        bot_verts = [bm_ceil_oak.verts.new(p) for path in loops for p in path]
+        for tri in tessellate_polygon(loops):
             try:
-                bm_ceil_oak.faces.new([vmap[v.index] for v in f.verts])
+                f = bm_ceil_oak.faces.new([bot_verts[i] for i in tri])
+                f.normal_update()
+                if f.normal.z > 0:
+                    f.normal_flip()
             except ValueError:
                 pass
-        bm_tmp.free()
 
     make_tower_floor_with_well(bm_f2, FLOOR_2_Z, FLOOR_2_SOFFIT, r_floor=TOWER_R_FLOOR + 0.04, trim_porch=True)
-    make_tower_floor_with_well(bm_f3, FLOOR_3_Z + 0.004, FLOOR_3_SOFFIT, r_floor=TOWER_R_FLOOR + 0.04, trim_porch=False)
+    make_tower_floor_with_well(bm_f3, FLOOR_3_OAK, FLOOR_3_SOFFIT, r_floor=TOWER_R_FLOOR + 0.04, trim_porch=False)
     objs.append(hst.link_mesh('interior_tower_floor_2', bm_f2, mats['oak'], smooth=False, uv_scale=0.45))
     objs.append(hst.link_mesh('interior_tower_floor_3', bm_f3, mats['oak'], smooth=False, uv_scale=0.45))
 
     # 3. Warm Oak Interior Feature Walls + Illuminated Architectural Built-In Shelving Niches
-    #    Frames BOTH the east pavilion wall AND the rear-right wall beside the panoramic rear window
-    #    so the interior seen through the front glass glows with rich golden timber depth (shell_tall-clean.png)!
-    wx = 2.38
+    wx = PAV_NICHE_X
+    wall_top = CEIL_PAV_Z - 0.04 * SCALE
     res = bmesh.ops.create_cube(bm_wood_wall, size=1.0)
     bmesh.ops.transform(bm_wood_wall,
-                        matrix=Matrix.Translation((wx, 2.35, 0.5 * (FLOOR_1_OAK + CEIL_PAV_Z - 0.04)))
-                        @ Matrix.Diagonal((0.12, 8.30, CEIL_PAV_Z - 0.04 - FLOOR_1_OAK, 1.0)), verts=res['verts'])
-    for sy0, sy1 in ((-1.15, 1.45), (2.25, 4.85)):
+                        matrix=Matrix.Translation((wx, 2.35 * SCALE, 0.5 * (FLOOR_1_OAK + wall_top)))
+                        @ Matrix.Diagonal((0.14, 8.30 * SCALE, wall_top - FLOOR_1_OAK, 1.0)), verts=res['verts'])
+    base_h = (PAV_SHELF_ZS[0] - 0.02) - FLOOR_1_OAK
+    cheek_z0 = FLOOR_1_OAK
+    cheek_z1 = PAV_SHELF_ZS[-1] + 0.08
+    for sy0, sy1 in ((-1.15 * SCALE, 1.45 * SCALE), (2.25 * SCALE, 4.85 * SCALE)):
         rb = bmesh.ops.create_cube(bm_wood_wall, size=1.0)
         bmesh.ops.transform(bm_wood_wall,
-                            matrix=Matrix.Translation((wx - 0.22, 0.5 * (sy0 + sy1), FLOOR_1_OAK + 0.30))
-                            @ Matrix.Diagonal((0.38, sy1 - sy0, 0.60, 1.0)), verts=rb['verts'])
-        for sz in (0.94, 1.40, 1.86, 2.32):
+                            matrix=Matrix.Translation((wx - 0.22, 0.5 * (sy0 + sy1), FLOOR_1_OAK + 0.5 * base_h))
+                            @ Matrix.Diagonal((0.38, sy1 - sy0, base_h, 1.0)), verts=rb['verts'])
+        for sz in PAV_SHELF_ZS:
             rs = bmesh.ops.create_cube(bm_wood_wall, size=1.0)
             bmesh.ops.transform(bm_wood_wall,
                                 matrix=Matrix.Translation((wx - 0.19, 0.5 * (sy0 + sy1), sz))
@@ -1400,28 +1537,27 @@ def build_interior_millwork(shell_obj, meta_geom, mats):
         for sy_cheek in (sy0, sy1):
             rc = bmesh.ops.create_cube(bm_wood_wall, size=1.0)
             bmesh.ops.transform(bm_wood_wall,
-                                matrix=Matrix.Translation((wx - 0.19, sy_cheek, 1.63))
-                                @ Matrix.Diagonal((0.36, 0.045, 1.48, 1.0)), verts=rc['verts'])
+                                matrix=Matrix.Translation((wx - 0.19, sy_cheek, 0.5 * (cheek_z0 + cheek_z1)))
+                                @ Matrix.Diagonal((0.36, 0.045, cheek_z1 - cheek_z0, 1.0)), verts=rc['verts'])
 
-    # Warm oak feature paneling + illuminated display alcove along the rear-right wall (X = 0.55..2.35, Y = 6.35)
-    # framing the right side of the rounded rear panoramic window!
-    wy_rear = 6.38
+    # Warm oak feature paneling + illuminated display alcove along the rear-right wall
+    wy_rear = PAV_REAR_WALL_Y
     res_rw = bmesh.ops.create_cube(bm_wood_wall, size=1.0)
     bmesh.ops.transform(bm_wood_wall,
-                        matrix=Matrix.Translation((1.42, wy_rear, 0.5 * (FLOOR_1_OAK + CEIL_PAV_Z - 0.04)))
-                        @ Matrix.Diagonal((1.92, 0.12, CEIL_PAV_Z - 0.04 - FLOOR_1_OAK, 1.0)), verts=res_rw['verts'])
-    for sz in (0.94, 1.40, 1.86, 2.32):
+                        matrix=Matrix.Translation((1.42 * SCALE, wy_rear, 0.5 * (FLOOR_1_OAK + wall_top)))
+                        @ Matrix.Diagonal((1.92 * SCALE, 0.14, wall_top - FLOOR_1_OAK, 1.0)), verts=res_rw['verts'])
+    for sz in PAV_SHELF_ZS:
         rs = bmesh.ops.create_cube(bm_wood_wall, size=1.0)
         bmesh.ops.transform(bm_wood_wall,
-                            matrix=Matrix.Translation((1.38, wy_rear - 0.18, sz))
-                            @ Matrix.Diagonal((1.62, 0.32, 0.036, 1.0)), verts=rs['verts'])
-        hst.add_beam(bm_ceil_led, (0.65, wy_rear - 0.10, sz - 0.022),
-                     (2.10, wy_rear - 0.10, sz - 0.022), 0.009, 0.005)
+                            matrix=Matrix.Translation((1.38 * SCALE, wy_rear - 0.18, sz))
+                            @ Matrix.Diagonal((1.62 * SCALE, 0.34, 0.036, 1.0)), verts=rs['verts'])
+        hst.add_beam(bm_ceil_led, (0.65 * SCALE, wy_rear - 0.10, sz - 0.022),
+                     (2.10 * SCALE, wy_rear - 0.10, sz - 0.022), 0.009, 0.005)
     # Warm curved oak soffit band & sill apron framing the rounded rear panoramic window from inside!
     r_pts = meta_geom['rear_pts']
     r_zlo = meta_geom['rear_zlo']
     r_zhi = meta_geom['rear_zhi']
-    for z_arr, dz_off in ((r_zlo, -0.05), (r_zhi, 0.05)):
+    for z_arr, dz_off in ((r_zlo, -0.05 * SCALE), (r_zhi, 0.05 * SCALE)):
         trim_secs = []
         for i in range(len(r_pts)):
             p = Vector((r_pts[i][0], r_pts[i][1], float(z_arr[i]) + dz_off))
@@ -1430,7 +1566,8 @@ def build_interior_millwork(shell_obj, meta_geom, mats):
             tang = Vector((p_next[0] - p_prev[0], p_next[1] - p_prev[1], 0.0)).normalized()
             in_n = Vector((tang.y, -tang.x, 0.0)).normalized()
             trim_secs.append([p + in_n * dn + Z_AXIS * dz for dn, dz in (
-                (0.24, -0.045), (0.38, -0.045), (0.38, 0.045), (0.24, 0.045)
+                (0.24 * SCALE, -0.045 * SCALE), (0.38 * SCALE, -0.045 * SCALE),
+                (0.38 * SCALE,  0.045 * SCALE), (0.24 * SCALE,  0.045 * SCALE),
             )])
         sj.sweep(bm_wood_wall, trim_secs)
 
@@ -1452,29 +1589,28 @@ def build_interior_millwork(shell_obj, meta_geom, mats):
 
     add_tower_wood_lining(17.0, 108.0, FLOOR_1_OAK, FLOOR_2_SOFFIT)
     add_tower_wood_lining(17.0, 208.0, FLOOR_2_Z, FLOOR_3_SOFFIT)
-    add_tower_wood_lining(27.0, 208.0, FLOOR_3_Z, CEIL_3_Z)
+    add_tower_wood_lining(27.0, 208.0, FLOOR_3_OAK, CEIL_3_Z)
 
-    # Built-in curved library shelves inside Tower L1 & L2 with warm indirect LED strips!
+    # Built-in curved library shelves inside Tower L1 & L2 at 1:1 human-ergonomic heights!
     for z_levels, ang_start, ang_end in [
-        ((0.92, 1.38, 1.84, 2.28), 32.0, 80.0),
-        ((3.42, 3.86, 4.30, 4.72), 30.0, 82.0),
+        (TOWER_L1_SHELF_ZS, 32.0, 80.0),
+        (TOWER_L2_SHELF_ZS, 30.0, 82.0),
     ]:
         for sz in z_levels:
             sh_secs = []
             for ad in np.linspace(ang_start, ang_end, 14):
                 d = polar(ad)
-                p0 = TOWER_C + d * (TOWER_R_FLOOR - 0.48)
-                p1 = TOWER_C + d * (TOWER_R_FLOOR - 0.18)
+                p0 = TOWER_C + d * (TOWER_SHELF_R_MID - 0.18)
+                p1 = TOWER_C + d * (TOWER_SHELF_R_MID + 0.18)
                 sh_secs.append([Vector((p0.x, p0.y, sz - 0.016)), Vector((p1.x, p1.y, sz - 0.016)),
                                 Vector((p1.x, p1.y, sz + 0.016)), Vector((p0.x, p0.y, sz + 0.016))])
             sj.sweep(bm_wood_wall, sh_secs)
 
     # 4. Signature Glowing Oval & Circular Recessed Warm LED Ceiling Light Rings!
-    #    Tower L1 & L2 rings centered at (7.02, -5.88) R=1.02/1.08 m -> 100% CLEAR of stairwell void!
     def add_ceiling_led_halo(cx, cy, z_ceil, rx, ry, band_w=0.09, segs=48, with_medallion=True):
         if with_medallion:
-            ring_m = [bm_ceil_oak.verts.new((cx + (rx + 0.42) * math.cos(math.tau * k / segs),
-                                             cy + (ry + 0.42) * math.sin(math.tau * k / segs), z_ceil))
+            ring_m = [bm_ceil_oak.verts.new((cx + (rx + 0.42 * SCALE) * math.cos(math.tau * k / segs),
+                                             cy + (ry + 0.42 * SCALE) * math.sin(math.tau * k / segs), z_ceil))
                       for k in range(segs)]
             f_m = bm_ceil_oak.faces.new(list(reversed(ring_m)))
             f_m.normal_update()
@@ -1494,63 +1630,69 @@ def build_interior_millwork(shell_obj, meta_geom, mats):
                 f.normal_flip()
 
     # Ground Pavilion double-loop oval LED halo
-    add_ceiling_led_halo(-2.60, 0.25, CEIL_PAV_Z - 0.04, rx=3.10, ry=1.95, band_w=0.09, with_medallion=True)
-    add_ceiling_led_halo(-2.60, 0.25, CEIL_PAV_Z - 0.04, rx=1.75, ry=1.05, band_w=0.075, with_medallion=False)
-    # Tower Level 1 circular glowing LED ring (>= 0.50 m clean oak margin clear of steel stair collar!)
-    add_ceiling_led_halo(6.95, -6.30, FLOOR_2_SOFFIT - 0.015, rx=0.84, ry=0.84, band_w=0.078, with_medallion=False)
-    # Tower Level 2 circular glowing LED ring (>= 0.45 m clean oak margin clear of L3 stairwell!)
-    add_ceiling_led_halo(6.92, -6.28, FLOOR_3_SOFFIT - 0.015, rx=0.90, ry=0.90, band_w=0.082, with_medallion=False)
+    add_ceiling_led_halo(-2.60 * SCALE, 0.25 * SCALE, CEIL_PAV_Z - 0.04 * SCALE,
+                         rx=3.10 * SCALE, ry=1.95 * SCALE, band_w=0.10, with_medallion=True)
+    add_ceiling_led_halo(-2.60 * SCALE, 0.25 * SCALE, CEIL_PAV_Z - 0.04 * SCALE,
+                         rx=1.75 * SCALE, ry=1.05 * SCALE, band_w=0.085, with_medallion=False)
+    # Tower Level 1 circular glowing LED ring (clear of steel stair collar!)
+    add_ceiling_led_halo(6.95 * SCALE, -6.30 * SCALE, FLOOR_2_SOFFIT - 0.015,
+                         rx=0.84 * SCALE, ry=0.84 * SCALE, band_w=0.085, with_medallion=False)
+    # Tower Level 2 circular glowing LED ring (clear of L3 stairwell!)
+    add_ceiling_led_halo(6.92 * SCALE, -6.28 * SCALE, FLOOR_3_SOFFIT - 0.015,
+                         rx=0.90 * SCALE, ry=0.90 * SCALE, band_w=0.090, with_medallion=False)
     # Tower Level 3 grand panoramic circular glowing LED ring (solid crown ceiling!)
-    add_ceiling_led_halo(TOWER_C.x + 0.12, TOWER_C.y - 0.12, CEIL_3_Z - 0.015,
-                         rx=1.68, ry=1.68, band_w=0.105, with_medallion=True)
+    add_ceiling_led_halo(TOWER_C.x + 0.12 * SCALE, TOWER_C.y - 0.12 * SCALE, CEIL_3_Z - 0.015,
+                         rx=1.68 * SCALE, ry=1.68 * SCALE, band_w=0.115, with_medallion=True)
 
     # 5. Sculptural 3-Storey Double-Flight Helical Oak/Steel/Glass Staircase
+    #    Rebuilt 1:1 between scaled floors with 20 + 21 treads (risers 0.156 m / 0.154 m <= 0.168 m)
+    #    and true 1:1 1.02 m handrail & glass guard height!
     def tread_at(flight, idx):
         n_r = STAIR_RISERS_1 if flight == 1 else STAIR_RISERS_2
         z0 = FLOOR_1_OAK if flight == 1 else FLOOR_2_Z
-        z1 = FLOOR_2_Z if flight == 1 else FLOOR_3_Z
+        z1 = FLOOR_2_Z if flight == 1 else FLOOR_3_OAK
         a = STAIR_START_DEG + (STAIR_END_DEG - STAIR_START_DEG) * (idx / n_r)
         z = z0 + (z1 - z0) * (idx / n_r)
         return a, z
 
     sj.prism(bm_st_steel,
              [STAIR_WELL + polar(i * 18) * STAIR_R_IN + Z_AXIS * (FLOOR_1_Z - 0.02) for i in range(20)],
-             Z_AXIS * (FLOOR_3_Z + 1.05 - FLOOR_1_Z))
+             Z_AXIS * (FLOOR_3_OAK + STAIR_HANDRAIL_H + 0.03 - FLOOR_1_Z))
 
     hand_sec = [(0.030 * math.cos(i * math.tau / 8), 0.026 * math.sin(i * math.tau / 8)) for i in range(8)]
     shoe_sec = [(-0.018, -0.024), (0.018, -0.024), (0.018, 0.024), (-0.018, 0.024)]
-    stringer_sec = [(-0.052, -0.052), (0.052, -0.052), (0.052, 0.052), (-0.052, 0.052)]
+    stringer_sec = [(-0.055, -0.055), (0.055, -0.055), (0.055, 0.055), (-0.055, 0.055)]
+    r_stringer = 0.5 * (STAIR_R_IN + STAIR_R_OUT)
 
     for flight in (1, 2):
         n_r = STAIR_RISERS_1 if flight == 1 else STAIR_RISERS_2
-        z_top_fl = FLOOR_2_Z if flight == 1 else FLOOR_3_Z
         for j in range(n_r):
             a0, _ = tread_at(flight, j)
             a1, zt = tread_at(flight, j + 1)
-            fp = [STAIR_WELL + polar(t) * STAIR_R_OUT for t in np.linspace(a1 - 0.6, a0 + 0.6, 4)]
-            fp.extend((STAIR_WELL + polar(a0 + 0.6) * STAIR_R_IN, STAIR_WELL + polar(a1 - 0.6) * STAIR_R_IN))
-            sj.top_slab(bm_st_oak, fp, zt, zt - 0.052, 0.007)
-            ctr = STAIR_WELL + polar(0.5 * (a0 + a1)) * 0.68
-            sj.prism(bm_st_steel, [ctr + polar(t) * 0.042 + Z_AXIS * (zt - 0.155) for t in range(0, 360, 45)],
-                     Z_AXIS * 0.105)
+            fp = [STAIR_WELL + polar(t) * STAIR_R_OUT for t in np.linspace(a1 - 0.5, a0 + 0.5, 4)]
+            fp.extend((STAIR_WELL + polar(a0 + 0.5) * STAIR_R_IN, STAIR_WELL + polar(a1 - 0.5) * STAIR_R_IN))
+            sj.top_slab(bm_st_oak, fp, zt, zt - 0.050, 0.007)
+            ctr = STAIR_WELL + polar(0.5 * (a0 + a1)) * r_stringer
+            sj.prism(bm_st_steel, [ctr + polar(t) * 0.042 + Z_AXIS * (zt - 0.145) for t in range(0, 360, 45)],
+                     Z_AXIS * 0.098)
 
         def helix(bm_t, r_h, z_off, sec):
             sj.sweep(bm_t, [[STAIR_WELL + polar(a) * (r_h + dx) + Z_AXIS * (h + z_off + dz) for dx, dz in sec]
                             for a, h in (tread_at(flight, k * 0.5) for k in range(2 * n_r + 1))])
 
-        helix(bm_st_steel, 0.68, -0.070, stringer_sec)
-        helix(bm_st_oak, STAIR_R_OUT, 0.98, hand_sec)
-        helix(bm_st_oak, STAIR_R_IN + 0.02, 0.98, hand_sec)
+        helix(bm_st_steel, r_stringer, -0.070, stringer_sec)
+        helix(bm_st_oak, STAIR_R_OUT, STAIR_HANDRAIL_H, hand_sec)
+        helix(bm_st_oak, STAIR_R_IN + 0.02, STAIR_HANDRAIL_H, hand_sec)
         helix(bm_st_steel, STAIR_R_OUT, 0.042, shoe_sec)
-        g_cols = [[STAIR_WELL + polar(a) * (STAIR_R_OUT + 0.004) + Z_AXIS * (h + dz) for dz in (0.01, 0.97)]
+        g_cols = [[STAIR_WELL + polar(a) * (STAIR_R_OUT + 0.004) + Z_AXIS * (h + dz) for dz in (0.01, STAIR_HANDRAIL_H - 0.01)]
                   for a, h in (tread_at(flight, k * 0.5) for k in range(2 * n_r + 1))]
         sj.sweep(bm_st_glass, g_cols, closed=False)
 
-    for z_fl, z_sof in ((FLOOR_2_Z, FLOOR_2_SOFFIT), (FLOOR_3_Z, FLOOR_3_SOFFIT)):
+    for z_fl, z_sof in ((FLOOR_2_Z, FLOOR_2_SOFFIT), (FLOOR_3_OAK, FLOOR_3_SOFFIT)):
         guard_angs = np.linspace(STAIR_END_DEG, STAIR_START_DEG, 44)
         rim = [STAIR_WELL + polar(a) * (STAIR_R_WELL + 0.01) + Z_AXIS * z_fl for a in guard_angs]
-        sj.sweep(bm_st_glass, [[p, p + Z_AXIS * 0.98] for p in rim], closed=False)
-        for bm_t, h_off, shape in ((bm_st_oak, 0.99, hand_sec), (bm_st_steel, 0.022, shoe_sec)):
+        sj.sweep(bm_st_glass, [[p, p + Z_AXIS * (STAIR_HANDRAIL_H - 0.01)] for p in rim], closed=False)
+        for bm_t, h_off, shape in ((bm_st_oak, STAIR_HANDRAIL_H, hand_sec), (bm_st_steel, 0.022, shoe_sec)):
             sj.sweep(bm_t, [[p + polar(a) * dx + Z_AXIS * (h_off + dz) for dx, dz in shape]
                             for p, a in zip(rim, guard_angs)])
         # Brushed steel fascia framing ONLY the open 260-deg stairwell cutout + its two radial return edges!
@@ -1563,7 +1705,6 @@ def build_interior_millwork(shell_obj, meta_geom, mats):
             t_e = Z_AXIS.cross(d_e).normalized()
             p0 = STAIR_WELL + d_e * STAIR_R_IN
             p1 = STAIR_WELL + d_e * (STAIR_R_WELL + 0.03)
-            z_mid = 0.5 * (z_fl + z_sof)
             sj.sweep(bm_st_steel, [
                 [p + t_e * dt + Z_AXIS * h for dt, h in (
                     (-0.028, z_fl - 0.005), (0.028, z_fl - 0.005), (0.028, z_sof), (-0.028, z_sof)
@@ -1582,8 +1723,8 @@ def build_interior_millwork(shell_obj, meta_geom, mats):
     bay_xy = meta_geom['bay_xy']
     bay_zhi = meta_geom['bay_zhi']
     for bay_k, shift_u, yaw_d, w_c in [
-        (1, 0.24, -44.0, 0.56),   # Left oval mullion jamb
-        (8, -0.26,  18.0, 0.52),  # Mullion immediately left of open sliding entry bay!
+        (1, 0.24 * SCALE, -44.0, 0.56 * SCALE),   # Left oval mullion jamb
+        (8, -0.26 * SCALE, 18.0, 0.52 * SCALE),   # Mullion immediately left of open sliding entry bay!
     ]:
         px, py = bay_xy[bay_k]
         zt = float(bay_zhi[bay_k]) - 0.02
@@ -1656,7 +1797,7 @@ def export_walkable_collision_and_spec(shell_obj, out_dir: Path):
 
     for flight, n_r, z0, z1 in (
         (1, STAIR_RISERS_1, FLOOR_1_OAK, FLOOR_2_Z),
-        (2, STAIR_RISERS_2, FLOOR_2_Z, FLOOR_3_Z),
+        (2, STAIR_RISERS_2, FLOOR_2_Z, FLOOR_3_OAK),
     ):
         rows = []
         for k in range(2 * n_r + 1):
@@ -1669,7 +1810,7 @@ def export_walkable_collision_and_spec(shell_obj, out_dir: Path):
                     for a in np.linspace(-145.0, STAIR_END_DEG, 12)]
         add_strip(fan_rows)
 
-    for name in ('architectural_glass', 'entry_door_leaf', 'staircase_glass', 'interior_wood_walls', 'cedar_louvers'):
+    for name in ('architectural_glass', 'staircase_glass', 'interior_wood_walls', 'cedar_louvers'):
         o = bpy.data.objects.get(name)
         if o:
             add_mesh_tris(o, wall_tris, nz_max=0.45)
@@ -1691,49 +1832,73 @@ def export_walkable_collision_and_spec(shell_obj, out_dir: Path):
     col_path.write_text(json.dumps({'walk_triangles': walk_tris, 'wall_triangles': wall_tris}), encoding='utf8')
     print(f'COLLISION {col_path}: {len(walk_tris)} walk tris, {len(wall_tris)} wall tris', flush=True)
 
-    r_walk = 0.66
+    r_walk = 0.5 * (STAIR_R_IN + STAIR_R_OUT)
     pts = [
-        [2.80, -9.40, Z_ENTRY_SILL],
-        [2.40, -8.50, FLOOR_1_Z],
-        [1.55, -6.50, FLOOR_1_Z],
-        [1.38, -4.75, FLOOR_1_Z],
-        [1.38, -3.55, FLOOR_1_OAK],
-        [1.45, -2.75, FLOOR_1_OAK],
-        [2.65, -2.75, FLOOR_1_OAK],
-        [4.20, -2.95, FLOOR_1_OAK],
-        [4.50, -4.15, FLOOR_1_OAK],
-        [5.12, -5.08, FLOOR_1_OAK],
-        [5.72, -4.64, FLOOR_1_OAK],
+        [round(PRIMARY_ENTRY[0], 3), round(PRIMARY_ENTRY[1], 3), Z_ENTRY_SILL_1],
+        [round(2.74 * SCALE, 3), round(-9.32 * SCALE, 3), Z_ENTRY_SILL_2],
+        [round(2.65 * SCALE, 3), round(-9.01 * SCALE, 3), Z_ENTRY_SILL_3],
+        [round(2.40 * SCALE, 3), round(-8.50 * SCALE, 3), FLOOR_1_Z],
+        [round(1.55 * SCALE, 3), round(-6.50 * SCALE, 3), FLOOR_1_Z],
+        [round(1.38 * SCALE, 3), round(-4.75 * SCALE, 3), FLOOR_1_Z],
+        [round(1.38 * SCALE, 3), round(-3.55 * SCALE, 3), FLOOR_1_OAK],
+        [round(1.45 * SCALE, 3), round(-2.75 * SCALE, 3), FLOOR_1_OAK],
+        [round(2.65 * SCALE, 3), round(-2.75 * SCALE, 3), FLOOR_1_OAK],
+        [round(4.20 * SCALE, 3), round(-2.95 * SCALE, 3), FLOOR_1_OAK],
+        [round(4.50 * SCALE, 3), round(-4.15 * SCALE, 3), FLOOR_1_OAK],
+        [round(5.12 * SCALE, 3), round(-5.08 * SCALE, 3), FLOOR_1_OAK],
+        [round(5.72 * SCALE, 3), round(-4.64 * SCALE, 3), FLOOR_1_OAK],
     ]
-    for k in range(36):
-        t = k / 35.0
+    for k in range(44):
+        t = k / 43.0
         a = STAIR_START_DEG + (STAIR_END_DEG - STAIR_START_DEG) * t
         z = FLOOR_1_OAK + (FLOOR_2_Z - FLOOR_1_OAK) * t
         p = STAIR_WELL + polar(a) * r_walk
         pts.append([round(p.x, 3), round(p.y, 3), round(z, 3)])
-    # Smooth L2 landing transition staying right in the center of the open -145..-45 deg sector (>= 0.48 m clear of guards!)
-    for a_deg, r_l in ((-68.0, 0.72), (-85.0, 0.82), (-105.0, 0.82), (-122.0, 0.72)):
+    # Smooth L2 landing transition staying right in the center of the open -145..-45 deg sector
+    for a_deg, r_l in ((-68.0, 0.72 * SCALE), (-85.0, 0.82 * SCALE), (-105.0, 0.82 * SCALE), (-122.0, 0.72 * SCALE)):
         p = STAIR_WELL + polar(a_deg) * r_l
         pts.append([round(p.x, 3), round(p.y, 3), round(FLOOR_2_Z, 3)])
-    for k in range(36):
-        t = k / 35.0
+    for k in range(44):
+        t = k / 43.0
         a = STAIR_START_DEG + (STAIR_END_DEG - STAIR_START_DEG) * t
-        z = FLOOR_2_Z + (FLOOR_3_Z - FLOOR_2_Z) * t
+        z = FLOOR_2_Z + (FLOOR_3_OAK - FLOOR_2_Z) * t
         p = STAIR_WELL + polar(a) * r_walk
         pts.append([round(p.x, 3), round(p.y, 3), round(z, 3)])
-    for a_deg, r_l in ((-72.0, 0.82), (-85.0, 1.55)):
+    for a_deg, r_l in ((-72.0, 0.82 * SCALE), (-85.0, 1.55 * SCALE)):
         p = STAIR_WELL + polar(a_deg) * r_l
-        pts.append([round(p.x, 3), round(p.y, 3), round(FLOOR_3_Z, 3)])
-    pts.append([6.45, -5.90, FLOOR_3_Z])
+        pts.append([round(p.x, 3), round(p.y, 3), round(FLOOR_3_OAK, 3)])
+    pts.append([round(6.45 * SCALE, 3), round(-5.90 * SCALE, 3), round(FLOOR_3_OAK, 3)])
+    pts_main_entry = [
+        [round(PRIMARY_ENTRY[0], 3), round(PRIMARY_ENTRY[1], 3), Z_ENTRY_SILL_1],
+        [round(2.74 * SCALE, 3), round(-9.32 * SCALE, 3), Z_ENTRY_SILL_2],
+        [round(2.65 * SCALE, 3), round(-9.01 * SCALE, 3), Z_ENTRY_SILL_3],
+        [round(2.40 * SCALE, 3), round(-8.50 * SCALE, 3), FLOOR_1_Z],
+        [round(2.42 * SCALE, 3), round(-5.25 * SCALE, 3), FLOOR_1_Z],
+        [2.96, -5.15, FLOOR_1_Z],           # approach main cedar + LED entrance door
+        [3.15, -4.33, FLOOR_1_OAK],         # straight through opened main cedar entrance door!
+        [3.25, -3.55, FLOOR_1_OAK],         # inside foyer behind main door
+        [round(2.65 * SCALE, 3), round(-2.75 * SCALE, 3), FLOOR_1_OAK],
+    ]
     walk_spec = {
         'id': 'shell_tall',
-        'routes': [{'name': 'ground_to_tower_l3', 'points': pts}],
+        'routes': [
+            {'name': 'ground_to_tower_l3', 'points': pts},
+            {'name': 'main_entry_door_to_foyer', 'points': pts_main_entry},
+        ],
+        'door_checks': [
+            {'name': 'main_entry',     'from': [2.96, -5.15, FLOOR_1_Z], 'to': [3.30, -3.50, FLOOR_1_OAK]},
+            {'name': 'pavilion_slide', 'from': [round(1.38 * SCALE, 3), round(-4.75 * SCALE, 3), FLOOR_1_Z],
+             'to': [round(1.38 * SCALE, 3), round(-2.90 * SCALE, 3), FLOOR_1_OAK]},
+        ],
         'barriers': [
-            {'name': 'closed_pavilion_glass', 'from': [-3.0, -6.2, FLOOR_1_Z], 'to': [-3.0, -3.5, FLOOR_1_Z]},
-            {'name': 'closed_entry_door', 'from': [2.58, -4.8, FLOOR_1_Z], 'to': [2.58, -2.5, FLOOR_1_Z]},
-            {'name': 'closed_entry_cheek', 'from': [3.40, -5.4, FLOOR_1_Z], 'to': [4.80, -5.4, FLOOR_1_Z]},
-            {'name': 'closed_tower_l3_glass', 'from': [6.46, -6.8, FLOOR_3_Z], 'to': [6.46, -9.5, FLOOR_3_Z]},
-            {'name': 'stairwell_l3_guard', 'from': [7.80, -3.72, FLOOR_3_Z], 'to': [6.20, -3.72, FLOOR_3_Z]},
+            {'name': 'closed_pavilion_glass', 'from': [round(-3.0 * SCALE, 3), round(-6.2 * SCALE, 3), FLOOR_1_Z],
+             'to': [round(-3.0 * SCALE, 3), round(-3.5 * SCALE, 3), FLOOR_1_Z]},
+            {'name': 'closed_entry_cheek', 'from': [round(3.40 * SCALE, 3), round(-5.4 * SCALE, 3), FLOOR_1_Z],
+             'to': [round(4.80 * SCALE, 3), round(-5.4 * SCALE, 3), FLOOR_1_Z]},
+            {'name': 'closed_tower_l3_glass', 'from': [round(6.46 * SCALE, 3), round(-6.8 * SCALE, 3), FLOOR_3_OAK],
+             'to': [round(6.46 * SCALE, 3), round(-9.5 * SCALE, 3), FLOOR_3_OAK]},
+            {'name': 'stairwell_l3_guard', 'from': [round(7.80 * SCALE, 3), round(-3.72 * SCALE, 3), FLOOR_3_OAK],
+             'to': [round(6.20 * SCALE, 3), round(-3.72 * SCALE, 3), FLOOR_3_OAK]},
         ],
     }
     (out_dir / 'walk_spec.json').write_text(json.dumps(walk_spec, indent=2) + '\n', encoding='utf8')
@@ -1889,7 +2054,7 @@ def bake_lightmap(all_objs, out_dir: Path, size=1024, samples=160):
         scene.render.bake.use_clear = True
 
         bm_g = bmesh.new()
-        bmesh.ops.create_grid(bm_g, x_segments=1, y_segments=1, size=56.0)
+        bmesh.ops.create_grid(bm_g, x_segments=1, y_segments=1, size=72.0)
         g_mat = bpy.data.materials.new('_BakeGround')
         g_mat.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.16, 0.20, 0.10, 1.0)
         g_mat.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.95
@@ -2007,16 +2172,17 @@ def bake_lightmap(all_objs, out_dir: Path, size=1024, samples=160):
             bsdf.inputs['Emission Strength'].default_value = val * 1.65
 
         bake_lights = []
+        e_scale = SCALE * SCALE
         for lname, loc, energy, radius in [
-            ('_BL_PavSofa', (-4.90, 0.20, 2.85), 450, 0.90),
-            ('_BL_PavDining', (-2.15, -1.25, 2.85), 450, 0.85),
-            ('_BL_PavRear', (-1.20, 3.80, 2.85), 350, 0.70),
-            ('_BL_PavEast', (1.20, 1.20, 2.75), 300, 0.55),
-            ('_BL_Entry', (2.55, -4.40, 2.72), 240, 0.45),
-            ('_BL_TowerL1', (6.85, -5.65, 2.38), 340, 0.65),
-            ('_BL_TowerL2', (6.85, -5.55, 4.78), 440, 0.70),
-            ('_BL_TowerL3', (6.65, -5.35, 7.72), 480, 0.75),
-            ('_BL_Saddle', (2.10, -4.60, 5.40), 150, 0.50),
+            ('_BL_PavSofa',   (-4.90 * SCALE,  0.20 * SCALE, 2.85 * SCALE), 450 * e_scale, 0.90 * SCALE),
+            ('_BL_PavDining', (-2.15 * SCALE, -1.25 * SCALE, 2.85 * SCALE), 450 * e_scale, 0.85 * SCALE),
+            ('_BL_PavRear',   (-1.20 * SCALE,  3.80 * SCALE, 2.85 * SCALE), 350 * e_scale, 0.70 * SCALE),
+            ('_BL_PavEast',   ( 1.20 * SCALE,  1.20 * SCALE, 2.75 * SCALE), 300 * e_scale, 0.55 * SCALE),
+            ('_BL_Entry',     ( 2.55 * SCALE, -4.40 * SCALE, 2.72 * SCALE), 240 * e_scale, 0.45 * SCALE),
+            ('_BL_TowerL1',   ( 6.85 * SCALE, -5.65 * SCALE, 2.38 * SCALE), 340 * e_scale, 0.65 * SCALE),
+            ('_BL_TowerL2',   ( 6.85 * SCALE, -5.55 * SCALE, 4.78 * SCALE), 440 * e_scale, 0.70 * SCALE),
+            ('_BL_TowerL3',   ( 6.65 * SCALE, -5.35 * SCALE, 7.72 * SCALE), 480 * e_scale, 0.75 * SCALE),
+            ('_BL_Saddle',    ( 2.10 * SCALE, -4.60 * SCALE, 5.40 * SCALE), 150 * e_scale, 0.50 * SCALE),
         ]:
             ld = bpy.data.lights.new(lname, 'POINT')
             ld.energy = energy
@@ -2067,6 +2233,87 @@ def bake_lightmap(all_objs, out_dir: Path, size=1024, samples=160):
     return lm_path
 
 
+def measure_human_scale(shell_obj):
+    """Measure live BVH ceiling clearances and 1:1 architectural datums for automated verification."""
+    deps = bpy.context.evaluated_depsgraph_get()
+    ceil_trees = []
+    for name in ('Tripo_Carved_Shell', 'ceiling_oak_soffits', 'ceiling_led_halos',
+                 'interior_tower_floor_2', 'interior_tower_floor_3'):
+        o = bpy.data.objects.get(name)
+        if o:
+            ceil_trees.append(BVHTree.FromObject(o, deps))
+
+    def measure_clear(xy_list, z_floor):
+        vals = []
+        for x, y in xy_list:
+            ray = Vector((x, y, z_floor + 0.25))
+            hits = [t.ray_cast(ray, Z_AXIS, 6.0)[0] for t in ceil_trees]
+            zs = [h.z for h in hits if h is not None and h.z > z_floor + 0.50]
+            if zs:
+                vals.append(min(zs) - z_floor)
+        return round(min(vals), 4) if vals else 0.0
+
+    pav_clear = measure_clear([
+        (-4.8 * SCALE, 0.2 * SCALE),
+        (-2.15 * SCALE, -1.25 * SCALE),
+        (-1.4 * SCALE, 3.2 * SCALE),
+        (0.5 * SCALE, 1.5 * SCALE),
+    ], FLOOR_1_OAK)
+    t1_clear = measure_clear([
+        (7.4 * SCALE, -6.4 * SCALE),
+        (6.4 * SCALE, -7.2 * SCALE),
+        (8.1 * SCALE, -5.4 * SCALE),
+    ], FLOOR_1_OAK)
+    t2_clear = measure_clear([
+        (7.4 * SCALE, -6.4 * SCALE),
+        (6.4 * SCALE, -7.2 * SCALE),
+        (8.1 * SCALE, -5.4 * SCALE),
+    ], FLOOR_2_Z)
+    t3_clear = measure_clear([
+        (7.4 * SCALE, -6.4 * SCALE),
+        (6.4 * SCALE, -7.2 * SCALE),
+        (8.1 * SCALE, -5.4 * SCALE),
+    ], FLOOR_3_OAK)
+
+    skirt = bpy.data.objects.get('foundation_plinth')
+    skirt_z_min = round(min(v.co.z for v in skirt.data.vertices), 4) if skirt else None
+    riser_1 = round((FLOOR_2_Z - FLOOR_1_OAK) / STAIR_RISERS_1, 4)
+    riser_2 = round((FLOOR_3_OAK - FLOOR_2_Z) / STAIR_RISERS_2, 4)
+    report = {
+        'scale_factor': SCALE,
+        'ceilings_clear_m': {
+            'pavilion': pav_clear,
+            'tower_l1': t1_clear,
+            'tower_l2': t2_clear,
+            'tower_l3': t3_clear,
+        },
+        'storey_floors_z': {
+            'veranda': FLOOR_1_Z,
+            'pavilion_and_tower_l1': FLOOR_1_OAK,
+            'tower_l2': FLOOR_2_Z,
+            'tower_l3': FLOOR_3_OAK,
+        },
+        'stair_risers_m': {
+            'flight_1': riser_1,
+            'flight_2': riser_2,
+            'treads_1': STAIR_RISERS_1,
+            'treads_2': STAIR_RISERS_2,
+        },
+        'threshold_risers_m': {
+            'ground_to_step1': round(Z_ENTRY_SILL_1 - 0.0, 4),
+            'step1_to_step2': round(Z_ENTRY_SILL_2 - Z_ENTRY_SILL_1, 4),
+            'step2_to_step3': round(Z_ENTRY_SILL_3 - Z_ENTRY_SILL_2, 4),
+            'step3_to_veranda': round(FLOOR_1_Z - Z_ENTRY_SILL_3, 4),
+            'veranda_to_oak': round(FLOOR_1_OAK - FLOOR_1_Z, 4),
+        },
+        'stair_guard_height_m': STAIR_HANDRAIL_H,
+        'door_handle_center_above_plinth_m': DOOR_HANDLE_CENTER_Z,
+        'skirt_bottom_z_m': skirt_z_min,
+    }
+    print('HUMAN-SCALE AUDIT:', json.dumps(report), flush=True)
+    return report
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out', type=Path, required=True)
@@ -2091,7 +2338,8 @@ def main():
                 node.inputs['A'].default_value = (*warm_linen, 1.0)
     shell, meta_geom = build_tripo_hollow_shell(a.tripo, mats)
     pv_objs, laminate = build_pv_laminates(shell, mats)
-    ext_objs = build_exterior_glazing_door_and_louvers(shell, meta_geom, mats)
+    ext_objs, door_records = build_exterior_glazing_door_and_louvers(shell, meta_geom, mats, a.out)
+    doors_path, doors_sha = interactive_doors.write_doors_manifest(a.out, door_records)
     plinth_objs = build_plinth_and_foundation(shell, meta_geom, mats)
     int_objs = build_interior_millwork(shell, meta_geom, mats)
 
@@ -2111,6 +2359,7 @@ def main():
     if total_tris >= 60000:
         raise ValueError(f'Fitted architecture exceeds the <60,000 LOD0 budget ({total_tris})')
 
+    human_scale = measure_human_scale(shell)
     col_path = export_walkable_collision_and_spec(shell, a.out)
     lm_path = bake_lightmap(all_objs, a.out, size=1024, samples=a.bake_samples) if a.bake else None
 
@@ -2158,6 +2407,8 @@ def main():
         'lightmap_sha256': hst.sha256_file(lm_path) if lm_path else None,
         'collision': str(col_path),
         'collision_sha256': hst.sha256_file(col_path),
+        'doors': str(doors_path),
+        'doors_sha256': doors_sha,
         'props': None,
         'props_sha256': None,
         'scans_dir': str(a.scans),
@@ -2165,10 +2416,12 @@ def main():
         'master_sha256': hst.sha256_file(a.out / 'master.glb'),
         'roof_laminate': laminate,
         'shell_finish': meta_geom['finish'],
+        'human_scale': human_scale,
         'bake_samples': a.bake_samples if a.bake else None,
         'lightmap_packing': bpy.context.scene.get('lighting_pack'),
         'tools': {
             Path(__file__).name: hst.sha256_file(Path(__file__)),
+            'interactive_doors.py': hst.sha256_file(Path(interactive_doors.__file__)),
             'hero_shell_tripo.py': hst.sha256_file(Path(hst.__file__)),
             'shell_finish.py': hst.sha256_file(Path(shell_finish.__file__)),
             'shell_joinery.py': hst.sha256_file(Path(sj.__file__)),

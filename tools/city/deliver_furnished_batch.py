@@ -79,9 +79,10 @@ def main():
     parser.add_argument("--blender-threads", type=int, default=6)
     parser.add_argument("--tool-dir", type=Path, action="append", default=[], help="Extra tools/city dirs for verifying unmerged worker script hashes")
     parser.add_argument("--skip-validate", action="store_true", help="Skip 4-seed validate.py during rapid test cooks")
+    parser.add_argument("--check-scale", action="store_true", help="Record human-scale height/footprint/furniture summary in provenance.json")
     a = parser.parse_args()
 
-    tool_dirs = [HERE] + [p.resolve() for p in a.tool_dir]
+    tool_dirs = [p.resolve() for p in a.tool_dir] + [HERE]
     # Also allow read-only hash lookup of worker-owned scripts in sibling swarm worktrees before merge.
     wt_root = HERE.parents[2]
     if wt_root.is_dir():
@@ -150,10 +151,13 @@ def main():
         if not tools_map:
             raise ValueError(f"{key}: source.json has empty tools fingerprint map")
         for filename, sha in tools_map.items():
-            resolved = next((d / filename for d in tool_dirs if (d / filename).is_file()), None)
-            if resolved is None:
+            candidates = [d / filename for d in tool_dirs if (d / filename).is_file()]
+            if not candidates:
                 raise FileNotFoundError(f"{key}: tool {filename} not found in {[str(d) for d in tool_dirs]}")
-            check(resolved, sha)
+            matched = next((c for c in candidates if digest(c) == sha), None)
+            if matched is None:
+                found = {str(c): digest(c) for c in candidates}
+                raise ValueError(f"{key}: tool hash mismatch for {filename}: expected {sha}, found {found}")
 
         old_source_path = Path(override[key]).parent / "source.json"
         old = read(old_source_path)
@@ -180,6 +184,10 @@ def main():
             draft_sha256=proposed["tripo_source_sha256"],
             source_sha256=digest(source_json),
             master_sha256=proposed["master_sha256"],
+            width_m=round(hi[0] - lo[0], 3),
+            depth_m=round(hi[1] - lo[1], 3),
+            height_m=round(hi[2], 3),
+            bounds_z_up=proposed["bounds_z_up"],
             proposed=proposed,
         )
 
@@ -247,10 +255,26 @@ def main():
             col_doc = read(col_path)
             col_walk = len(col_doc.get("walk_triangles", []))
             col_wall = len(col_doc.get("wall_triangles", []))
+        door_count = 0
+        if smeta.get("doors"):
+            doors_path = Path(smeta["doors"])
+            if smeta.get("doors_sha256"):
+                check(doors_path, smeta["doors_sha256"])
+            doors_doc = read(doors_path)
+            for ditem in doors_doc.get("doors", []):
+                door_id = f"door_{mid}_{ditem['id']}"
+                dglb = Path(ditem["glb"])
+                if ditem.get("glb_sha256"):
+                    check(dglb, ditem["glb_sha256"])
+                    expected[door_id] = ditem["glb_sha256"]
+                else:
+                    expected[door_id] = digest(dglb)
+                door_count += 1
         furnished_specs[mid] = dict(
             prop_instances=len(props_doc.get("placements", [])),
             walk_triangles=col_walk,
             wall_triangles=col_wall,
+            doors=door_count,
             master_sha256=smeta["master_sha256"],
         )
 
@@ -309,6 +333,7 @@ def main():
         furnished_summary[mid] = dict(
             master_sha256=m["source_sha256"],
             props=m["prop_instances"],
+            doors=spec.get("doors", 0),
             walk_triangles=m["walk_triangles"],
             wall_triangles=m["wall_triangles"],
             levels=[lvl["triangles"] for lvl in m["levels"]],
@@ -348,6 +373,18 @@ def main():
         val_digest = digest(bank / "validation.json")
         val_seeds = read(bank / "validation.json").get("seeds", [])
 
+    human_scale = None
+    if a.check_scale:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import check_batch_walk
+        human_scale = check_batch_walk.audit_human_scale(bank, override, list(replacements))
+        print(
+            f"Human-scale summary ({len(replacements)} replacement(s)): "
+            f"{'PASS' if human_scale['passed'] else 'FAIL'}",
+            flush=True,
+        )
+
     write(
         out / "provenance.json",
         dict(
@@ -362,6 +399,7 @@ def main():
             preserved_prop_bank_updates=preserved_prop_updates,
             unchanged_city_masters=len(override) - len(replacements),
             furnished_models=furnished_summary,
+            human_scale=human_scale,
             masters=actual,
             files={p.name: digest(p) for p in sorted(bank.glob("*.bin"))},
             validation=val_digest,

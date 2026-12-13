@@ -921,6 +921,12 @@ protected:
     void UpdateCityFrame(const Vec3d&,const Vec3d&,const Vec3d&,DirectX::FXMMATRIX);
     void ApplyCityWalking();
     void ConstrainCityWalking(Vec3d& next);
+    void UpdateCityDoors(float dt);
+    bool ToggleNearbyDoor();
+    City* mDoorCity = nullptr;
+    UINT mDoorState = UINT(-1);
+    bool mDoorTargetOpen = false, mDoorSliding = false;
+    Vec3d mDoorWorldPos = {};
     Audio mAudio; // ship, habitat and headset share one listener
     Vec3d mShipPos = {}, mShipForward = {}, mShipUp = {}, mShipVelocity = {}; // planet frame; velocity in m/s
     FlightDynamics::Cues mFlightCues;

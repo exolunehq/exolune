@@ -164,16 +164,18 @@ def setup_studio_and_lighting(scene):
     bs_g.inputs['Roughness'].default_value = 0.94
     ground.data.materials.append(gmat)
 
-    # Warm photometric interior lighting matching the glowing rings & lamps
+    # Warm photometric interior lighting scaled cleanly to V8 1.22x dimensions
+    S = bst.SCALE
+    e_sc = S * S
     for title, pos, watts, radius in [
-        ('PavSofa', (-4.90, 0.20, 2.85), 240, 0.70),
-        ('PavDining', (-1.85, -1.65, 2.65), 240, 0.55),
-        ('PavRear', (-1.20, 3.80, 2.75), 180, 0.55),
-        ('PavEast', (1.20, 1.20, 2.65), 150, 0.45),
-        ('Entry', (2.55, -4.20, 2.65), 140, 0.35),
-        ('TowerL1', (6.75, -5.65, 2.35), 190, 0.55),
-        ('TowerL2', (6.75, -5.50, 4.75), 260, 0.60),
-        ('TowerL3', (6.75, -5.50, 7.70), 290, 0.65),
+        ('PavSofa',   (-4.90 * S,  0.20 * S, 2.85 * S), 240 * e_sc, 0.70 * S),
+        ('PavDining', (-2.15 * S, -1.25 * S, 2.65 * S), 240 * e_sc, 0.55 * S),
+        ('PavRear',   (-1.20 * S,  3.80 * S, 2.75 * S), 180 * e_sc, 0.55 * S),
+        ('PavEast',   ( 1.20 * S,  1.20 * S, 2.65 * S), 150 * e_sc, 0.45 * S),
+        ('Entry',     ( 2.55 * S, -4.20 * S, 2.65 * S), 140 * e_sc, 0.35 * S),
+        ('TowerL1',   ( 6.75 * S, -5.65 * S, 2.35 * S), 190 * e_sc, 0.55 * S),
+        ('TowerL2',   ( 6.75 * S, -5.50 * S, 4.75 * S), 260 * e_sc, 0.60 * S),
+        ('TowerL3',   ( 6.75 * S, -5.50 * S, 7.70 * S), 290 * e_sc, 0.65 * S),
     ]:
         ld = bpy.data.lights.new(title, 'POINT')
         ld.energy = watts
@@ -199,19 +201,25 @@ def setup_studio_and_lighting(scene):
     return sky, bg
 
 
+# V8 1.22x exterior hero cameras + MANDATORY Exolune Walk Mode eye-level (Z = floor + 1.68 m) interior views!
+_S = bst.SCALE
+_EYE_F1 = round(bst.FLOOR_1_OAK + 1.68, 3)   # 2.029 m (Ground Pavilion & Tower L1 eye height)
+_EYE_F2 = round(bst.FLOOR_2_Z + 1.68, 3)     # 5.145 m (Tower L2 study eye height)
+_EYE_F3 = round(bst.FLOOR_3_OAK + 1.68, 3)   # 8.370 m (Tower L3 observatory eye height)
+
 # (pos, target, lens_mm, sun_elev_deg, sun_rot_deg, exposure)
 VIEWS = {
-    '01_hero_front':          ((  0.2, -26.5,  3.8), ( 0.4, -2.0, 4.1), 40, 28, 148, -1.55),
-    '02_hero_dusk':           (( -1.5, -26.5,  3.6), ( 0.4, -2.0, 4.1), 40,  1.8, 152,  0.15),
-    '03_hero_3quarter':       ((-12.5, -22.5,  4.2), ( 0.5, -1.8, 4.1), 35, 26, 142, -1.50),
-    '04_rear_elevation':      ((  0.5,  25.5,  4.6), ( 0.2,  0.5, 4.1), 38, 28,  28, -1.45),
-    '05_roof_pv_grazing':     (( -9.5, -21.5, 16.5), ( 0.8, -1.8, 4.2), 34, 22, 138, -1.65),
-    '06_saddle_louvers':      ((  1.0, -14.2,  5.6), ( 2.4, -4.3, 5.7), 46, 26, 144, -1.45),
-    '07_entry_door_bay':      ((  1.8, -11.5,  1.8), ( 2.2, -3.5, 1.7), 32, 24, 152, -1.20),
-    '08_interior_pavilion':   (( -6.6,  -1.8,  1.75),(-0.4,  1.5, 1.55), 24, 24, 145, -0.45),
-    '09_interior_tower_l2':   ((  4.7,  -6.8,  4.10),( 7.6, -5.2, 3.85), 22, 24, 145, -0.35),
-    '10_interior_tower_l3':   ((  4.6,  -6.6,  6.85),( 7.8, -5.6, 6.45), 22, 24, 145, -0.35),
-    '11_staircase_tower_l1':  ((  7.5,  -7.0,  1.65),( 5.7, -3.6, 2.20), 22, 24, 145, -0.25),
+    '01_hero_front':          ((  0.2 * _S, -26.8 * _S,  3.8 * _S), ( 0.4 * _S, -2.0 * _S, 4.1 * _S), 40, 28, 148, -1.55),
+    '02_hero_dusk':           (( -1.5 * _S, -26.8 * _S,  3.6 * _S), ( 0.4 * _S, -2.0 * _S, 4.1 * _S), 40,  1.8, 152,  0.15),
+    '03_hero_3quarter':       ((-12.5 * _S, -22.8 * _S,  4.2 * _S), ( 0.5 * _S, -1.8 * _S, 4.1 * _S), 35, 26, 142, -1.50),
+    '04_rear_elevation':      ((  0.5 * _S,  25.8 * _S,  4.6 * _S), ( 0.2 * _S,  0.5 * _S, 4.1 * _S), 38, 28,  28, -1.45),
+    '05_roof_pv_grazing':     (( -9.5 * _S, -21.8 * _S, 16.5 * _S), ( 0.8 * _S, -1.8 * _S, 4.2 * _S), 34, 22, 138, -1.65),
+    '06_saddle_louvers':      ((  1.0 * _S, -14.2 * _S,  5.6 * _S), ( 2.4 * _S, -4.3 * _S, 5.7 * _S), 46, 26, 144, -1.45),
+    '07_entry_door_bay':      ((  2.0 * _S, -12.4 * _S,  bst.FLOOR_1_Z + 1.68), ( 2.3 * _S, -3.5 * _S, bst.FLOOR_1_Z + 1.45), 32, 24, 152, -1.20),
+    '08_interior_pavilion':   (( -6.6 * _S,  -1.8 * _S,  _EYE_F1), (-0.4 * _S,  0.4 * _S, _EYE_F1 - 0.08), 24, 24, 145, -0.45),
+    '09_interior_tower_l2':   ((  4.7 * _S,  -6.7 * _S,  _EYE_F2), ( 7.8 * _S, -5.2 * _S, _EYE_F2 - 0.14), 22, 24, 145, -0.35),
+    '10_interior_tower_l3':   ((  4.6 * _S,  -6.5 * _S,  _EYE_F3), ( 7.8 * _S, -5.6 * _S, _EYE_F3 - 0.18), 22, 24, 145, -0.35),
+    '11_staircase_tower_l1':  ((  7.5 * _S,  -7.0 * _S,  _EYE_F1), ( 5.9 * _S, -3.7 * _S, _EYE_F1 + 0.45), 22, 24, 145, -0.25),
 }
 
 

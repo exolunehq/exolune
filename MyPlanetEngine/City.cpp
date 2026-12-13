@@ -19,6 +19,7 @@ struct Reader {
     void end(){if(file.peek()!=EOF)throw std::runtime_error("Unexpected city trailing data.");}
 };
 float Size(const XMFLOAT3& a,const XMFLOAT3& b){return std::max({b.x-a.x,b.y-a.y,b.z-a.z});}
+float SmoothDoor(float u){u=std::min(std::max(u,0.0f),1.0f);return u*u*(3.0f-2.0f*u);}
 bool Ground(const std::string& name){return name=="streets"||name.rfind("ground_",0)==0;}
 }
 
@@ -167,7 +168,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     if(mBoundsLo.z>mBoundsHi.z){mBoundsLo.z=0;mBoundsHi.z=20;}
     mByModel.assign(mModels.size(),{});
     for(UINT i=0;i<mPlacements.size();++i)mByModel[mPlacements[i].model].push_back(i);
-    mCapacity=UINT(mPlacements.size())*4+4096;mBatches.reserve(mModels.size()*7);
+    mCapacity=UINT(mPlacements.size())*4+8192;mBatches.reserve(mModels.size()*7);
     auto upload=[&](const void* data,size_t bytes,D3D12_RESOURCE_STATES state){
         auto buffer=CreateBuffer(device,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
         auto stage=CreateBuffer(device,bytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -311,6 +312,43 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         for(int y=std::max(0,int(floor((ly-mLandGrid.y)/mLandGrid.z)));y<=std::min(int(MaskSide)-1,int(floor((hy-mLandGrid.y)/mLandGrid.z)));++y)
             for(int x=std::max(0,int(floor((lx-mLandGrid.x)/mLandGrid.z)));x<=std::min(int(MaskSide)-1,int(floor((hx-mLandGrid.x)/mLandGrid.z)));++x)mRoadCells[y*MaskSide+x].push_back(t);
     }
+    // Optional interactive door definitions (doors.bin, CITYDOR1): hinged & sliding leaves animated per placement.
+    mDoorStates.clear();
+    for(auto& m:mModels)m.doors.clear();
+    for(auto& p:mPlacements){p.firstDoor=0;p.doorCount=0;}
+    if(GetFileAttributesW((folder+L"\\doors.bin").c_str())!=INVALID_FILE_ATTRIBUTES){
+        Reader doors(folder+L"\\doors.bin");doors.magic("CITYDOR1");
+        const UINT ver=doors.read<UINT>(),count=doors.read<UINT>();
+        if(ver!=1||count>4096)throw std::runtime_error("Unsupported city doors format.");
+        for(UINT i=0;i<count;++i){
+            const UINT owner=doors.read<UINT>(),leaf=doors.read<UINT>(),flags=doors.read<UINT>();
+            if(owner>=mModels.size()||leaf>=mModels.size())throw std::runtime_error("City door model index invalid.");
+            DoorDef d={};d.leafModel=leaf;d.flags=flags;
+            doors.bytes(&d.pivot,sizeof(XMFLOAT3));
+            d.closedYaw=doors.read<float>();d.swingRad=doors.read<float>();
+            doors.bytes(&d.slide,sizeof(XMFLOAT3));
+            d.ax=doors.read<float>();d.ay=doors.read<float>();d.bx=doors.read<float>();d.by=doors.read<float>();
+            d.zMin=doors.read<float>();d.zMax=doors.read<float>();d.interactRadius=doors.read<float>();
+            d.skyVis=doors.read<float>();d.warmLamp=doors.read<float>();d.ao=doors.read<float>();
+            if(!std::isfinite(d.pivot.x+d.pivot.y+d.pivot.z+d.closedYaw+d.swingRad+d.slide.x+d.slide.y+d.slide.z+d.ax+d.ay+d.bx+d.by+d.zMin+d.zMax+d.interactRadius))
+                throw std::runtime_error("Nonfinite city door record.");
+            mModels[owner].doors.push_back(d);
+        }
+        doors.end();
+        for(auto& p:mPlacements){
+            const auto& ds=mModels[p.model].doors;
+            if(ds.empty())continue;
+            p.firstDoor=UINT(mDoorStates.size());
+            p.doorCount=UINT(ds.size());
+            for(const auto& d:ds){
+                const bool initOpen=(d.flags&2u)!=0u;
+                mDoorStates.push_back({initOpen?1.0f:0.0f,initOpen});
+            }
+        }
+        wchar_t openEnv[8]={};
+        if(GetEnvironmentVariableW(L"MYPLANETENGINE_OPEN_DOORS",openEnv,8)&&openEnv[0]==L'1')
+            SetAllDoorsOpen(true,true);
+    }
     mReady=true;
 }
 
@@ -345,6 +383,16 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     mBatches.clear();mShadowBatches.clear();mNearShadowBatches.clear();mVisibleCount=0;mTriangles=0;mShadowTriangles=0;
     if(!mVisible)return;
     // Offscreen casters inside the local light volume batch by shared mesh.
+    auto doorTransform=[&](const Placement& p,const DoorDef& d,UINT di,float& wx,float& wy,float& wz,float& yaw){
+        const auto& q=p.instance.originYaw;const float c=cosf(q.w),sn=sinf(q.w);
+        const float u=SmoothDoor(mDoorStates[p.firstDoor+di].open);
+        const bool sliding=(d.flags&1u)!=0u;
+        const float lx=d.pivot.x+(sliding?d.slide.x*u:0.0f);
+        const float ly=d.pivot.y+(sliding?d.slide.y*u:0.0f);
+        const float lz=d.pivot.z+(sliding?d.slide.z*u:0.0f);
+        wx=q.x+c*lx-sn*ly;wy=q.y+sn*lx+c*ly;wz=q.z+lz;
+        yaw=q.w+d.closedYaw+(sliding?0.0f:d.swingRad*u);
+    };
     UINT at=0;
     for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(Ground(m.name))continue;
         Batch batch={i,UINT(std::min<size_t>(2,m.levels.size()-1)),at,0};
@@ -354,6 +402,28 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
             if(at>=mCapacity)throw std::runtime_error("City shadow capacity exceeded.");
             mInstanceData[at++]=p.instance;++batch.count;}
         if(batch.count){mShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*m.levels[batch.level].count/3;}
+    }
+    if(!mDoorStates.empty()){
+        std::map<std::pair<UINT,UINT>,std::vector<Instance>> doorFarShadows;
+        for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(m.doors.empty())continue;
+            for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+                if(std::hypot(q.x-camera.x,q.y-camera.y)>220.0f)continue;
+                for(UINT di=0;di<p.doorCount;++di){const auto& d=m.doors[di];const auto& pm=mModels[d.leafModel];
+                    const UINT pLod=UINT(std::min<size_t>(1,pm.levels.size()-1));
+                    if(!pm.levels[pLod].count)continue;
+                    float wx,wy,wz,yaw;doorTransform(p,d,di,wx,wy,wz,yaw);
+                    Instance inst={};inst.originYaw={wx,wy,wz,yaw};inst.detail={1,1,0,0};
+                    inst.propLight={d.skyVis,d.warmLamp,d.ao,1.0f};
+                    doorFarShadows[{d.leafModel,pLod}].push_back(inst);
+                }
+            }
+        }
+        for(const auto& kv:doorFarShadows){const UINT pm=kv.first.first,pl=kv.first.second;const auto& vec=kv.second;
+            if(at+vec.size()>mCapacity)break;
+            Batch batch={pm,pl,at,UINT(vec.size())};
+            for(const auto& inst:vec)mInstanceData[at++]=inst;
+            mShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*mModels[pm].levels[pl].count/3;
+        }
     }
     if(nearActive){
         for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(Ground(m.name))continue;
@@ -365,18 +435,29 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
                 mInstanceData[at++]=p.instance;++batch.count;}
             if(batch.count){mNearShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*m.levels[0].count/3;}
         }
-        // Near-range instanced props also cast crisp 2048^2 shadows inside rooms & terraces (< 32 m).
+        // Near-range instanced props & interactive doors cast crisp 2048^2 shadows inside rooms & terraces.
         std::map<std::pair<UINT,UINT>,std::vector<Instance>> propShadows;
-        for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(m.props.empty())continue;
+        for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(m.props.empty()&&m.doors.empty())continue;
             for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
-                const float dist=std::hypot(q.x-camera.x,q.y-camera.y);if(dist>34.0f)continue;
-                const float c=cosf(q.w),s=sinf(q.w);
-                for(const auto& pr:m.props){const auto& pm=mModels[pr.model];
-                    const UINT pLod=UINT(std::min<size_t>(dist<18.0f?0:1,pm.levels.size()-1));
-                    Instance inst={};
-                    inst.originYaw={q.x+c*pr.pos.x-s*pr.pos.y,q.y+s*pr.pos.x+c*pr.pos.y,q.z+pr.pos.z,q.w+pr.yaw};
-                    inst.detail={1,1,0,0};inst.propLight={pr.skyVis,pr.warmLamp,pr.ao,pr.scale};
-                    propShadows[{pr.model,pLod}].push_back(inst);
+                const float dist=std::hypot(q.x-camera.x,q.y-camera.y);
+                if(!m.props.empty()&&dist<=34.0f){
+                    const float c=cosf(q.w),s=sinf(q.w);
+                    for(const auto& pr:m.props){const auto& pm=mModels[pr.model];
+                        const UINT pLod=UINT(std::min<size_t>(dist<18.0f?0:1,pm.levels.size()-1));
+                        Instance inst={};
+                        inst.originYaw={q.x+c*pr.pos.x-s*pr.pos.y,q.y+s*pr.pos.x+c*pr.pos.y,q.z+pr.pos.z,q.w+pr.yaw};
+                        inst.detail={1,1,0,0};inst.propLight={pr.skyVis,pr.warmLamp,pr.ao,pr.scale};
+                        propShadows[{pr.model,pLod}].push_back(inst);
+                    }
+                }
+                if(p.doorCount&&dist<=48.0f){
+                    for(UINT di=0;di<p.doorCount;++di){const auto& d=m.doors[di];const auto& pm=mModels[d.leafModel];
+                        if(!pm.levels[0].count)continue;
+                        float wx,wy,wz,yaw;doorTransform(p,d,di,wx,wy,wz,yaw);
+                        Instance inst={};inst.originYaw={wx,wy,wz,yaw};inst.detail={1,1,0,0};
+                        inst.propLight={d.skyVis,d.warmLamp,d.ao,1.0f};
+                        propShadows[{d.leafModel,0}].push_back(inst);
+                    }
                 }
             }
         }
@@ -414,30 +495,48 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
             if(batch.count)mBatches.push_back(batch);
         }
     }
-    // Dynamic near-range expansion of shared AAA interior/garden props (< 56 m from camera -> 0 distant GPU cost!).
+    // Dynamic near-range expansion of shared AAA interior/garden props (< 56 m) & interactive doors (< 240 m).
     std::map<std::pair<UINT,UINT>,std::vector<Instance>> propVisible;
-    for(UINT modelIndex=0;modelIndex<mModels.size();++modelIndex){const auto& m=mModels[modelIndex];if(m.props.empty())continue;
+    for(UINT modelIndex=0;modelIndex<mModels.size();++modelIndex){const auto& m=mModels[modelIndex];if(m.props.empty()&&m.doors.empty())continue;
         for(UINT index:mByModel[modelIndex]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
             const float bDist=std::hypot(q.x-camera.x,q.y-camera.y);
-            if(bDist>56.0f)continue;
-            const float c=cosf(q.w),s=sinf(q.w);
-            for(const auto& pr:m.props){const auto& pm=mModels[pr.model];
-                const float wx=q.x+c*pr.pos.x-s*pr.pos.y,wy=q.y+s*pr.pos.x+c*pr.pos.y,wz=q.z+pr.pos.z;
-                const float wzBend=wz-(wx*wx+wy*wy)/(2*mRadius);
-                const float pDist=sqrtf(powf(wx-camera.x,2)+powf(wy-camera.y,2)+powf(wzBend-camera.z,2));
-                if(pDist>54.0f)continue;
-                const float pRad=0.5f*Size(pm.lo,pm.hi)*pr.scale+0.6f;
-                XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(wx,wy,wzBend+pRad*.4f,1),cityClip));
-                if(clip.w+pRad<=0||std::abs(clip.x)>clip.w+pRad*2.2f||std::abs(clip.y)>clip.w+pRad*2.2f)continue;
-                const UINT desired=pDist<18.0f?0:(pDist<34.0f?1:2);
-                const UINT pLod=UINT(std::min<size_t>(desired,pm.levels.size()-1));
-                const float fade=pDist>44.0f?std::max(0.0f,1.0f-(pDist-44.0f)/10.0f):1.0f;
-                if(fade<=0.01f)continue;
-                Instance inst={};
-                inst.originYaw={wx,wy,wz,q.w+pr.yaw};
-                inst.detail={p.instance.detail.x,fade,0.0f,0.0f};
-                inst.propLight={pr.skyVis,pr.warmLamp,pr.ao,pr.scale};
-                propVisible[{pr.model,pLod}].push_back(inst);
+            if(!m.props.empty()&&bDist<=56.0f){
+                const float c=cosf(q.w),s=sinf(q.w);
+                for(const auto& pr:m.props){const auto& pm=mModels[pr.model];
+                    const float wx=q.x+c*pr.pos.x-s*pr.pos.y,wy=q.y+s*pr.pos.x+c*pr.pos.y,wz=q.z+pr.pos.z;
+                    const float wzBend=wz-(wx*wx+wy*wy)/(2*mRadius);
+                    const float pDist=sqrtf(powf(wx-camera.x,2)+powf(wy-camera.y,2)+powf(wzBend-camera.z,2));
+                    if(pDist>54.0f)continue;
+                    const float pRad=0.5f*Size(pm.lo,pm.hi)*pr.scale+0.6f;
+                    XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(wx,wy,wzBend+pRad*.4f,1),cityClip));
+                    if(clip.w+pRad<=0||std::abs(clip.x)>clip.w+pRad*2.2f||std::abs(clip.y)>clip.w+pRad*2.2f)continue;
+                    const UINT desired=pDist<18.0f?0:(pDist<34.0f?1:2);
+                    const UINT pLod=UINT(std::min<size_t>(desired,pm.levels.size()-1));
+                    const float fade=pDist>44.0f?std::max(0.0f,1.0f-(pDist-44.0f)/10.0f):1.0f;
+                    if(fade<=0.01f)continue;
+                    Instance inst={};
+                    inst.originYaw={wx,wy,wz,q.w+pr.yaw};
+                    inst.detail={p.instance.detail.x,fade,0.0f,0.0f};
+                    inst.propLight={pr.skyVis,pr.warmLamp,pr.ao,pr.scale};
+                    propVisible[{pr.model,pLod}].push_back(inst);
+                }
+            }
+            if(p.doorCount&&bDist<=240.0f){
+                for(UINT di=0;di<p.doorCount;++di){const auto& d=m.doors[di];const auto& pm=mModels[d.leafModel];
+                    float wx,wy,wz,yaw;doorTransform(p,d,di,wx,wy,wz,yaw);
+                    const float wzBend=wz-(wx*wx+wy*wy)/(2*mRadius);
+                    const float pDist=sqrtf(powf(wx-camera.x,2)+powf(wy-camera.y,2)+powf(wzBend+1.3f-camera.z,2));
+                    const float pRad=Size(pm.lo,pm.hi)+1.4f;
+                    XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(wx,wy,wzBend+1.3f,1),cityClip));
+                    if(clip.w+pRad<=0||std::abs(clip.x)>clip.w+pRad*2.5f||std::abs(clip.y)>clip.w+pRad*2.5f)continue;
+                    const UINT desired=pDist<28.0f?0:(pDist<85.0f?1:2);
+                    const UINT pLod=UINT(std::min<size_t>(desired,pm.levels.size()-1));
+                    Instance inst={};
+                    inst.originYaw={wx,wy,wz,yaw};
+                    inst.detail={p.instance.detail.x,1.0f,0.0f,0.0f};
+                    inst.propLight={d.skyVis,d.warmLamp,d.ao,1.0f};
+                    propVisible[{d.leafModel,pLod}].push_back(inst);
+                }
             }
         }
     }
@@ -590,20 +689,20 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
     const double minX=std::min(fromX,x),maxX=std::max(fromX,x),minY=std::min(fromY,y),maxY=std::max(fromY,y);
     if(maxX<mLandGrid.x-250.0||minX>mLandGrid.x+MaskSide*mLandGrid.z+250.0||
        maxY<mLandGrid.y-250.0||minY>mLandGrid.y+MaskSide*mLandGrid.z+250.0)return false;
-    struct Hull { double qx,qy,c,s,loX,hiX,loY,hiY,base;const Model* model; };
+    struct Hull { double qx,qy,c,s,loX,hiX,loY,hiY,base;const Model* model;UINT firstDoor,doorCount; };
     std::vector<Hull> nearby;
     for(const auto& p:mPlacements){
         const auto& m=mModels[p.model];
         const auto& q=p.instance.originYaw;
-        if((m.wallTris.empty()&&(Ground(m.name)||m.hi.z-m.lo.z<6))||elevation>q.z+m.hi.z+.1||elevation+1.8<q.z+m.lo.z)continue;
+        if((m.wallTris.empty()&&m.doors.empty()&&(Ground(m.name)||m.hi.z-m.lo.z<6))||elevation>q.z+m.hi.z+.1||elevation+1.8<q.z+m.lo.z)continue;
         const double r=std::hypot(std::max(fabs(double(m.lo.x)),fabs(double(m.hi.x)))+.35,
                                   std::max(fabs(double(m.lo.y)),fabs(double(m.hi.y)))+.35);
         if(q.x+r<minX||q.x-r>maxX||q.y+r<minY||q.y-r>maxY)continue;
         const double c=cos(double(q.w)),s=sin(double(q.w));
         const double loX=m.lo.x-.30,hiX=m.hi.x+.30,loY=m.lo.y-.30,hiY=m.hi.y+.30;
         const double fx=fromX-q.x,fy=fromY-q.y,fu=c*fx+s*fy,fv=-s*fx+c*fy;
-        if(m.wallTris.empty()&&fu>loX&&fu<hiX&&fv>loY&&fv<hiY)continue; // exterior-only conservative hull
-        nearby.push_back({q.x,q.y,c,s,loX,hiX,loY,hiY,q.z,&m});
+        if(m.wallTris.empty()&&m.doors.empty()&&fu>loX&&fu<hiX&&fv>loY&&fv<hiY)continue; // exterior-only conservative hull
+        nearby.push_back({q.x,q.y,c,s,loX,hiX,loY,hiY,q.z,&m,p.firstDoor,p.doorCount});
     }
     if(nearby.empty())return false;
     auto segDist2=[](double px,double py,double ax,double ay,double bx,double by){
@@ -649,7 +748,7 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
             const auto& m=*h.model;
             const double u=h.c*(px-h.qx)+h.s*(py-h.qy),v=-h.s*(px-h.qx)+h.c*(py-h.qy);
             if(u<=h.loX||u>=h.hiX||v<=h.loY||v>=h.hiY)continue;
-            if(m.wallTris.empty())return true;
+            if(m.wallTris.empty()&&m.doors.empty())return true;
             const double fu=h.c*(prevX-h.qx)+h.s*(prevY-h.qy),fv=-h.s*(prevX-h.qx)+h.c*(prevY-h.qy);
             const double z0=elevation-h.base+0.35,z1=elevation-h.base+1.68;
             for(const auto& tri:m.wallTris){
@@ -664,6 +763,21 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
                 const double d2=sliceDist2(u,v,poly,n);
                 if(d2<r2&&d2<sliceDist2(fu,fv,poly,n)+1e-6)return true;
             }
+            for(UINT di=0;di<h.doorCount;++di){
+                const auto& d=m.doors[di];
+                if(d.zMax<z0||d.zMin>z1)continue;
+                const float s=SmoothDoor(mDoorStates[h.firstDoor+di].open);
+                double ax=d.ax,ay=d.ay,bx=d.bx,by=d.by;
+                if((d.flags&1u)!=0u){
+                    if(s>=0.85f)continue;
+                    ax+=double(d.slide.x)*s;ay+=double(d.slide.y)*s;
+                    bx+=double(d.slide.x)*s;by+=double(d.slide.y)*s;
+                } else if(s>=0.65f){
+                    continue;
+                }
+                const double d2=segDist2(u,v,ax,ay,bx,by);
+                if(d2<r2&&d2<segDist2(fu,fv,ax,ay,bx,by)+1e-6)return true;
+            }
         }
         return false;
     };
@@ -674,6 +788,64 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
         hit=true;if(!blocked(px,py,nx,py))px=nx;if(!blocked(px,py,px,ny))py=ny;
     }
     x=px;y=py;return hit;
+}
+
+void City::AdvanceDoors(float dt){
+    if(!mReady||mDoorStates.empty())return;
+    const float step=std::min(std::max(dt,0.0f),0.1f)*1.25f;
+    for(auto& st:mDoorStates){
+        const float target=st.targetOpen?1.0f:0.0f;
+        if(st.open<target)st.open=std::min(target,st.open+step);
+        else if(st.open>target)st.open=std::max(target,st.open-step);
+    }
+}
+
+City::DoorQuery City::FindDoor(const XMFLOAT3& camera,const XMFLOAT3& forward) const {
+    DoorQuery best={};
+    if(!mReady||mDoorStates.empty())return best;
+    const float fLen=std::hypot(forward.x,forward.y);
+    float bestScore=1e9f;
+    for(const auto& p:mPlacements){
+        if(!p.doorCount)continue;
+        const auto& m=mModels[p.model];
+        const auto& q=p.instance.originYaw;
+        const float reach=Size(m.lo,m.hi)+5.0f;
+        if(std::hypot(q.x-camera.x,q.y-camera.y)>reach)continue;
+        const float c=cosf(q.w),sn=sinf(q.w);
+        for(UINT di=0;di<p.doorCount;++di){
+            const auto& d=m.doors[di];
+            const float mx=0.5f*(d.ax+d.bx),my=0.5f*(d.ay+d.by),mz=d.zMin+1.15f;
+            const float wx=q.x+c*mx-sn*my,wy=q.y+sn*mx+c*my,wz=q.z+mz;
+            if(std::abs(wz-camera.z)>1.45f)continue;
+            const float dist=std::hypot(wx-camera.x,wy-camera.y);
+            if(dist>d.interactRadius)continue;
+            const float dot=(fLen>1e-4f&&dist>1e-3f)?((wx-camera.x)*forward.x+(wy-camera.y)*forward.y)/(dist*fLen):1.0f;
+            if(dist>1.35f&&dot<0.30f)continue;
+            const float score=dist-0.65f*std::max(0.0f,dot);
+            if(score<bestScore){
+                bestScore=score;
+                const UINT idx=p.firstDoor+di;
+                best={true,mDoorStates[idx].targetOpen,(d.flags&5u)!=0u,idx,{wx,wy,wz}};
+            }
+        }
+    }
+    return best;
+}
+
+bool City::ToggleDoor(UINT stateIndex){
+    if(stateIndex>=mDoorStates.size())return false;
+    mDoorStates[stateIndex].targetOpen=!mDoorStates[stateIndex].targetOpen;
+    return mDoorStates[stateIndex].targetOpen;
+}
+
+void City::SetDoorOpen(UINT stateIndex,bool open,bool instant){
+    if(stateIndex>=mDoorStates.size())return;
+    mDoorStates[stateIndex].targetOpen=open;
+    if(instant)mDoorStates[stateIndex].open=open?1.0f:0.0f;
+}
+
+void City::SetAllDoorsOpen(bool open,bool instant){
+    for(auto& st:mDoorStates){st.targetOpen=open;if(instant)st.open=open?1.0f:0.0f;}
 }
 
 void City::SaveStats(const std::wstring& path) const {

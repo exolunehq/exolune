@@ -13,12 +13,36 @@ import json
 import math
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
 
+import numpy as np
+
 
 ROOT = Path(__file__).resolve().parents[2]
+
+PRIMARY_FURNITURE = {
+    "custom_curved_sofa",
+    "custom_dining_table",
+    "custom_dining_chair",
+    "custom_platform_bed",
+    "modern_arm_chair_01",
+    "mid_century_lounge_chair",
+    "coffee_table_round_01",
+    "modern_coffee_table_01",
+    "wooden_display_shelves_01",
+}
+
+TABLE_PROPS = {
+    "custom_dining_table",
+    "coffee_table_round_01",
+    "modern_coffee_table_01",
+    "custom_terrace_set",
+    "outdoor_bistro_set",
+    "side_table_01",
+}
 
 
 def compile_probe(folder: Path) -> Path:
@@ -169,6 +193,16 @@ int wmain(int argc, wchar_t** argv) {
             std::cin >> b.name >> b.from.x >> b.from.y >> b.from.z >> b.to.x >> b.to.y >> b.to.z;
         }
 
+        std::string dtag;
+        int nd = 0;
+        std::cin >> dtag >> nd;
+        if (dtag != "DOORS") throw std::runtime_error("Expected DOORS");
+        std::vector<BarrierSpec> door_checks(nd);
+        for (int i = 0; i < nd; ++i) {
+            auto& dc = door_checks[i];
+            std::cin >> dc.name >> dc.from.x >> dc.from.y >> dc.from.z >> dc.to.x >> dc.to.y >> dc.to.z;
+        }
+
         std::string rtag;
         int nr = 0;
         std::cin >> rtag >> nr;
@@ -215,6 +249,7 @@ int wmain(int argc, wchar_t** argv) {
                 auto t = at(to);
                 return city.ResolveMovement(f.x, f.y, t.x, t.y, f.z) && Length(t - at(to)) > 0.25;
             };
+            city.SetAllDoorsOpen(false, true);
             bool barriers_ok = true;
             for (const auto& b : barriers) {
                 const bool hit = blocked(b.from, b.to);
@@ -224,8 +259,33 @@ int wmain(int argc, wchar_t** argv) {
                     model_ok = false;
                 }
             }
-            printf("INSTANCE %s %d %.3f %.3f %.3f barriers=%s\n",
-                   model_name.c_str(), inst.id, base, pos.w, start.z, barriers_ok ? "pass" : "FAIL");
+            bool doors_ok = true;
+            for (const auto& dc : door_checks) {
+                city.SetAllDoorsOpen(false, true);
+                const bool closed_hit = blocked(dc.from, dc.to);
+                const auto f = at(dc.from), t = at(dc.to);
+                const DirectX::XMFLOAT3 cam = {float(f.x), float(f.y), float(f.z + Walker::Eye)};
+                const DirectX::XMFLOAT3 fwd = {float(t.x - f.x), float(t.y - f.y), 0.0f};
+                const auto q = city.FindDoor(cam, fwd);
+                bool toggled_open = false, open_clear = false;
+                if (q.found) {
+                    toggled_open = city.ToggleDoor(q.stateIndex);
+                    for (int s = 0; s < 60; ++s) city.AdvanceDoors(1.0f / 60.0f);
+                    open_clear = !blocked(dc.from, dc.to);
+                }
+                if (!closed_hit || !q.found || !toggled_open || !open_clear) {
+                    printf("DOOR_FAIL %s %d %s closed_hit=%d found=%d toggled=%d open_clear=%d\n",
+                           model_name.c_str(), inst.id, dc.name.c_str(),
+                           int(closed_hit), int(q.found), int(toggled_open), int(open_clear));
+                    doors_ok = false;
+                    model_ok = false;
+                }
+            }
+            printf("INSTANCE %s %d %.3f %.3f %.3f barriers=%s doors=%s\n",
+                   model_name.c_str(), inst.id, base, pos.w, start.z,
+                   barriers_ok ? "pass" : "FAIL", doors_ok ? "pass" : "FAIL");
+            // Walk interior/entry routes with interactive doors opened cleanly.
+            city.SetAllDoorsOpen(true, true);
 
             for (const auto& rt : routes) {
                 for (bool up : {true, false}) {
@@ -389,6 +449,13 @@ def format_stdin(bank: Path, layout: dict, overrides: dict, specs: dict[str, dic
             f_pt, t_pt = b["from"], b["to"]
             lines.append(f"{bname} {f_pt[0]} {f_pt[1]} {f_pt[2]} {t_pt[0]} {t_pt[1]} {t_pt[2]}")
 
+        door_checks = spec.get("door_checks", [])
+        lines.append(f"DOORS {len(door_checks)}")
+        for i, dc in enumerate(door_checks):
+            dname = (dc.get("name") or f"door_{i}").replace(" ", "_")
+            f_pt, t_pt = dc["from"], dc["to"]
+            lines.append(f"{dname} {f_pt[0]} {f_pt[1]} {f_pt[2]} {t_pt[0]} {t_pt[1]} {t_pt[2]}")
+
         routes = spec.get("routes", [])
         if not routes:
             raise ValueError(f"{mid}: walk spec has no routes")
@@ -424,6 +491,7 @@ def parse_output(stdout: str, col_hashes: dict[str, str]) -> dict:
                 wall_triangles=wall_n,
                 instances=[],
                 barrier_failures=[],
+                door_failures=[],
                 routes=[],
                 routes_passed=0,
                 routes_total=0,
@@ -434,6 +502,7 @@ def parse_output(stdout: str, col_hashes: dict[str, str]) -> dict:
             models[mid]["instances"].append(dict(
                 index=int(parts[2]), base_z=float(parts[3]), yaw=float(parts[4]),
                 access_z=float(parts[5]), barriers=parts[6].split("=")[-1],
+                doors=parts[7].split("=")[-1] if len(parts) > 7 else "pass",
             ))
         elif kind == "INSTANCE_FAIL":
             mid = parts[1]
@@ -441,6 +510,9 @@ def parse_output(stdout: str, col_hashes: dict[str, str]) -> dict:
         elif kind == "BARRIER_FAIL":
             mid = parts[1]
             models[mid]["barrier_failures"].append(dict(index=int(parts[2]), barrier=parts[3]))
+        elif kind == "DOOR_FAIL":
+            mid = parts[1]
+            models[mid]["door_failures"].append(dict(index=int(parts[2]), door=parts[3], detail=" ".join(parts[4:])))
         elif kind == "ROUTE":
             mid = parts[1]
             passed = parts[12] == "pass"
@@ -464,6 +536,256 @@ def parse_output(stdout: str, col_hashes: dict[str, str]) -> dict:
     )
 
 
+def _vertical_ray_hits(tris: np.ndarray, rx: float, ry: float) -> list[tuple[float, float]]:
+    """Intersect a vertical line at (rx, ry) with (T, 3, 3) triangles -> sorted [(z, nz), ...]."""
+    if not len(tris):
+        return []
+    xmin = tris[:, :, 0].min(axis=1)
+    xmax = tris[:, :, 0].max(axis=1)
+    ymin = tris[:, :, 1].min(axis=1)
+    ymax = tris[:, :, 1].max(axis=1)
+    cand = tris[(xmin <= rx) & (rx <= xmax) & (ymin <= ry) & (ry <= ymax)]
+    hits = []
+    for t in cand:
+        ax, ay, az = t[0]
+        bx, by, bz = t[1]
+        cx, cy, cz = t[2]
+        v0x, v0y = bx - ax, by - ay
+        v1x, v1y = cx - ax, cy - ay
+        det = v0x * v1y - v1x * v0y
+        if abs(det) < 1e-8:
+            continue
+        dx, dy = rx - ax, ry - ay
+        u = (dx * v1y - v1x * dy) / det
+        v = (v0x * dy - dx * v0y) / det
+        w = 1.0 - u - v
+        if u >= -1e-5 and v >= -1e-5 and w >= -1e-5:
+            z = w * az + u * bz + v * cz
+            n = np.cross(t[1] - t[0], t[2] - t[0])
+            nl = float(np.linalg.norm(n))
+            nz = float(n[2] / nl) if nl > 1e-12 else 0.0
+            hits.append((float(z), nz))
+    return sorted(hits, key=lambda h: h[0])
+
+
+def _point_in_prop_xy(px: float, py: float, placement: dict, bounds_z_up: list[list[float]], margin: float = 0.08) -> bool:
+    """Return True if (px, py) falls inside the rotated 2D XY bounding box of a prop placement."""
+    tx, ty = placement["pos"][:2]
+    sc = float(placement.get("scale", 1.0))
+    rad = math.radians(-float(placement.get("yaw_deg", 0.0)))
+    c, s = math.cos(rad), math.sin(rad)
+    dx, dy = px - tx, py - ty
+    lx = dx * c - dy * s
+    ly = dx * s + dy * c
+    lo, hi = bounds_z_up
+    return (lo[0] * sc - margin <= lx <= hi[0] * sc + margin) and (lo[1] * sc - margin <= ly <= hi[1] * sc + margin)
+
+
+def audit_human_scale(
+    bank: Path,
+    overrides: dict[str, str],
+    model_ids: list[str],
+    walk_summary: dict | None = None,
+    max_step_rescaled: float = 0.175,
+    min_furniture_scale: float = 0.94,
+    min_lamp_table_m: float = 2.05,
+    min_lamp_circ_m: float = 2.20,
+    min_cavity_margin_m: float = 0.02,
+) -> dict:
+    """Cross-building 1:1 human-scale audit (chandeliers, cavity containment, primary furniture, max_step)."""
+    bank = Path(bank).resolve()
+    lib = json.loads((bank / "library.json").read_text(encoding="utf8"))
+    lib_by_id = {m["id"]: m for m in lib["models"]}
+    lib_path = bank / "library.bin"
+    with lib_path.open("rb") as f:
+        tag, version, _, _, nv, ni = struct.unpack("<8s5I", f.read(28))
+        if tag != b"CITYLIB1" or version != 5:
+            raise ValueError("Incompatible library.bin for human-scale audit")
+    offset = lib_path.stat().st_size - ni * 4 - nv * 48
+    vertices = np.memmap(lib_path, dtype="<f4", mode="r", offset=offset, shape=(nv, 12))
+    indices = np.memmap(lib_path, dtype="<u4", mode="r", offset=offset + nv * 48, shape=(ni,))
+
+    walk_by_id = {m["id"]: m for m in (walk_summary or {}).get("models", [])}
+    prop_bounds_cache: dict[str, list[list[float]]] = {}
+
+    def get_prop_bounds(pbank: Path, prop_name: str) -> list[list[float]] | None:
+        key = f"{pbank}|{prop_name}"
+        if key not in prop_bounds_cache:
+            sp = pbank / prop_name / "source.json"
+            if sp.is_file():
+                prop_bounds_cache[key] = json.loads(sp.read_text(encoding="utf8")).get("bounds_z_up")
+            else:
+                prop_bounds_cache[key] = None
+        return prop_bounds_cache[key]
+
+    results = []
+    all_passed = True
+
+    for mid in model_ids:
+        if mid not in overrides or mid not in lib_by_id:
+            continue
+        master = Path(overrides[mid])
+        smeta = json.loads((master.parent / "source.json").read_text(encoding="utf8"))
+        props_doc = json.loads(Path(smeta["props"]).read_text(encoding="utf8"))
+        col_doc = json.loads(Path(smeta["collision"]).read_text(encoding="utf8"))
+        pbank = Path(props_doc["prop_bank"])
+        wtris = np.asarray(col_doc.get("walk_triangles", []), dtype="f8")
+
+        lod0 = lib_by_id[mid]["levels"][0]
+        tri_idx = indices[lod0["first_index"]:lod0["first_index"] + lod0["indices"]].reshape(-1, 3)
+        mtris = vertices[tri_idx, :3].astype("f8")
+
+        # 1. Primary furniture scale check (>= 0.94)
+        prim_scales = []
+        prim_failures = []
+        for idx, pl in enumerate(props_doc.get("placements", [])):
+            pname = pl["prop"]
+            sc = float(pl.get("scale", 1.0))
+            if pname in PRIMARY_FURNITURE:
+                prim_scales.append(sc)
+                if sc < min_furniture_scale - 1e-6:
+                    prim_failures.append(dict(index=idx, prop=pname, scale=round(sc, 4), pos=pl["pos"]))
+
+        # 2. Chandelier clearance & upper-cavity/roof containment check
+        lamp_bounds = get_prop_bounds(pbank, "modern_ceiling_lamp_01") or [[-0.22, -0.22, -0.9515515], [0.22, 0.22, 0.0]]
+        lamp_lo_z = float(lamp_bounds[0][2])
+        lamp_hi_z = float(lamp_bounds[1][2])
+        table_placements = [pl for pl in props_doc.get("placements", []) if pl["prop"] in TABLE_PROPS]
+
+        lamp_reports = []
+        lamp_failures = []
+        for li, pl in enumerate(p for p in props_doc.get("placements", []) if p["prop"] == "modern_ceiling_lamp_01"):
+            x, y, z_top = [float(v) for v in pl["pos"]]
+            sc = float(pl.get("scale", 1.0))
+            z_bot = z_top + lamp_lo_z * sc
+            z_cap = z_top + lamp_hi_z * sc
+
+            # Floor below pendant (walk_triangles first, then radial fallback, then LOD0 upward hits)
+            whits = [z for z, _ in _vertical_ray_hits(wtris, x, y) if z < z_cap - 1.0]
+            if not whits:
+                for r_off in (0.55, 1.05):
+                    for ox, oy in ((r_off, 0.0), (-r_off, 0.0), (0.0, r_off), (0.0, -r_off)):
+                        whits.extend(z for z, _ in _vertical_ray_hits(wtris, x + ox, y + oy) if z < z_cap - 1.0)
+                    if whits:
+                        break
+            mhits = _vertical_ray_hits(mtris, x, y)
+            if whits:
+                floor_z = max(whits)
+            else:
+                floor_z = max((z for z, nz in mhits if nz > 0.5 and z < z_cap - 1.0), default=0.0)
+
+            clearance_m = z_bot - floor_z
+
+            # Detect whether pendant is strictly over a table prop or solid architectural counter on this storey
+            over_table = False
+            for tp in table_placements:
+                if abs(float(tp["pos"][2]) - floor_z) > 0.30:
+                    continue
+                tb = get_prop_bounds(pbank, tp["prop"])
+                if tb and _point_in_prop_xy(x, y, tp, tb):
+                    over_table = True
+                    break
+            if not over_table:
+                # Built-in architectural counter / island (e.g. kitchen island in shell_duplex)
+                if any(floor_z + 0.55 <= z <= floor_z + 1.15 and nz > 0.5 for z, nz in mhits):
+                    over_table = True
+
+            req_clear = min_lamp_table_m if over_table else min_lamp_circ_m
+
+            # Ceiling soffit & cavity upper limit across center + 4 rose-rim offsets (r=0.08 m)
+            above_head = [z for z, _ in mhits if z > floor_z + 1.80]
+            ceil_z = min(above_head) if above_head else None
+
+            roof_samples = []
+            upper_floor_samples = []
+            for ox, oy in ((0.0, 0.0), (0.08, 0.0), (-0.08, 0.0), (0.0, 0.08), (0.0, -0.08)):
+                px, py = x + ox, y + oy
+                phits = _vertical_ray_hits(mtris, px, py)
+                ref_c = ceil_z if ceil_z is not None else (z_cap - 0.10)
+                up_skins = sorted([z for z, nz in phits if z > ref_c + 0.05 and nz > 0.2], reverse=True)
+                if up_skins:
+                    # Exclude solar PV laminate sitting < 90 mm above outer ceramic roof skin
+                    roof_z = up_skins[1] if len(up_skins) >= 2 and (up_skins[0] - up_skins[1]) < 0.09 else up_skins[0]
+                    roof_samples.append(roof_z)
+                wf_above = [z for z, _ in _vertical_ray_hits(wtris, px, py) if z > ref_c + 0.05]
+                if wf_above:
+                    upper_floor_samples.append(min(wf_above))
+
+            roof_limit_z = min(roof_samples) if roof_samples else None
+            upper_floor_z = min(upper_floor_samples) if upper_floor_samples else None
+            limits = [v for v in (roof_limit_z, upper_floor_z) if v is not None]
+            cavity_upper_z = min(limits) if limits else None
+            top_margin_m = (cavity_upper_z - z_cap) if cavity_upper_z is not None else None
+            attached_ok = (ceil_z is None) or (z_cap >= ceil_z - 0.05)
+
+            clear_ok = clearance_m >= req_clear - 1e-4
+            cavity_ok = (top_margin_m is not None) and (top_margin_m >= min_cavity_margin_m - 1e-4) and attached_ok
+            lp_ok = clear_ok and cavity_ok
+            rec = dict(
+                index=li,
+                pos=[round(x, 3), round(y, 3), round(z_top, 3)],
+                scale=round(sc, 3),
+                floor_z=round(floor_z, 3),
+                bottom_z=round(z_bot, 3),
+                clearance_m=round(clearance_m, 3),
+                over_table=over_table,
+                required_clearance_m=req_clear,
+                ceil_z=round(ceil_z, 3) if ceil_z is not None else None,
+                roof_limit_z=round(roof_limit_z, 3) if roof_limit_z is not None else None,
+                upper_floor_z=round(upper_floor_z, 3) if upper_floor_z is not None else None,
+                top_margin_m=round(top_margin_m, 3) if top_margin_m is not None else None,
+                attached_ok=attached_ok,
+                passed=lp_ok,
+            )
+            lamp_reports.append(rec)
+            if not lp_ok:
+                lamp_failures.append(rec)
+
+        # 3. Walk max_step check (<= 0.175 m) if walk_summary provided
+        max_step_observed = None
+        step_ok = True
+        wm = walk_by_id.get(mid)
+        if wm and wm.get("routes"):
+            max_step_observed = max(r["max_step_m"] for r in wm["routes"])
+            step_ok = max_step_observed <= max_step_rescaled + 1e-6
+
+        lo, hi = lib_by_id[mid]["bounds_z_up"]
+        model_ok = (not prim_failures) and (not lamp_failures) and step_ok
+        if not model_ok:
+            all_passed = False
+
+        results.append(dict(
+            id=mid,
+            width_m=round(hi[0] - lo[0], 3),
+            depth_m=round(hi[1] - lo[1], 3),
+            height_m=round(hi[2], 3),
+            primary_furniture_count=len(prim_scales),
+            primary_furniture_min_scale=round(min(prim_scales), 4) if prim_scales else None,
+            primary_furniture_failures=prim_failures,
+            chandelier_count=len(lamp_reports),
+            chandelier_min_clearance_m=round(min(r["clearance_m"] for r in lamp_reports), 3) if lamp_reports else None,
+            chandelier_min_top_margin_m=round(min(r["top_margin_m"] for r in lamp_reports if r["top_margin_m"] is not None), 3) if any(r["top_margin_m"] is not None for r in lamp_reports) else None,
+            chandeliers=lamp_reports,
+            chandelier_failures=lamp_failures,
+            walk_max_step_m=round(max_step_observed, 4) if max_step_observed is not None else None,
+            walk_max_step_limit_m=max_step_rescaled,
+            walk_step_ok=step_ok,
+            passed=model_ok,
+        ))
+
+    return dict(
+        passed=all_passed,
+        thresholds=dict(
+            min_furniture_scale=min_furniture_scale,
+            min_lamp_table_m=min_lamp_table_m,
+            min_lamp_circ_m=min_lamp_circ_m,
+            min_cavity_margin_m=min_cavity_margin_m,
+            max_step_rescaled_m=max_step_rescaled,
+        ),
+        models=results,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bank", type=Path)
@@ -471,6 +793,9 @@ def main():
     parser.add_argument("--spec", action="append", default=[], help="Per-model walk spec JSON: model_id=path/to/walk_spec.json")
     parser.add_argument("--manifest", type=Path, help="Combined JSON mapping model_id -> walk spec")
     parser.add_argument("--models", default="", help="Optional comma-separated subset of models to probe")
+    parser.add_argument("--check-scale", action="store_true", help="Run cross-building 1:1 human-scale audit (chandeliers, primary furniture >= 0.94, max_step <= 0.175 m)")
+    parser.add_argument("--scale-models", default="patio_house,shell_duplex,shell_tall", help="Comma-separated rescaled models for --check-scale")
+    parser.add_argument("--max-step-rescaled", type=float, default=0.175, help="Max allowed MSVC walk step (m) for --check-scale models")
     parser.add_argument("--scratch", type=Path)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
@@ -536,6 +861,38 @@ def main():
     summary["bank"] = str(bank)
     summary["returncode"] = proc.returncode
     summary["passed"] = summary["passed"] and (proc.returncode == 0)
+
+    if args.check_scale:
+        scale_targets = [m.strip() for m in args.scale_models.split(",") if m.strip() and m.strip() in specs]
+        hs = audit_human_scale(
+            bank, overrides, scale_targets,
+            walk_summary=summary,
+            max_step_rescaled=args.max_step_rescaled,
+        )
+        summary["human_scale"] = hs
+        print("\n=== Cross-Building 1:1 Human-Scale Audit ===", flush=True)
+        for m in hs["models"]:
+            print(
+                f"  {m['id']}: {m['width_m']}x{m['depth_m']}x{m['height_m']}m | "
+                f"prim_scale_min={m['primary_furniture_min_scale']} (fail={len(m['primary_furniture_failures'])}) | "
+                f"lamps={m['chandelier_count']} min_clear={m['chandelier_min_clearance_m']}m "
+                f"min_top_margin={m['chandelier_min_top_margin_m']}m (fail={len(m['chandelier_failures'])}) | "
+                f"max_step={m['walk_max_step_m']}m/{m['walk_max_step_limit_m']}m | "
+                f"{'PASS' if m['passed'] else 'FAIL'}",
+                flush=True,
+            )
+            for lf in m["chandelier_failures"]:
+                print(
+                    f"    LAMP FAIL [{lf['index']}] pos={lf['pos']} clear={lf['clearance_m']}m "
+                    f"(req {lf['required_clearance_m']}m, table={lf['over_table']}) "
+                    f"top_margin={lf['top_margin_m']}m attached={lf['attached_ok']}",
+                    flush=True,
+                )
+            for pf in m["primary_furniture_failures"][:5]:
+                print(f"    FURNITURE FAIL [{pf['index']}] {pf['prop']} scale={pf['scale']} < 0.94", flush=True)
+        if not hs["passed"]:
+            summary["passed"] = False
+
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf8")

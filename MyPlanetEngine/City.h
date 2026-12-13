@@ -59,6 +59,16 @@ public:
     bool BuildingSurface(double x,double y,double ceiling,double& height) const;
     bool Surface(double x,double y,double current,double& height,double maxRise=1.15) const;
     bool ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation) const;
+    struct DoorQuery {
+        bool found=false,targetOpen=false,sliding=false;
+        UINT stateIndex=UINT(-1);
+        DirectX::XMFLOAT3 pos{};
+    };
+    void AdvanceDoors(float dt);
+    DoorQuery FindDoor(const DirectX::XMFLOAT3& camera,const DirectX::XMFLOAT3& forward) const;
+    bool ToggleDoor(UINT stateIndex);
+    void SetDoorOpen(UINT stateIndex,bool open,bool instant=false);
+    void SetAllDoorsOpen(bool open,bool instant=false);
     void SaveStats(const std::wstring&) const;
 private:
     using Resource=Microsoft::WRL::ComPtr<ID3D12Resource>;
@@ -67,8 +77,17 @@ private:
     struct Level { UINT first,count,glassFirst,glassCount; };
     struct Tri { DirectX::XMFLOAT3 a,b,c; };
     struct PropRef { UINT model; DirectX::XMFLOAT3 pos; float yaw,scale,skyVis,warmLamp,ao; };
-    struct Model { std::string name; DirectX::XMFLOAT3 lo,hi;std::vector<Level> levels;std::vector<Tri> walkTris,wallTris;std::vector<PropRef> props; };
-    struct Placement { UINT model;Instance instance; };
+    struct DoorDef {
+        UINT leafModel=0,flags=0; // bit 0: 0=hinged, 1=sliding; bit 1: initialOpen; bit 2: slidingLabel
+        DirectX::XMFLOAT3 pivot{};
+        float closedYaw=0,swingRad=0;
+        DirectX::XMFLOAT3 slide{};
+        float ax=0,ay=0,bx=0,by=0,zMin=0,zMax=0,interactRadius=2.5f;
+        float skyVis=0.72f,warmLamp=0.28f,ao=0.88f;
+    };
+    struct DoorState { float open=0.0f; bool targetOpen=false; };
+    struct Model { std::string name; DirectX::XMFLOAT3 lo,hi;std::vector<Level> levels;std::vector<Tri> walkTris,wallTris;std::vector<PropRef> props;std::vector<DoorDef> doors; };
+    struct Placement { UINT model;Instance instance;UINT firstDoor=0,doorCount=0; };
     struct Batch { UINT model,level,first,count; };
     struct Frame { DirectX::XMFLOAT4X4 model,shadow,nearShadow;DirectX::XMFLOAT4 sun,camera,shadowInfo; };
     // A separate aligned constant buffer for each shadow pass in each in-flight frame.
@@ -76,6 +95,7 @@ private:
     static constexpr UINT SlotBytes = 2*FrameStride;
     std::vector<Model> mModels;
     std::vector<Placement> mPlacements, mWalkPlacements;
+    std::vector<DoorState> mDoorStates;
     std::vector<Batch> mBatches;
     std::vector<Batch> mShadowBatches;
     std::vector<Batch> mNearShadowBatches;

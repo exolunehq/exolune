@@ -193,7 +193,7 @@
         "model_path": "E:\\ExoluneAssets\\city-tripo-2026-11-11\\drafts\\patio_house\\tripo-out\\patio-house-f541b281\\model.glb"
       },
       "yaw_degrees": -90.0,
-      "height_m": 5.0,
+      "height_m": 5.75,
       "entry": {
         "x": 3.6,
         "z_floor": 0.3,
@@ -241,7 +241,7 @@
         "model_path": "E:\\ExoluneAssets\\city-tripo-2026-11-11\\drafts\\shell_tall\\tripo-out\\shell-tall-63856295\\model.glb"
       },
       "yaw_degrees": -90.0,
-      "height_m": 9.0,
+      "height_m": 11.0,
       "entry": {
         "x": 2.8,
         "z_floor": 0.15,
@@ -336,7 +336,7 @@
         "model_path": "E:\\ExoluneAssets\\city-tripo-2026-11-11\\drafts\\shell_duplex\\tripo-out\\shell-duplex-99037a55\\model.glb"
       },
       "yaw_degrees": -90.0,
-      "height_m": 10.0,
+      "height_m": 12.5,
       "entry": {
         "x": 4.5,
         "z_floor": 0.4,

@@ -31,6 +31,7 @@ check_patio_house.py text eol=lf
 check_shell_duplex.py text eol=lf
 check_shell_tall.py text eol=lf
 deliver_furnished_batch.py text eol=lf
+interactive_doors.py text eol=lf
 review_batch_native.py text eol=lf
 review_patio_house.py text eol=lf
 review_shell_duplex.py text eol=lf

@@ -565,6 +565,7 @@
 - Group shadow casters by model, cull outside the local volume, and omit small distant casters.
 - Split manufactured ground into 64 m chunks for frustum culling; walking still uses the full exact surface.
 - Architecture shadows currently use geometry level 2.
+- Optional `doors.bin` (`CITYDOR1`) defines per-model hinged and sliding leaves stored as separate models in `library.bin`; `City` tracks per-placement open state, animates leaves smoothly in opaque, glass and shadow passes, updates dynamic wall barriers in `City::ResolveMovement`, and exposes `E` interaction with an on-screen Walk prompt and spatialized latch/glide audio.
 - Optional resources are initialized even when the district starts outside the visible range.
 - The coarsest mesh is the distant representation in this version.
 - City impostors, hierarchical proxies, multiple resident districts and planet-wide streaming are not implemented.

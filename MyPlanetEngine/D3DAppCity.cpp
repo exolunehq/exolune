@@ -186,3 +186,42 @@ void D3DApp::ExportCityGround(D3D12_GPU_DESCRIPTOR_HANDLE tectonics) {
     output.write(static_cast<const char*>(mapped),bytes);readback->Unmap(0,&none);
     if(!output)throw std::runtime_error("City terrain output write failed.");
 }
+
+void D3DApp::UpdateCityDoors(float dt) {
+    if (mCity.Ready()) mCity.AdvanceDoors(dt);
+    if (mMoonCity.Ready()) mMoonCity.AdvanceDoors(dt);
+    mDoorCity = nullptr;
+    mDoorState = UINT(-1);
+    mDoorTargetOpen = false;
+    mDoorSliding = false;
+    if (mView != View::Walk) return;
+    Vec3d centre;
+    City* city = CityAt(mCamPos, centre);
+    if (!city) return;
+    const Anchor k = AnchorOf(*city);
+    if (Dot(Normalize(mCamPos - centre), k.up) < 0.9999) return;
+    const double radius = city->Radius();
+    const Vec3d origin = centre + k.up * radius;
+    const Vec3d offset = mCamPos - origin;
+    const XMFLOAT3 camera = { float(Dot(offset, k.east)), float(Dot(offset, k.north)), float(Dot(offset, k.up)) };
+    const XMFLOAT3 forward = { float(Dot(mCamForward, k.east)), float(Dot(mCamForward, k.north)), float(Dot(mCamForward, k.up)) };
+    const City::DoorQuery q = city->FindDoor(camera, forward);
+    if (!q.found) return;
+    mDoorCity = city;
+    mDoorState = q.stateIndex;
+    mDoorTargetOpen = q.targetOpen;
+    mDoorSliding = q.sliding;
+    const double bend = (double(q.pos.x) * q.pos.x + double(q.pos.y) * q.pos.y) / (2.0 * radius);
+    mDoorWorldPos = centre + k.up * (radius + double(q.pos.z) - bend) + k.east * double(q.pos.x) + k.north * double(q.pos.y);
+}
+
+bool D3DApp::ToggleNearbyDoor() {
+    if (mView != View::Walk || !mDoorCity || mDoorState == UINT(-1)) return false;
+    const bool nowOpen = mDoorCity->ToggleDoor(mDoorState);
+    mDoorTargetOpen = nowOpen;
+    if (mAudioReady && !mSettings.Automated()) {
+        const double at[] = { mDoorWorldPos.x, mDoorWorldPos.y, mDoorWorldPos.z };
+        mAudio.Door(nowOpen, mDoorSliding, at);
+    }
+    return true;
+}

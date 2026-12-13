@@ -354,7 +354,7 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None):
     roles.update(room_glass=15,cabin_glass=16,door_glass=17,rubber=18,satin_metal=19,control_screen=20)
     roles.update(service_panel=21,control_panel=22,slatted_timber=23)
     roles.update(arch_glass=28,arch_water=29,linen=30,prop_pbr=31)
-    shells=[];surfaces={};prop_assets=[];seen_props=set()
+    shells=[];surfaces={};prop_assets=[];seen_props=set();door_assets=[];seen_doors=set()
     for asset in recipe['assets']:
         source=Path((overrides or {}).get(asset['id'],sources/asset['id']/'master.glb'))
         smeta_p=source.parent/'source.json'
@@ -371,15 +371,32 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None):
                     if pid not in seen_props:
                         seen_props.add(pid)
                         prop_assets.append({'id':'prop_'+pid,'kind':'interior_prop','_override_path':str(pbank/pid/'master.glb')})
-    all_assets=list(recipe['assets'])+prop_assets
+            if smeta.get('doors'):
+                dpath=Path(smeta['doors'])
+                if smeta.get('doors_sha256') and hashlib.sha256(dpath.read_bytes()).hexdigest()!=smeta['doors_sha256']:
+                    raise ValueError('Doors hash mismatch: '+str(dpath))
+                ddoc=json.loads(dpath.read_text(encoding='utf8'))
+                for d in ddoc.get('doors',[]):
+                    did=f"door_{asset['id']}_{d['id']}"
+                    dglb=Path(d['glb'])
+                    if d.get('glb_sha256') and hashlib.sha256(dglb.read_bytes()).hexdigest()!=d['glb_sha256']:
+                        raise ValueError('Door GLB hash mismatch: '+str(dglb))
+                    if did not in seen_doors:
+                        seen_doors.add(did)
+                        door_assets.append({'id':did,'kind':'interior_prop','_is_door':True,'_override_path':str(dglb),'_owner_meta':smeta})
+    all_assets=list(recipe['assets'])+prop_assets+door_assets
     for asset in all_assets:
         source=Path(asset['_override_path']) if '_override_path' in asset else Path((overrides or {}).get(asset['id'],sources/asset['id']/'master.glb'))
         doc,blob=load_glb(source);local={}
-        source_meta_path=source.parent/'source.json'
-        source_meta=json.loads(source_meta_path.read_text(encoding='utf8')) if source_meta_path.exists() else {}
+        is_door=bool(asset.get('_is_door'))
+        if is_door:
+            source_meta=asset.get('_owner_meta') or {}
+        else:
+            source_meta_path=source.parent/'source.json'
+            source_meta=json.loads(source_meta_path.read_text(encoding='utf8')) if source_meta_path.exists() else {}
         # Optional Cycles UV1 lightmap (R=AO, G=SkyGI, B=sqrt(LampGI/2.5)) stored in linear CITYTEX1 channel 2 (cityOrm).
         lm_layer=0
-        if source_meta.get('lightmap'):
+        if not is_door and source_meta.get('lightmap'):
             lm_path=Path(source_meta['lightmap'])
             if source_meta.get('lightmap_sha256') and hashlib.sha256(lm_path.read_bytes()).hexdigest()!=source_meta['lightmap_sha256']:
                 raise ValueError('Lightmap hash mismatch: '+str(lm_path))
@@ -535,6 +552,7 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None):
     atlas_hashes=write_atlases(out,atlases)
     report={'materials':entries,'mapping':mapping,'layers':len(layers),'texture_size':size,'mips':levels,
             'props':[{'id':p['id'],'glb':p['_override_path']} for p in prop_assets],
+            'doors':[{'id':d['id'],'glb':d['_override_path']} for d in door_assets],
             'atlases':{'layers':len(atlases),'colour_and_normal':ATLAS_SIZE,'metal_roughness':ATLAS_ORM_SIZE,'files':atlas_hashes},
             'generated_surfaces':surfaces,
             'textures':{f'texture{k}.bin':hashlib.sha256((out/f'texture{k}.bin').read_bytes()).hexdigest() for k in range(3)}}
