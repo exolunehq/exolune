@@ -373,6 +373,7 @@
 - Reject conflicting second-UV samples on the lighting grid before baking and after assembly. Propagate measured lighting across paired smooth edges to fill unsupported filter footprints. Match bilinear values after baking furniture contacts. Record coverage and residuals in the source metadata.
 - For lightmapped ceramic, read sky and visibility from the continuous bake. A vertex visibility probe below an overhanging laminate can shade a whole exposed triangle. Props retain their independent probes.
 - Keep the native view set and the Cycles photographs separate. Review each exact library before promotion. Art and performance approval remain independent.
+- Multi-house delivery (`deliver_furnished_batch.py`, `check_batch_lods.py`, `check_batch_walk.py`) packs `shell_house` V10 together with `patio_house`, `shell_duplex` and `shell_tall` into one local review bank, auditing every photovoltaic field across all five LODs and every bidirectional walking route on the CPU.
 
 **Hill sites**
 

@@ -498,6 +498,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Ville $bank
 - Keep `roof_laminate.py` in both the authoring and cooking fingerprints. The independent panel audit reads CITYLIB1 with NumPy and Shapely 2. Require one sheet per field and one matching frame at each LOD.
 - The contact test covers the main structure, fixed glass, guards and island. The player can pass through loose furnishings.
 - Review on the original board, at ground level, at dusk, inside and from a second site. Keep the delivery local until the exact version is accepted.
+- **Additional furnished houses (`patio_house`, `shell_duplex`, `shell_tall`):** `build_<asset>.py`, `assemble_<asset>.py`, `check_<asset>.py` and `review_<asset>.py` apply the same hollow-shell, CAD millwork, `roof_laminate.py`, `furnished_contacts.py` and Cycles/GLB pipeline without altering the `shell_house` V10 scripts.
+- **Unified multi-house delivery and audits:** `deliver_furnished_batch.py` cooks multiple furnished houses into one local review bank while preserving `shell_house` V10; `check_batch_lods.py` audits every declared PV field across all five LODs (plus `check_fitted_lods.py` regression); `check_batch_walk.py` runs the MSVC CPU walking and barrier probes across all four houses; `review_batch_native.py` captures native DX12 reviews, builds the comparison gallery and emits `tools/tests/2026-12-12-trois-batiments-aaa.txt`.
 
 **Native formats**
 
