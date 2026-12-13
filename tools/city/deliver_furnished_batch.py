@@ -69,7 +69,9 @@ def seed_directory(src: Path, dst: Path, pattern: str, skip_stems: set[str] | No
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, required=True, help="Reviewed base delivery dir (e.g. v10/livraison)")
-    parser.add_argument("--arch", type=Path, action="append", required=True, help="Furnished replacement arch folder (repeatable)")
+    parser.add_argument("--arch", type=Path, action="append", default=[], help="Furnished walkable arch replacement folder (repeatable)")
+    parser.add_argument("--exterior", type=Path, action="append", default=[], help="Exterior AAA model replacement folder (repeatable; no interior lightmap/collision required)")
+    parser.add_argument("--repack-materials", action="store_true", help="Allow repacking materials/bank even without model replacements (e.g. ground PBR update)")
     parser.add_argument("--out", type=Path, required=True, help="Output delivery folder (separate from --base)")
     parser.add_argument("--blender", type=Path, default=DEFAULT_BLENDER)
     parser.add_argument("--atlas-cache", type=Path, help="BC1/BC5 atlas mip cache directory")
@@ -93,7 +95,10 @@ def main():
 
     base = a.base.resolve()
     out = a.out.resolve()
-    arches = [p.resolve() for p in a.arch]
+    arches = [p.resolve() for p in (a.arch or [])]
+    exteriors = [p.resolve() for p in (a.exterior or [])]
+    if not arches and not exteriors and not a.repack_materials:
+        raise ValueError("Provide at least one --arch, --exterior, or --repack-materials")
     if base == out or out.is_relative_to(base):
         raise ValueError("Keep the original delivery separate from --out")
 
@@ -121,31 +126,54 @@ def main():
     for name, path in override.items():
         check(Path(path), expected[name])
 
-    # Snapshot shell_house V10 baseline if preserved
+    # Snapshot all preserved furnished houses baseline (shell_house, patio_house, shell_duplex, shell_tall)
     base_shell_house = base_models_by_id.get("shell_house")
+    preserved_furnished_baselines = {
+        mid: base_models_by_id[mid]
+        for mid in ("shell_house", "patio_house", "shell_duplex", "shell_tall")
+        if mid in base_models_by_id
+    }
 
     replacements = {}
-    for arch in arches:
+    all_inputs = [(p, False) for p in arches] + [(p, True) for p in exteriors]
+    for arch, is_exterior in all_inputs:
         source_json = arch / "source.json"
         proposed = read(source_json)
         key = proposed["id"]
         if key in replacements:
-            raise ValueError(f"Duplicate --arch replacement for {key}")
+            raise ValueError(f"Duplicate replacement for {key}")
         if key not in expected:
             raise ValueError(f"Unknown model id {key} not present in base city")
-        if not proposed.get("furnished_contacts"):
-            raise ValueError(f"{key}: expected an assembled, contact-baked replacement (missing furnished_contacts)")
 
-        for role in ("tripo_source", "props", "collision", "lightmap"):
-            if role not in proposed or (role + "_sha256") not in proposed:
-                raise ValueError(f"{key}: missing {role} or {role}_sha256 in source.json")
-            check(Path(proposed[role]), proposed[role + "_sha256"])
-
-        check(arch / "master.glb", proposed["master_sha256"])
-        blend_sha = proposed["furnished_contacts"].get("blend_sha256")
-        if not blend_sha:
-            raise ValueError(f"{key}: missing furnished_contacts.blend_sha256")
-        check(arch / "maison.blend", blend_sha)
+        if is_exterior:
+            if not proposed.get("aaa_exterior"):
+                raise ValueError(f"{key}: expected aaa_exterior=true in source.json")
+            for role in ("tripo_source",):
+                if role not in proposed or (role + "_sha256") not in proposed:
+                    raise ValueError(f"{key}: missing {role} or {role}_sha256 in source.json")
+                check(Path(proposed[role]), proposed[role + "_sha256"])
+            check(arch / "master.glb", proposed["master_sha256"])
+            blend_sha = proposed.get("blend_sha256")
+            if blend_sha:
+                check(arch / "model.blend", blend_sha)
+            if proposed.get("props"):
+                check(Path(proposed["props"]), proposed["props_sha256"])
+            if proposed.get("collision"):
+                check(Path(proposed["collision"]), proposed["collision_sha256"])
+            if proposed.get("lightmap"):
+                check(Path(proposed["lightmap"]), proposed["lightmap_sha256"])
+        else:
+            if not proposed.get("furnished_contacts"):
+                raise ValueError(f"{key}: expected an assembled, contact-baked replacement (missing furnished_contacts)")
+            for role in ("tripo_source", "props", "collision", "lightmap"):
+                if role not in proposed or (role + "_sha256") not in proposed:
+                    raise ValueError(f"{key}: missing {role} or {role}_sha256 in source.json")
+                check(Path(proposed[role]), proposed[role + "_sha256"])
+            check(arch / "master.glb", proposed["master_sha256"])
+            blend_sha = proposed["furnished_contacts"].get("blend_sha256")
+            if not blend_sha:
+                raise ValueError(f"{key}: missing furnished_contacts.blend_sha256")
+            check(arch / "maison.blend", blend_sha)
 
         tools_map = proposed.get("tools") or {}
         if not tools_map:
@@ -176,17 +204,18 @@ def main():
         updated.update(
             width=hi[0] - lo[0],
             depth=hi[1] - lo[1],
-            height=hi[2],
+            height=hi[2] - lo[2],
             generated_source_sha256=expected[key],
         )
         replacements[key] = dict(
             arch=str(arch),
+            mode="exterior" if is_exterior else "furnished",
             draft_sha256=proposed["tripo_source_sha256"],
             source_sha256=digest(source_json),
             master_sha256=proposed["master_sha256"],
             width_m=round(hi[0] - lo[0], 3),
             depth_m=round(hi[1] - lo[1], 3),
-            height_m=round(hi[2], 3),
+            height_m=round(hi[2] - lo[2], 3),
             bounds_z_up=proposed["bounds_z_up"],
             proposed=proposed,
         )
@@ -272,6 +301,7 @@ def main():
                 door_count += 1
         furnished_specs[mid] = dict(
             prop_instances=len(props_doc.get("placements", [])),
+            has_collision=bool(smeta.get("collision")),
             walk_triangles=col_walk,
             wall_triangles=col_wall,
             doors=door_count,
@@ -328,7 +358,7 @@ def main():
             raise ValueError(f"{mid}: prop instance mismatch ({m['prop_instances']} vs {spec['prop_instances']})")
         if m["walk_triangles"] != spec["walk_triangles"] or m["wall_triangles"] != spec["wall_triangles"]:
             raise ValueError(f"{mid}: collision triangle count mismatch")
-        if m["walk_triangles"] == 0 or m["wall_triangles"] == 0:
+        if spec["has_collision"] and (m["walk_triangles"] == 0 or m["wall_triangles"] == 0):
             raise ValueError(f"{mid}: empty walk or wall collision mesh")
         furnished_summary[mid] = dict(
             master_sha256=m["source_sha256"],
@@ -339,20 +369,26 @@ def main():
             levels=[lvl["triangles"] for lvl in m["levels"]],
         )
 
-    # Guarantee shell_house V10 is 100% preserved if not in replacements
+    # Guarantee every preserved AAA house baseline is 100% intact when not in replacements
     shell_preserved = False
-    if base_shell_house is not None and "shell_house" not in replacements:
-        cur_shell = cooked_by_id["shell_house"]
+    preserved_houses_verified = []
+    for hid, base_m in preserved_furnished_baselines.items():
+        if hid in replacements:
+            continue
+        cur_m = cooked_by_id[hid]
         if (
-            cur_shell["source_sha256"] != base_shell_house["source_sha256"]
-            or cur_shell["prop_instances"] != base_shell_house["prop_instances"]
-            or cur_shell["walk_triangles"] != base_shell_house["walk_triangles"]
-            or cur_shell["wall_triangles"] != base_shell_house["wall_triangles"]
-            or [x["triangles"] for x in cur_shell["levels"]] != [x["triangles"] for x in base_shell_house["levels"]]
+            cur_m["source_sha256"] != base_m["source_sha256"]
+            or cur_m["prop_instances"] != base_m["prop_instances"]
+            or cur_m["walk_triangles"] != base_m["walk_triangles"]
+            or cur_m["wall_triangles"] != base_m["wall_triangles"]
+            or [x["triangles"] for x in cur_m["levels"]] != [x["triangles"] for x in base_m["levels"]]
         ):
-            raise ValueError("shell_house V10 baseline regressed during batch cook!")
-        shell_preserved = True
-        print("Verified shell_house V10 baseline 100% intact.", flush=True)
+            raise ValueError(f"{hid} baseline regressed during batch cook!")
+        preserved_houses_verified.append(hid)
+        if hid == "shell_house":
+            shell_preserved = True
+    if preserved_houses_verified:
+        print(f"Verified preserved AAA house baseline(s) 100% intact: {preserved_houses_verified}", flush=True)
 
     site_args = ["--terrain", terrain, "--library", bank / "library.json"]
     val_digest = None

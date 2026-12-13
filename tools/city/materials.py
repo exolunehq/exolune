@@ -30,6 +30,21 @@ DETAIL_TILE_M=2.0
 INTERIOR_ROLE=25
 # Displayed draft atlases, block compressed: 2048 colour and normal, 1024 metal-roughness.
 ATLAS_SIZE,ATLAS_ORM_SIZE=2048,1024
+DEFAULT_GROUND_SCANS_DIR=Path(r'G:\ExoluneAssets\arch-scans')
+# Calibrated 2K Poly Haven CC0 ground PBR scans (Lot A: city grounds, paths, plazas, stairs, curbs & crops).
+# Linear albedos stay physically grounded under SUN_ILLUMINANCE (mean ~0.12-0.40); falls back to generated_surface if absent.
+GROUND_MATERIALS=(
+    {'name':'permeable','role':12,'scan':'gravel_floor','tex_mix':0.95,'normal_scale':0.65,
+     'tint':[0.68,0.78,0.88,1.0],'rough':1.00,'fallback_color':[.24,.215,.16,1],'fallback_rough':.96},
+    {'name':'path_border','role':13,'scan':'stone_tile_wall','tex_mix':0.95,'normal_scale':0.85,
+     'tint':[0.92,0.86,0.72,1.0],'rough':0.93,'fallback_color':[.42,.37,.28,1],'fallback_rough':.85},
+    {'name':'common_paving','role':14,'scan':'sandstone_blocks_08','tex_mix':0.82,'normal_scale':0.90,
+     'tint':[0.95,0.98,0.99,1.0],'rough':0.91,'fallback_color':[.48,.45,.36,1],'fallback_rough':.82},
+    {'name':'masonry','role':26,'scan':'rustic_stone_wall_02','tex_mix':0.95,'normal_scale':0.85,
+     'tint':[0.88,0.90,0.92,1.0],'rough':0.98,'fallback_color':[.35,.32,.27,1],'fallback_rough':.90},
+    {'name':'crop','role':27,'scan':'farm_soil','tex_mix':0.86,'normal_scale':0.75,
+     'tint':[0.76,0.62,0.46,1.0],'rough':1.00,'fallback_color':[.26,.20,.14,1],'fallback_rough':.95},
+)
 
 
 def interior_layer(item,size):
@@ -344,7 +359,7 @@ def load_scan_atlas(scans_dir: Path, scan_prefix: str, tex_mix: float = 1.0):
     return [col_img, nor_img, orm_img]
 
 
-def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None):
+def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None,ground_scans_dir=DEFAULT_GROUND_SCANS_DIR):
     out.mkdir(parents=True,exist_ok=True);entries=[];mapping={};layers=[];known={};atlases=[];scan_cache={}
     if atlas_cache is not None:atlases=AtlasCache(atlas_cache)
     # The shared white/flat layer makes procedural materials texture independent.
@@ -506,15 +521,42 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None):
                 known[signature]=len(entries);entries.append(entry)
             local[name]=known[signature]
         mapping[asset['id']]=local
-    # Masonry dresses step risers: coursed stone drawn in the shader. Crop rows over tilled soil
-    # cover the field terraces, drawn in the shader along the terrace.
-    for name,color,rough,semantic in [('permeable',[.24,.215,.16,1],.96,12),
-                                    ('path_border',[.42,.37,.28,1],.85,13),
-                                    ('common_paving',[.48,.45,.36,1],.82,14),
-                                    ('masonry',[.35,.32,.27,1],.90,26),
-                                    ('crop',[.26,.20,.14,1],.95,27)]:
-        layer=len(layers);layers.append(generated_surface({'masonry':'stone','crop':'permeable'}.get(name,name),size))
-        entries.append({'name':name,'color':color,'properties':[rough,0,0,semantic],'texture':[layer,1,0,0]})
+    # City grounds (paths, curbs, plazas/treads, masonry risers/skirts, crops): load verified 2K Poly Haven PBR
+    # scans into CITYATL1 when present (texture.w = -1), preserving exact slot order; fall back to generated_surface if absent.
+    ground_root=Path(ground_scans_dir) if ground_scans_dir else None
+    ground_manifest_path=ground_root/'ground-manifest.json' if ground_root else None
+    ground_manifest=json.loads(ground_manifest_path.read_text(encoding='utf8')) if (ground_manifest_path and ground_manifest_path.is_file()) else {}
+    ground_manifest_scans=ground_manifest.get('scans') or {}
+    ground_scans_report={}
+    for spec in GROUND_MATERIALS:
+        name,semantic,scan_id=spec['name'],spec['role'],spec['scan']
+        scan_folder=ground_root/scan_id if ground_root else None
+        if scan_folder and scan_folder.is_dir():
+            tex_mix=float(spec['tex_mix'])
+            skey=(str(ground_root),scan_id,round(tex_mix,3))
+            if skey not in scan_cache:
+                scan_cache[skey]=len(atlases)
+                atlases.append(load_scan_atlas(ground_root,scan_id,tex_mix))
+            layer=scan_cache[skey]
+            entries.append({'name':name,'color':list(spec['tint']),'properties':[float(spec['rough']),0,0,semantic],
+                            'texture':[layer,float(spec['normal_scale']),0,-1]})
+            manifest_entry=ground_manifest_scans.get(scan_id) or {}
+            manifest_maps=manifest_entry.get('maps') or {}
+            ground_scans_report[name]={
+                'role':semantic,'mode':'pbr_2k_scan','scan':scan_id,'scans_dir':str(ground_root),
+                'atlas_layer':layer,'tex_mix':tex_mix,'normal_scale':float(spec['normal_scale']),
+                'tint':list(spec['tint']),'rough':float(spec['rough']),
+                'source':manifest_entry.get('source',f'https://polyhaven.com/a/{scan_id}'),
+                'maps_sha256':{k:v['sha256'] for k,v in manifest_maps.items() if 'sha256' in v},
+            }
+        else:
+            layer=len(layers);layers.append(generated_surface({'masonry':'stone','crop':'permeable'}.get(name,name),size))
+            entries.append({'name':name,'color':list(spec['fallback_color']),'properties':[float(spec['fallback_rough']),0,0,semantic],
+                            'texture':[layer,1,0,0]})
+            ground_scans_report[name]={
+                'role':semantic,'mode':'procedural_fallback','scan':scan_id,'scans_dir':str(ground_root) if ground_root else None,
+                'texture_layer':layer,
+            }
     # Class materials and their detail tiles follow the kit: existing material slots keep their numbers.
     details={}
     for owner,shell,colours,interiors,kits in shells:
@@ -554,6 +596,7 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None):
             'props':[{'id':p['id'],'glb':p['_override_path']} for p in prop_assets],
             'doors':[{'id':d['id'],'glb':d['_override_path']} for d in door_assets],
             'atlases':{'layers':len(atlases),'colour_and_normal':ATLAS_SIZE,'metal_roughness':ATLAS_ORM_SIZE,'files':atlas_hashes},
+            'ground_scans':ground_scans_report,
             'generated_surfaces':surfaces,
             'textures':{f'texture{k}.bin':hashlib.sha256((out/f'texture{k}.bin').read_bytes()).hexdigest() for k in range(3)}}
     (out/'materials.json').write_text(json.dumps(report,indent=2)+'\n')
@@ -564,9 +607,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--recipe',type=Path,required=True)
     p.add_argument('--sources',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--atlas-cache',type=Path,help='External cache of compressed mip chains')
+    p.add_argument('--ground-scans',type=Path,default=DEFAULT_GROUND_SCANS_DIR,help='Directory of 2K Poly Haven ground PBR scans')
     p.add_argument('--overrides',type=Path);a=p.parse_args()
     prepare(json.loads(a.recipe.read_text(encoding='utf8')),a.sources,a.out,
-            overrides=json.loads(a.overrides.read_text()) if a.overrides else None,atlas_cache=a.atlas_cache)
+            overrides=json.loads(a.overrides.read_text()) if a.overrides else None,atlas_cache=a.atlas_cache,
+            ground_scans_dir=a.ground_scans)
 
 
 if __name__=='__main__':main()

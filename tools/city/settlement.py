@@ -170,7 +170,7 @@ def supports_materials(slots):
 
 
 def compose(terrain,library,seed):
-    from layout import footprint,support,PATH_LIFT,CURB_M
+    from layout import footprint,support,PATH_LIFT,CURB_M,exact_sampler,make_level_fn
     from grading import Grading,pad as earthwork,polygon as pad_shape,allowance,bank,talus_of,TALUS,TALUS_MAX,KNEE,ROUND
     rng=random.Random(seed);spec=proposal(seed)
     if terrain.half<510:raise ValueError('Expanded city needs a terrain export at least 1024 m wide')
@@ -412,18 +412,6 @@ def compose(terrain,library,seed):
         """One solid step from a to b, `width` wide, its top at `top`."""
         a=np.asarray(a,float);b=np.asarray(b,float);n=np.array([a[1]-b[1],b[0]-a[0]]);n*=width/2/max(1e-9,float(np.linalg.norm(n)))
         return (Polygon([a-n,b-n,b+n,a+n]),top,'stair',None)
-    def across(p,d,half):
-        """The highest graded ground across a run at p, `half` metres each side of its direction d."""
-        n=np.array([-d[1],d[0]]);return max(terrain.sample(*(p+n*t)) for t in np.linspace(-half,half,5))
-    def climb(a,b,width):
-        """Steps for one sampled run steeper than a ramp, level across: each step's top at its upper edge stands
-        at the path's level, the highest ground across plus the path's lift (layout.PATH_LIFT)."""
-        a=np.asarray(a,float);b=np.asarray(b,float);d=(b-a)/max(1e-9,float(np.linalg.norm(b-a)))
-        ha=across(a,d,width/2);hb=across(b,d,width/2);grade_=abs(hb-ha)/max(.01,math.dist(a,b))
-        if grade_<=STAIR_GRADE:return []
-        if hb<ha:a,b,ha,hb=b,a,hb,ha
-        count=max(1,round((hb-ha)/STAIR_RISE_M))
-        return [tread(a+(b-a)*k/count,a+(b-a)*(k+1)/count,width,ha+(hb-ha)*(k+1)/count+PATH_LIFT) for k in range(count)]
     pathpieces=[];grass_links=[];stairs=[]
     for i,line in enumerate(roads):
         a,b=edges[i][:2];dense=a>=len(districts) or b>=len(districts) or min(districts[a]['density'],districts[b]['density'])>.6
@@ -845,19 +833,58 @@ def compose(terrain,library,seed):
                 if count>=3:break
                 angle=local.uniform(0,math.tau);rr=local.uniform(14,district['radius'])
                 count+=prop('insect_hotel',cx+rr*math.cos(angle),cy+rr*math.sin(angle),local.uniform(0,math.tau))
-    # Steps on the finished, graded ground: the network, then each access from its door.
+    # Steps on the finished, exact graded ground: framed inside the stone curbs, clear of building footprints,
+    # and always seated above the continuous path surface so neither relief nor aggregate clips through a tread.
+    exact_ground=exact_sampler(terrain,grade)
+    level_at=make_level_fn(exact_ground,[list(l.coords) for l in roads]+[list(l.coords) for l in accesses])
+    body_bins=Bins()
+    for q in placed:
+        if 'pad' in q and not q.get('overhang'):
+            body_bins.add(footprint(models[q['model']],*q['position'][:2],q['yaw'],.05))
+    def across(p,d,half):
+        n=np.array([-d[1],d[0]]);return max(exact_ground(*(p+n*t)) for t in np.linspace(-half,half,5))
+    def tread_level_max(a_,b_,half):
+        d_=b_-a_;ln=max(1e-9,float(np.linalg.norm(d_)));n_=np.array([-d_[1],d_[0]])/ln;best=-1e9
+        for p_ in (a_,b_):
+            for t in (-half,0.0,half):
+                v=level_at(float(p_[0]+n_[0]*t),float(p_[1]+n_[1]*t))
+                if v>best:best=v
+        return best
+    def climb(a,b,width,avoid_bodies=False):
+        a=np.asarray(a,float);b=np.asarray(b,float);span=float(np.linalg.norm(b-a))
+        if span<.2:return []
+        d=(b-a)/span;n_sub=max(2,int(round(span/.5)));ts=np.linspace(0.0,1.0,n_sub+1)
+        hs=[across(a+(b-a)*t,d,width/2) for t in ts];step_len=span/n_sub
+        steep_idx=[k for k in range(n_sub) if abs(hs[k+1]-hs[k])/step_len>STAIR_GRADE]
+        if not steep_idx:
+            if abs(hs[-1]-hs[0])/span<=STAIR_GRADE:return []
+            i0,i1=0,n_sub
+        else:
+            i0,i1=steep_idx[0],steep_idx[-1]+1
+        a,b=a+(b-a)*ts[i0],a+(b-a)*ts[i1];ha,hb=hs[i0],hs[i1];run_len=float(np.linalg.norm(b-a))
+        if run_len<.2 or abs(hb-ha)/run_len<=STAIR_GRADE:return []
+        if hb<ha:a,b,ha,hb=b,a,hb,ha
+        count=max(1,int(math.ceil((hb-ha)/STAIR_RISE_M)));out_steps=[]
+        for k in range(count):
+            p0=a+(b-a)*k/count;p1=a+(b-a)*(k+1)/count
+            top=max(ha+(hb-ha)*(k+1)/count+PATH_LIFT,tread_level_max(p0,p1,width/2)+.015)
+            step_item=tread(p0,p1,width,top)
+            if avoid_bodies and body_bins.hits(step_item[0]):continue
+            out_steps.append(step_item)
+        return out_steps
     for i,line in enumerate(roads):
         a,b=edges[i][:2];dense=a>=len(districts) or b>=len(districts) or min(districts[a]['density'],districts[b]['density'])>.6
+        stair_w=2*((1.45 if dense else 1.15)-.18)+.04
         for distance in np.arange(0,line.length,3):
             p=line.interpolate(distance);q=line.interpolate(min(distance+3,line.length))
             trail=i in grass_links and .32<(distance+1.5)/line.length<.68
-            if not trail and not plaza.contains(Point((p.x+q.x)/2,(p.y+q.y)/2)):stairs+=climb((p.x,p.y),(q.x,q.y),2*(1.45 if dense else 1.15)+.1)
+            if not trail and not plaza.contains(Point((p.x+q.x)/2,(p.y+q.y)/2)):stairs+=climb((p.x,p.y),(q.x,q.y),stair_w)
     steepest=0.0
     for line in accesses:
         for s in np.arange(0,line.length,3):
             p=line.interpolate(s);q=line.interpolate(min(s+3,line.length))
-            if p.distance(q)>.2:steepest=max(steepest,abs(terrain.sample(q.x,q.y)-terrain.sample(p.x,p.y))/p.distance(q))
-            stairs+=climb((p.x,p.y),(q.x,q.y),2.2)
+            if p.distance(q)>.2:steepest=max(steepest,abs(exact_ground(q.x,q.y)-exact_ground(p.x,p.y))/p.distance(q))
+            stairs+=climb((p.x,p.y),(q.x,q.y),2*(1.05-.18)+.04,avoid_bodies=True)
     # Continuous guidebeams, separated supports and cabins share one datum.
     support_shapes=[]
     guide=models[lookup['canopy_guideway']];lo,hi=guide['bounds_z_up']
