@@ -128,9 +128,9 @@ def setup_review_lighting(scene):
                 bs.inputs['Sheen Weight'].default_value = 0.24
                 bs.inputs['Sheen Roughness'].default_value = 0.58
 
-    # Natural garden ground plane
+    # Natural garden ground plane (expanded for 12.50 m V6 footprint)
     bm_g = bmesh.new()
-    bmesh.ops.create_grid(bm_g, x_segments=4, y_segments=4, size=80.0)
+    bmesh.ops.create_grid(bm_g, x_segments=4, y_segments=4, size=100.0)
     gm = bpy.data.meshes.new('_ReviewGround')
     bm_g.to_mesh(gm)
     bm_g.free()
@@ -154,23 +154,25 @@ def setup_review_lighting(scene):
     bs.inputs['Roughness'].default_value = 0.94
     ground.data.materials.append(gmat)
 
-    # Photometric warm architectural lights matching installed ceiling coves & pendants
+    # Photometric warm architectural lights scaled for V6 1.25x rooms & ceilings
+    S = bsd.SCALE
+    e_sc = S * S
     for title, pos, watts, radius in [
-        ('L1_Left', (-5.45, -0.25, 2.55), 140, 0.55),
-        ('L1_Dining', (-1.15, -0.85, 2.38), 145, 0.35),
-        ('L1_Center', (1.50, -0.35, 2.58), 220, 0.75),
-        ('L1_Kitchen', (2.60, 3.65, 2.42), 145, 0.35),
-        ('L1_Entry', (5.40, -2.85, 2.30), 110, 0.30),
-        ('L2_Lounge', (0.35, 0.55, 5.40), 210, 0.65),
-        ('L2_Left', (-3.25, 0.65, 5.35), 110, 0.40),
-        ('L2_Door', (4.45, -0.45, 5.15), 95, 0.30),
-        ('L3_Penthouse', (3.85, 2.95, 8.12), 195, 0.55),
-        ('L3_BedL', (4.05, 4.75, 7.15), 35, 0.16),
-        ('L3_BedR', (5.95, 3.85, 7.15), 35, 0.16),
+        ('L1_Left', (-5.45 * S, -0.25 * S, bsd.CEIL_L1_Z - 0.36), 140, 0.55),
+        ('L1_Dining', (-1.15 * S, -0.85 * S, bsd.CEIL_L1_Z - 0.50), 145, 0.35),
+        ('L1_Center', (1.50 * S, -0.35 * S, bsd.CEIL_L1_Z - 0.34), 220, 0.75),
+        ('L1_Kitchen', (2.60 * S, 3.65 * S, bsd.CEIL_L1_Z - 0.45), 145, 0.35),
+        ('L1_Entry', (5.40 * S, -2.85 * S, bsd.CEIL_L1_Z - 0.58), 110, 0.30),
+        ('L2_Lounge', (0.35, 0.35, bsd.CEIL_L2_Z - 0.34), 210, 0.65),
+        ('L2_Left', (-3.25 * S, 0.65 * S, bsd.CEIL_L2_Z - 0.40), 110, 0.40),
+        ('L2_Door', (4.45 * S, -0.45 * S, bsd.CEIL_L2_Z - 0.55), 95, 0.30),
+        ('L3_Penthouse', (3.85 * S, 2.95 * S, bsd.CEIL_L3_Z - 0.40), 195, 0.55),
+        ('L3_BedL', (4.95 * S, 4.75 * S, bsd.FLOOR_L3_Z + 1.15), 35, 0.16),
+        ('L3_BedR', (6.05 * S, 3.85 * S, bsd.FLOOR_L3_Z + 1.15), 35, 0.16),
     ]:
         light = bpy.data.lights.new(title, 'POINT')
-        light.energy = watts
-        light.shadow_soft_size = radius
+        light.energy = watts * e_sc
+        light.shadow_soft_size = radius * 1.20
         light.color = (1.0, 0.68, 0.36)
         obj = bpy.data.objects.new(title, light)
         bpy.context.scene.collection.objects.link(obj)
@@ -194,17 +196,25 @@ def setup_review_lighting(scene):
 
 
 # (pos, target, lens_mm, sun_elev_deg, sun_rot_deg, exposure)
+# Mandatory eye-level interior views at exact Exolune Walker::Eye = floor + 1.68 m!
+EYE_L1 = round(bsd.FLOOR_L1_Z + 1.68, 3)   # 2.305 m
+EYE_L2 = round(bsd.FLOOR_L2_Z + 1.68, 3)   # 6.080 m
+EYE_D2 = round(bsd.DECK_L2_Z + 1.68, 3)    # 6.055 m
+EYE_L3 = round(bsd.FLOOR_L3_Z + 1.68, 3)   # 9.330 m
+
 VIEWS = {
-    '01_hero_3quarter': ((-7.5, -25.5, 4.2), (0.3, 0.2, 4.6), 36, 28.0, 148.0, -1.55),
-    '02_hero_dusk': ((-7.5, -25.5, 4.2), (0.3, 0.2, 4.6), 36, 2.5, 148.0, 0.15),
-    '03_front_elevation': ((0.0, -27.5, 4.8), (0.0, 0.0, 4.8), 40, 26.0, 142.0, -1.50),
-    '04_ground_lounge_interior': ((4.4, -2.2, 1.80), (-1.4, 0.8, 1.45), 24, 24.0, 148.0, -0.35),
-    '05_l2_terrace_balustrade': ((8.8, -8.5, 5.2), (1.8, -0.4, 4.35), 32, 26.0, 145.0, -1.35),
-    '06_l3_penthouse_pv': ((-4.8, -14.2, 10.6), (3.5, 3.2, 7.6), 34, 28.0, 148.0, -1.55),
-    '07_louvers_entry_closeup': ((7.8, -10.8, 2.15), (5.5, -2.0, 1.65), 34, 26.0, 140.0, -1.30),
-    '08_rear_elevation': ((2.0, 24.5, 5.2), (0.5, 1.5, 4.7), 36, 28.0, 22.0, -1.50),
-    '09_grazing_shell_curves': ((-18.5, -13.0, 5.8), (0.5, 0.8, 4.4), 38, 14.0, 118.0, -1.15),
-    '10_stairs_interior': ((0.6, -1.2, 1.85), (-1.75, 3.45, 2.25), 22, 24.0, 148.0, -0.20),
+    '01_hero_3quarter': ((-9.4, -31.8, 5.2), (0.4, 0.3, 5.75), 36, 28.0, 148.0, -1.55),
+    '02_hero_dusk': ((-9.4, -31.8, 5.2), (0.4, 0.3, 5.75), 36, 2.5, 148.0, 0.15),
+    '03_front_elevation': ((0.0, -34.4, 6.0), (0.0, 0.0, 6.0), 40, 26.0, 142.0, -1.50),
+    '04_l1_eye_level_hall': ((5.1, -2.6, EYE_L1), (-1.5, 0.4, EYE_L1 - 0.18), 24, 24.0, 148.0, -0.35),
+    '05_l2_eye_level_lounge': ((-3.6, 0.3, EYE_L2), (1.8, -0.3, EYE_L2 - 0.20), 24, 24.0, 148.0, -0.35),
+    '06_l2_terrace_eye_level': ((8.4, -2.8, EYE_D2), (1.8, 0.2, EYE_D2 - 0.40), 28, 26.0, 145.0, -1.30),
+    '07_l3_eye_level_penthouse': ((2.3, 2.3, EYE_L3), (5.8, 4.1, EYE_L3 - 0.16), 24, 24.0, 148.0, -0.35),
+    '08_l3_penthouse_pv': ((-6.0, -17.8, 13.3), (4.4, 4.0, 9.5), 34, 28.0, 148.0, -1.55),
+    '09_louvers_entry_closeup': ((9.8, -13.5, 2.55), (6.9, -2.5, 1.95), 34, 26.0, 140.0, -1.30),
+    '10_rear_elevation': ((2.5, 30.6, 6.5), (0.6, 1.9, 5.9), 36, 28.0, 22.0, -1.50),
+    '11_grazing_shell_curves': ((-23.0, -16.2, 7.2), (0.6, 1.0, 5.5), 38, 14.0, 118.0, -1.15),
+    '12_stairs_eye_level': ((0.8, -1.5, EYE_L1), (-2.19, 4.31, EYE_L1 + 0.45), 24, 24.0, 148.0, -0.25),
 }
 
 

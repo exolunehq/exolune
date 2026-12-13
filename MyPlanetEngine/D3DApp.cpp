@@ -3394,6 +3394,7 @@ void D3DApp::Draw() {
         else if (!mTransportMenu) UpdateShip(dt);
         if (!mTransportMenu) AdvanceMission(dt);
     }
+    UpdateCityDoors(dt);
     if (!mTransportMenu) PrepareFlightContact(flightBefore);
     if (mView == View::Free && mCameraMode != CameraMode::Free) {
         mOrbitFrame.Follow(mCamPos - mCameraCentre);
@@ -3601,7 +3602,9 @@ void D3DApp::Draw() {
     mConstants->coordinateInfo.z = (mSettings.Automated() || mFlightTake.Connected()) ? 0u : 1u | (mView==View::Walk ? 2u : 0u)
         | (mAudioMuted || !mAudioReady ? 4u : 0u) | (mClock<mWalkNoticeUntil ? 8u : 0u)
         | (mView == View::Free ? unsigned(mCameraMode) << 4 : 0u) | (RadioAvailable()?64u:0u)
-        | (TransportInView() && !mTransport.CanWalk() ? 128u : 0u) | (mClock<mMissionFarUntil ? 256u : 0u);
+        | (TransportInView() && !mTransport.CanWalk() ? 128u : 0u) | (mClock<mMissionFarUntil ? 256u : 0u)
+        | (mView==View::Walk && mDoorCity && mDoorState!=UINT(-1) ? 512u : 0u)
+        | (mDoorTargetOpen ? 1024u : 0u) | (mDoorSliding ? 2048u : 0u);
     if (mView==View::Walk) {
         const unsigned surface=CurrentFootContact().Primary();
         mConstants->coordinateInfo.w=surface<FootContact::Count?surface+1:0;
@@ -6591,6 +6594,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (wParam == 'J') ToggleWalking();
         if (wParam == 'Y') ToggleAudio();
         if (wParam == VK_RETURN) RequestRadio();
+        if (wParam == 'E' && mView == View::Walk && !mComputerOpen) { if (ToggleNearbyDoor()) return 0; }
         if (wParam == VK_SPACE && mView == View::Walk) mWalkJump = true;
         if (wParam == 'H' && mView == View::Walk) mWalkBob = !mWalkBob;
         if (wParam == 'F') mWireframe = !mWireframe;

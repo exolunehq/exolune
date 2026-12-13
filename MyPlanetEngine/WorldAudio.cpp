@@ -108,6 +108,32 @@ void WorldAudio::Initialize(const std::wstring& directory) {
         const float envelope=(1-std::exp(-t*3))*std::exp(-t*0.8f)*std::min((6-t)*2,1.0f);
         thunder[i]=(low*7+high)*envelope*0.6f;
     }
+    // Crisp architectural latch click + gentle wood/track glide for interactive city doors.
+    auto synthDoor=[&](std::vector<float>& buf,bool closing){
+        const float dur=closing?0.62f:0.48f;
+        buf.resize(unsigned(Rate*dur));
+        float gLow=0, gAir=0;
+        const float kGL=Coefficient(380), kGA=Coefficient(2600);
+        for(unsigned i=0;i<buf.size();++i){
+            const float t=float(i)/Rate, n=Noise();
+            gLow+=(n-gLow)*kGL; gAir+=(n-gAir)*kGA;
+            const float glideEnv=std::sin(Pi*Clamp(t/(closing?0.52f:0.46f)))*0.16f;
+            float s=(gLow*1.4f+(gAir-gLow)*0.45f)*glideEnv;
+            if(!closing){
+                // Crisp handle latch click at t=0..0.03s
+                const float cEnv=std::exp(-t*110.0f);
+                s+=(0.42f*std::sin(2*Pi*1350*t)+0.35f*std::sin(2*Pi*440*t)+0.30f*gAir)*cEnv*0.55f;
+            } else if(t>=0.44f){
+                // Warm solid timber latch thud at t=0.44..0.60s
+                const float dt=t-0.44f;
+                const float tEnv=std::exp(-dt*42.0f), kEnv=std::exp(-dt*140.0f);
+                s+=(0.55f*std::sin(2*Pi*165*dt)*tEnv+(0.38f*std::sin(2*Pi*960*dt)+0.25f*gAir)*kEnv)*0.65f;
+            }
+            buf[i]=s;
+        }
+    };
+    synthDoor(mClips[DoorOpen].samples,false);
+    synthDoor(mClips[DoorClose].samples,true);
 }
 
 bool WorldAudio::Push(const Event& e) {
@@ -130,6 +156,13 @@ void WorldAudio::Cue(ShipCue cue,const double position[3],float gain,float pitch
     const unsigned i=unsigned(cue);
     Event e; e.clip=Cue0+i; e.epoch=mEpoch.load(); e.ship=true;
     e.gain=gain*mCueGain[i]; e.pitch=pitch; e.reach=mCueReach[i];
+    for(int j=0;j<3;++j) e.position[j]=position[j];
+    Push(e);
+}
+void WorldAudio::Door(bool opening,bool sliding,const double position[3]) {
+    Event e; e.clip=opening?DoorOpen:DoorClose; e.epoch=mEpoch.load();
+    e.gain=sliding?0.42f:0.55f; e.pitch=sliding?1.22f:0.96f+0.08f*Random();
+    e.cutoff=sliding?11000.0f:8500.0f; e.reach=12.0f;
     for(int j=0;j<3;++j) e.position[j]=position[j];
     Push(e);
 }

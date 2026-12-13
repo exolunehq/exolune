@@ -94,6 +94,34 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     [branch] if ((flags & 1u) == 0u) return color;
     const int scale = clamp(size.x / 640,1,3);
     const int2 p = pixel / scale;
+    const int2 vp = size / scale;
+    if ((flags & 512u) != 0u) {
+        const int pw = 124, ph = 21;
+        const int px0 = (vp.x - pw) / 2, py0 = vp.y - 44;
+        if (p.x >= px0 && p.x < px0 + pw && p.y >= py0 && p.y < py0 + ph) {
+            const float3 bg = color * 0.14 + float3(0.015, 0.022, 0.028);
+            if (p.x == px0 || p.x == px0 + pw - 1 || p.y == py0 || p.y == py0 + ph - 1)
+                return float3(0.38, 0.70, 0.72);
+            const bool keyBox = p.x >= px0 + 5 && p.x < px0 + 16 && p.y >= py0 + 4 && p.y < py0 + 17;
+            const bool keyBorder = keyBox && (p.x == px0 + 5 || p.x == px0 + 15 || p.y == py0 + 4 || p.y == py0 + 16);
+            const float3 cellBg = keyBorder ? float3(0.50, 0.87, 0.83) : keyBox ? (bg + float3(0.03, 0.07, 0.08)) : bg;
+            const int2 dq = p - int2(px0 + 8, py0 + 7);
+            if (any(dq < 0) || dq.y >= 7) return cellBg;
+            const uint dc = uint(dq.x) / 6u;
+            if (dc >= 18u || uint(dq.x) % 6u >= 5u) return cellBg;
+            const uint openDoor[18]  = {69,32,32,79,85,86,82,73,82,32,76,65,32,80,79,82,84,69}; // E  OUVRIR LA PORTE
+            const uint closeDoor[18] = {69,32,32,70,69,82,77,69,82,32,76,65,32,80,79,82,84,69}; // E  FERMER LA PORTE
+            const uint openBay[18]   = {69,32,32,79,85,86,82,73,82,32,76,65,32,66,65,73,69,32}; // E  OUVRIR LA BAIE
+            const uint closeBay[18]  = {69,32,32,70,69,82,77,69,82,32,76,65,32,66,65,73,69,32}; // E  FERMER LA BAIE
+            const bool isOpen = (flags & 1024u) != 0u;
+            const bool isSlide = (flags & 2048u) != 0u;
+            const uint ch = isSlide ? (isOpen ? closeBay[dc] : openBay[dc]) : (isOpen ? closeDoor[dc] : openDoor[dc]);
+            const uint glyph = ch >= 65u && ch <= 90u ? ch - 65u + 10u : 38u;
+            const uint bit = uint(dq.y * 5 + dq.x % 6);
+            const float3 ink = dc == 0u ? float3(0.55, 0.94, 0.90) : float3(0.92, 0.96, 1.0);
+            return ((COORDINATE_GLYPHS[glyph][bit / 32u] >> (bit % 32u)) & 1u) != 0u ? ink : cellBg;
+        }
+    }
     const bool button0 = p.x >= 12 && p.x < 114 && p.y >= 12 && p.y < 33;
     const bool button1 = p.x >= 118 && p.x < 220 && p.y >= 12 && p.y < 33;
     const bool button2 = (flags & 64u) && p.x >= 224 && p.x < 326 && p.y >= 12 && p.y < 33;

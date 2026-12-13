@@ -171,7 +171,7 @@ def main():
     all_vertices=[];all_indices=[];models=[];model_collisions=[];model_prop_raw=[];vertex_first=index_first=0
     cache_dir=args.out/'cook-cache';cache_dir.mkdir(exist_ok=True)
     global MATERIAL_MAP
-    prop_entries=[];seen_props=set()
+    prop_entries=[];seen_props=set();door_entries=[];seen_doors=set();model_doors_raw=[]
     for entry in recipe['assets']:
         source=Path(overrides.get(entry['id'],args.sources/entry['id']/'master.glb'))
         smeta_p=source.parent/'source.json'
@@ -188,16 +188,30 @@ def main():
                     if pid not in seen_props:
                         seen_props.add(pid)
                         prop_entries.append({'id':'prop_'+pid,'kind':'interior_prop','_override_path':str(pbank/pid/'master.glb'),'_ratios':[1.0,0.45,0.18]})
-    cook_entries=list(recipe['assets'])+prop_entries
+            if smeta.get('doors'):
+                dpath=Path(smeta['doors'])
+                if smeta.get('doors_sha256') and sha(dpath)!=smeta['doors_sha256']:
+                    raise ValueError('Doors hash mismatch: '+str(dpath))
+                ddoc=json.loads(dpath.read_text(encoding='utf8'))
+                for d in ddoc.get('doors',[]):
+                    did=f"door_{entry['id']}_{d['id']}"
+                    dglb=Path(d['glb'])
+                    if d.get('glb_sha256') and sha(dglb)!=d['glb_sha256']:
+                        raise ValueError('Door GLB hash mismatch: '+str(dglb))
+                    if did not in seen_doors:
+                        seen_doors.add(did)
+                        door_entries.append({'id':did,'kind':'interior_prop','_is_door':True,'_override_path':str(dglb),'_ratios':[1.0,0.55,0.25]})
+    cook_entries=list(recipe['assets'])+prop_entries+door_entries
     for entry in cook_entries:
+        is_door=bool(entry.get('_is_door'))
         is_prop=entry.get('kind')=='interior_prop'
         source=Path(entry['_override_path']) if '_override_path' in entry else Path(overrides.get(entry['id'],args.sources/entry['id']/'master.glb'))
         if not source.exists():raise ValueError('Missing generated master '+str(source))
-        metadata=json.loads((source.parent/'source.json').read_text(encoding='utf8'))
+        metadata={} if is_door else json.loads((source.parent/'source.json').read_text(encoding='utf8'))
         contacts=[] if is_prop else metadata.get('surface_contacts',[])
         laminate=metadata.get('roof_laminate')
         walk_tris=np.zeros((0,3,3),dtype='<f4');wall_tris=np.zeros((0,3,3),dtype='<f4')
-        col_sha='';prop_placements=[]
+        col_sha='';prop_placements=[];door_defs=[]
         if not is_prop and metadata.get('collision'):
             col_path=Path(metadata['collision'])
             col_sha=sha(col_path)
@@ -209,6 +223,9 @@ def main():
         if not is_prop and metadata.get('props'):
             pdoc=json.loads(Path(metadata['props']).read_text(encoding='utf8'))
             prop_placements=pdoc.get('placements',[])
+        if not is_prop and metadata.get('doors'):
+            ddoc=json.loads(Path(metadata['doors']).read_text(encoding='utf8'))
+            door_defs=ddoc.get('doors',[])
         ratios=entry.get('_ratios',recipe['lod_ratios'])
         prop_limit=recipe.get('source_geometry_budgets',{}).get('furniture_lod0_triangles') if is_prop else None
         signature=hashlib.sha256(json.dumps({'source':sha(source),'recipe':entry,'ratios':ratios,
@@ -224,7 +241,7 @@ def main():
             for lod in model['levels']:
                 lod['first_index']+=index_first
                 lod['glass_first_index']=lod.get('glass_first_index',lod['first_index']+lod['indices'])+index_first if 'glass_first_index' in lod else lod['first_index']+lod['indices']
-            all_vertices.append(v);all_indices.append(ix+vertex_first);vertex_first+=len(v);index_first+=len(ix);models.append(model);model_collisions.append((walk_tris,wall_tris));model_prop_raw.append(prop_placements)
+            all_vertices.append(v);all_indices.append(ix+vertex_first);vertex_first+=len(v);index_first+=len(ix);models.append(model);model_collisions.append((walk_tris,wall_tris));model_prop_raw.append(prop_placements);model_doors_raw.append(door_defs)
             print('CACHED',entry['id'],flush=True);continue
         start_part=len(all_vertices);base_vertex=vertex_first;base_index=index_first
         bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False)
@@ -293,7 +310,7 @@ def main():
                                    'vertices':len(unique),
                                    'ambient_visibility_min':float(visibility.min()),**metrics})
             index_first+=len(indices);vertex_first+=len(unique)
-        models.append(model);model_collisions.append((walk_tris,wall_tris));model_prop_raw.append(prop_placements)
+        models.append(model);model_collisions.append((walk_tris,wall_tris));model_prop_raw.append(prop_placements);model_doors_raw.append(door_defs)
         cached_vertices=np.concatenate(all_vertices[start_part:]);cached_indices=np.concatenate(all_indices[start_part:])-base_vertex
         np.savez(cache,vertices=cached_vertices,indices=cached_indices)
         cached_model=json.loads(json.dumps(model))
@@ -327,8 +344,33 @@ def main():
             for slot,(_,rgb,rough,metal) in enumerate(MATERIALS):
                 stream.write(struct.pack('<12f',*rgb,1,rough,metal,2.5 if slot==6 else 0,float(slot),0,1,0,0))
         stream.write(vertices.tobytes());stream.write(indices.tobytes())
+    packed_doors=[]
+    for owner_idx,(model,dlist) in enumerate(zip(models,model_doors_raw)):
+        for d in dlist:
+            leaf_idx=id_to_index[f"door_{model['id']}_{d['id']}"]
+            is_slide=d.get('kind','hinged')=='sliding'
+            flags=(1 if is_slide else 0)|(2 if d.get('initial_open') else 0)|(4 if is_slide else 0)
+            px,py,pz=d['pivot'];sx,sy,sz=d.get('slide',[0.0,0.0,0.0])
+            (ax,ay),(bx,by)=d['barrier'];zmin,zmax=d['z_range']
+            packed_doors.append(struct.pack('<3I18f',owner_idx,leaf_idx,flags,
+                float(px),float(py),float(pz),
+                float(np.deg2rad(d.get('closed_yaw_deg',0.0))),
+                float(np.deg2rad(d.get('swing_deg',0.0))),
+                float(sx),float(sy),float(sz),
+                float(ax),float(ay),float(bx),float(by),
+                float(zmin),float(zmax),
+                float(d.get('interact_radius',2.5)),
+                float(d.get('sky_vis',0.72)),float(d.get('warm_lamp',0.28)),float(d.get('ao',0.88))))
+    doors_bin=args.out/'doors.bin'
+    if packed_doors:
+        with doors_bin.open('wb') as stream:
+            stream.write(struct.pack('<8s2I',b'CITYDOR1',1,len(packed_doors)))
+            for rec in packed_doors:stream.write(rec)
+    elif doors_bin.exists():
+        doors_bin.unlink()
     report={'schema':2,'recipe_sha256':sha(args.recipe),'cooker_sha256':sha(__file__),
             'library_sha256':sha(args.out/'library.bin'),'models':models,
+            'doors_count':len(packed_doors),'doors_sha256':sha(doors_bin) if packed_doors else None,
             'vertices':len(vertices),'triangles_all_levels':len(indices)//3,
             'geometry_bytes':vertices.nbytes+indices.nbytes,'art_accepted':False,'performance_accepted':False,
             'vertex_stride_bytes':48,'ambient_visibility':'8 cosine rays; source BVH; 2.5 m; 0.1 m cache; indirect only',

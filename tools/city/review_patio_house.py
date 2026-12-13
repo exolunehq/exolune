@@ -90,9 +90,9 @@ class PatioSite:
                 h = level + soft_clamp(h - level, envelope(distance(p, x_w, y_w), talus))
             elif np.any(nearby):
                 h[nearby] = level + soft_clamp(h[nearby] - level, envelope(distance(p, x_w[nearby], y_w[nearby]), talus))
-        # Blend gently near the house footprint (r < 9.5m) to flat datum Z=0 so entry steps sit cleanly!
+        # Blend gently near the scaled house footprint (r < 9.5*S) to flat datum Z=0 so entry steps sit cleanly!
         r_loc = np.hypot(x, y)
-        blend = np.clip((r_loc - 9.2) / 4.0, 0.0, 1.0)
+        blend = np.clip((r_loc - 9.2 * bph.SCALE) / 4.2, 0.0, 1.0)
         return (h - self.origin[2]) * blend
 
 
@@ -216,14 +216,15 @@ def stage_garden(site: PatioSite):
     bs.inputs["Roughness"].default_value = 0.95
     mesh_obj("Site · relief", grid, np.stack([i, i + 1, i + 1 + side, i + side], 1), ground)
 
-    # Smooth architectural travertine stepping pavers curving gently to the front entry (matches patio_house-board.png!)
+    # Smooth architectural travertine stepping pavers curving gently to the 3-step front entry!
     import bmesh
+    S = bph.SCALE
     bm_path = bmesh.new()
     for k in range(11):
-        yk = -8.42 - k * 1.12
+        yk = -10.35 - k * 1.12
         xk = 0.22 * math.sin(k * 0.34)
         z_g = float(site.ground(xk, yk))
-        pw = 1.48 - 0.02 * k
+        pw = 1.56 - 0.02 * k
         pd = 0.44
         ring = []
         for i_a in range(28):
@@ -270,30 +271,30 @@ def stage_garden(site: PatioSite):
     # Background trees framing the rear panoramic window and flanking left/right sides (clear front camera lane!)
     for _ in range(95):
         a = rng.uniform(-0.38, 3.52)
-        r = rng.uniform(14.5, 48.0)
-        grove.append((rng.choice(trees), r * math.cos(a), r * math.sin(a), rng.uniform(6.0, 11.5)))
-    # Carefully positioned hero framing trees (just like patio_house-board.png!)
+        r = rng.uniform(14.5 * S, 48.0 * S)
+        grove.append((rng.choice(trees), r * math.cos(a), r * math.sin(a), rng.uniform(6.5, 12.0)))
+    # Carefully positioned hero framing trees scaled clear of the 1.15x house footprint
     for px, py, h in (
-        (-13.4, -5.2, 9.8), (13.8, -4.8, 10.4),
-        (-5.8, 13.0, 8.8), ( 5.6, 13.2, 9.2), (0.2, 14.8, 10.2),
-        (-11.2, 8.5, 9.0), (11.5,  8.0, 9.4),
+        (-13.4 * S, -5.2 * S, 10.5), (13.8 * S, -4.8 * S, 11.0),
+        (-5.8 * S, 13.0 * S, 9.5), ( 5.6 * S, 13.2 * S, 9.8), (0.2 * S, 14.8 * S, 10.8),
+        (-11.2 * S, 8.5 * S, 9.8), (11.5 * S,  8.0 * S, 10.0),
     ):
         grove.append((trees[0], px, py, h))
     for _ in range(240):
         a = rng.uniform(-0.42, 3.56)
-        r = rng.uniform(11.8, 24.0)
+        r = rng.uniform(11.8 * S, 24.0 * S)
         grove.append((rng.choice(shrubs), r * math.cos(a), r * math.sin(a), rng.uniform(0.9, 2.7)))
     place_flora(grove)
 
     detail = []
     for _ in range(11000):
-        px, py = rng.uniform(-16.0, 16.0), rng.uniform(-16.5, 13.0)
+        px, py = rng.uniform(-16.5 * S, 16.5 * S), rng.uniform(-17.0 * S, 13.5 * S)
         # Keep interior, patio, and stepping-stone entry lane clean of tall grass!
-        if -9.1 < px < 9.1 and -7.2 < py < 8.4:
+        if (-9.1 * S) < px < (9.1 * S) and (-7.8 * S) < py < (8.4 * S):
             continue
-        if py < -7.0 and abs(px) < 1.85:
+        if py < (-7.5 * S) and abs(px) < 2.25:
             continue
-        wild = abs(px) > 9.8 or py > 8.6
+        wild = abs(px) > (9.8 * S) or py > (8.6 * S)
         name = rng.choice(hg.PLANTS if wild and rng.random() < 0.58 else hg.PLANTS[:3])
         h = rng.uniform(0.14, 0.36) if wild else rng.uniform(0.08, 0.19)
         detail.append((name, px, py, h))
@@ -333,20 +334,22 @@ def setup_patio_lighting(scene):
         if m.name.startswith("garden_"):
             bs.inputs["Subsurface Weight"].default_value = 0.025
 
-    # Warm photometric lights aligned with installed pendants & alcoves
+    # Warm photometric lights aligned with V6 installed pendants & alcoves (scaled S, wattage S^2)
+    S = bph.SCALE
+    S2 = S * S
     for title, pos, watts, radius in [
-        ("Dining_1", (-6.18, -3.25, 2.05), 85, 0.20),
-        ("Dining_2", (-6.18, -2.55, 2.05), 85, 0.20),
-        ("Dining_3", (-6.18, -1.85, 2.05), 85, 0.20),
-        ("Dining_Rear", (-6.25, 1.10, 2.35), 110, 0.45),
-        ("Lounge_L", (-2.15, 5.10, 2.25), 165, 0.45),
-        ("Lounge_C", ( 0.00, 5.20, 2.55), 190, 0.65),
-        ("Lounge_R", ( 2.15, 5.10, 2.25), 165, 0.45),
-        ("Study_Desk", (6.05, -2.55, 2.15), 140, 0.35),
-        ("Study_Read", (5.85,  1.25, 2.25), 130, 0.40),
-        ("Pilaster_L", (-4.25, 2.95, 1.75), 55, 0.25),
-        ("Pilaster_R", ( 4.35, 2.95, 1.75), 55, 0.25),
-        ("Patio_Soffit", (0.25, -5.20, 3.10), 80, 0.60),
+        ("Dining_1",    (-6.72,     -3.25 * S, 3.05), 85 * S2, 0.22),
+        ("Dining_2",    (-6.72,     -2.55 * S, 3.05), 85 * S2, 0.22),
+        ("Dining_3",    (-6.72,     -1.85 * S, 3.05), 85 * S2, 0.22),
+        ("Dining_Rear", (-6.25 * S,  1.10 * S, 3.05), 110 * S2, 0.45),
+        ("Lounge_L",    (-2.15 * S,  5.10 * S, 3.05), 165 * S2, 0.45),
+        ("Lounge_C",    ( 0.00,      5.20 * S, 3.20), 190 * S2, 0.65),
+        ("Lounge_R",    ( 2.15 * S,  5.10 * S, 3.25), 165 * S2, 0.45),
+        ("Study_Desk",  ( 6.05 * S, -2.55 * S, 3.80), 150 * S2, 0.35),
+        ("Study_Read",  ( 5.85 * S,  1.25 * S, 3.65), 140 * S2, 0.40),
+        ("Pilaster_L",  (-4.25 * S,  2.95 * S, 2.05), 55 * S2, 0.25),
+        ("Pilaster_R",  ( 4.35 * S,  2.95 * S, 2.05), 55 * S2, 0.25),
+        ("Patio_Soffit",( 0.25 * S, -5.20 * S, 3.55), 80 * S2, 0.60),
     ]:
         light = bpy.data.lights.new(title, "POINT")
         light.energy = watts
@@ -369,19 +372,27 @@ def setup_patio_lighting(scene):
     return sky, nt.nodes["Background"]
 
 
-# 10 comprehensive hero, blue-hour, interior, joinery, roof PV & grazing-curve views!
+# 11 comprehensive hero, dusk, eye-level (Z = floor + 1.68 m) interior, joinery, roof PV & grazing views!
+# Exact Exolune Walk-Mode eye heights:
+#   EYE_PATIO_Z = FLOOR_PATIO_Z + 1.68 = 2.002 m
+#   EYE_INT_Z   = FLOOR_INT_Z   + 1.68 = 2.025 m
 # Format: name: (cam_pos, aim_pos, lens_mm, sun_elev_deg, sun_rot_deg, exposure, fstop)
+_S = bph.SCALE
+EYE_PATIO_Z = round(bph.FLOOR_PATIO_Z + 1.68, 3)  # 2.002 m
+EYE_INT_Z = round(bph.FLOOR_INT_Z + 1.68, 3)      # 2.025 m
+
 VIEWS = {
-    "01_hero_front":        ((  0.00, -22.50,  2.15), ( 0.00,  0.20, 2.05), 38, 28.0, 148.0, -1.55, 0.0),
-    "02_dusk_hero":         (( -1.80, -22.20,  2.10), ( 0.05,  0.20, 2.05), 38,  1.2, 235.0,  0.35, 0.0),
-    "03_hero_3quarter":     ((  9.50, -19.80,  3.10), ( 0.20, -0.50, 2.15), 35, 26.0, 142.0, -1.50, 0.0),
-    "04_oculus_patio":      (( -0.80,  -6.80,  1.62), ( 0.25,  1.80, 1.95), 22, 30.0, 150.0, -1.10, 0.0),
-    "05_interior_dining":   (( -5.15,   1.65,  1.58), (-6.35, -3.10, 1.25), 24, 24.0, 148.0, -0.45, 5.6),
-    "06_interior_lounge":   (( -3.65,   4.15,  1.55), ( 1.85,  5.55, 1.25), 24, 24.0, 148.0, -0.40, 5.6),
-    "07_louvers_study":     ((  7.45, -11.60,  1.75), ( 5.75, -4.20, 1.75), 36, 26.0, 138.0, -1.35, 0.0),
-    "08_rear_elevation":    (( -3.20,  19.80,  2.85), ( 0.00,  2.50, 2.10), 36, 26.0,  24.0, -1.40, 0.0),
-    "09_roof_pv_overview":  (( -7.80, -18.50, 13.20), ( 0.20, -0.50, 2.40), 32, 32.0, 148.0, -1.65, 0.0),
-    "10_grazing_shell":     ((-13.50, -11.50,  2.45), (-3.80, -3.50, 1.95), 40, 16.0, 128.0, -1.25, 0.0),
+    "01_hero_front":        ((  0.00,    -22.50 * _S,  2.45), ( 0.00,  0.20 * _S, 2.35), 38, 28.0, 148.0, -1.55, 0.0),
+    "02_dusk_hero":         (( -1.80 * _S,-22.20 * _S, 2.40), ( 0.05,  0.20 * _S, 2.35), 38,  1.2, 235.0,  0.35, 0.0),
+    "03_hero_3quarter":     ((  9.50 * _S,-19.80 * _S, 3.55), ( 0.20, -0.50 * _S, 2.45), 35, 26.0, 142.0, -1.50, 0.0),
+    "04_oculus_patio":      (( -0.90,     -7.20, EYE_PATIO_Z),( 0.25,  2.10,      2.15), 22, 30.0, 150.0, -1.10, 0.0),
+    "05_interior_dining":   (( -5.90,      1.95, EYE_INT_Z),  (-6.85, -3.10,      1.98), 24, 24.0, 148.0, -0.45, 5.6),
+    "06_interior_lounge":   (( -4.15,      4.85, EYE_INT_Z),  ( 2.15,  6.20,      1.92), 24, 24.0, 148.0, -0.40, 5.6),
+    "07_louvers_study":     ((  7.45 * _S,-11.60 * _S, 2.05), ( 5.75 * _S,-4.20 * _S, 2.05), 36, 26.0, 138.0, -1.35, 0.0),
+    "08_rear_elevation":    (( -3.20 * _S, 19.80 * _S, 3.25), ( 0.00,  2.50 * _S, 2.40), 36, 26.0,  24.0, -1.40, 0.0),
+    "09_roof_pv_overview":  (( -7.80 * _S,-18.50 * _S,15.20), ( 0.20, -0.50 * _S, 2.75), 32, 32.0, 148.0, -1.65, 0.0),
+    "10_grazing_shell":     ((-13.50 * _S,-11.50 * _S, 2.80), (-3.80 * _S,-3.50 * _S, 2.25), 40, 16.0, 128.0, -1.25, 0.0),
+    "11_eye_study":         ((  6.05,      2.35, EYE_INT_Z),  ( 6.95, -3.05,      2.05), 24, 24.0, 148.0, -0.45, 5.6),
 }
 
 

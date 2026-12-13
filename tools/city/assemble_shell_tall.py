@@ -30,10 +30,11 @@ import build_shell_tall as bst
 
 PREPARED_BANK_DEFAULT = Path(r'E:/ExoluneAssets/maison-aaa-2026-12-12/prepared')
 
-F1 = bst.FLOOR_1_OAK         # 0.286 m (interior oak floor)
-FP = bst.FLOOR_1_Z           # 0.280 m (exterior travertine veranda plinth)
-F2 = bst.FLOOR_2_Z           # 2.840 m (tower level 2 oak floor)
-F3 = bst.FLOOR_3_Z + 0.004   # 5.484 m (tower level 3 oak floor)
+S = bst.SCALE                # 1.22 (V8 1:1 human-scale calibration)
+F1 = bst.FLOOR_1_OAK         # 0.349 m (interior oak floor)
+FP = bst.FLOOR_1_Z           # 0.342 m (exterior travertine veranda plinth)
+F2 = bst.FLOOR_2_Z           # 3.465 m (tower level 2 oak floor)
+F3 = bst.FLOOR_3_OAK         # 6.690 m (tower level 3 oak floor)
 
 
 def sha256_file(path: Path) -> str:
@@ -55,7 +56,7 @@ def build_prop_placements(shell_bvh: BVHTree):
     def place(pid, point, yaw=0.0, scale=1.0):
         placements.append(dict(prop=pid, pos=list(point), yaw_deg=float(yaw), scale=float(scale)))
 
-    def ceiling_pendant(x, y, z_start, scale=1.0):
+    def ceiling_pendant(x, y, z_start, z_floor, scale=0.98, min_clear_m=2.25):
         ray = Vector((x, y, z_start))
         direction = Vector((0.0, 0.0, 1.0))
         surfaces = [shell_bvh]
@@ -64,195 +65,212 @@ def build_prop_placements(shell_bvh: BVHTree):
             obj = bpy.data.objects.get(name)
             if obj:
                 surfaces.append(BVHTree.FromObject(obj, deps))
-        hits = [tree.ray_cast(ray, direction, 4.0)[0] for tree in surfaces]
+        hits = [tree.ray_cast(ray, direction, 5.0)[0] for tree in surfaces]
         heights = [h.z for h in hits if h is not None]
         if not heights:
             raise ValueError(f'No ceiling above pendant ({x}, {y}, {z_start})')
-        place('modern_ceiling_lamp_01', (x, y, min(heights) + 0.002), scale=scale)
+        ceil_z = min(heights)
+        # Measure outer shell roof height strictly above (x, y) so cord NEVER pokes out of roof/upper floor!
+        roof_hit = shell_bvh.ray_cast(Vector((x, y, 16.0)), Vector((0.0, 0.0, -1.0)), 18.0)[0]
+        roof_z = roof_hit.z if roof_hit is not None else ceil_z + 0.50
+        lamp_drop = 0.9515515 * scale
+        mount_z = ceil_z + 0.002
+        if mount_z - lamp_drop < z_floor + min_clear_m:
+            mount_z = z_floor + min_clear_m + lamp_drop
+        if mount_z >= roof_z - 0.05:
+            raise ValueError(f'Pendant at ({x:.2f},{y:.2f}) mount_z={mount_z:.3f} clips outer roof {roof_z:.3f}')
+        print(f'  PENDANT ({x:.2f}, {y:.2f}): mount_z={mount_z:.3f}, bottom_z={mount_z - lamp_drop:.3f}, '
+              f'clear={mount_z - lamp_drop - z_floor:.3f}m, roof_z={roof_z:.3f}', flush=True)
+        place('modern_ceiling_lamp_01', (x, y, mount_z), scale=scale)
 
     def stock_display_shelf(x, y, z, yaw_deg, sc=1.0):
         sh = frame(x, y, z, yaw_deg)
         place('wooden_display_shelves_01', sh(), yaw_deg, sc)
-        place('ceramic_vase_02', sh(0.006 * sc, 0.35 * sc, 0.41345 * sc), yaw_deg + 18.0, 0.68 * sc)
-        place('book_set_01', sh(0.008 * sc, -0.35 * sc, 0.78971 * sc), yaw_deg + 90.0, 0.52 * sc)
-        place('wooden_bowl_01', sh(0.014 * sc, 0.0, 0.78971 * sc), yaw_deg + 15.0, 0.76 * sc)
-        place('ceramic_vase_03', sh(0.010 * sc, 0.0, 1.16464 * sc), yaw_deg, 0.70 * sc)
-        place('potted_plant_04', sh(0.020 * sc, 0.35 * sc, 1.16464 * sc), yaw_deg + 42.0, 0.82 * sc)
+        place('ceramic_vase_02', sh(0.006 * sc, 0.35 * sc, 0.41345 * sc), yaw_deg + 18.0, 0.72 * sc)
+        place('book_set_01', sh(0.008 * sc, -0.35 * sc, 0.78971 * sc), yaw_deg + 90.0, 0.56 * sc)
+        place('wooden_bowl_01', sh(0.014 * sc, 0.0, 0.78971 * sc), yaw_deg + 15.0, 0.78 * sc)
+        place('ceramic_vase_03', sh(0.010 * sc, 0.0, 1.16464 * sc), yaw_deg, 0.72 * sc)
+        place('potted_plant_04', sh(0.020 * sc, 0.35 * sc, 1.16464 * sc), yaw_deg + 42.0, 0.84 * sc)
 
     # =========================================================================
-    # 1. GROUND PAVILION — Sweeping Living Lounge, Dining, & Built-in Illuminated Niches
+    # 1. GROUND PAVILION — True 1:1 Living Lounge, Dining, & Built-in Illuminated Niches
     # =========================================================================
-    # Left living lounge
-    place('custom_curved_sofa', (-5.20, 1.75, F1), -24.0, 0.86)
-    tea = frame(-4.75, -0.15, F1, 14.0)
-    place('coffee_table_round_01', tea(), 14.0, 0.90)
-    tea_z = 0.491 * 0.90
-    place('tea_set_01', tea(0.05, -0.04, tea_z), 30.0, 0.75)
-    place('ceramic_vase_02', tea(-0.28, 0.28, tea_z), 0.0, 0.66)
-    place('book_set_01', tea(0.24, 0.24, tea_z), -20.0, 0.68)
-    place('mid_century_lounge_chair', (-3.25, 0.85, F1), 132.0, 0.86)
-    place('modern_arm_chair_01', (-6.30, -0.75, F1), -54.0, 0.88)
-    place('potted_plant_01', (-7.35, 0.95, F1), 35.0, 0.96)
-    place('potted_plant_02', (-7.05, 2.25, F1), -40.0, 0.86)
+    # Left living lounge (all primary furniture at true 1:1 human scale 1.00!)
+    place('custom_curved_sofa', (-5.20 * S, 1.75 * S, F1), -24.0, 1.00)
+    tea = frame(-4.75 * S, -0.15 * S, F1, 14.0)
+    place('coffee_table_round_01', tea(), 14.0, 1.00)
+    tea_z = 0.491 * 1.00
+    place('tea_set_01', tea(0.06, -0.05, tea_z), 30.0, 0.82)
+    place('ceramic_vase_02', tea(-0.31, 0.31, tea_z), 0.0, 0.76)
+    place('book_set_01', tea(0.27, 0.27, tea_z), -20.0, 0.78)
+    place('mid_century_lounge_chair', (-3.25 * S, 0.85 * S, F1), 132.0, 1.00)
+    place('modern_arm_chair_01', (-6.30 * S, -0.75 * S, F1), -54.0, 1.00)
+    place('potted_plant_01', (-7.35 * S, 0.95 * S, F1), 35.0, 1.00)
+    place('potted_plant_02', (-7.05 * S, 2.25 * S, F1), -40.0, 0.95)
 
-    # Center dining ensemble — centered cleanly inside the inner oval oak medallion (pendant clear of LED ring!)
-    dining = frame(-2.15, -1.25, F1, 6.0)
-    place('custom_dining_table', dining(), 6.0, 0.96)
+    # Center dining ensemble — true 1:1 table & chairs + overhead pendant at >= 2.55 m clearance!
+    dining = frame(-2.15 * S, -1.25 * S, F1, 6.0)
+    place('custom_dining_table', dining(), 6.0, 1.00)
     for dx, dy, cyaw in [
-        (-0.59, -0.71, 183.0), (0.01, -0.74, 186.0), (0.60, -0.71, 192.0),
-        (-0.59,  0.71,  10.0), (0.00,  0.75,   3.0), (0.59,  0.71,  -1.0),
+        (-0.62, -0.75, 183.0), (0.01, -0.78, 186.0), (0.63, -0.75, 192.0),
+        (-0.62,  0.75,  10.0), (0.00,  0.79,   3.0), (0.62,  0.75,  -1.0),
     ]:
-        place('custom_dining_chair', dining(dx, dy), cyaw, 0.96)
-    din_z = 0.752 * 0.96
+        place('custom_dining_chair', dining(dx, dy), cyaw, 1.00)
+    din_z = 0.752 * 1.00
     for side in (-1, 1):
-        for sx in (-0.54, 0.0, 0.54):
-            place('custom_place_setting', dining(sx, 0.30 * side, din_z), 6.0 if side < 0 else 186.0)
-    place('wooden_bowl_01', dining(-0.18, 0.02, din_z), 12.0, 0.92)
-    place('ceramic_vase_01', dining(0.24, -0.03, din_z), 38.0, 0.76)
-    ceiling_pendant(-2.15, -0.45, 2.10, 0.94)
+        for sx in (-0.56, 0.0, 0.56):
+            place('custom_place_setting', dining(sx, 0.31 * side, din_z), 6.0 if side < 0 else 186.0, 1.00)
+    place('wooden_bowl_01', dining(-0.19, 0.02, din_z), 12.0, 0.96)
+    place('ceramic_vase_01', dining(0.25, -0.03, din_z), 38.0, 0.84)
+    ceiling_pendant(-2.15 * S, -1.25 * S, F1 + 2.0, F1, scale=0.98, min_clear_m=2.25)
 
-    # Rear warm timber credenza & display bookcase
-    cred = frame(-1.60, 4.95, F1, 12.0)
-    place('modern_wooden_cabinet', cred(), 12.0, 0.90)
-    cred_top = 0.68014 * 0.90
-    place('desk_lamp_arm_01', cred(-0.72, 0.245, cred_top - 0.0885 * 0.72), 192.0, 0.72)
-    place('book_set_01', cred(-0.16, -0.03, cred_top), 12.0, 0.88)
-    place('standing_picture_frame_01', cred(0.28, 0.02, cred_top), -68.0, 1.0)
-    place('ceramic_vase_01', cred(0.72, -0.02, cred_top), 24.0, 0.84)
-    place('steel_frame_shelves_03', (-4.45, 4.95, F1), 30.0, 0.88)
+    # Rear warm timber credenza & display bookcase (true 1:1 scale!)
+    cred = frame(-1.60 * S, 4.95 * S, F1, 12.0)
+    place('modern_wooden_cabinet', cred(), 12.0, 1.00)
+    cred_top = 0.68014 * 1.00
+    place('desk_lamp_arm_01', cred(-0.80, 0.265, cred_top - 0.0885 * 0.82), 192.0, 0.82)
+    place('book_set_01', cred(-0.18, -0.03, cred_top), 12.0, 0.92)
+    place('standing_picture_frame_01', cred(0.31, 0.02, cred_top), -68.0, 1.00)
+    place('ceramic_vase_01', cred(0.80, -0.02, cred_top), 24.0, 0.88)
+    place('steel_frame_shelves_03', (-4.45 * S, 4.95 * S, F1), 30.0, 1.00)
 
-    # Stock the built-in illuminated east wall niches DIRECTLY (shelf tops at 0.958, 1.418, 1.878, 2.338; x=2.16)
+    # Stock the built-in illuminated east & rear wall niches DIRECTLY from bst shelf datums!
+    nx = bst.PAV_NICHE_X - 0.19
+    ny = bst.PAV_REAR_WALL_Y - 0.18
+    ps0, ps1, ps2 = [z + 0.018 for z in bst.PAV_SHELF_ZS[:3]]
     for pid, x, y, z, yaw, sc in [
-        # Niche 1 (y = -1.15..1.45)
-        ('book_set_01',              2.16, -0.55, 0.958,  90.0, 0.78),
-        ('ceramic_vase_01',          2.16,  0.20, 0.958,  15.0, 0.78),
-        ('wooden_bowl_01',           2.16,  0.85, 0.958,  30.0, 0.85),
-        ('ceramic_vase_02',          2.16, -0.45, 1.418,   0.0, 0.75),
-        ('standing_picture_frame_01',2.16,  0.15, 1.418,  90.0, 0.95),
-        ('book_set_01',              2.16,  0.75, 1.418,  90.0, 0.72),
-        ('potted_plant_04',          2.16, -0.35, 1.878,  40.0, 0.90),
-        ('ceramic_vase_03',          2.16,  0.35, 1.878,   0.0, 0.75),
-        # Niche 2 (y = 2.25..4.85)
-        ('book_set_01',              2.16,  2.85, 0.958,  90.0, 0.82),
-        ('wooden_bowl_01',           2.16,  3.55, 0.958, -20.0, 0.88),
-        ('ceramic_vase_02',          2.16,  4.25, 0.958,  10.0, 0.78),
-        ('ceramic_vase_03',          2.16,  2.95, 1.418,   0.0, 0.76),
-        ('book_set_01',              2.16,  3.65, 1.418,  90.0, 0.78),
-        ('potted_plant_04',          2.16,  4.30, 1.418, -30.0, 0.88),
-        ('standing_picture_frame_01',2.16,  3.20, 1.878,  90.0, 0.95),
-        ('ceramic_vase_01',          2.16,  3.95, 1.878,  20.0, 0.74),
-        # Rear-right warm wood wall shelves (y = 6.20, x = 0.70..2.05)
-        ('book_set_01',              1.05,  6.20, 0.958,   0.0, 0.80),
-        ('ceramic_vase_01',          1.75,  6.20, 0.958,  10.0, 0.76),
-        ('wooden_bowl_01',           1.10,  6.20, 1.418,  20.0, 0.84),
-        ('potted_plant_04',          1.70,  6.20, 1.418,  45.0, 0.88),
+        # Niche 1 (y = -1.15*S .. 1.45*S)
+        ('book_set_01',              nx, -0.55 * S, ps0,  90.0, 0.86),
+        ('ceramic_vase_01',          nx,  0.20 * S, ps0,  15.0, 0.86),
+        ('wooden_bowl_01',           nx,  0.85 * S, ps0,  30.0, 0.92),
+        ('ceramic_vase_02',          nx, -0.45 * S, ps1,   0.0, 0.84),
+        ('standing_picture_frame_01',nx,  0.15 * S, ps1,  90.0, 1.00),
+        ('book_set_01',              nx,  0.75 * S, ps1,  90.0, 0.82),
+        ('potted_plant_04',          nx, -0.35 * S, ps2,  40.0, 0.95),
+        ('ceramic_vase_03',          nx,  0.35 * S, ps2,   0.0, 0.82),
+        # Niche 2 (y = 2.25*S .. 4.85*S)
+        ('book_set_01',              nx,  2.85 * S, ps0,  90.0, 0.88),
+        ('wooden_bowl_01',           nx,  3.55 * S, ps0, -20.0, 0.94),
+        ('ceramic_vase_02',          nx,  4.25 * S, ps0,  10.0, 0.86),
+        ('ceramic_vase_03',          nx,  2.95 * S, ps1,   0.0, 0.84),
+        ('book_set_01',              nx,  3.65 * S, ps1,  90.0, 0.86),
+        ('potted_plant_04',          nx,  4.30 * S, ps1, -30.0, 0.94),
+        ('standing_picture_frame_01',nx,  3.20 * S, ps2,  90.0, 1.00),
+        ('ceramic_vase_01',          nx,  3.95 * S, ps2,  20.0, 0.84),
+        # Rear-right warm wood wall shelves
+        ('book_set_01',              1.05 * S, ny, ps0,   0.0, 0.88),
+        ('ceramic_vase_01',          1.75 * S, ny, ps0,  10.0, 0.84),
+        ('wooden_bowl_01',           1.10 * S, ny, ps1,  20.0, 0.92),
+        ('potted_plant_04',          1.70 * S, ny, ps1,  45.0, 0.95),
     ]:
         place(pid, (x, y, z), yaw, sc)
 
-    # Cozy east pavilion sitting nook (clear of built-in niches & clear of walkable entry corridor!)
-    place('modern_arm_chair_01', (0.35, 1.75, F1), -148.0, 0.86)
-    st_pav = frame(1.12, 1.15, F1, -20.0)
-    place('side_table_01', st_pav(), -20.0, 0.92)
-    place('desk_lamp_arm_01', st_pav(0.0, 0.18, 0.55066 * 0.92 - 0.0885 * 0.62), 160.0, 0.62)
-    place('potted_plant_01', (0.75, 5.45, F1), 120.0, 0.90)
+    # Cozy east pavilion sitting nook (clear of built-in niches & walkable entry corridor!)
+    place('modern_arm_chair_01', (0.35 * S, 1.75 * S, F1), -148.0, 1.00)
+    st_pav = frame(1.12 * S, 1.15 * S, F1, -20.0)
+    place('side_table_01', st_pav(), -20.0, 1.00)
+    place('desk_lamp_arm_01', st_pav(0.0, 0.20, 0.55066 * 1.00 - 0.0885 * 0.72), 160.0, 0.72)
+    place('potted_plant_01', (0.75 * S, 5.45 * S, F1), 120.0, 0.98)
 
     # =========================================================================
     # 2. TOWER LEVEL 1 — Ground Reading Lounge (south-east panoramic arc)
     # =========================================================================
-    place('mid_century_lounge_chair', (7.75, -6.45, F1), 138.0, 0.85)
-    st_t1 = frame(6.95, -7.15, F1, 20.0)
-    place('side_table_01', st_t1(), 20.0, 0.92)
-    t1_top = 0.55066 * 0.92
-    place('desk_lamp_arm_01', st_t1(0.0, 0.18, t1_top - 0.0885 * 0.62), 200.0, 0.62)
-    place('book_set_01', st_t1(-0.04, -0.06, t1_top), 25.0, 0.65)
-    # Stock built-in curved Tower L1 wall shelves (angles 38..78 deg, r = 3.00, tops at 0.936, 1.396, 1.856)
+    place('mid_century_lounge_chair', (7.75 * S, -6.45 * S, F1), 138.0, 1.00)
+    st_t1 = frame(6.95 * S, -7.15 * S, F1, 20.0)
+    place('side_table_01', st_t1(), 20.0, 1.00)
+    t1_top = 0.55066 * 1.00
+    place('desk_lamp_arm_01', st_t1(0.0, 0.20, t1_top - 0.0885 * 0.72), 200.0, 0.72)
+    place('book_set_01', st_t1(-0.04, -0.06, t1_top), 25.0, 0.76)
+    # Stock built-in curved Tower L1 wall shelves directly from bst datums
+    t1s0, t1s1, t1s2 = [z + 0.016 for z in bst.TOWER_L1_SHELF_ZS[:3]]
     for ad, sz, pid, sc in [
-        (46.0, 0.936, 'book_set_01', 0.68),
-        (68.0, 0.936, 'ceramic_vase_02', 0.72),
-        (54.0, 1.396, 'wooden_bowl_01', 0.80),
-        (72.0, 1.396, 'potted_plant_04', 0.84),
-        (48.0, 1.856, 'ceramic_vase_03', 0.72),
+        (46.0, t1s0, 'book_set_01', 0.78),
+        (68.0, t1s0, 'ceramic_vase_02', 0.80),
+        (54.0, t1s1, 'wooden_bowl_01', 0.86),
+        (72.0, t1s1, 'potted_plant_04', 0.90),
+        (48.0, t1s2, 'ceramic_vase_03', 0.80),
     ]:
-        p = bst.TOWER_C + bst.polar(ad) * 3.00
+        p = bst.TOWER_C + bst.polar(ad) * bst.TOWER_SHELF_R_MID
         place(pid, (p.x, p.y, sz), ad + 90.0, sc)
-    place('potted_plant_02', (5.85, -7.65, F1), 22.0, 0.86)
+    place('potted_plant_02', (5.85 * S, -7.65 * S, F1), 22.0, 0.94)
 
     # =========================================================================
-    # 3. TOWER LEVEL 2 — Panoramic Study & Library (matching shell_tall-clean.png!)
+    # 3. TOWER LEVEL 2 — True 1:1 Panoramic Study & Library
     # =========================================================================
-    desk = frame(7.35, -6.15, F2, -32.0)
-    place('custom_dining_table', desk(), -32.0, 0.82)
-    desk_top = 0.752 * 0.82
-    place('book_set_01', desk(-0.22, 0.02, desk_top), -32.0, 0.78)
-    place('standing_picture_frame_01', desk(0.45, 0.06, desk_top), -110.0, 0.95)
-    place('ceramic_vase_03', desk(-0.62, -0.06, desk_top), 0.0, 0.72)
-    place('custom_dining_chair', desk(-0.22, -0.66), 148.0, 0.92)
-    place('custom_dining_chair', desk(0.28, 0.66), -32.0, 0.92)
+    desk = frame(7.35 * S, -6.15 * S, F2, -32.0)
+    place('custom_dining_table', desk(), -32.0, 0.98)
+    desk_top = 0.752 * 0.98
+    place('book_set_01', desk(-0.26, 0.02, desk_top), -32.0, 0.86)
+    place('standing_picture_frame_01', desk(0.54, 0.07, desk_top), -110.0, 1.00)
+    place('ceramic_vase_03', desk(-0.74, -0.07, desk_top), 0.0, 0.80)
+    place('custom_dining_chair', desk(-0.26, -0.78), 148.0, 1.00)
+    place('custom_dining_chair', desk(0.32, 0.78), -32.0, 1.00)
     # Dedicated warm study reading side table + cleanly clamped desk lamp (zero hover!)
-    st_t2 = frame(8.55, -5.95, F2, 15.0)
-    place('side_table_01', st_t2(), 15.0, 0.90)
-    place('desk_lamp_arm_01', st_t2(0.0, 0.175, 0.55066 * 0.90 - 0.0885 * 0.62), 195.0, 0.62)
+    st_t2 = frame(8.55 * S, -5.95 * S, F2, 15.0)
+    place('side_table_01', st_t2(), 15.0, 1.00)
+    place('desk_lamp_arm_01', st_t2(0.0, 0.20, 0.55066 * 1.00 - 0.0885 * 0.72), 195.0, 0.72)
 
-    # Stock built-in curved Tower L2 library shelves directly (tops at 3.436, 3.876, 4.316)
+    # Stock built-in curved Tower L2 library shelves directly from bst datums
+    t2s0, t2s1, t2s2 = [z + 0.016 for z in bst.TOWER_L2_SHELF_ZS[:3]]
     for ad, sz, pid, sc in [
-        (38.0, 3.436, 'book_set_01', 0.74),
-        (56.0, 3.436, 'ceramic_vase_01', 0.74),
-        (74.0, 3.436, 'book_set_01', 0.72),
-        (44.0, 3.876, 'wooden_bowl_01', 0.82),
-        (62.0, 3.876, 'book_set_01', 0.74),
-        (76.0, 3.876, 'potted_plant_04', 0.85),
-        (50.0, 4.316, 'ceramic_vase_02', 0.72),
-        (70.0, 4.316, 'standing_picture_frame_01', 0.90),
+        (38.0, t2s0, 'book_set_01', 0.82),
+        (56.0, t2s0, 'ceramic_vase_01', 0.82),
+        (74.0, t2s0, 'book_set_01', 0.80),
+        (44.0, t2s1, 'wooden_bowl_01', 0.88),
+        (62.0, t2s1, 'book_set_01', 0.82),
+        (76.0, t2s1, 'potted_plant_04', 0.92),
+        (50.0, t2s2, 'ceramic_vase_02', 0.80),
+        (70.0, t2s2, 'standing_picture_frame_01', 0.96),
     ]:
-        p = bst.TOWER_C + bst.polar(ad) * 3.00
+        p = bst.TOWER_C + bst.polar(ad) * bst.TOWER_SHELF_R_MID
         place(pid, (p.x, p.y, sz), ad + 90.0, sc)
 
-    place('modern_arm_chair_01', (5.45, -7.15, F2), 34.0, 0.84)
-    place('potted_plant_02', (8.45, -6.95, F2), -115.0, 0.82)
+    place('modern_arm_chair_01', (5.45 * S, -7.15 * S, F2), 34.0, 1.00)
+    place('potted_plant_02', (8.45 * S, -6.95 * S, F2), -115.0, 0.92)
 
     # =========================================================================
-    # 4. TOWER LEVEL 3 — Panoramic Sky Observatory Lounge (shell_tall-clean.png!)
+    # 4. TOWER LEVEL 3 — True 1:1 Panoramic Sky Observatory Lounge
     # =========================================================================
-    obs = frame(7.25, -6.25, F3, -18.0)
-    place('coffee_table_round_01', obs(), -18.0, 0.84)
-    obs_top = 0.491 * 0.84
-    place('tea_set_01', obs(0.04, -0.04, obs_top), 15.0, 0.72)
-    place('ceramic_vase_02', obs(-0.26, 0.22, obs_top), 0.0, 0.62)
+    obs = frame(7.25 * S, -6.25 * S, F3, -18.0)
+    place('coffee_table_round_01', obs(), -18.0, 1.00)
+    obs_top = 0.491 * 1.00
+    place('tea_set_01', obs(0.05, -0.05, obs_top), 15.0, 0.80)
+    place('ceramic_vase_02', obs(-0.30, 0.26, obs_top), 0.0, 0.72)
 
-    place('mid_century_lounge_chair', (8.25, -5.35, F3), 125.0, 0.84)
-    place('modern_arm_chair_01', (7.85, -7.30, F3), 42.0, 0.86)
-    place('modern_arm_chair_01', (5.90, -7.05, F3), -44.0, 0.86)
+    place('mid_century_lounge_chair', (8.25 * S, -5.35 * S, F3), 125.0, 1.00)
+    place('modern_arm_chair_01', (7.85 * S, -7.30 * S, F3), 42.0, 1.00)
+    place('modern_arm_chair_01', (5.90 * S, -7.05 * S, F3), -44.0, 1.00)
 
-    st_t3 = frame(8.62, -6.42, F3, 12.0)
-    place('side_table_01', st_t3(), 12.0, 0.90)
-    place('desk_lamp_arm_01', st_t3(0.0, 0.175, 0.55066 * 0.90 - 0.0885 * 0.62), 192.0, 0.62)
-    stock_display_shelf(8.35, -3.95, F3, 142.0, 0.90)
-    place('potted_plant_01', (4.85, -7.10, F3), 25.0, 0.84)
-    place('potted_plant_02', (8.60, -4.60, F3), -90.0, 0.78)
+    st_t3 = frame(8.62 * S, -6.42 * S, F3, 12.0)
+    place('side_table_01', st_t3(), 12.0, 1.00)
+    place('desk_lamp_arm_01', st_t3(0.0, 0.20, 0.55066 * 1.00 - 0.0885 * 0.72), 192.0, 0.72)
+    stock_display_shelf(8.35 * S, -3.95 * S, F3, 142.0, 1.00)
+    place('potted_plant_01', (4.85 * S, -7.10 * S, F3), 25.0, 0.96)
+    place('potted_plant_02', (8.60 * S, -4.60 * S, F3), -90.0, 0.88)
 
     # =========================================================================
     # 5. EXTERIOR CURVED STONE VERANDA & ARRIVAL ACCENTS
     # =========================================================================
-    bistro = frame(-2.85, -6.10, FP, 18.0)
-    place('outdoor_bistro_set', bistro(), 18.0, 0.92)
-    place('custom_lantern', bistro(0.0, 0.0, 0.745 * 0.92), 18.0, 0.95)
-    place('custom_solarpunk_bicycle', (-5.45, -5.30, FP), -26.0, 0.95)
-    place('potted_plant_01', (-6.75, -4.25, FP), -20.0, 0.95)
-    place('potted_plant_01', (-4.15, -5.85, FP), 35.0, 0.92)
-    place('potted_plant_02', (-0.30, -6.75, FP), -110.0, 0.85)
+    bistro = frame(-2.85 * S, -6.10 * S, FP, 18.0)
+    place('outdoor_bistro_set', bistro(), 18.0, 1.00)
+    place('custom_lantern', bistro(0.0, 0.0, 0.745 * 1.00), 18.0, 1.00)
+    place('custom_solarpunk_bicycle', (-5.45 * S, -5.30 * S, FP), -26.0, 1.00)
+    place('potted_plant_01', (-6.75 * S, -4.25 * S, FP), -20.0, 1.00)
+    place('potted_plant_01', (-4.15 * S, -5.85 * S, FP), 35.0, 0.98)
+    place('potted_plant_02', (-0.30 * S, -6.75 * S, FP), -110.0, 0.94)
 
     # =========================================================================
     # Directional sky & warm interior emission probes for native instancing
     # =========================================================================
     lamps = [
-        (Vector((-4.90, 0.20, 2.85)), 3.0),
-        (Vector((-2.15, -1.25, 2.85)), 3.0),
-        (Vector((-1.20, 3.80, 2.85)), 2.2),
-        (Vector((1.20, 1.20, 2.75)), 1.9),
-        (Vector((2.55, -4.40, 2.72)), 1.6),
-        (Vector((6.85, -5.65, 2.38)), 2.3),
-        (Vector((6.85, -5.55, 4.78)), 2.9),
-        (Vector((6.65, -5.35, 7.72)), 3.0),
+        (Vector((-4.90 * S,  0.20 * S, 2.85 * S)), 3.0),
+        (Vector((-2.15 * S, -1.25 * S, 2.85 * S)), 3.0),
+        (Vector((-1.20 * S,  3.80 * S, 2.85 * S)), 2.2),
+        (Vector(( 1.20 * S,  1.20 * S, 2.75 * S)), 1.9),
+        (Vector(( 2.55 * S, -4.40 * S, 2.72 * S)), 1.6),
+        (Vector(( 6.85 * S, -5.65 * S, 2.38 * S)), 2.3),
+        (Vector(( 6.85 * S, -5.55 * S, 4.78 * S)), 2.9),
+        (Vector(( 6.65 * S, -5.35 * S, 7.72 * S)), 3.0),
     ]
     sky_dirs = []
     for k in range(16):
@@ -267,12 +285,12 @@ def build_prop_placements(shell_bvh: BVHTree):
         sky_hits = 0.0
         ao_sum = 0.0
         for d in sky_dirs:
-            hit, _, _, dist = shell_bvh.ray_cast(origin, d, 14.0)
+            hit, _, _, dist = shell_bvh.ray_cast(origin, d, 18.0)
             if hit is None:
                 sky_hits += 1.0
                 ao_sum += 1.0
             else:
-                ao_sum += min(1.0, (dist / 2.2) ** 0.5)
+                ao_sum += min(1.0, (dist / (2.2 * S)) ** 0.5)
         sky_vis = max(0.18, min(1.0, 0.14 + 0.86 * (sky_hits / len(sky_dirs))))
         ao_val = max(0.58, min(1.0, 0.45 + 0.55 * (ao_sum / len(sky_dirs))))
 
@@ -280,10 +298,10 @@ def build_prop_placements(shell_bvh: BVHTree):
         for lpos, lpow in lamps:
             vec = lpos - origin
             dist = vec.length
-            if dist < 8.5:
+            if dist < 8.5 * S:
                 hit, _, _, hdist = shell_bvh.ray_cast(origin, vec.normalized(), max(0.1, dist - 0.15))
                 occ = 0.20 if (hit is not None and hdist < dist - 0.25) else 1.0
-                warm += occ * lpow / (1.0 + 0.42 * dist * dist)
+                warm += occ * lpow / (1.0 + (0.42 / (S * S)) * dist * dist)
         p['sky_vis'] = round(sky_vis, 3)
         p['warm_lamp'] = round(min(1.65, warm), 3)
         p['ao'] = round(ao_val, 3)
@@ -463,7 +481,9 @@ def main():
             prop_objs.append(dup)
 
     print(f'ASSEMBLED {len(placements)} AAA props ({total_prop_tris:,} prop tris)', flush=True)
-    audit_prop_contacts(placements, prop_objs, arch_objs)
+    issues = audit_prop_contacts(placements, prop_objs, arch_objs)
+    if issues:
+        raise RuntimeError(f'World-space prop collision audit failed ({len(issues)} overlaps)')
 
     if a.save_furnished:
         bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / 'maison.blend'))

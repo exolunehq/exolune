@@ -39,6 +39,7 @@ public:
     void Step(const FootContact&, float strength = 1.0f);
     // World-anchored on the ship bus. From the cockpit, the own ship's events arrive through the structure.
     void Cue(ShipCue, const double position[3], float gain = 1.0f, float pitch = 1.0f);
+    void Door(bool opening, bool sliding, const double position[3]);
     void Reset(); // discard old-location calls after a teleport
     void SetMix(float footsteps, float ambience, float ship = 1.0f);
     float RadioLevel() const { return mRadioLevel.load(std::memory_order_relaxed); }
@@ -47,7 +48,8 @@ public:
 
 private:
     static constexpr unsigned FootVariants=6, BirdCount=6, Bird0=FootContact::Count*FootVariants,
-        Frog=Bird0+BirdCount, Thunder=Frog+1, Cue0=Thunder+1, ClipCount=Cue0+unsigned(ShipCue::Count);
+        Frog=Bird0+BirdCount, Thunder=Frog+1, Cue0=Thunder+1, DoorOpen=Cue0+unsigned(ShipCue::Count),
+        DoorClose=DoorOpen+1, ClipCount=DoorClose+1;
     enum { Wind, Rain, Snow, SnowDry, SnowCover, Gust, SurfaceSand, SurfaceSnow, Downwash, Surf, Insects, Presence, Insulation, TargetCount };
     struct Clip { std::vector<float> samples; };
     std::array<Clip,ClipCount> mClips;

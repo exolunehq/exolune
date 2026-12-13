@@ -274,6 +274,8 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Only top surfaces are walkable; step risers and cables are structure.
 - Keep building access and earthworks consistent with walking contact.
 - For a building with interior collision, select the highest reachable tread at each foot position. Never interpolate across storeys. Clip sloping walls to the body's height before projecting them into the walking plane.
+- Calibrate walkable interiors to the fixed adult walking eye height (`Walker::Eye = 1.68 m`); never lower the camera to mask an undersized shell. Keep habitable ceilings at least `2.65 m` clear, primary furniture near `1:1` metric scale (`0.95–1.05`), stair risers `<= 0.175 m`, balustrades near `1.00–1.08 m`, and pendant luminaires `>= 2.20 m` clear in circulation (`>= 2.05 m` centered over a table).
+- Separate interactive hinged and sliding door leaves from the static building shell and omit them from static GI lightmap baking so live near shadows sweep dynamically as leaves move. Keep `CITYLIB1` backward-compatible via optional `doors.bin` (`CITYDOR1`), block walking across closed leaves, allow unobstructed passage and retreat when open or closing, and test both closed-blocked and open-walkable states on the CPU probe.
 - Keep furnished sources at authoring detail. Apply the furniture budget per reusable model in the native library and check the assembled route from both directions.
 - Apply ground-occupation exclusion to natural objects through one shared mask.
 - Preserve exact source provenance and reject reduced shells that fail surface or visual review.
