@@ -1,52 +1,53 @@
 # City AAA Migration Tracker
 
-Authoritative ledger of Exolune's procedural city AAA migration (`seed 11072026`, **54 city models**, **5 ground PBR materials**, **2,834 placed instances**).
+Authoritative ledger of Exolune's procedural city AAA migration (`seed 11072026`, **54 city models**, **5 ground PBR materials**, **2,839 placed instances**).
 
 ## Effort Scale and Live Progress
 
 - **Effort unit (`1.0 U`):** one furnished AAA individual house in cruise pipeline (Blender shell reconstruction from Tripo H3.1 draft, 2K Poly Haven PBR scans, 1:1 human scale, furnished interior, interactive doors, 5 LODs, MSVC walk check and native DX12 inspection).
 - **Calibration baseline (`100%` reference):** `4.0 U` delivered in Lot 0 (the 4 residential houses, plus the amortized `CITYDOR1` interactive door engine, 44-prop bank and validation harness).
-- **Total Exolune city scope:** **`44.0 U`** (**`27.0 U` completed**, **`17.0 U` remaining**).
+- **Total Exolune city scope:** **`44.0 U`** (**`34.5 U` completed**, **`9.5 U` remaining**).
 - **Current completion:**
-  - **Effort:** **`27.0 / 44.0 U` (61.4%)** — `675%` of Lot 0 baseline; **`17.0 U` (38.6%)** remaining.
-  - **Models:** **`40 / 54` (74.1%)** — **14 city models remaining**.
+  - **Effort:** **`34.5 / 44.0 U` (78.4%)** — `862.5%` of Lot 0 baseline; **`9.5 U` (21.6%)** remaining (ONLY Lot C2b).
+  - **Models:** **`46 / 54` (85.2%)** — **8 city models remaining** (Lot C2b).
   - **Ground PBR materials:** **`5 / 5` (100.0%)** + planetary path-to-house masonry junction fix (**0 remaining**).
   - **Urban furniture:** **`18 / 18` (100.0%)** — **0 remaining**.
   - **Transit & spaceport:** **`13 / 13` (100.0%)** (`8` E1 infra/vehicles + `5` E2 major buildings) — **0 remaining**.
-  - **Architectural buildings:** **`14 / 28` types (50.0%)**, **`317 / 417` building instances (76.0%)** — **14 building types remaining** (13 walkable + `water_tower`).
-  - **Placed city instances (`seed 11072026`):** **`2,729 / 2,834` (96.3%)** — **105 instances remaining**.
-  - **Interactive doors (`CITYDOR1`):** **50 unique door definitions** across 13 buildings (`patio_house`, `shell_duplex`, `shell_tall`, `shell_courtyard`, `shell_crescent`, `ribbon_low`, `ribbon_compact`, `ribbon_lantern`, `cable_station`, `garden_station`, `interlaced_station`, `asymmetric_hangar`, `space_terminal`).
+  - **Markets, greenhouses, civic & utilities (Lots D1–D3):** **`6 / 6` (100.0%)** (`1` market + `2` greenhouses + `2` civic halls + `1` water tower) — **0 remaining**.
+  - **Architectural buildings:** **`20 / 28` types (71.4%)**, **`364 / 422` building instances (86.3%)** — **8 building types remaining** (Lot C2b ribbon habitats).
+  - **Placed city instances (`seed 11072026`):** **`2,781 / 2,839` (98.0%)** — **58 instances remaining**.
+  - **Interactive doors (`CITYDOR1`):** **66 unique door definitions** across 18 buildings (`patio_house`, `shell_duplex`, `shell_tall`, `shell_courtyard`, `shell_crescent`, `ribbon_low`, `ribbon_compact`, `ribbon_lantern`, `cable_station`, `garden_station`, `interlaced_station`, `asymmetric_hangar`, `space_terminal`, `community_market`, `greenhouse_long`, `nested_greenhouse`, `civic_petals`, `civic_workshop`).
 
 | Wave / Lot | Scope | Cost (`U`) | % of baseline (`4 U`) | % of total (`44 U`) | Status | Models / Materials | Instances |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Lot 0** | Individual houses (`house`) | `4.0 U` | 100% | 9.1% | **DONE** (`main` `6761472`) | 4 / 4 models | 137 |
-| **Lot A** | Ground, paths, plazas, stairs, curbs & crops + junction fix | `1.0 U` | 25% | 2.3% | **DONE** (Wave 1 + Wave 2 fix) | 5 / 5 PBR scans | 501,377 tris (`160,964 m²`) |
+| **Lot A** | Ground, paths, plazas, stairs, curbs & crops + junction fix | `1.0 U` | 25% | 2.3% | **DONE** (Wave 1 + Wave 2 fix) | 5 / 5 PBR scans | 500,046 tris (`160,964 m²`) |
 | **Lot B1** | Urban furniture — Top 6 (exterior + Exolune flora) | `1.2 U` | 30% | 2.7% | **DONE** (Wave 1) | 6 / 6 models | 685 |
 | **Lot E1** | Transit & spaceport — 8 infra & vehicles | `3.5 U` | 88% | 8.0% | **DONE** (Wave 1) | 8 / 8 models | 1,504 |
 | **Lot B2** | Urban furniture — 12 remaining (exterior + flora) | `2.3 U` | 58% | 5.2% | **DONE** (`main` `c643e20`) | 12 / 12 models | 223 |
 | **Lot C1** | Courtyard habitats (`courtyard_habitat`, 2F, walkable) | `2.5 U` | 63% | 5.7% | **DONE** (`main` `c643e20`) | 2 / 2 models | 69 |
 | **Lot C2a** | Ribbon habitats — Top 3 (3F/6F/8F, modular walkable) | `4.5 U` | 113% | 10.2% | **DONE** (`main` `c643e20`) | 3 / 3 models | 100 |
-| **Lot E2** | Transit & spaceport — 5 major buildings | `8.0 U` | 200% | 18.2% | **DONE** (`main`) | 5 / 5 models | 11 |
-| **Lot C2b** | Ribbon habitats — 8 remaining (modular interiors) | `9.5 U` | 238% | 21.6% | **PENDING** | 0 / 8 models | 60 |
-| **Lot D1** | Community market + market props | `1.5 U` | 38% | 3.4% | **PENDING** | 0 / 1 model | 21 |
-| **Lot D2** | Greenhouses (2) + hydroponics props | `2.5 U` | 63% | 5.7% | **PENDING** | 0 / 2 models | 10 |
-| **Lot D3** | Civic buildings (2) & water tower (1) | `3.5 U` | 88% | 8.0% | **PENDING** | 0 / 3 models | 15 |
+| **Lot E2** | Transit & spaceport — 5 major buildings | `8.0 U` | 200% | 18.2% | **DONE** (`main` `f2aa76f`) | 5 / 5 models | 11 |
+| **Lot D1** | Community market + stalls & cold-pantry door | `1.5 U` | 38% | 3.4% | **DONE** (`feat/aaa-vague4-d1-d2-d3`) | 1 / 1 model | 20 |
+| **Lot D2** | Greenhouses (2) + hydroponic crop beds & pump rooms | `2.5 U` | 63% | 5.7% | **DONE** (`feat/aaa-vague4-d1-d2-d3`) | 2 / 2 models | 10 |
+| **Lot D3** | Civic buildings (2) & cantilevered water tower (1) | `3.5 U` | 88% | 8.0% | **DONE** (`feat/aaa-vague4-d1-d2-d3`) | 3 / 3 models | 16 |
+| **Lot C2b** | Ribbon habitats — 8 remaining (modular interiors) | `9.5 U` | 238% | 21.6% | **PENDING** | 0 / 8 models | 58 |
 | **Optional** | Interactive doors retrofit on `shell_house` | `0.25 U` | 6% | — | **PENDING** | 1 model update | 42 |
 | **Off-planet** | Lunar spaceport (`assets/city/lunar-spaceport.json`) | `~3.5 U` | 88% | — | **PENDING** | 0 / 5 models | `moon-1` |
 
 ---
 
-## Completed Assets (`27.0 U` — 40 Models + 5 Ground PBR Materials)
+## Completed Assets (`34.5 U` — 46 Models + 5 Ground PBR Materials)
 
-- **Active unified Wave 3 bank:** `G:\ExoluneAssets\vague3-aaa-2026-12-13\livraison\bank`
-- **Quick-launch review command:** `G:\ExoluneAssets\vague3-aaa-2026-12-13\Visiter-vague3.cmd`
-- **F1–F12 flight/walk route:** `tools/tests/2026-12-14-vague3-e2.txt`
-- **Unified Wave 3 Verification (ALL PASS):**
-  - `review_vague3_native.py` bank audit: **PASS (`0` errors)** + 20-view DX12 BEFORE/AFTER comparison (`G:\ExoluneAssets\vague3-aaa-2026-12-13\revue\compare\`).
-  - `validate.py` 4-seed placement: **PASS** with **`PORT SETTLED True`** across all 4 seeds (`11072026`: 2,834 inst / 422 bldgs; `17`: 2,772 / 395; `33`: 2,750 / 396; `2048`: 2,757 / 386).
-  - `check_batch_lods.py`: **PASS (14 models audited, all coupled PV fields × 5 native LODs + `shell_house` V10 immutable regression)**.
-  - `check_batch_walk.py --check-scale`: **PASS** across **all 14 furnished buildings** (`0` air, `0` wall hits, all barriers, all **50 unique `CITYDOR1` interactive doors**, **13/13 1:1 human-scale audit PASS**).
-  - **Engine memory & 2K PBR atlas deduplication (`City.cpp`, `CityPixel.hlsl`, `materials.py`, `Ship.cpp`, `PlanetFoliage.cpp`, `D3DApp.cpp`):** Wave 3 `CITYATL1` atlas deduplicated (`142 -> 57` layers, `-737 MB`, total Wave 3 bank `1,261 MB`), streaming `<= 43 MB` city upload chunks, `Ship` CPU pack release (`-220 MB`), bit-for-bit SHA-256 foliage texture deduplication (`-1,092 MB` permanent VRAM/commit), and deferred exception-safe foliage startup (`~12.6 GiB -> ~8.5 GiB` total commit, zero fatal `bad allocation`).
+- **Active unified Wave 4 bank:** `G:\ExoluneAssets\vague4-aaa-2026-12-15\livraison\bank` (`1,288.6 MB` binary footprint, `51` deduplicated 2K PBR `CITYATL1` layers)
+- **Quick-launch review command:** `G:\ExoluneAssets\vague4-aaa-2026-12-15\Visiter-vague4.cmd`
+- **F1–F12 flight/walk route:** `tools/tests/2026-12-15-vague4-d1-d2-d3.txt`
+- **Unified Wave 4 Verification (ALL PASS):**
+  - `review_vague4_native.py` bank audit: **PASS (`0` errors)** + 18-view DX12 BEFORE/AFTER comparison (`G:\ExoluneAssets\vague4-aaa-2026-12-15\revue\compare\`).
+  - `validate.py` 4-seed placement: **PASS** with **`PORT SETTLED True`** across all 4 seeds (`11072026`: 2,839 inst / 422 bldgs; `17`: 2,775 / 395; `33`: 2,746 / 395; `2048`: 2,756 / 385).
+  - `check_batch_lods.py`: **PASS (19 models audited, all coupled PV fields × 5 native LODs + `shell_house` V10 immutable regression)**.
+  - `check_batch_walk.py --check-scale`: **PASS** across **all 19 furnished buildings** (`0` air, `0` wall hits, all barriers, all **66 unique `CITYDOR1` interactive doors**, **18/18 1:1 human-scale audit PASS**).
+  - **Engine capacity & memory (`City.cpp`, `CityPixel.hlsl`, `materials.py`, `Ship.cpp`, `PlanetFoliage.cpp`, `D3DApp.cpp`):** raised `CITYLIB1` guard in `City.cpp:44` (`models <= 512`, `materials <= 2048`) to accommodate the 164-model / 513-material Wave 4 bank and future Wave 5 expansion; retained 2K PBR atlas deduplication (`51` layers), streaming `<= 43 MB` city upload chunks, `Ship` CPU pack release (`-220 MB`), bit-for-bit SHA-256 foliage texture deduplication (`-1,092 MB`), and deferred exception-safe foliage startup.
 
 ### Lot 0 — Individual Houses (`4.0 U`, DONE on `main` `6761472`, preserved 100% intact)
 
@@ -143,21 +144,26 @@ Authoritative ledger of Exolune's procedural city AAA migration (`seed 11072026`
 | `asymmetric_hangar` | `hangar` | 2 | 2 | `31.18 × 30.96 × 14.00` (+1.8 plinth) | `32477 / 19697 / 10017 / 5018 / 3285` | 105 | 4 | `a8aa836678e9` |
 | `space_terminal` | `terminal` | 2 | 1 | `64.70 × 48.29 × 12.95` | `41576 / 25363 / 12671 / 5705 / 3737` | 189 | 5 | `99ed16ee1d57` |
 
+### Lots D1, D2 & D3 — Community Market, Greenhouses, Civic Halls & Water Tower (`7.5 U`, 46 instances, DONE on `feat/aaa-vague4-d1-d2-d3` — 100% Markets, Greenhouses, Civic & Utilities)
+
+- **Tools:** `build/assemble/check_{community_market,greenhouse_long,nested_greenhouse,civic_petals,civic_workshop}.py`, `build/check_water_tower.py`, `review_vague4_native.py` (`G:\ExoluneAssets\vague4-aaa-2026-12-15\{d1,d2,d3}\`).
+- **Architectural Highlights:** `community_market` (4-arch open-air solar pavilion, ribbed timber soffit with sky oculus, produce stalls, NE glazed cold-pantry `CITYDOR1` door); `greenhouse_long` (45.8 m curved steel/glass hydroponic barrel vault, backlit raised tomato/leafy crop beds, enclosed hydro-pump room); `nested_greenhouse` (twin glass domes linked by stainless climate duct bridge + hydro-pump house, 4 coupled PV fields PASS 5 LODs); `civic_petals` (interlocking solar petal library & assembly hall, curved backlit timber amphitheater stair & mezzanine); `civic_workshop` (twin parabolic fablab vaults, enclosed CNC bays, oak/blue workbenches, tool walls & mezzanine); `water_tower` (`--exterior` cantilevered ivory/teal C-spine, spiral maintenance stair, faceted planar `arch_glass` tank enclosing translucent `arch_water` cistern volume).
+
+| Lot | Model | Kind | Floors | Instances | Size (`m`) | LOD0–LOD4 Tris | Props | Doors | Master SHA-256 |
+| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **D1** | `community_market` | `market` | 1 | 20 | `20.44 × 20.72 × 7.48` | `52380 / 32132 / 16341 / 7250 / 3982` | 42 | 1 | `89ed7c726e83` |
+| **D2** | `greenhouse_long` | `greenhouse` | 1 | 6 | `16.91 × 45.82 × 8.50` | `50850 / 30898 / 15548 / 7045 / 3588` | 45 | 3 | `07868a27e11f` |
+| **D2** | `nested_greenhouse` | `greenhouse` | 1 | 4 | `27.10 × 27.06 × 9.05` | `51192 / 31148 / 15600 / 7066 / 3777` | 59 | 4 | `b94076a976b1` |
+| **D3** | `civic_petals` | `civic` | 2 | 2 | `36.28 × 28.70 × 11.94` | `48960 / 29790 / 14871 / 6926 / 4600` | 116 | 4 | `3aed5ed3964e` |
+| **D3** | `civic_workshop` | `civic` | 2 | 3 | `28.96 × 28.02 × 11.00` | `47204 / 29212 / 15570 / 8278 / 6064` | 79 | 4 | `fe551a228994` |
+| **D3** | `water_tower` | `water_tower` | 1 (ext) | 11 | `15.33 × 13.16 × 15.00` | `38344 / 23978 / 13208 / 6748 / 3894` | 0 | 0 | `3ef7644ce4eb` |
+
 ---
 
-## Remaining Backlog (`17.0 U` — 14 City Models + 5 Lunar Models)
+## Remaining Backlog (`9.5 U` — 8 City Models + 5 Lunar Models)
 
-### Lot C2b — Ribbon Habitats Remaining 8 (`9.5 U`, ~60 instances, PENDING)
-`ribbon_helix` (9F, 14), `ribbon_apartments` (4F, 13), `ribbon_fan` (6F, 8), `ribbon_twin_loft` (6F, 8), `ribbon_cascade` (6F, 6), `ribbon_tall` (8F, 6), `ribbon_garden_steps` (5F, 3), `ribbon_crown` (7F, 2).
-
-### Lot D1 — Community Market (`1.5 U`, 21 instances, PENDING)
-`community_market` (1F, 21) + market prop family.
-
-### Lot D2 — Greenhouses (`2.5 U`, 10 instances, PENDING)
-`greenhouse_long` (1F, 6), `nested_greenhouse` (1F, 4) + hydroponic prop family.
-
-### Lot D3 — Civic & Utility (`3.5 U`, 15 instances, PENDING)
-`civic_petals` (2F, 2), `civic_workshop` (2F, 2), `water_tower` (1F exterior-only, 11) + civic prop family.
+### Lot C2b — Ribbon Habitats Remaining 8 (`9.5 U`, 58 instances, PENDING — Final Exolune City Wave)
+`ribbon_helix` (9F, 13), `ribbon_apartments` (4F, 12), `ribbon_fan` (6F, 8), `ribbon_twin_loft` (6F, 8), `ribbon_cascade` (6F, 6), `ribbon_tall` (8F, 6), `ribbon_garden_steps` (5F, 3), `ribbon_crown` (7F, 2).
 
 ### Optional / Off-Planet (PENDING)
 - `shell_house` interactive doors retrofit (`0.25 U`, 42 inst.).
