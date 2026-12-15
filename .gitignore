@@ -367,6 +367,7 @@ FodyWeavers.xsd
 # Sauvegardes de Blender, réglages locaux des agents, tableaux NumPy des études
 *.blend1
 .claude/
+.one-chat/
 *.npy
 
 # Cooked game banks, downloaded by tools/banques.ps1 (manifest: assets/banques.json)

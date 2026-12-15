@@ -25,8 +25,10 @@ public:
     // Throws when the catalogue at `root` is missing or invalid; the plants then stay off.
     // hdr, sun: the scene's two render targets, its light and the surface's sunlit part (D3DApp::SunFormat).
     void Initialize(ID3D12Device*, ID3D12GraphicsCommandList*, ID3D12CommandSignature* dispatch, const std::wstring& root, DXGI_FORMAT hdr, DXGI_FORMAT sun,
-                    DXGI_FORMAT depth, D3D12_CPU_DESCRIPTOR_HANDLE impostorCpu, D3D12_GPU_DESCRIPTOR_HANDLE impostorGpu, D3D12_CPU_DESCRIPTOR_HANDLE opticsCpu, int testLod=-1);
+                    DXGI_FORMAT depth, D3D12_CPU_DESCRIPTOR_HANDLE impostorCpu, D3D12_GPU_DESCRIPTOR_HANDLE impostorGpu, D3D12_CPU_DESCRIPTOR_HANDLE opticsCpu, int testLod=-1,
+                    void (*flushUploads)(void*)=nullptr, void* flushCtx=nullptr);
     void ReleaseUploads() { mUploads.clear(); }
+    void Reset();
     void SetFrameSlot(UINT slot) { mFrameSlot = slot & 1u; }
     void ClearStats();
     void Classify(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame,

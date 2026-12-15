@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <memory>
 
 using namespace DirectX;
 using Microsoft::WRL::ComPtr;
@@ -26,7 +27,8 @@ bool Ground(const std::string& name){return name=="streets"||name.rfind("ground_
 XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&mFrame->shadow)):XMMatrixIdentity(); }
 
 void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12DescriptorHeap* heap,UINT base,
-                      const std::wstring& folder,UINT worldSeed,DXGI_FORMAT hdr,DXGI_FORMAT sunFormat,float radius,bool optionalForOtherSeeds) {
+                      const std::wstring& folder,UINT worldSeed,DXGI_FORMAT hdr,DXGI_FORMAT sunFormat,float radius,bool optionalForOtherSeeds,
+                      void (*flushUploads)(void*),void* flushCtx) {
     if(folder.empty())return;
     Reader scene(folder+L"\\scene.bin");scene.magic("CITYSCN1");
     const UINT sceneVersion=scene.read<UINT>();
@@ -180,10 +182,13 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         cmd->CopyBufferRegion(buffer.Get(),0,stage.Get(),0,bytes);auto barrier=CD3DX12_RESOURCE_BARRIER::Transition(buffer.Get(),D3D12_RESOURCE_STATE_COPY_DEST,state);
         cmd->ResourceBarrier(1,&barrier);mUploads.push_back(stage);mBytes+=bytes;return buffer;
     };
+    auto flushStage=[&](){if(flushUploads){flushUploads(flushCtx);mUploads.clear();}};
     mVertices=upload(vertices.data(),vertices.size()*sizeof(Vertex),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     mIndices=upload(indices.data(),indices.size()*4,D3D12_RESOURCE_STATE_INDEX_BUFFER);
     mMaterials=upload(materialData.data(),materialData.size()*16,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     mIndexView={mIndices->GetGPUVirtualAddress(),UINT(indices.size()*4),DXGI_FORMAT_R32_UINT};
+    flushStage();
+    {std::vector<Vertex>().swap(vertices);std::vector<UINT>().swap(indices);}
     mInstances=CreateBuffer(device,size_t(mCapacity)*sizeof(Instance)*2,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     mConstants=CreateBuffer(device,2*SlotBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     CD3DX12_RANGE noRead(0,0);Check(mInstances->Map(0,&noRead,reinterpret_cast<void**>(&mInstanceBase)),"City instance mapping failed.");
@@ -219,16 +224,46 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     auto nearCpu=cpu;nearCpu.ptr+=SIZE_T(7)*stride;
     device->CreateShaderResourceView(mNearShadow.Get(),&srv,nearCpu);
     mNearShadowTable=mTable;mNearShadowTable.ptr+=UINT64(7)*stride;
+    // Stream texture2D arrays directly from disk into bounded layer-chunk UPLOAD buffers
+    // so large cities never allocate multi-hundred-MB CPU vectors or hold >1 GB of staging RAM.
+    auto streamArray=[&](ID3D12Resource* target,const D3D12_RESOURCE_DESC& desc,UINT layers,UINT mips,Reader* reader,const unsigned char* fallbackBytes,size_t fallbackSize){
+        const UINT chunkMax=flushUploads?8u:layers;
+        for(UINT l0=0;l0<layers;l0+=chunkMax){
+            const UINT l1=std::min(l0+chunkMax,layers),firstSub=l0*mips,numSub=(l1-l0)*mips;
+            std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> fp(numSub);
+            std::vector<UINT> rows(numSub);std::vector<UINT64> rowBytes(numSub);UINT64 totalBytes=0;
+            device->GetCopyableFootprints(&desc,firstSub,numSub,0,fp.data(),rows.data(),rowBytes.data(),&totalBytes);
+            auto stage=CreateBuffer(device,totalBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+            unsigned char* mapped=nullptr;CD3DX12_RANGE none(0,0);
+            Check(stage->Map(0,&none,reinterpret_cast<void**>(&mapped)),"City texture upload map failed.");
+            for(UINT s=0;s<numSub;++s){
+                const size_t rb=size_t(rowBytes[s]),pitch=size_t(fp[s].Footprint.RowPitch);
+                unsigned char* dst=mapped+fp[s].Offset;
+                if(reader){
+                    if(pitch==rb)reader->bytes(dst,rb*rows[s]);
+                    else for(UINT r=0;r<rows[s];++r)reader->bytes(dst+size_t(r)*pitch,rb);
+                }else{
+                    memcpy(dst,fallbackBytes,std::min(rb,fallbackSize));
+                }
+            }
+            stage->Unmap(0,nullptr);
+            for(UINT s=0;s<numSub;++s){
+                CD3DX12_TEXTURE_COPY_LOCATION dstLoc(target,firstSub+s),srcLoc(stage.Get(),fp[s]);
+                cmd->CopyTextureRegion(&dstLoc,0,0,0,&srcLoc,nullptr);
+            }
+            mUploads.push_back(stage);
+            flushStage();
+        }
+    };
     for(UINT channel=0;channel<3;++channel){
-        UINT size=1,layers=1,mips=1;std::vector<unsigned char> pixels={255,255,255,255};
-        if(channel==1)pixels={128,128,255,255};
+        UINT size=1,layers=1,mips=1;
+        const unsigned char fallbackPx[4]={channel==1?(unsigned char)128:(unsigned char)255,channel==1?(unsigned char)128:(unsigned char)255,255,255};
+        std::unique_ptr<Reader> texture;
         if(version>=2){
-            Reader texture(folder+L"\\texture"+std::to_wstring(channel)+L".bin");texture.magic("CITYTEX1");
-            size=texture.read<UINT>();layers=texture.read<UINT>();mips=texture.read<UINT>();
-            if(texture.read<UINT>()!=channel||size<1||size>1024||(size&(size-1))||!layers||layers>64||mips<1||mips>11||mips!=UINT(log2(size))+1)
+            texture=std::make_unique<Reader>(folder+L"\\texture"+std::to_wstring(channel)+L".bin");texture->magic("CITYTEX1");
+            size=texture->read<UINT>();layers=texture->read<UINT>();mips=texture->read<UINT>();
+            if(texture->read<UINT>()!=channel||size<1||size>1024||(size&(size-1))||!layers||layers>64||mips<1||mips>11||mips!=UINT(log2(size))+1)
                 throw std::runtime_error("City texture budget or format invalid.");
-            size_t bytes=0;for(UINT mip=0;mip<mips;++mip)bytes+=size_t(std::max(size>>mip,1u))*std::max(size>>mip,1u)*4*layers;
-            pixels.resize(bytes);texture.bytes(pixels.data(),bytes);texture.end();
             for(UINT i=0;i<materials;++i){
                 const UINT role=UINT(materialData[i*3+1].w+.5f);
                 if(materialData[i*3+2].w>-.5f&&(materialData[i*3+2].x<0||materialData[i*3+2].x>=layers))throw std::runtime_error("City texture layer invalid.");
@@ -237,10 +272,8 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         }
         auto desc=CD3DX12_RESOURCE_DESC::Tex2D(channel==0?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM,size,size,UINT16(layers),UINT16(mips));
         Check(device->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&mTextures[channel])),"City material texture failed.");
-        auto stage=CreateBuffer(device,GetRequiredIntermediateSize(mTextures[channel].Get(),0,layers*mips),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-        std::vector<D3D12_SUBRESOURCE_DATA> subs;size_t offset=0;
-        for(UINT layer=0;layer<layers;++layer)for(UINT mip=0;mip<mips;++mip){UINT n=std::max(size>>mip,1u);subs.push_back({pixels.data()+offset,LONG_PTR(n)*4,LONG_PTR(n)*n*4});offset+=size_t(n)*n*4;}
-        UpdateSubresources(cmd,mTextures[channel].Get(),stage.Get(),0,0,UINT(subs.size()),subs.data());mUploads.push_back(stage);
+        streamArray(mTextures[channel].Get(),desc,layers,mips,texture.get(),fallbackPx,sizeof(fallbackPx));
+        if(texture)texture->end();
         auto barrier=CD3DX12_RESOURCE_BARRIER::Transition(mTextures[channel].Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);cmd->ResourceBarrier(1,&barrier);
         auto handle=cpu;handle.ptr+=SIZE_T(1+channel)*stride;
         D3D12_SHADER_RESOURCE_VIEW_DESC image={};image.Format=desc.Format;image.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
@@ -253,25 +286,24 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     for(UINT channel=0;channel<3;++channel){
         const DXGI_FORMAT format=channel==0?DXGI_FORMAT_BC1_UNORM_SRGB:channel==1?DXGI_FORMAT_BC5_UNORM:DXGI_FORMAT_BC1_UNORM;
         const UINT block=channel==1?16:8;
-        UINT size=4,layers=1,mips=1;std::vector<unsigned char> data(block,0);
-        if(channel==1){data={255,255,0,0,0,0,0,0,255,255,0,0,0,0,0,0};data[0]=data[1]=128;data[8]=data[9]=128;}
-        else{data={255,255,255,255,0,0,0,0};}
+        UINT size=4,layers=1,mips=1;
+        const unsigned char fallbackBc5[16]={128,128,0,0,0,0,0,0,128,128,0,0,0,0,0,0};
+        const unsigned char fallbackBc1[8]={255,255,255,255,0,0,0,0};
+        std::unique_ptr<Reader> atlas;
+        size_t atlasBytes=block;
         if(atlased){
-            Reader atlas(folder+L"\\atlas"+std::to_wstring(channel)+L".bin");atlas.magic("CITYATL1");
-            size=atlas.read<UINT>();layers=atlas.read<UINT>();mips=atlas.read<UINT>();
-            if(atlas.read<UINT>()!=channel||size<4||size>4096||(size&(size-1))||!layers||layers>256||mips!=UINT(log2(size))+1)
+            atlas=std::make_unique<Reader>(folder+L"\\atlas"+std::to_wstring(channel)+L".bin");atlas->magic("CITYATL1");
+            size=atlas->read<UINT>();layers=atlas->read<UINT>();mips=atlas->read<UINT>();
+            if(atlas->read<UINT>()!=channel||size<4||size>4096||(size&(size-1))||!layers||layers>256||mips!=UINT(log2(size))+1)
                 throw std::runtime_error("City atlas budget or format invalid.");
-            size_t bytes=0;for(UINT mip=0;mip<mips;++mip){const size_t n=std::max((size>>mip)+3,4u)/4;bytes+=n*n*block*layers;}
-            data.resize(bytes);atlas.bytes(data.data(),bytes);atlas.end();
+            atlasBytes=0;for(UINT mip=0;mip<mips;++mip){const size_t n=std::max((size>>mip)+3,4u)/4;atlasBytes+=n*n*block*layers;}
         }
         if(channel==0)for(UINT i=0;i<materials;++i)if(materialData[i*3+2].w<-.5f&&(materialData[i*3+2].x<0||materialData[i*3+2].x>=layers))throw std::runtime_error("City atlas layer invalid.");
         auto desc=CD3DX12_RESOURCE_DESC::Tex2D(format,size,size,UINT16(layers),UINT16(mips));
         Check(device->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&mAtlases[channel])),"City atlas texture failed.");
-        auto stage=CreateBuffer(device,GetRequiredIntermediateSize(mAtlases[channel].Get(),0,layers*mips),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-        std::vector<D3D12_SUBRESOURCE_DATA> subs;size_t offset=0;
-        for(UINT layer=0;layer<layers;++layer)for(UINT mip=0;mip<mips;++mip){
-            const size_t n=std::max((size>>mip)+3,4u)/4;subs.push_back({data.data()+offset,LONG_PTR(n*block),LONG_PTR(n*n*block)});offset+=n*n*block;}
-        UpdateSubresources(cmd,mAtlases[channel].Get(),stage.Get(),0,0,UINT(subs.size()),subs.data());mUploads.push_back(stage);mBytes+=data.size();
+        streamArray(mAtlases[channel].Get(),desc,layers,mips,atlas.get(),channel==1?fallbackBc5:fallbackBc1,block);
+        if(atlas)atlas->end();
+        mBytes+=atlasBytes;
         auto barrier=CD3DX12_RESOURCE_BARRIER::Transition(mAtlases[channel].Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);cmd->ResourceBarrier(1,&barrier);
         auto handle=cpu;handle.ptr+=SIZE_T(4+channel)*stride;
         D3D12_SHADER_RESOURCE_VIEW_DESC image={};image.Format=format;image.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2DARRAY;

@@ -238,6 +238,7 @@ class AtlasCache:
         path.mkdir(parents=True,exist_ok=True)
         self.version=hashlib.sha256(Path(__file__).read_bytes()+Path(bc.__file__).read_bytes()).digest()
         self.layers=[]
+        self._dedup={}
 
     def __len__(self):
         return len(self.layers)
@@ -261,8 +262,14 @@ class AtlasCache:
                 assert len(blocks)==expected
                 dest.write_bytes(hashlib.sha256(blocks).digest()+blocks)
             paths.append(dest)
+        key=tuple(p.name for p in paths)
+        if key in self._dedup:
+            return self._dedup[key]
+        idx=len(self.layers)
         self.layers.append(paths)
+        self._dedup[key]=idx
         print('PBR',len(self.layers),flush=True)
+        return idx
 
     @staticmethod
     def valid(path):
@@ -362,6 +369,12 @@ def load_scan_atlas(scans_dir: Path, scan_prefix: str, tex_mix: float = 1.0):
 def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None,ground_scans_dir=DEFAULT_GROUND_SCANS_DIR):
     out.mkdir(parents=True,exist_ok=True);entries=[];mapping={};layers=[];known={};atlases=[];scan_cache={}
     if atlas_cache is not None:atlases=AtlasCache(atlas_cache)
+    def add_atlas(images):
+        if isinstance(atlases, AtlasCache):
+            return atlases.append(images)
+        idx = len(atlases)
+        atlases.append(images)
+        return idx
     # The shared white/flat layer makes procedural materials texture independent.
     layers.append([Image.new('RGBA',(size,size),(255,255,255,255)),Image.new('RGBA',(size,size),(128,128,255,255)),Image.new('RGBA',(size,size),(255,255,255,255))])
     base_names=['ceramic','teal','timber','solar','glazing','bronze','light','stone','leaf','soil','flower','water']
@@ -461,22 +474,25 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None,ground_
                 signature=json.dumps(sig_obj,sort_keys=True)
                 if signature not in known:
                     if scan_prefix and scans_dir:
-                        skey=(str(scans_dir),scan_prefix,round(tex_mix,3))
+                        # Share one full-contrast 2K PBR scan layer per physical scan; CityPixel.hlsl
+                        # applies exact linear tex_mix via m.color.a (lerp(1, scan, m.color.a)).
+                        skey=(str(scans_dir.resolve()).lower(),scan_prefix)
                         if skey not in scan_cache:
-                            scan_cache[skey]=len(atlases)
-                            atlases.append(load_scan_atlas(scans_dir,scan_prefix,tex_mix))
+                            scan_cache[skey]=add_atlas(load_scan_atlas(scans_dir,scan_prefix,1.0))
                         layer=scan_cache[skey]
                         atlas_flag=-1
                         norm_scale=float(profile.get('normal_scale',0.35))
+                        color_alpha=tex_mix
                     else:
                         layer=0
                         atlas_flag=0
                         norm_scale=1.0
+                        color_alpha=1.0
                     emit_str=float(profile.get('emission_strength',0.0))
                     tint=list(profile.get('tint',[1.0,1.0,1.0]))
                     if emit_str>0 and any(c>0 for c in profile.get('emission',[0,0,0])):
                         tint=list(profile['emission'])
-                    entry={'name':base_name,'color':[tint[0],tint[1],tint[2],1.0],
+                    entry={'name':base_name,'color':[tint[0],tint[1],tint[2],color_alpha],
                            'properties':[float(profile.get('rough',0.5)),float(profile.get('metal',0.0)),emit_str,semantic],
                            'texture':[layer,norm_scale,use_lm,atlas_flag]}
                     known[signature]=len(entries);entries.append(entry)
@@ -491,7 +507,6 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None,ground_
                 if atlas_maps:
                     # Generated shells & shared AAA props go to block-compressed CITYATL1 arrays (BC1/BC5):
                     # 2048 colour & DX normal, 1024 linear ORM. texture.w = -1 names those arrays.
-                    layer=len(atlases)
                     col_a=image(pbr.get('baseColorTexture'),(255,255,255,255),ATLAS_SIZE)
                     nor_a=image(mat.get('normalTexture'),(128,128,255,255),ATLAS_SIZE)
                     if is_prop and mat.get('normalTexture'):
@@ -501,7 +516,7 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None,ground_
                     if is_prop and mat.get('occlusionTexture'):
                         oa=np.asarray(image(mat.get('occlusionTexture'),(255,255,255,255),ATLAS_ORM_SIZE),dtype='u1')
                         ma=np.asarray(orm_a,dtype='u1').copy();ma[:,:,0]=oa[:,:,0];orm_a=Image.fromarray(ma,'RGBA')
-                    atlases.append([col_a,nor_a,orm_a])
+                    layer=add_atlas([col_a,nor_a,orm_a])
                 elif maps:
                     layer=len(layers)
                     color=image(pbr.get('baseColorTexture'),(255,255,255,255))
@@ -533,12 +548,11 @@ def prepare(recipe,sources,out,size=1024,overrides=None,atlas_cache=None,ground_
         scan_folder=ground_root/scan_id if ground_root else None
         if scan_folder and scan_folder.is_dir():
             tex_mix=float(spec['tex_mix'])
-            skey=(str(ground_root),scan_id,round(tex_mix,3))
+            skey=(str(ground_root.resolve()).lower(),scan_id)
             if skey not in scan_cache:
-                scan_cache[skey]=len(atlases)
-                atlases.append(load_scan_atlas(ground_root,scan_id,tex_mix))
+                scan_cache[skey]=add_atlas(load_scan_atlas(ground_root,scan_id,1.0))
             layer=scan_cache[skey]
-            entries.append({'name':name,'color':list(spec['tint']),'properties':[float(spec['rough']),0,0,semantic],
+            entries.append({'name':name,'color':[spec['tint'][0],spec['tint'][1],spec['tint'][2],tex_mix],'properties':[float(spec['rough']),0,0,semantic],
                             'texture':[layer,float(spec['normal_scale']),0,-1]})
             manifest_entry=ground_manifest_scans.get(scan_id) or {}
             manifest_maps=manifest_entry.get('maps') or {}

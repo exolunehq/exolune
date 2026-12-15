@@ -616,6 +616,13 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
     for (size_t i = mImages.size(); i < MaxImages; ++i)
         for (UINT base : { 0u, TwinTable })
             device->CreateShaderResourceView(mTextures[0].Get(), mImages.empty() ? &nullImage : nullptr, Cpu(base + UINT(i)));
+    // The GPU now holds copies of the pack's geometry, materials, charts and textures; release the CPU staging copy (~220 MB).
+    std::vector<uint8_t>().swap(mVertexBytes);
+    std::vector<uint32_t>().swap(mIndices);
+    std::vector<uint8_t>().swap(mMaterialBytes);
+    std::vector<Image>().swap(mImages);
+    std::vector<XMFLOAT4>().swap(mLipTravel);
+    std::vector<XMFLOAT4>().swap(mFittedPane);
     const D3D12_RESOURCE_STATES readable = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     toRead.push_back(CD3DX12_RESOURCE_BARRIER::Transition(mVertices.Get(), D3D12_RESOURCE_STATE_COPY_DEST, readable));
     toRead.push_back(CD3DX12_RESOURCE_BARRIER::Transition(mIndexBuffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_INDEX_BUFFER));
