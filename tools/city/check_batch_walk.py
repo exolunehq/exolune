@@ -136,6 +136,7 @@ struct InstanceSpec {
 };
 
 int wmain(int argc, wchar_t** argv) {
+    try {
     if (argc != 3) return 2;
     D3DApp app;
     City& city = app.mCity;
@@ -347,6 +348,10 @@ int wmain(int argc, wchar_t** argv) {
         if (!model_ok) all_ok = false;
     }
     return all_ok ? 0 : 1;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "PROBE_EXCEPTION: %s\n", e.what());
+        return 3;
+    }
 }
 """
 
@@ -418,7 +423,7 @@ def pick_instances(layout: dict, model_id: str, requested: list[int] | None = No
         # Prefer placements whose access path approaches from the front (-Y) rather than cutting
         # backward through the building footprint on a cliff-top lot.
         valid = [i for i, h in enumerate(houses) if access_start(h)[1] <= access_start(h)[2] + 0.15]
-        pool = valid if len(valid) >= 3 else list(range(len(houses)))
+        pool = valid if valid else list(range(len(houses)))
         raw_idx = [pool[0], pool[len(pool) // 2], pool[-1]]
 
     seen = []
@@ -640,6 +645,8 @@ def audit_human_scale(
             continue
         master = Path(overrides[mid])
         smeta = json.loads((master.parent / "source.json").read_text(encoding="utf8"))
+        if smeta.get("aaa_exterior") or not smeta.get("props") or not smeta.get("collision"):
+            continue
         props_doc = json.loads(Path(smeta["props"]).read_text(encoding="utf8"))
         col_doc = json.loads(Path(smeta["collision"]).read_text(encoding="utf8"))
         pbank = Path(props_doc["prop_bank"])
@@ -877,7 +884,10 @@ def main():
     summary["passed"] = summary["passed"] and (proc.returncode == 0)
 
     if args.check_scale:
-        scale_targets = [m.strip() for m in args.scale_models.split(",") if m.strip() and m.strip() in specs]
+        if args.scale_models.strip().lower() == "all":
+            scale_targets = list(specs)
+        else:
+            scale_targets = [m.strip() for m in args.scale_models.split(",") if m.strip() and m.strip() in specs]
         hs = audit_human_scale(
             bank, overrides, scale_targets,
             walk_summary=summary,

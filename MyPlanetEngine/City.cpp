@@ -41,7 +41,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     Reader lib(folder+L"\\library.bin");lib.magic("CITYLIB1");
     const UINT version=lib.read<UINT>();if(version<1||version>5)throw std::runtime_error("Unsupported city library version.");
     const UINT count=lib.read<UINT>(),materials=lib.read<UINT>(),nv=lib.read<UINT>(),ni=lib.read<UINT>();
-    if(!count||count>256||!materials||materials>512||!nv||nv>16000000||!ni||ni>48000000||ni%3)
+    if(!count||count>512||!materials||materials>2048||!nv||nv>16000000||!ni||ni>48000000||ni%3)
         throw std::runtime_error("City library budget invalid.");
     for(UINT i=0;i<count;++i){
         char name[64];lib.bytes(name,64);if(!memchr(name,0,64))throw std::runtime_error("Invalid city model name.");

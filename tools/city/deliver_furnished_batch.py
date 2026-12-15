@@ -414,9 +414,10 @@ def main():
         if str(HERE) not in sys.path:
             sys.path.insert(0, str(HERE))
         import check_batch_walk
-        human_scale = check_batch_walk.audit_human_scale(bank, override, list(replacements))
+        scale_ids = [mid for mid in replacements if mid in furnished_specs]
+        human_scale = check_batch_walk.audit_human_scale(bank, override, scale_ids)
         print(
-            f"Human-scale summary ({len(replacements)} replacement(s)): "
+            f"Human-scale summary ({len(scale_ids)} furnished replacement(s)): "
             f"{'PASS' if human_scale['passed'] else 'FAIL'}",
             flush=True,
         )
