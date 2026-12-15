@@ -110,7 +110,8 @@ Output PSMain(CityPixel input){
     else if(atlas&&role==27)uv=input.uv*(2./2.5);
     const float3 texcoord=float3(uv,m.texture.x);
     const float4 colour=atlas?cityAtlasColor.Sample(citySampler,texcoord):cityColor.Sample(citySampler,texcoord);
-    float3 albedo=m.color.rgb*input.detail.x*colour.rgb;
+    const float3 atlasCol=atlas?lerp(1.0,colour.rgb,saturate(m.color.a)):colour.rgb;
+    float3 albedo=m.color.rgb*input.detail.x*atlasCol;
     float3 orm=atlas?cityAtlasOrm.Sample(citySampler,texcoord).rgb:cityOrm.Sample(citySampler,texcoord).rgb;
     float rough=max(.14,m.properties.x*orm.g),metal=m.properties.y*orm.b;
     float3 n=normalize(input.normal),v=normalize(-input.pos),up=camVertical.xyz;

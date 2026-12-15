@@ -132,6 +132,7 @@ struct RouteSpec {
 struct InstanceSpec {
     int id;
     double sx, sy;
+    int need_street;
 };
 
 int wmain(int argc, wchar_t** argv) {
@@ -222,7 +223,7 @@ int wmain(int argc, wchar_t** argv) {
         std::cin >> itag >> ni;
         if (itag != "INSTANCES") throw std::runtime_error("Expected INSTANCES");
         std::vector<InstanceSpec> instances(ni);
-        for (int i = 0; i < ni; ++i) std::cin >> instances[i].id >> instances[i].sx >> instances[i].sy;
+        for (int i = 0; i < ni; ++i) std::cin >> instances[i].id >> instances[i].sx >> instances[i].sy >> instances[i].need_street;
 
         bool model_ok = true;
         for (const auto& inst : instances) {
@@ -237,13 +238,15 @@ int wmain(int argc, wchar_t** argv) {
                     city.mPlacements.push_back(p);
             }
             Vec3d start = {inst.sx, inst.sy, 0}, a = at(start);
-            bool has_street = city.StreetSurface(a.x, a.y, a.z);
-            if (!has_street) {
-                printf("INSTANCE_FAIL %s %d missing_access_path\n", model_name.c_str(), inst.id);
-                model_ok = false;
-                continue;
+            if (inst.need_street) {
+                bool has_street = city.StreetSurface(a.x, a.y, a.z);
+                if (!has_street) {
+                    printf("INSTANCE_FAIL %s %d missing_access_path\n", model_name.c_str(), inst.id);
+                    model_ok = false;
+                    continue;
+                }
+                start.z = a.z - base;
             }
-            start.z = a.z - base;
             auto blocked = [&](Vec3d from, Vec3d to) {
                 const auto f = at(from);
                 auto t = at(to);
@@ -383,10 +386,20 @@ def shell_house_default_spec() -> dict:
     )
 
 
-def pick_instances(layout: dict, model_id: str, requested: list[int] | None = None) -> list[tuple[int, float, float]]:
+def pick_instances(layout: dict, model_id: str, requested: list[int] | None = None, need_street: bool = True) -> list[tuple[int, float, float]]:
     houses = [p for p in layout["instances"] if p["id"] == model_id]
     if not houses:
         raise ValueError(f"{model_id} has zero placements in layout.json")
+
+    if not need_street:
+        raw_idx = requested if requested else [0, len(houses) // 2, len(houses) - 1]
+        seen = []
+        for i in raw_idx:
+            idx = i if i >= 0 else len(houses) + i
+            idx = max(0, min(len(houses) - 1, idx))
+            if idx not in seen:
+                seen.append(idx)
+        return [(idx, 0.0, 0.0) for idx in seen]
 
     def access_start(h):
         p, q, *_ = min(layout["access_lines"], key=lambda a: math.dist(a[0], h["entrance"]))
@@ -468,10 +481,11 @@ def format_stdin(bank: Path, layout: dict, overrides: dict, specs: dict[str, dic
             for pt in pts:
                 lines.append(f"{pt[0]} {pt[1]} {pt[2]}")
 
-        insts = pick_instances(layout, mid, spec.get("instances"))
+        need_street = any(rt.get("prepend_access", True) for rt in routes)
+        insts = pick_instances(layout, mid, spec.get("instances"), need_street=need_street)
         lines.append(f"INSTANCES {len(insts)}")
         for idx, sx, sy in insts:
-            lines.append(f"{idx} {sx:.6f} {sy:.6f}")
+            lines.append(f"{idx} {sx:.6f} {sy:.6f} {1 if need_street else 0}")
     return "\n".join(lines) + "\n", col_hashes
 
 

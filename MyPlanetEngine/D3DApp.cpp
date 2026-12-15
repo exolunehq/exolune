@@ -2267,8 +2267,8 @@ bool D3DApp::InitDirect3D() {
         staging->Unmap(0, nullptr);
         return staging;
     };
-    const ComPtr<ID3D12Resource> shapeVertexUpload = upload(mShapeVertices, shapeVertices.data(), sizeof(ShapeVertex) * shapeVertices.size());
-    const ComPtr<ID3D12Resource> shapeIndexUpload = upload(mShapeIndices, shapeIndices.data(), sizeof(UINT) * shapeIndices.size());
+    ComPtr<ID3D12Resource> shapeVertexUpload = upload(mShapeVertices, shapeVertices.data(), sizeof(ShapeVertex) * shapeVertices.size());
+    ComPtr<ID3D12Resource> shapeIndexUpload = upload(mShapeIndices, shapeIndices.data(), sizeof(UINT) * shapeIndices.size());
     mShapeIndexView = { mShapeIndices->GetGPUVirtualAddress(), UINT(sizeof(UINT) * shapeIndices.size()), DXGI_FORMAT_R32_UINT };
 
     ComPtr<ID3D12Resource> guardUpload;
@@ -2320,69 +2320,58 @@ bool D3DApp::InitDirect3D() {
         if (found.empty()) found = FindAbove(sharedMarker);
         return found.size() > suffixLen ? found.substr(0, found.size() - suffixLen) : std::wstring{};
     };
+    // Flush startup upload batches between heavy banks so staging buffers never stack up to multi-GB RAM spikes.
+    auto flushStartupUploads = [&]() {
+        Check(mCommandList->Close(), "Startup command list close failed.");
+        ID3D12CommandList* batch[] = { mCommandList.Get() };
+        mCommandQueue->ExecuteCommandLists(1, batch);
+        WaitForPreviousFrame();
+        Check(mCommandAllocator->Reset(), "Startup command allocator reset failed.");
+        Check(mCommandList->Reset(mCommandAllocator.Get(), nullptr), "Startup command list reset failed.");
+    };
+    auto flushCb = [](void* ctx) { (*static_cast<decltype(flushStartupUploads)*>(ctx))(); };
+    // Flush ship + terrain/shape uploads and release their CPU/staging buffers before loading the city bank.
+    flushStartupUploads();
+    std::vector<UINT>().swap(indices);
+    std::vector<ShapeVertex>().swap(shapeVertices);
+    std::vector<ShapeVertex>().swap(tuftVertices);
+    std::vector<ShapeVertex>().swap(woodVertices);
+    std::vector<ShapeVertex>().swap(outcropVertices);
+    std::vector<UINT>().swap(shapeIndices);
+    std::vector<UINT>().swap(tuftIndices);
+    std::vector<UINT>().swap(tuftFarIndices);
+    std::vector<UINT>().swap(woodIndices);
+    std::vector<UINT>().swap(outcropIndices);
+    indexUpload.Reset();
+    guardUpload.Reset();
+    shapeVertexUpload.Reset();
+    shapeIndexUpload.Reset();
+    mShip.ReleaseUploads();
     // Downloaded banks (tools/banques.ps1) live in assets\banks; an explicit path or a shared folder above still wins.
     const std::wstring cityFolder = resolveOptionalBank(mSettings.cityAssets, L"assets\\banks\\ville\\scene.bin", L"ville\\scene.bin", wcslen(L"\\scene.bin"));
     const std::wstring charFolder = resolveOptionalBank(mSettings.characterAssets, L"assets\\banks\\personnages\\characters.bin", L"personnages\\characters.bin", wcslen(L"\\characters.bin"));
     mCity.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CitySrv, cityFolder, mSettings.seed, HdrFormat, SunFormat,
-                     float(PlanetRadius), mSettings.cityAssets.empty());
+                     float(PlanetRadius), mSettings.cityAssets.empty(), flushCb, &flushStartupUploads);
+    flushStartupUploads();
+    mCity.ReleaseUploads();
     mCharacters.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CharactersSrv, charFolder, HdrFormat, SunFormat, VelocityFormat);
+    flushStartupUploads();
+    mCharacters.ReleaseUploads();
     // The bank on moon 1: its scene carries that moon's seed and its anchor in the moon's frame.
     const auto& moonBody=Celestial::Moons[MoonCityBody];
     mMoonCity.Initialize(md3dDevice.Get(),mCommandList.Get(),mSrvHeap.Get(),MoonCitySrv,
                          resolveOptionalBank(mSettings.cityMoonAssets,L"assets\\banks\\spatioport\\scene.bin",L"ville-lune\\scene.bin",wcslen(L"\\scene.bin")),moonBody.seed,
-                         HdrFormat,SunFormat,float(moonBody.radius),mSettings.cityMoonAssets.empty());
+                         HdrFormat,SunFormat,float(moonBody.radius),mSettings.cityMoonAssets.empty(),flushCb,&flushStartupUploads);
+    flushStartupUploads();
+    mMoonCity.ReleaseUploads();
     GradeMoonSurface();
     if (!mShip.Ready()) mView = View::Free;
-    // The installer writes the bank marker after verifying and extracting all plant streams.
-    // Locally cooked catalogues remain available when the distributed bank is absent.
-    std::wstring catalogue = mSettings.foliageAssets;
-    if (catalogue.empty()) {
-        const auto marker = FindAbove(L"assets\\banks\\vegetation\\.banque.sha256");
-        if (!marker.empty()) catalogue = marker.substr(0, marker.size() - wcslen(L"\\.banque.sha256"));
-    }
-    if (catalogue.empty()) {
-        const std::wstring game=FindAbove(L"assets\\foliage\\game_biomes_v1\\biomes.txt");
-        if (!game.empty()) {
-            const auto root=game.substr(0,game.size()-std::wstring(L"\\biomes.txt").size());
-            if (GetFileAttributesW((root+L"\\game_fir\\mesh.bin").c_str())!=INVALID_FILE_ATTRIBUTES) catalogue=root;
-        }
-    }
-    if (catalogue.empty()) {
-        const std::wstring biomes=FindAbove(L"assets\\foliage\\biomes_v1\\biomes.txt");
-        if (!biomes.empty()) {
-            const auto root=biomes.substr(0,biomes.size()-std::wstring(L"\\biomes.txt").size());
-            if (GetFileAttributesW((root+L"\\game_fir\\mesh.bin").c_str())!=INVALID_FILE_ATTRIBUTES) catalogue=root;
-        }
-    }
-    if (catalogue.empty()) {
-        const std::wstring built = FindAbove(L"assets\\foliage\\climate_shrubs_v2\\game_fir\\mesh.bin");
-        catalogue = !built.empty() ? built.substr(0, built.size() - std::wstring(L"\\game_fir\\mesh.bin").size())
-                                   : FindAbove(L"plantes\\climate_shrubs_v2");
-    }
-    if (catalogue.empty()) catalogue = L"assets\\foliage\\climate_shrubs_v2";
     const auto opticsCpu=CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(),CanopyOpticsSrv,
         md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
     D3D12_SHADER_RESOURCE_VIEW_DESC emptyOptics={};
     emptyOptics.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;emptyOptics.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE3D;
     emptyOptics.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;emptyOptics.Texture3D.MipLevels=1;
     md3dDevice->CreateShaderResourceView(nullptr,&emptyOptics,opticsCpu);
-    try {
-        mPlanetFoliage.Initialize(md3dDevice.Get(), mCommandList.Get(), mObjectDispatchSignature.Get(), catalogue, HdrFormat, SunFormat, DXGI_FORMAT_D32_FLOAT,
-            CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), PlanetImpostorSrv,
-                md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)),
-            GpuDescriptor(PlanetImpostorSrv),opticsCpu,mSettings.foliageTestLod);
-    } catch (const std::exception& e) {
-        wchar_t reason[512] = {};
-        MultiByteToWideChar(CP_UTF8, 0, e.what(), -1, reason, _countof(reason));
-        mLabel += (mLabel.empty() ? L"" : L" | ") + (L"v\u00E9g\u00E9tation absente : " + std::wstring(reason));
-    }
-    if (mPlanetFoliage.Enabled()) {
-        mPlanetPlantPlacement.Initialize(md3dDevice.Get(), mObjectRootSignature.Get());
-        if (FoliageHiZ::DescriptorCount(mClientWidth, mClientHeight) > 32) throw std::runtime_error("Hi-Z descriptor reservation exceeded.");
-        mFoliageHiZ.Initialize(md3dDevice.Get(), mClientWidth, mClientHeight, mDepthStencilBuffer.Get(),
-            CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), FoliageHiZSrv,
-                md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)), GpuDescriptor(FoliageHiZSrv));
-    }
 
     // Atmosphere tables, once: they depend only on the atmosphere's settings. Each reads the previous ones.
     ID3D12DescriptorHeap* heaps[] = { mSrvHeap.Get() };
@@ -2561,11 +2550,12 @@ bool D3DApp::InitDirect3D() {
     ID3D12CommandList* lists[] = { mCommandList.Get() };
     mCommandQueue->ExecuteCommandLists(1, lists);
     WaitForPreviousFrame();
+    scanUploads.clear();
+    cloudUploads.clear();
     mShip.ReleaseUploads();
     mCity.ReleaseUploads();
     mCharacters.ReleaseUploads();
     mMoonCity.ReleaseUploads();
-    mPlanetFoliage.ReleaseUploads();
 
     mOcean=std::make_unique<Ocean>();
     mOcean->Initialize(md3dDevice.Get(),mSrvHeap.Get(),OceanSrv);
@@ -2584,14 +2574,73 @@ bool D3DApp::InitDirect3D() {
         Check(md3dDevice->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&pso)), "Erosion form PSO creation failed.");
         return pso;
     });
-    const Tectonics::Map tectonics = CreateTectonicMap();
+    Tectonics::Map tectonics = CreateTectonicMap();
     CreateErosionMap(tectonics, erosionForm.get().Get());
+    std::vector<uint16_t>().swap(tectonics.texels);
+    std::vector<uint16_t>().swap(tectonics.views);
     if (!mSettings.cityProbe.empty()) { ExportCityGround(GpuDescriptor(TectonicSrv)); PostQuitMessage(0); return true; }
     InitCine(GpuDescriptor(TectonicSrv));
     CreatePlanetMap(tectonics);
     InitializeWorld(GpuDescriptor(TectonicSrv),GpuDescriptor(PlanetMapSrv),GpuDescriptor(CloudSrv),GpuDescriptor(MaterialSrv));
     InitializeFlightContact();
-    if (ExportContactColumns()) PostQuitMessage(0);
+    if (ExportContactColumns()) { PostQuitMessage(0); return true; }
+
+    // Load planetary foliage last, after relief/erosion/climate maps release their transient CPU buffers,
+    // so startup commit does not stack foliage VRAM with the ~1 GB erosion/drainage peak.
+    {
+        // The installer writes the bank marker after verifying and extracting all plant streams.
+        // Locally cooked catalogues remain available when the distributed bank is absent.
+        std::wstring catalogue = mSettings.foliageAssets;
+        if (catalogue.empty()) {
+            const auto marker = FindAbove(L"assets\\banks\\vegetation\\.banque.sha256");
+            if (!marker.empty()) catalogue = marker.substr(0, marker.size() - wcslen(L"\\.banque.sha256"));
+        }
+        if (catalogue.empty()) {
+            const std::wstring game=FindAbove(L"assets\\foliage\\game_biomes_v1\\biomes.txt");
+            if (!game.empty()) {
+                const auto root=game.substr(0,game.size()-std::wstring(L"\\biomes.txt").size());
+                if (GetFileAttributesW((root+L"\\game_fir\\mesh.bin").c_str())!=INVALID_FILE_ATTRIBUTES) catalogue=root;
+            }
+        }
+        if (catalogue.empty()) {
+            const std::wstring biomes=FindAbove(L"assets\\foliage\\biomes_v1\\biomes.txt");
+            if (!biomes.empty()) {
+                const auto root=biomes.substr(0,biomes.size()-std::wstring(L"\\biomes.txt").size());
+                if (GetFileAttributesW((root+L"\\game_fir\\mesh.bin").c_str())!=INVALID_FILE_ATTRIBUTES) catalogue=root;
+            }
+        }
+        if (catalogue.empty()) {
+            const std::wstring built = FindAbove(L"assets\\foliage\\climate_shrubs_v2\\game_fir\\mesh.bin");
+            catalogue = !built.empty() ? built.substr(0, built.size() - std::wstring(L"\\game_fir\\mesh.bin").size())
+                                       : FindAbove(L"plantes\\climate_shrubs_v2");
+        }
+        if (catalogue.empty()) catalogue = L"assets\\foliage\\climate_shrubs_v2";
+        Check(mCommandAllocator->Reset(), "Foliage command allocator reset failed.");
+        Check(mCommandList->Reset(mCommandAllocator.Get(), nullptr), "Foliage command list reset failed.");
+        try {
+            mPlanetFoliage.Initialize(md3dDevice.Get(), mCommandList.Get(), mObjectDispatchSignature.Get(), catalogue, HdrFormat, SunFormat, DXGI_FORMAT_D32_FLOAT,
+                CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), PlanetImpostorSrv,
+                    md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)),
+                GpuDescriptor(PlanetImpostorSrv), opticsCpu, mSettings.foliageTestLod, flushCb, &flushStartupUploads);
+        } catch (const std::exception& e) {
+            md3dDevice->CreateShaderResourceView(nullptr, &emptyOptics, opticsCpu);
+            wchar_t reason[512] = {};
+            MultiByteToWideChar(CP_UTF8, 0, e.what(), -1, reason, _countof(reason));
+            mLabel += (mLabel.empty() ? L"" : L" | ") + (L"v\u00E9g\u00E9tation absente : " + std::wstring(reason));
+        }
+        Check(mCommandList->Close(), "Foliage command list close failed.");
+        ID3D12CommandList* foliageLists[] = { mCommandList.Get() };
+        mCommandQueue->ExecuteCommandLists(1, foliageLists);
+        WaitForPreviousFrame();
+        mPlanetFoliage.ReleaseUploads();
+        if (mPlanetFoliage.Enabled()) {
+            mPlanetPlantPlacement.Initialize(md3dDevice.Get(), mObjectRootSignature.Get());
+            if (FoliageHiZ::DescriptorCount(mClientWidth, mClientHeight) > 32) throw std::runtime_error("Hi-Z descriptor reservation exceeded.");
+            mFoliageHiZ.Initialize(md3dDevice.Get(), mClientWidth, mClientHeight, mDepthStencilBuffer.Get(),
+                CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(), FoliageHiZSrv,
+                    md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)), GpuDescriptor(FoliageHiZSrv));
+        }
+    }
     return true;
 }
 
@@ -2668,13 +2717,21 @@ void D3DApp::CreatePlanetMap(const Tectonics::Map& tectonics) {
     Check(readback->Map(0, &readRange, &mapped), "Planet map readback failed.");
     memcpy(e.data(), mapped, bytes);
     readback->Unmap(0, &noWrite);
+    readback.Reset();
+    elevation.Reset();
     if (interactive) {
         IndexComputerCoast();
         CreateComputerAtlas(e, tectonics, shader.Get(), GpuDescriptor(TectonicSrv));
     }
-    const PlanetMap::Drainage drainage = PlanetMap::Drain(e);
+    PlanetMap::Drainage drainage = PlanetMap::Drain(e);
     QueryPerformanceCounter(&tDrain);
     const std::vector<uint16_t> texels = PlanetMap::Texels(e, drainage);
+    if (mSettings.map.empty()) {
+        std::vector<float>().swap(drainage.filled);
+        std::vector<float>().swap(drainage.area);
+        std::vector<uint32_t>().swap(drainage.receiver);
+        if (!interactive) std::vector<float>().swap(temporaryElevation);
+    }
     QueryPerformanceCounter(&t2);
 
     const UINT subresources = 6 * PlanetMap::Mips;
@@ -2795,6 +2852,9 @@ Tectonics::Map D3DApp::CreateTectonicMap() {
     ID3D12CommandList* lists[] = { mCommandList.Get() };
     mCommandQueue->ExecuteCommandLists(1, lists);
     WaitForPreviousFrame();
+    upload.Reset();
+    viewUpload.Reset();
+    volcanoUpload.Reset();
     D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
     srv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
     srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
@@ -2913,10 +2973,13 @@ void D3DApp::CreateErosionMap(const Tectonics::Map& tectonics, ID3D12PipelineSta
     mErosionCoursesMs = 0.0;
     if (!cached) {
         map = Erosion::Build(tectonics, mClimateCpu, e, PlanetRadius / 1000.0);
+        std::vector<float>().swap(e);
         QueryPerformanceCounter(&tc);
         nodes.resize(2 * size_t(cells));
         run(compute(nodesShader.Get()).Get(), nodes.data(), sizeof(uint32_t) * nodes.size());
         Erosion::SetSinuosity(map, nodes);
+    } else {
+        std::vector<float>().swap(e);
     }
     mErosionBuildMs = map.ms;
 
@@ -2982,6 +3045,7 @@ void D3DApp::CreateErosionMap(const Tectonics::Map& tectonics, ID3D12PipelineSta
         QueryPerformanceCounter(&td);
         mErosionCoursesMs = 1000.0 * double(td.QuadPart - tc.QuadPart) / mFrequency.QuadPart;
         Erosion::Save(map, seed, key, cache);
+        std::vector<uint32_t>().swap(nodes);
     }
     if (n >= 8 && n % 8 == 0) {
         const ComPtr<ID3DBlob> activityShader = LoadShader(L"ErosionActivity.cso");

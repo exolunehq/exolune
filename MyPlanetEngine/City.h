@@ -37,7 +37,7 @@ public:
     double Grade(double x,double y,double height) const;
     DirectX::XMMATRIX Shadow() const;
     void Initialize(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12DescriptorHeap*,UINT,const std::wstring&,UINT worldSeed,DXGI_FORMAT,DXGI_FORMAT,
-                    float radius=PlanetRadiusM,bool optionalForOtherSeeds=false);
+                    float radius=PlanetRadiusM,bool optionalForOtherSeeds=false,void (*flushUploads)(void*)=nullptr,void* flushCtx=nullptr);
     void ReleaseUploads() { mUploads.clear(); }
     void SetFrameSlot(UINT slot) {
         mFrameSlot = slot & 1u;
