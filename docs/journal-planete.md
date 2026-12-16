@@ -2,6 +2,11 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-16 · Onboard computer startup · working tree**
+
+- Local tag `piste/diagnostic-ia-2026-12-16-base` marks `1611e19`. The local Python installation stopped before the worker was ready.
+- Reuse either line-ending variant of the same dependency list. Report setup and recovery to the pilot. Verify the worker import before marking a new installation ready. Keep the existing provider and credentials.
+
 **2026-12-16 · V9 pilot movement · working tree**
 
 - Local tag `piste/geste-pilote-v9-2026-12-16-base` marks the common source base at `8273d82`. The [previous fit](log/recherche-poste-pilote-historique.md) and this movement share the uncommitted walkable V9.
