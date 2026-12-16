@@ -43,6 +43,52 @@ namespace {
         if (samples.size()<64) throw std::runtime_error("Expected PCM16 at 48 kHz with the bank's channel count.");
         return samples;
     }
+
+    // At load time excite a small bank of damped floor modes with each real
+    // shoe recording. Keep its heel/toe timing and shorten loose stone scuff.
+    // Frequencies in Hz, amplitude decay times in ms. The dry gain is RMS
+    // referred to a 100 ms contact, so a resonant deck cannot dominate the mix.
+    std::vector<float> DeckStep(const std::vector<float>& shoe,unsigned deck) {
+        struct Tone { float cutoff,scuffMs,level; struct Mode { float hz,ms,gain; } modes[3]; };
+        static constexpr Tone tones[]={
+            {4340,106,.116f, {{ 93, 7,.62f},{309, 5,.67f},{ 839,4,.26f}}}, // paving
+            {1240, 67,.111f, {{147, 9,1.25f},{348,7,1.12f},{798,5,.24f}}}, // wood
+            {6500, 78,.117f, {{217,13,.85f},{716,11,.42f},{1429,7,.25f}}}, // metal
+            {6250, 41,.112f, {{139, 7,.74f},{445, 5,.33f},{1360,3,.18f}}}, // tile
+            { 485,143,.071f, {{ 94, 7,1.2f},{171, 6,.69f},{ 365,4,.15f}}}  // soft
+        };
+        static_assert(sizeof(tones)/sizeof(tones[0])+1==unsigned(FootDeck::Count),"Missing floor response");
+        const auto& tone=tones[deck-1];
+        struct Pole { float a,b,drive,last,prev; } poles[3]={};
+        for(unsigned j=0;j<3;++j) {
+            const auto mode=tone.modes[j];
+            const float r=std::exp(-1000.f/(mode.ms*WorldAudio::Rate)), w=2*Pi*mode.hz/WorldAudio::Rate;
+            poles[j]={2*r*std::cos(w),-r*r,.235f*mode.gain*std::sin(w)*std::sqrt(2*(1-r*r))};
+        }
+        std::vector<float> pcm(shoe.size()+WorldAudio::Rate/8);
+        const float k=Coefficient(tone.cutoff), decay=std::exp(-1000.f/(tone.scuffMs*WorldAudio::Rate));
+        const size_t toe=shoe.size()/6; // low-frequency weight transfer, 49-57 ms after the heel
+        float scuff=1,sole=0,energy=0,peak=0,roll=0,heel=0;
+        for(size_t i=0;i<pcm.size();++i) {
+            const float input=i<shoe.size()?shoe[i]:0.f;
+            sole+=k*(input-sole);
+            heel+=.021f*(sole-heel);
+            roll+=.040f*((i>=toe && i<shoe.size()+toe?shoe[i-toe]:0.f)-roll);
+            float value=(.11f+.89f*scuff)*sole+.75f*roll+.50f*heel;
+            for(auto& pole:poles) {
+                const float y=pole.a*pole.last+pole.b*pole.prev+pole.drive*input;
+                pole.prev=pole.last; pole.last=y;
+                value+=y;
+            }
+            scuff*=decay;
+            pcm[i]=value;
+            energy+=value*value;
+            peak=std::max(peak,std::abs(value));
+        }
+        const float gain=std::min(.72f/std::max(peak,1.e-6f),tone.level*std::sqrt(.1f*WorldAudio::Rate/std::max(energy,1.e-6f)));
+        for(float& value:pcm)value*=gain;
+        return pcm;
+    }
 }
 
 float WorldAudio::Random() {
@@ -60,6 +106,11 @@ void WorldAudio::Initialize(const std::wstring& directory) {
     for (unsigned surface=0;surface<FootContact::Count;++surface)
         for (unsigned take=0;take<FootVariants;++take)
             mClips[surface*FootVariants+take].samples=LoadWave(directory+L"\\step-"+names[surface]+L"-"+std::to_wstring(take)+L".wav");
+    for(unsigned deck=1;deck<unsigned(FootDeck::Count);++deck)
+        for(unsigned take=0;take<FootVariants;++take)
+            mClips[(FootContact::Count+deck-1)*FootVariants+take].samples=
+                DeckStep(mClips[unsigned(FootSurface::Rock)*FootVariants+take].samples,deck);
+    mLastFoot.fill(FootVariants);
     for (unsigned i=0;i<BirdCount;++i) mClips[Bird0+i].samples=LoadWave(directory+L"\\bird"+std::to_wstring(i)+L".wav");
     const auto folder=directory+L"\\immersion\\", bank=folder+L"bank.ini";
     const wchar_t* roles[]={L"reactor",L"cabin",L"airflow",L"entry",L"foliage",L"breath",L"radio"};
@@ -315,20 +366,21 @@ void WorldAudio::Step(const FootContact& contact,float strength) {
     for (unsigned layer=0;layer<2;++layer) {
         const unsigned surface=layer==0?primary:secondary;
         if (surface==FootContact::Count) continue;
-        const unsigned previous=mLastFoot[surface];
+        const bool built=surface==unsigned(FootSurface::Rock) && contact.deck>FootDeck::Natural && contact.deck<FootDeck::Count;
+        const unsigned bank=built?FootContact::Count+unsigned(contact.deck)-1:surface;
+        const unsigned previous=mLastFoot[bank];
         unsigned take=unsigned(Random()*(previous<FootVariants?FootVariants-1:FootVariants));
         if (previous<FootVariants && take>=previous) ++take;
-        mLastFoot[surface]=take;
-        Event e; e.epoch=mEpoch.load(); e.foot=true; e.clip=surface*FootVariants+take;
+        mLastFoot[bank]=take;
+        Event e; e.epoch=mEpoch.load(); e.foot=true; e.clip=bank*FootVariants+take;
         e.pitch=0.985f+0.03f*Random(); e.pan=mLeftFoot?-0.08f:0.08f;
         e.gain=gain*std::sqrt((layer==0?first:other)/(first+other));
         // Damp a wet sole gently; rain does not imply a puddle or change the material into mud.
         e.cutoff=18000.0f-6000.0f*Clamp(contact.wetness);
-        switch(contact.deck) {
-        case FootDeck::Wood: e.pitch*=.86f; e.cutoff=3800; e.gain*=.86f; break;
-        case FootDeck::Metal: e.pitch*=1.17f; e.cutoff=15500; break;
-        case FootDeck::Paving: e.pitch*=1.04f; e.cutoff=9300; e.gain*=.94f; break;
-        default: break;
+        if(built){
+            const float rough=Clamp(contact.roughness);
+            e.cutoff*=std::exp(-2.6f*rough);
+            e.pitch*=1.08f-.20f*rough;
         }
         Push(e);
     }
@@ -364,12 +416,30 @@ void WorldAudio::Update(const WorldSound& s,float dt) {
     }
 }
 
+// A quiet, short stereo return, only for local footfalls. Two non-coincident
+// reflections feed a damped tail. The send follows lateral enclosure, so an
+// open canopy shelters the visor without sounding like a room.
+void WorldAudio::StepRoom::Add(float send,float* out) {
+    if(std::abs(send)>1.e-7f)tail=Rate/3;
+    if(!tail)return;
+    const unsigned mask=unsigned(delay.size())-1;
+    auto tap=[&](unsigned lag){return delay[(cursor-lag)&mask];};
+    const float a=tap(1559),b=tap(1973);
+    low+=.35f*(send+.25f*a-.15f*b-low);
+    delay[cursor]=low;
+    out[0]+=.060f*tap(533)+.040f*tap(1187)-.033f*b;
+    out[1]+=.058f*tap(719)-.038f*tap(1291)+.035f*a;
+    cursor=(cursor+1)&mask;
+    if(!--tail){low=0;delay.fill(0);}
+}
+
 void WorldAudio::Render(float* stereo,unsigned frames) {
     const bool alive=GetTickCount64()-mLastUpdate.load()<250;
     float target[TargetCount];
     for (unsigned i=0;i<TargetCount;++i) target[i]=alive?mTarget[i].load():0.0f;
     const float stepMix=mFootMix.load(), ambienceMix=mAmbienceMix.load();
     const unsigned epoch=mEpoch.load();
+    if(mStepRoom.tail && (!alive || epoch!=mMixEpoch || stepMix==0))mStepRoom={};
     for (auto& v:mVoices) if (v.active && (v.event.epoch!=epoch || !alive)) v.active=false;
     unsigned read=mRead.load(std::memory_order_relaxed);
     while (read!=mWrite.load(std::memory_order_acquire)) {
@@ -443,7 +513,7 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         mInsectPulse=std::fmod(mInsectPulse+Tau*27.3/Rate,Tau);
         mWashPhase=std::fmod(mWashPhase+Tau*6.4/Rate,Tau);
         const float insects=float(std::sin(mInsectPhase))*std::max(0.0f,float(std::sin(mInsectPulse)))*0.007f*mLevel[Insects];
-        float out[2]={}, direct[2]={};
+        float out[2]={}, direct[2]={},foot=0;
         for (int c=0;c<2;++c) {
             const float n=Noise(); mLow[c]+=(n-mLow[c])*kl; mAir[c]+=(n-mAir[c])*ka;
             mWater[c]+=(n-mWater[c])*kwater;
@@ -489,8 +559,10 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             v.filter+=(sample-v.filter)*v.coefficient;
             float* bus=v.direct?direct:out;
             bus[0]+=v.filter*v.gain[0]; bus[1]+=v.filter*v.gain[1];
+            if(v.event.foot)foot+=v.filter*(v.gain[0]+v.gain[1])*.5f;
             v.cursor+=v.event.pitch;
         }
+        mStepRoom.Add(room*foot,out);
         for (int c=0;c<2;++c) {
             mHull[c]+=(out[c]-mHull[c])*hull;
             stereo[2*i+c]+=mHull[c]*(1.0f-0.75f*mLevel[Insulation])+direct[c];

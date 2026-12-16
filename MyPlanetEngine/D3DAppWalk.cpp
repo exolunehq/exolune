@@ -45,17 +45,20 @@ void D3DApp::InitializeWalkGround() {
 }
 
 void D3DApp::InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics,D3D12_GPU_DESCRIPTOR_HANDLE planet,
-    D3D12_GPU_DESCRIPTOR_HANDLE clouds,D3D12_GPU_DESCRIPTOR_HANDLE materials) {
+    D3D12_GPU_DESCRIPTOR_HANDLE clouds,D3D12_GPU_DESCRIPTOR_HANDLE materials,UINT gardenOffset) {
     // The same world probe supplies observer lighting in hidden captures.
     mWorldTectonics=tectonics; mWorldPlanet=planet; mWorldClouds=clouds; mWorldMaterials=materials;
     const CD3DX12_DESCRIPTOR_RANGE tectonicRanges[2]={CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,18),
         CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,60)}; // and the erosion's built courses (Erosion.hlsli)
     CD3DX12_DESCRIPTOR_RANGE planetRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),
-        cloudRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,4,24), materialRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,2,5);
+        cloudRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,4,24);
+    const CD3DX12_DESCRIPTOR_RANGE materialRanges[] = {
+        CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,2,5),
+        CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,97,0,gardenOffset) };
     CD3DX12_ROOT_PARAMETER params[7];
     params[0].InitAsConstantBufferView(0); params[1].InitAsConstantBufferView(1); params[2].InitAsUnorderedAccessView(0);
     params[3].InitAsDescriptorTable(2,tectonicRanges); params[4].InitAsDescriptorTable(1,&planetRange);
-    params[5].InitAsDescriptorTable(1,&cloudRange); params[6].InitAsDescriptorTable(1,&materialRange);
+    params[5].InitAsDescriptorTable(1,&cloudRange); params[6].InitAsDescriptorTable(2,materialRanges);
     const CD3DX12_STATIC_SAMPLER_DESC samplers[] = {
         CD3DX12_STATIC_SAMPLER_DESC(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
         CD3DX12_STATIC_SAMPLER_DESC(1,D3D12_FILTER_ANISOTROPIC), CD3DX12_STATIC_SAMPLER_DESC(2,D3D12_FILTER_MIN_MAG_MIP_LINEAR),
@@ -101,7 +104,9 @@ void D3DApp::QueueWalkGround() {
                 +mWalkPatchY*((y-WalkTerrain::Side/2)*WalkTerrain::Cell);
             mWalkTerrain.heights[y*WalkTerrain::Side+x]=float(surface.Height({p.x,p.y,p.z}));
         }
-        mWalkPatchValid=true;mWalkProbePending=false;return;
+        mWalkPatchValid=true;mWalkProbePending=false;
+        if(mMoonCity.Ready() && MoonAt(mWalkFoot)==int(MoonCityBody))ApplyCityWalking();
+        return;
     }
     const Vec3d axes[]={mWalkPatchCentre,mWalkPatchX,mWalkPatchY};
     InitializeWalkGround();
@@ -356,12 +361,15 @@ void D3DApp::ToggleWalking() {
 }
 
 FootContact D3DApp::CurrentFootContact() const {
-    if(NearMoon(mCamPos))return FootContact(FootSurface::Gravel);
     FootContact contact;
-    if(CityFootContact(contact))return contact;
+    if(CityFootContact(contact)){
+        if(mWorldValid && !NearMoon(mWalkFoot)) contact.wetness=mHabitat[4].z*(1-mCityShelter.x);
+        return contact;
+    }
+    if(NearMoon(mWalkFoot))return FootContact(FootSurface::Gravel);
     if (mWorldValid) {
         contact.shares={{mHabitat[3].x,mHabitat[3].y,mHabitat[3].z,mHabitat[3].w,mHabitat[4].x,mHabitat[4].y}};
-        contact.wetness=mHabitat[4].z;
+        contact.wetness=mHabitat[4].z*(1-mCityShelter.x);
     }
     return contact;
 }

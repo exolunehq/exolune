@@ -1,3 +1,10 @@
+**Early neutral kit and separate walking review**
+
+- The first settlement focused on exteriors and pedestrian spaces. The walkable house had its own review bank.
+- The 1,024 m site used 41 generated recipes. Seven replacements and one additional model brought the neutral series to 42.
+- Four houses, two civic buildings and two greenhouses came from directed neutral sources. The other 34 kept their earlier source hashes.
+- The prior house pair remained a rejected technical control. No neural vertices were reused in the new series. The methods were recorded in `production.json`.
+
 **Furnished roof and joinery · 2026-12-12**
 
 - An earlier fitting spanned two disconnected fields across the saddle. The frame started 12 mm above the cells. Independent reductions broke the frame into multiple sheets at LOD3 and let the roof pass through the cells at LOD4.

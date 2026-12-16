@@ -82,19 +82,31 @@ int wmain(int argc, wchar_t** argv) {
     city.Initialize(nullptr,nullptr,nullptr,0,argv[1],scene.read<UINT>(),DXGI_FORMAT_UNKNOWN,DXGI_FORMAT_UNKNOWN);
     std::vector<float> upload(2*City::RoofCount);
     city.mMappedRoof=upload.data();
-    unsigned covered=0,rooms=0,thresholds=0,walkable=0,withDoors=0;
+    unsigned covered=0,rooms=0,thresholds=0,interiors=0,withDoors=0,structures=0;
     city.SetAllDoorsOpen(false,true);
     for(UINT k=0;k<city.mModels.size();++k) {
         const auto& m=city.mModels[k];
         if(city.mByModel[k].empty() || m.walkTris.empty())continue;
         const auto& p=city.mPlacements[city.mByModel[k][0]];
-        ++walkable;
-        if(p.doorCount)++withDoors;
         const auto q=p.instance.originYaw;
         auto at=[&](float x,float y,float z) {
             XMFLOAT3 point={q.x+cosf(q.w)*x-sinf(q.w)*y,q.y+sinf(q.w)*x+cosf(q.w)*y,q.z+z};
             return city.UpdateWeather(point,1.f);
         };
+        // Open infrastructure now has mesh-derived walk surfaces too. Its
+        // local top may carry another structure, e.g. a parked shuttle.
+        if(!m.contacts.empty()) {
+            ++structures;
+            const auto sky=at(0,0,city.mBoundsHi.z-q.z+2);
+            if(sky.x>0 || sky.y>0)throw std::runtime_error(m.name+" blocked above scene");
+            if(m.name=="landing_pad") {
+                const auto stair=at(13.62f,0,1.02074f+1.6f);
+                if(stair.x>.05f || stair.y>.05f)throw std::runtime_error("Open stair sounds indoors");
+            }
+            continue;
+        }
+        ++interiors;
+        if(p.doorCount)++withDoors;
         // A point above this roof must see the sky. Each placement uses a different yaw and elevation.
         const auto sky=at(0,0,m.hi.z+2);
         if(sky.x>0 || sky.y>0)throw std::runtime_error(m.name+" blocked from above");
@@ -126,8 +138,9 @@ int wmain(int argc, wchar_t** argv) {
         thresholds+=doorDifference>.25f;
         std::cout<<m.name<<" cover="<<rainCover<<" room="<<inside<<" door="<<doorDifference<<'\n';
     }
-    std::cout<<"Covered models "<<covered<<", enclosed models "<<rooms<<", responsive thresholds "<<thresholds<<'\n';
-    return !(walkable && withDoors && covered==walkable && rooms==walkable && thresholds==withDoors);
+    std::cout<<"Covered models "<<covered<<", enclosed models "<<rooms<<", responsive thresholds "<<thresholds
+             <<", outdoor structures "<<structures<<'\n';
+    return !(interiors && withDoors && covered==interiors && rooms==interiors && thresholds==withDoors);
 }
 """
 

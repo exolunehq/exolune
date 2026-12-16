@@ -7,7 +7,7 @@ from check_batch_walk import PREFIX, ROOT, compile_cpu_probe
 
 CHECK = r"""
 int wmain(int argc, wchar_t** argv) {
-    if(argc!=2)return 2;
+    if(argc!=2&&argc!=3)return 2;
     const std::wstring folder=argv[1];
     Reader scene(folder+L"\\scene.bin");
     scene.magic("CITYSCN1");scene.read<UINT>();
@@ -24,6 +24,69 @@ int wmain(int argc, wchar_t** argv) {
             }
         }
     }
+    if(argc==3){
+        Reader crowd(argv[2]);
+        crowd.magic("CHRPLC1\0");
+        const auto version=crowd.read<UINT>();
+        if(version!=1&&version!=2)return 11;
+        if(fabs(crowd.read<double>()-city.Latitude())>1e-7||
+           fabs(crowd.read<double>()-city.Longitude())>1e-7)return 12;
+        crowd.read<float>();
+        const UINT records=crowd.read<UINT>();
+        if(version==2)for(UINT n=crowd.read<UINT>();n;--n)crowd.read<float>();
+        std::vector<XMFLOAT3> occupied;
+        std::vector<std::vector<XMFLOAT3>> paths;
+        UINT requested=0;
+        for(UINT n=0;n<records;++n){
+            crowd.read<UINT>();
+            const auto clip=crowd.read<UINT>();
+            for(int i=0;i<6;++i)crowd.read<float>();
+            const auto count=crowd.read<UINT>();
+            crowd.read<float>();
+            if(clip!=3&&clip!=4){
+                auto& path=paths.emplace_back();
+                for(UINT i=0;i<count;++i)path.push_back(crowd.read<XMFLOAT3>());
+                continue;
+            }
+            if(count!=1)return 17;
+            {
+                const auto hint=crowd.read<XMFLOAT3>();
+                ++requested;
+                const auto pose=city.ReserveBench(hint);
+                if(!pose.found)continue;
+                const auto& p=pose.contact;
+                if(fabs(p.z-pose.ground-.46)>.002||fabs(pose.ground-hint.z)>1)return 13;
+                for(const auto& q:occupied)if(std::hypot(p.x-q.x,p.y-q.y)<.56)return 14;
+                occupied.push_back(p);
+                printf("NPC %u at %.3f %.3f %.3f facing %.3f %.3f\n",n,p.x,p.y,p.z,pose.forward.x,pose.forward.y);
+                auto q=city.FindSeat(p.x+pose.forward.x,p.y+pose.forward.y,pose.ground,
+                                     {-pose.forward.x,-pose.forward.y,0});
+                if(q.found&&std::hypot(q.eye.x-p.x,q.eye.y-p.y)<.1)return 15;
+            }
+        }
+        bool clear=true;
+        for(auto& path:paths){
+            const auto start=path.front();
+            if(!city.FitCrowdPath(path)){
+                std::cerr<<"Blocked crowd path "<<start.x<<" "<<start.y<<" size "<<path.size()<<"\n";
+                clear=false;continue;
+            }
+            if(path.front().x!=start.x||path.front().y!=start.y)
+                printf("Moved crowd %.2f %.2f -> %.2f %.2f\n",start.x,start.y,path.front().x,path.front().y);
+            for(size_t i=0;i<path.size();++i){
+                const auto& a=path[i];
+                const auto& b=path[(i+1)%path.size()];
+                double x=b.x,y=b.y;
+                if(city.ResolveMovement(a.x,a.y,x,y,a.z))return 18;
+                for(UINT index:city.FurnitureAt(a.x,a.y))
+                    if(city.FurnitureDistance(city.mSolids[index],a.x,a.y,a.z)<.21*.21)return 19;
+            }
+        }
+        if(!clear)return 20;
+        std::cout<<paths.size()<<" clear standing positions and walking loops.\n";
+        if(city.ReserveBench({1e7f,1e7f,0}).found||occupied.empty())return 16;
+        std::cout<<occupied.size()<<" real seats for "<<requested<<" requests, no duplicate poses.\n";
+    }
     std::vector<int> seen(city.mModels.size());
     UINT found=0;
     for(UINT i=0;i<city.mSolids.size();++i){
@@ -32,7 +95,7 @@ int wmain(int argc, wchar_t** argv) {
         if(shape.seats.empty()||seen[a.model]>=4)continue;
         for(const auto& seat:shape.seats){
             const double x=a.x+a.scale*(seat.x*a.c-seat.y*a.s),y=a.y+a.scale*(seat.x*a.s+seat.y*a.c);
-            const double fx=-seat.direction*a.s,fy=seat.direction*a.c;
+            const double fx=a.s,fy=-a.c;
             bool ok=false;
             for(double angle:{0.,.67,-.67,1.35,-1.35}){
                 const double dx=fx*cos(angle)-fy*sin(angle),dy=fy*cos(angle)+fx*sin(angle);
@@ -43,9 +106,8 @@ int wmain(int argc, wchar_t** argv) {
                 if(city.ResolveMovement(u,v,tx,ty,z))continue;
                 const XMFLOAT3 look={float(-dx),float(-dy),0};
                 const auto q=city.FindSeat(u,v,z,look);
-                const double lean=a.scale*seat.lean;
-                if(!q.found||std::hypot(q.eye.x-x-lean*fx,q.eye.y-y-lean*fy)>.025)continue;
-                if(lean>0 && city.FurnitureDistance(a,q.eye.x,q.eye.y,q.eye.z-.3)<.08*.08)return 10;
+                if(!q.found||std::hypot(q.eye.x-x,q.eye.y-y)>.025)continue;
+                if(fabs(q.eye.z-a.z-seat.z*a.scale-.785)>.002||fabs(q.eye.z-q.contact.z-.785)>.002)return 10;
                 // The walker's head is above the cushion, never on a different floor.
                 if(q.eye.z<z+.84||q.eye.z>z+1.55||city.FindSeat(u,v,z,{0,0,1}).found)return 3;
                 tx=x;ty=y;
@@ -88,7 +150,10 @@ int wmain(int argc, wchar_t** argv) {
             }
         }
         double tx=x,ty=y;
-        if(city.ResolveMovement(x,y,tx,ty,floor))valid=false;
+        if(city.ResolveMovement(x,y,tx,ty,floor)){
+            std::cerr<<"F"<<id<<" starts in a collision volume\n";
+            valid=false;
+        }
     }
     return valid&&found?0:8;
 }
@@ -146,6 +211,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bank", type=Path)
     parser.add_argument("--route", type=Path, help="Check walking spawns on the immersion route")
+    parser.add_argument("--actors", type=Path, help="Check static sit requests against CHRPLC1 placements.bin")
     parser.add_argument("--parent", type=Path, help="Compare the original furnished library")
     args = parser.parse_args()
     if args.parent:
@@ -163,7 +229,7 @@ def main():
             x = math.radians(b-lon)*6378000*math.cos(math.radians(lat))
             y = math.radians(a-lat)*6378000
             heading = math.radians(heading)
-            action = {6:1,7:1,9:2,11:1}.get(n,0)
+            action = {5:1,6:1,7:1,9:2,11:1}.get(n,0)
             checks.append(f"{n} {x} {y} {z} {math.sin(heading)} {math.cos(heading)} {action}")
     city = (ROOT / "MyPlanetEngine/City.cpp").read_text(encoding="utf-8-sig")
     source = (
@@ -177,7 +243,10 @@ def main():
     )
     with tempfile.TemporaryDirectory() as work:
         probe = compile_cpu_probe(Path(work), source)
-        subprocess.run([probe, args.bank.resolve()], input="\n".join(checks), text=True, check=True)
+        command = [probe, args.bank.resolve()]
+        if args.actors:
+            command.append(args.actors.resolve())
+        subprocess.run(command, input="\n".join(checks), text=True, check=True)
 
 
 if __name__ == "__main__":

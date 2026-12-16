@@ -13,6 +13,8 @@
 #include "FootContact.h"
 
 class City {
+private:
+    struct Placement;
 public:
     static constexpr UINT DescriptorCount=8, ShadowSize=4096, NearShadowSize=2048, MaskSide=256;
     static constexpr float PlanetRadiusM=6378000.0f; // D3DApp::PlanetRadius
@@ -56,15 +58,19 @@ public:
     void DrawGlass(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE);
     D3D12_GPU_DESCRIPTOR_HANDLE ShadowSrv() const { return mTable; }
     // Walkable street meshes plus optional per-model walkable interior floors & wall collision hulls (CITYLIB1 v4).
-    bool StreetSurface(double x,double y,double& height,UINT* role=nullptr) const;
+    bool StreetSurface(double x,double y,double& height,FootContact* contact=nullptr) const;
     bool Footing(double x,double y,double elevation,FootContact& contact) const;
-    bool BuildingSurface(double x,double y,double ceiling,double& height) const;
+    bool BuildingSurface(double x,double y,double ceiling,double& height,const Placement** source=nullptr) const;
     bool Surface(double x,double y,double current,double& height,double maxRise=1.15) const;
     bool ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation,UINT seat=UINT(-1)) const;
     struct SeatQuery {
         bool found=false;
-        DirectX::XMFLOAT3 eye{},forward{};
+        DirectX::XMFLOAT3 eye{},forward{},contact{};
+        float ground=0;
     };
+    SeatQuery ReserveBench(const DirectX::XMFLOAT3& hint);
+    bool FitCrowdPath(std::vector<DirectX::XMFLOAT3>& path) const;
+    bool InReachOfFurniture(const DirectX::XMFLOAT3& point,float yaw) const;
     SeatQuery FindSeat(double x,double y,double floor,const DirectX::XMFLOAT3& forward) const;
     // Cover above the observer and lateral enclosure at ear height. Positions are unbent city metres.
     DirectX::XMFLOAT2 UpdateWeather(const DirectX::XMFLOAT3& eye,float wetness);
@@ -99,16 +105,32 @@ private:
         float skyVis=0.72f,warmLamp=0.28f,ao=0.88f;
     };
     struct DoorState { float open=0.0f; bool targetOpen=false; };
-    struct Model { std::string name; DirectX::XMFLOAT3 lo,hi;std::vector<Level> levels;std::vector<Tri> walkTris,wallTris;std::vector<PropRef> props;std::vector<DoorDef> doors; };
+    struct ContactCell { std::vector<UINT> walk,wall; };
+    struct Model {
+        std::string name;
+        DirectX::XMFLOAT3 lo,hi;
+        std::vector<Level> levels;
+        std::vector<Tri> walkTris,wallTris;
+        std::vector<PropRef> props;
+        std::vector<DoorDef> doors;
+        std::vector<ContactCell> contacts;
+        bool FurnitureSize() const { return hi.x-lo.x<=16 && hi.y-lo.y<=16 && hi.z<=6; }
+        const ContactCell* ContactsAt(double x,double y) const {
+            if(contacts.empty())return nullptr;
+            return &contacts[FinishGrid::Cell(y,lo.y,hi.y)*FinishGrid::Side+FinishGrid::Cell(x,lo.x,hi.x)];
+        }
+    };
     struct Placement { UINT model;Instance instance;UINT firstDoor=0,doorCount=0; };
-    struct Cushion { float x,y,z,direction,lean=0; };
+    struct Cushion { float x,y,z=0; };
     struct ContactShape {
         static constexpr float Cell=.07f;
         int width=0,height=0;
         std::vector<DirectX::XMFLOAT2> spans;
         std::vector<Cushion> seats;
+        bool publicBench=false;
     };
-    struct Solid { UINT model; float x,y,z,c,s,scale; };
+    struct Solid { UINT model; float x,y,z,c,s,scale; UINT occupied=0; };
+    static SeatQuery SeatAt(const Solid&,const Cushion&);
     std::vector<ContactShape> mContactShapes;
     std::vector<Solid> mSolids;
     std::vector<std::vector<UINT>> mSolidCells;
@@ -141,9 +163,17 @@ private:
     std::vector<Batch> mShadowBatches;
     std::vector<Batch> mNearShadowBatches;
     std::vector<Vertex> mRoadVertices;
-    struct Finish { Tri face; UINT role; };
-    std::vector<std::vector<Finish>> mFloorFinishes;
-    std::vector<UINT> mMaterialRoles;
+    struct Finish { Tri face; UINT material; };
+    struct FinishGrid {
+        static constexpr int Side=12;
+        std::vector<Finish> faces;
+        std::array<std::vector<UINT>,Side*Side> cells;
+        static int Cell(double x,float lo,float hi) {
+            return std::min(Side-1,std::max(0,int(Side*(x-lo)/std::max(.01f,hi-lo))));
+        }
+    };
+    std::vector<FinishGrid> mFloorFinishes;
+    std::vector<FootContact> mFootMaterials;
     std::vector<UINT> mRoadIndices;
     UINT mWalkIndices=0; // the walkable prefix of mRoadIndices
     std::vector<DirectX::XMFLOAT4> mPads; // two per pad: centre xy, yaw, bank slope; half extents, radius, height

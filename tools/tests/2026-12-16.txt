@@ -1,0 +1,12 @@
+Spatioport · monter tout droit | 562.653 -11.0035196608 63.6792262336 -6.91 45.00 sol-fixe marche | -2.9970 39.6811
+Autre quai · descendre tout droit | 564.835 -11.0031005078 63.6796532411 33.36 45.00 sol-fixe marche | -2.9970 39.6811
+Terminal · banc occupé | 562.813 -11.0036992620 63.6792712566 17.64 114.94 sol-fixe marche | -2.9970 39.6811
+Terminal · banc côté jardin | 562.813 -11.0036787743 63.6792549751 18.18 -145.25 sol-fixe marche | -2.9970 39.6811
+Place · banc à accoudoir · E | 490.879 -11.0057961550 63.6854844322 38.54 0.00 sol-fixe marche | -2.9970 39.6811
+Place · banc à lattes · E | 490.879 -11.0058521673 63.6855245111 38.54 120.00 sol-fixe marche | -12.4970 -14.3189
+Salon · E sur le canapé | 401.409 -10.9975455234 63.6907973930 41.80 -61.11 sol-fixe marche | -2.9970 39.6811
+Sous la pluie · casque 0 | 562.823 -11.0041058109 63.6786290966 -2.61 45.00 sol-fixe marche averse | -2.9970 39.6811
+Sous l’auvent · porte E | 562.783 -11.0040308557 63.6787054569 0.00 45.00 sol-fixe marche averse | -2.9970 39.6811
+Hall à l’abri | 562.903 -11.0039794033 63.6787397545 5.19 14.50 sol-fixe marche averse | -2.9970 39.6811
+Sièges d’attente · E | 562.903 -11.0039139759 63.6787556741 42.82 -47.08 sol-fixe marche averse | -2.9970 39.6811
+Galerie en bois · étage du hall | 567.313 -11.0038936495 63.6788322928 5.03 -135.00 sol-fixe marche averse | -2.9970 39.6811

@@ -9,6 +9,7 @@
 #include "Materials.hlsli"
 #include "Objects.hlsli"
 #include "Vegetation.hlsli"
+#include "Meadow.hlsli"
 #include "Shadows.hlsli"
 #include "Clouds.hlsli"
 #include "WorldWeather.hlsli"
@@ -65,8 +66,16 @@ void CSMain(uint lane : SV_GroupIndex) {
     const Materials m = GroundMaterials(q,e[0],up,normal,shore,sinLat,pole,pixel,faceX.xyz*sole,faceY.xyz*sole,0,0,StrataShift(q,sole));
     Vegetation v = VegetationAt(m.temperature,m.humidity,m.coldSigma,m.amplitude,Exposure((float3)observerUp,e[0]));
     v.able = PlantGround(m); PlacedWoodsAt(q,-1.0,m,e[0],SlopeOf(dot(normal,up)),v);
+    // The listener's vertical is face-local. Project to the substrate in metres
+    // before sampling the same sparse pages as the turf and loose pebbles.
+    const float4 site=CityGarden(up*(e[0]-1000.0*camVertical.w));
+    GardenCover(site,v);
     const float cover = PlantCover(TreesHere(v),ShrubsHere(v));
-    const SurfaceWeights w=GroundContactWeights(m.soilAmount,m.grassAmount,m.sandAmount,m.screeWeight,m.rock,m.beach,m.snow);
+    SurfaceWeights w=GroundContactWeights(m.soilAmount,m.grassAmount,m.sandAmount,m.screeWeight,m.rock,m.beach,m.snow);
+    [branch] if(site.y>0 || site.z>0) {
+        const float lawn=MeadowGroundHabitat(m,TreesHere(v),SlopeOf(dot(normal,up)),e[0],waterDepth,site);
+        w=GardenContactWeights(w,lawn/max(w.grass+w.soil,1e-6),GardenCut(site),site.z,GardenGravel(site));
+    }
     habitat[0] = float4(w.grass,w.sand,w.rock+w.gravel,w.snow);
     habitat[1] = float4(cover,m.humidity,m.temperature,e[0]);
     habitat[2].w = m.beach;

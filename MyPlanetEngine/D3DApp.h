@@ -1069,7 +1069,7 @@ protected:
     double mWorldProbeWeatherTime = 0.0, mWorldMeasuredWeatherTime = 0.0;
     double mWorldNextProbe = 0.0;
     void InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics, D3D12_GPU_DESCRIPTOR_HANDLE planet,
-        D3D12_GPU_DESCRIPTOR_HANDLE clouds, D3D12_GPU_DESCRIPTOR_HANDLE materials);
+        D3D12_GPU_DESCRIPTOR_HANDLE clouds, D3D12_GPU_DESCRIPTOR_HANDLE materials, UINT gardenOffset);
     void QueueWalkGround();
     void InitializeWalkGround();
     void ReadWalkGround();

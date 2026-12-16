@@ -10,21 +10,16 @@ void City::BuildFurniture(const std::vector<Vertex>& vertices,const std::vector<
         const float width=m.hi.x-m.lo.x,depth=m.hi.y-m.lo.y;
         // Ignore small tabletop dressing, foliage, suspended fittings and the buildings' own hulls.
         if(!m.walkTris.empty()||!m.wallTris.empty()||Ground(m.name)||m.name.rfind("prop_garden_",0)==0||
-           m.hi.z<.27f||m.hi.z>6||width<.12f||depth<.12f||width>16||depth>16||
+           m.hi.z<.27f||!m.FurnitureSize()||width<.12f||depth<.12f||
            m.name.find("fern")!=std::string::npos||m.name.find("calathea")!=std::string::npos)continue;
-        // Local cushion centres and facing in the source meshes. The planter
-        // occupies the other end of each asymmetric bench.
-        if(m.name=="prop_custom_curved_sofa")shape.seats={{-1.03f,-.15f,.48f,-1},{0,.09f,.48f,-1},{1.03f,-.15f,.48f,-1}};
-        if(m.name=="prop_modern_arm_chair_01")shape.seats={{0,-.08f,.54f,-1}};
-        if(m.name=="prop_mid_century_lounge_chair")shape.seats={{0,-.08f,.44f,-1}};
-        if(m.name=="prop_custom_dining_chair")shape.seats={{0,-.02f,.48f,-1}};
+        // Author only the local plan. All current source seats face -Y.
+        if(m.name=="prop_custom_curved_sofa")shape.seats={{-1.03f,-.15f},{0,.09f},{1.03f,-.15f}};
+        if(m.name=="prop_modern_arm_chair_01"||m.name=="prop_mid_century_lounge_chair")shape.seats={{0,-.08f}};
+        if(m.name=="prop_custom_dining_chair")shape.seats={{0,-.02f}};
         if(m.name=="planted_bench"||m.name=="planted_bench_wild"){
-            // The timber slats are opposite the planted end. Both backs are on +Y.
             const float side=m.name=="planted_bench"?1.f:-1.f;
-            // The low ceramic return above the slats is only 1 m high. Sit
-            // on the front slat and lean out past the lip, clear of the shell.
-            const float edge=m.lo.y*.63f,lean=edge-m.lo.y+.14f;
-            shape.seats={{side*.30f,edge,.45f,-1,lean},{side*1.03f,edge,.46f,-1,lean}};
+            shape.publicBench=true;
+            shape.seats={{side*.30f,-.12f},{side*1.03f,-.12f}};
         }
         shape.width=int(width/cell)+1;shape.height=int(depth/cell)+1;
         shape.spans.assign(shape.width*shape.height,XMFLOAT2(1e6f,-1e6f));
@@ -46,6 +41,22 @@ void City::BuildFurniture(const std::vector<Vertex>& vertices,const std::vector<
                 z.x=std::min(z.x,h);z.y=std::max(z.y,h);
             }
         }
+        // Fit each cushion to the top of a 21 cm patch. A median bridges
+        // plank gaps and upholstery seams. Reject missing or covered seats.
+        auto unsupported=[&](Cushion& seat){
+            const int u=int((seat.x-m.lo.x)/cell),v=int((seat.y-m.lo.y)/cell);
+            float samples[9];int count=0;
+            for(int j=std::max(0,v-1);j<=std::min(v+1,shape.height-1);++j)
+                for(int i=std::max(0,u-1);i<=std::min(u+1,shape.width-1);++i){
+                    const float top=shape.spans[j*shape.width+i].y;
+                    if(top>=.28f&&top<=.66f)samples[count++]=top;
+                }
+            if(count<5)return true;
+            std::sort(samples,samples+count);
+            seat.z=samples[count/2];
+            return false;
+        };
+        shape.seats.erase(std::remove_if(shape.seats.begin(),shape.seats.end(),unsupported),shape.seats.end());
     }
     auto add=[&](UINT id,float x,float y,float z,float yaw,float scale){
         if(!mContactShapes[id].width)return;
@@ -82,9 +93,17 @@ double City::FurnitureDistance(const Solid& item,double x,double y,double elevat
     const double cell=ContactShape::Cell;
     const double u=((x-item.x)*item.c+(y-item.y)*item.s)/item.scale-m.lo.x;
     const double v=((y-item.y)*item.c-(x-item.x)*item.s)/item.scale-m.lo.y;
-    const double r=.30/item.scale;
-    if(u< -r||v< -r||u>m.hi.x-m.lo.x+r||v>m.hi.y-m.lo.y+r)return 1e9;
     double best=1e9;
+    // Include a seated occupant's knees in the low furniture collision.
+    if(item.occupied&&low<.7)for(UINT j=0;j<shape.seats.size();++j){
+        if(!(item.occupied&(1u<<j)))continue;
+        const double dx=u+m.lo.x-shape.seats[j].x;
+        const double dy=v+m.lo.y-shape.seats[j].y+.45/item.scale;
+        const double clearance=std::max(0.,std::hypot(dx,dy)-.20/item.scale);
+        best=std::min(best,clearance*clearance);
+    }
+    const double r=.30/item.scale;
+    if(u< -r||v< -r||u>m.hi.x-m.lo.x+r||v>m.hi.y-m.lo.y+r)return best*item.scale*item.scale;
     for(int j=std::max(0,int((v-r)/cell));j<=std::min(shape.height-1,int((v+r)/cell));++j)
         for(int i=std::max(0,int((u-r)/cell));i<=std::min(shape.width-1,int((u+r)/cell));++i){
             const auto& z=shape.spans[j*shape.width+i];
@@ -96,6 +115,111 @@ double City::FurnitureDistance(const Solid& item,double x,double y,double elevat
     return best*item.scale*item.scale;
 }
 
+City::SeatQuery City::SeatAt(const Solid& item,const Cushion& seat) {
+    const XMFLOAT3 contact={item.x+item.scale*(seat.x*item.c-seat.y*item.s),
+                            item.y+item.scale*(seat.x*item.s+seat.y*item.c),
+                            item.z+item.scale*seat.z};
+    // The cushion scales with the prop, the seated observer does not.
+    constexpr float seatedEyes=.785f;
+    return {true,{contact.x,contact.y,contact.z+seatedEyes},{item.s,-item.c,0},contact,item.z};
+}
+
+City::SeatQuery City::ReserveBench(const XMFLOAT3& hint) {
+    // Character banks outlive individual layouts. Use their waypoints only
+    // to select the local cluster, never as the pose of a seated actor.
+    SeatQuery result;
+    double best=40.*40.;
+    UINT solid=0,slot=0;
+    for(UINT i=0;i<mSolids.size();++i){
+        const auto& item=mSolids[i];
+        const auto& shape=mContactShapes[item.model];
+        if(!shape.publicBench||fabsf(item.z-hint.z)>1.f)continue;
+        for(UINT j=0;j<shape.seats.size();++j){
+            if(item.occupied&(1u<<j))continue;
+            const auto pose=SeatAt(item,shape.seats[j]);
+            const auto& p=pose.contact;
+            const double dx=p.x-hint.x,dy=p.y-hint.y,d=dx*dx+dy*dy;
+            if(d>=best)continue;
+            double x=p.x+.75*pose.forward.x,y=p.y+.75*pose.forward.y;
+            if(ResolveMovement(p.x,p.y,x,y,item.z,i))continue;
+            best=d;solid=i;slot=j;result=pose;
+        }
+    }
+    if(result.found)mSolids[solid].occupied|=1u<<slot;
+    return result;
+}
+
+bool City::InReachOfFurniture(const XMFLOAT3& point,float yaw) const {
+    for(float d=.25f;d<1.f;d+=.15f){
+        const double x=point.x+d*cosf(yaw),y=point.y+d*sinf(yaw);
+        for(UINT index:FurnitureAt(x,y))
+            if(FurnitureDistance(mSolids[index],x,y,point.z)<.12*.12)return true;
+    }
+    return false;
+}
+
+// Fit the authored crowd once, after all bench reservations. Keep clear
+// routes intact. Test the closing span as walkers loop back to the start.
+bool City::FitCrowdPath(std::vector<XMFLOAT3>& path) const {
+    auto clear=[&](const XMFLOAT3& a,const XMFLOAT3& b){
+        double x=b.x,y=b.y;
+        return !ResolveMovement(a.x,a.y,x,y,a.z);
+    };
+    auto freeSpot=[&](const XMFLOAT3& p){
+        for(UINT index:FurnitureAt(p.x,p.y)){
+            const auto& item=mSolids[index];
+            if(FurnitureDistance(item,p.x,p.y,p.z)<.29*.29)return false;
+            // Keep stationary bystanders out of the apron where seatmates
+            // stretch their legs. A passing walker only needs knee clearance.
+            if(path.size()!=1||!item.occupied||fabsf(p.z-item.z)>1.f)continue;
+            const auto& seats=mContactShapes[item.model].seats;
+            for(UINT j=0;j<seats.size();++j)if(item.occupied&(1u<<j)){
+                const auto pose=SeatAt(item,seats[j]);
+                if(std::hypot(p.x-pose.contact.x-.62f*pose.forward.x,
+                              p.y-pose.contact.y-.62f*pose.forward.y)<1.02f)return false;
+            }
+        }
+        return clear(p,p);
+    };
+    for(auto& p:path){
+        if(freeSpot(p))continue;
+        bool found=false;
+        for(int ring=1;ring<=8&&!found;++ring)for(int j=0;j<16;++j){
+            const float angle=j*.39269908f;
+            XMFLOAT3 q={p.x+.25f*ring*cosf(angle),p.y+.25f*ring*sinf(angle),p.z};
+            double floor;
+            if(!Surface(q.x,q.y,p.z,floor,.28)||fabs(floor-p.z)>.28)continue;
+            q.z=float(floor);
+            if(freeSpot(q)){p=q;found=true;break;}
+        }
+        if(!found)return false;
+    }
+    if(path.size()<2)return true;
+    std::vector<XMFLOAT3> fitted;
+    for(size_t i=0;i<path.size();++i){
+        const auto& a=path[i];
+        const auto& b=path[(i+1)%path.size()];
+        fitted.push_back(a);
+        if(clear(a,b))continue;
+        const float dx=b.x-a.x,dy=b.y-a.y,length=std::hypot(dx,dy);
+        if(length<.01f)return false;
+        bool found=false;
+        for(int j=1;j<=6&&!found;++j)for(float t:{.5f,.25f,.75f,.125f,.875f}){
+            for(float side:{1.f,-1.f}){
+                const float s=.5f*j*side/length;
+                XMFLOAT3 q={a.x+t*dx-s*dy,a.y+t*dy+s*dx,a.z+t*(b.z-a.z)};
+                if(!freeSpot(q)||!clear(a,q)||!clear(q,b))continue;
+                fitted.push_back(q);
+                found=true;break;
+            }
+            if(found)break;
+        }
+        if(!found)return false;
+    }
+    path.swap(fitted);
+    return true;
+}
+
 City::SeatQuery City::FindSeat(double x,double y,double ground,const XMFLOAT3& forward) const {
     SeatQuery q;
     const double horizon=std::hypot(forward.x,forward.y);
@@ -103,13 +227,15 @@ City::SeatQuery City::FindSeat(double x,double y,double ground,const XMFLOAT3& f
     for(UINT index:FurnitureAt(x,y)){
         const auto& item=mSolids[index];
         if(fabs(item.z-ground)>.29)continue;
-        for(const auto& seat:mContactShapes[item.model].seats){
-            const float sx=item.x+item.scale*(seat.x*item.c-seat.y*item.s);
-            const float sy=item.y+item.scale*(seat.x*item.s+seat.y*item.c);
-            const float fx=-seat.direction*item.s,fy=seat.direction*item.c;
+        const auto& seats=mContactShapes[item.model].seats;
+        for(UINT j=0;j<seats.size();++j){
+            if(item.occupied&(1u<<j))continue;
+            const auto pose=SeatAt(item,seats[j]);
+            const float sx=pose.contact.x,sy=pose.contact.y;
+            const float fx=pose.forward.x,fy=pose.forward.y;
             const double dx=sx-x,dy=sy-y,d=std::hypot(dx,dy);
             const double back=dx*fx+dy*fy;
-            if(d>1.65||d<.05||back>(seat.lean>0?-.48:.24)||horizon<.03||forward.z>.55f)continue;
+            if(d>1.65||d<.05||back>.24||horizon<.03||forward.z>.55f)continue;
             const double facing=(dx*forward.x+dy*forward.y)/(d*horizon);
             const double score=d+2*(1-facing);
             if(facing<.72||score>=best)continue;
@@ -118,9 +244,7 @@ City::SeatQuery City::FindSeat(double x,double y,double ground,const XMFLOAT3& f
             double tx=sx,ty=sy;
             if(ResolveMovement(x,y,tx,ty,ground,index))continue;
             best=score;
-            const float lean=item.scale*seat.lean;
-            const float height=item.z+item.scale*seat.z+sqrtf(std::max(.25f,.765f*.765f-lean*lean));
-            q={true,{sx+fx*lean,sy+fy*lean,height},{fx,fy,0}};
+            q=pose;
         }
     }
     return q;

@@ -12,19 +12,16 @@
 
 **Scope and status**
 
-- The first settlement prioritizes building exteriors and pedestrian spaces.
-- The [walkable house](#walkable-interiors) uses a separate local review bank. The [city history](log/ville-procedurale-historique.md) records the previous exterior-only limit.
-- The implementation is a finite 1,024 m city on the existing planet; global settlement streaming is separate work.
-- The base kit has 41 generated recipes. The mapped neutral series brings the review city to 42 models: seven replacements and one additional model.
-- Four houses, two civic buildings and two greenhouses derive from exact directed neutral sources.
-- The remaining 34 masters retain the existing generated city bank's source hashes.
-- The prior house pair remains a rejected technical control; no neural vertices are reused in the new series.
-- These methods are recorded separately in `production.json`.
+- The [default bank](../assets/banques.json) includes the furnished series, walkable interiors, two open planted benches, the connected path network and a matched garden field.
+- The settlement is finite. Global streaming is separate work. The [city history](log/ville-procedurale-historique.md) records the original neutral kit and exterior review.
+- Keep the original building geometry and authored contact proxies. For large structures without proxies, split LOD0 into reachable upper faces and barriers within the collision budget. Use the same finishing faces for [footsteps](spec-marche-ambiances.md#foot-contacts).
+- Fit the seat surface from the median top of a 21 cm patch. The visible cushion scales with the prop. Eye clearance follows the player.
+- Static crowd waypoints are neighbourhood hints. Reserve the nearest free public place with leg clearance before fitting other standing positions and walking loops. Omit a seated pose when no place remains. Ship sequences keep their own moving coordinate frame.
 - Art and performance acceptance remain false until reviewed for the exact bank.
 - The approved braided-archipelago plan has 23 sectors and three stations. Exact model and placement counts belong to the current external production report.
 - Release x64 builds; CPU placement checks cover four seeds; hidden native views cover dense housing, paths, common gardens, transport and distance.
 - No downloaded architectural mesh is used.
-- Since 2026-11-10 a building's form comes from a generated first draft; see [generated first-draft buildings](#generated-first-draft-buildings). Since 2026-11-11 every city asset follows it, furniture and transport included. None is accepted.
+- Since 2026-11-10 a building's form comes from a generated first draft; see [generated first-draft buildings](#generated-first-draft-buildings). Since 2026-11-11 every city asset follows it, furniture and transport included.
 - Main integration initializes erosion before city terrain exports and preserves the separate lunar contact frame. The integration route is `tools/tests/2026-11-09-ville-main.txt`.
 - Native evidence certifies its recorded executable and terrain snapshot. Re-export support and repeat placement/review when the terrain field changes; merging renderer code does not update an existing bank.
 - This extends the [local production contract](spec-pipeline-creation3d.md); it does not route buildings through botanical leaf, root or wind processing.

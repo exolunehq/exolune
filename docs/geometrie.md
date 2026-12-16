@@ -2,6 +2,12 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Bench and boarding contact, 2026-12-16**
+
+- Two manufactured bench variants replace the closed shells inside their reserved footprints. Keep their soil, plant instances and five levels. The slats, backrests, feet and rim are manufactured geometry.
+- Stair, landing and parked hull contact use the existing structural surfaces. Missing collision comes from the first mesh level. The walker still samples the underlying terrain on the way off the last step.
+- Seat height, walking clearance and floor finish are queries on placed geometry. They leave the terrain and building meshes unchanged.
+
 **City ground and contact, 2026-12-15**
 
 - The graded terrain remains the source of ground height. Paths, fitted aprons, commons and exposed treads are manufactured overlays. The apron follows the first tread and joins the graded path.

@@ -48,7 +48,8 @@ public:
     void Render(float* stereo, unsigned frames); // adds to existing PCM; audio thread, no locks/allocations/I/O
 
 private:
-    static constexpr unsigned FootVariants=6, BirdCount=6, Bird0=FootContact::Count*FootVariants,
+    static constexpr unsigned FootVariants=6, FootBanks=FootContact::Count+unsigned(FootDeck::Count)-1,
+        BirdCount=6, Bird0=FootBanks*FootVariants,
         Frog=Bird0+BirdCount, Thunder=Frog+1, Cue0=Thunder+1, DoorOpen=Cue0+unsigned(ShipCue::Count),
         DoorClose=DoorOpen+1, ClipCount=DoorClose+1;
     enum { Wind, Rain, Snow, SnowDry, SnowCover, Gust, SurfaceSand, SurfaceSnow, Downwash, Surf, Insects, Presence, Insulation, Overhead, Enclosure, TargetCount };
@@ -73,8 +74,14 @@ private:
     bool Push(const Event&);
     double mBirdWait = 2.0, mFrogWait = 4.0;
     unsigned mLastBird = Bird0;
-    std::array<unsigned,FootContact::Count> mLastFoot = {{FootVariants,FootVariants,FootVariants,FootVariants,FootVariants,FootVariants}};
+    std::array<unsigned,FootBanks> mLastFoot = {};
     bool mLeftFoot = false;
+    struct StepRoom {
+        std::array<float,2048> delay={};
+        unsigned cursor=0,tail=0;
+        float low=0;
+        void Add(float send,float* out);
+    } mStepRoom;
     float mLow[2] = {}, mAir[2] = {}, mWater[2] = {}, mHull[2] = {};
     float mSnowLow[2] = {}, mSnowHigh[2] = {}, mHowlBp[2] = {}, mHowlLp[2] = {}, mDamp[2] = {};
     float mSandLow[2] = {}, mSandHigh[2] = {}, mDriftLow[2] = {}, mDriftHigh[2] = {}, mWashLow[2] = {}, mWashMid[2] = {};

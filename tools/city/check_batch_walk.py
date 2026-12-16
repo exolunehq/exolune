@@ -108,9 +108,11 @@ PREFIX = r"""
 """
 
 FIXTURE = r"""
+#include "CelestialManifest.h"
 struct D3DApp {
     City mCity;
-    City* CityAt(const Vec3d&,Vec3d& centre){centre={};return &mCity;}
+    City* active=&mCity;
+    City* CityAt(const Vec3d&,Vec3d& centre){centre={};return active;}
     bool mWalkPatchValid=true;
     Vec3d mWalkPatchCentre,mWalkFoot,mWalkPatchX,mWalkPatchY,mCamPos{};
     Walker mWalker;
@@ -143,9 +145,12 @@ struct InstanceSpec {
 
 int wmain(int argc, wchar_t** argv) {
     try {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
     D3DApp app;
-    City& city = app.mCity;
+    City lunar;
+    auto* moon = argc == 4 ? &Celestial::Moons.at(std::stoul(argv[3])) : nullptr;
+    if (moon) app.active=&lunar;
+    City& city = *app.active;
     Reader terrain(argv[2]);
     terrain.magic("CITYGRD1");
     const int side = terrain.read<int>();
@@ -159,9 +164,13 @@ int wmain(int argc, wchar_t** argv) {
         if (i < 0 || j < 0 || i >= side - 1 || j >= side - 1) throw std::runtime_error("Outside terrain");
         const auto* a = &grid[j * side + i];
         const double u = gx - i, v = gy - j;
-        return float(((1 - u) * a[0] + u * a[1]) * (1 - v) + ((1 - u) * a[side] + u * a[side + 1]) * v);
+        const double h=((1 - u) * a[0] + u * a[1]) * (1 - v) + ((1 - u) * a[side] + u * a[side + 1]) * v;
+        // Airless::MoonSurface already includes the current bank's grading.
+        return float(moon ? city.Grade(x,y,h) : h);
     };
-    city.Initialize(nullptr, nullptr, nullptr, 0, argv[1], seed, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN);
+    if (moon && moon->seed!=seed) throw std::runtime_error("Different moon seed");
+    city.Initialize(nullptr, nullptr, nullptr, 0, argv[1], seed, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN,
+                    moon ? float(moon->radius) : City::PlanetRadiusM);
     if (city.Latitude() != lat || city.Longitude() != lon) throw std::runtime_error("Different terrain anchor");
 
     const auto all = city.mPlacements;
@@ -171,7 +180,10 @@ int wmain(int argc, wchar_t** argv) {
     bool all_ok = true;
     std::string tag;
     while (std::cin >> tag) {
-        if (tag != "MODEL") throw std::runtime_error("Protocol error: expected MODEL");
+        // SITE checks an entire layout, including contacts generated from LOD0
+        // at load time. MODEL keeps the source comparison for authored proxies.
+        const bool site=tag=="SITE";
+        if (!site && tag != "MODEL") throw std::runtime_error("Protocol error: expected MODEL or SITE");
         std::string model_name;
         std::cin >> model_name;
 
@@ -181,7 +193,9 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (houses.empty()) throw std::runtime_error("Model absent from city placements: " + model_name);
         const auto& m = city.mModels[houses.at(0).model];
-        for (auto* mesh : {&m.walkTris, &m.wallTris}) {
+        if (site && (m.walkTris.empty() || m.wallTris.empty()))
+            throw std::runtime_error("No native support or barriers for " + model_name);
+        if (!site) for (auto* mesh : {&m.walkTris, &m.wallTris}) {
             unsigned n;
             std::cin >> n;
             std::vector<City::Tri> reference(n);
@@ -245,7 +259,7 @@ int wmain(int argc, wchar_t** argv) {
             for (const auto& p : all) {
                 const auto& b = city.mModels[p.model];
                 const auto& q = p.instance.originYaw;
-                if (hypot(q.x - pos.x, q.y - pos.y) < 22 + 1.5 * std::max({fabs(b.lo.x), fabs(b.lo.y), fabs(b.hi.x), fabs(b.hi.y)}))
+                if (site || hypot(q.x - pos.x, q.y - pos.y) < 22 + 1.5 * std::max({fabs(b.lo.x), fabs(b.lo.y), fabs(b.hi.x), fabs(b.hi.y)}))
                     city.mPlacements.push_back(p);
             }
             Vec3d start = {inst.sx, inst.sy, 0}, a = at(start);
@@ -314,6 +328,7 @@ int wmain(int argc, wchar_t** argv) {
                     if (!up) std::reverse(pts.begin(), pts.end());
                     auto& w = app.mWalker;
                     w = {};
+                    if (moon) { w.gravity=moon->gravity; w.waterFloor=-1e10; }
                     Vec3d p = at(pts[0]);
                     w.elevation = p.z;
                     double change = 0, err = 0;
@@ -351,7 +366,8 @@ int wmain(int argc, wchar_t** argv) {
                         air += !w.grounded;
                         p = {Dot(next, k.east) * radius, Dot(next, k.north) * radius, w.elevation};
                     }
-                    const bool pass = (target == int(pts.size()) && change <= 0.195 && err <= 0.22 && air == 0 && hits == 0);
+                    const double stepLimit=site ? Walker::MaxStep : 0.195;
+                    const bool pass = (target == int(pts.size()) && change <= stepLimit && err <= 0.22 && air == 0 && hits == 0);
                     if (!pass) model_ok = false;
                     printf("ROUTE %s %d %s %s %d %zu %.3f %.3f %.3f %d %d %s\n",
                            model_name.c_str(), inst.id, rt.name.c_str(), up ? "up" : "down",

@@ -84,7 +84,7 @@ struct WalkTerrain {
 
 struct Walker {
     static constexpr double Eye = 1.68, CrouchEye = 1.05, Radius = 0.25, MaxSlope = 1.0;
-    static constexpr double RunSpeed = 3.6, MaxStep = 0.30;
+    static constexpr double RunSpeed = 3.6, MaxStep = 0.30, Settling = 0.04;
     struct Input { double x = 0, y = 0; bool sprint = false, crouch = false, jump = false; };
     double x = 0, y = 0, elevation = 0, vx = 0, vy = 0, vertical = 0, eye = Eye;
     double stride = 0, distance = 0;
@@ -97,8 +97,7 @@ struct Walker {
     // A patch's new centre may expose a wall between the previous half-metre grid samples.
     // Keep only a pose already verified on this layer; reject a whole-body jump across its floor or roof.
     bool Fits(double floor,double ceiling) const {
-        constexpr double settling=.04;
-        return elevation+settling>=floor && elevation+eye<=ceiling+settling && ceiling-floor>=CrouchEye;
+        return elevation+Settling>=floor && elevation+eye<=ceiling+Settling && ceiling-floor>=CrouchEye;
     }
 
     // The caller rebases x/y and vx/vy into each new patch before advancing. No motion beyond sampled ground.
@@ -113,7 +112,8 @@ struct Walker {
         for (double remaining = dt; remaining > 1e-8;) {
             const double step = std::min(remaining, 1.0 / 120.0); remaining -= step;
             double h=0,sx=0,sy=0,ceiling=WalkTerrain::OpenSky;
-            if (!terrain.Sample(x,y,h,sx,sy,ceiling) || ceiling-h<CrouchEye) { vx=vy=vertical=0; break; }
+            bool fromDeck=false;
+            if (!terrain.Sample(x,y,h,sx,sy,ceiling,nullptr,&fromDeck) || ceiling-h<CrouchEye) { vx=vy=vertical=0; break; }
             const double wantedEye=std::min(in.crouch ? CrouchEye : Eye,ceiling-elevation);
             eye+= (std::max(CrouchEye,wantedEye)-eye) * (1.0-std::exp(-step/0.12));
             // A changed patch can move either boundary slightly. Recover within its certified interval.
@@ -154,9 +154,9 @@ struct Walker {
             bool onDeck=false;
             if (!terrain.Sample(x,y,h,sx,sy,ceiling,nullptr,&onDeck)) { x=oldX; y=oldY; vx=vy=0; break; }
             const double travel = std::hypot(x - oldX, y - oldY);
-            // Explicit treads permit the same step down as up. Keep the
-            // continuous terrain's slope and ledge rule everywhere else.
-            if (grounded && h >= elevation - (onDeck ? MaxStep : 0.04 + 1.2 * travel)) {
+            // A legal step down includes the last tread onto the ground.
+            // Keep the continuous terrain's slope and ledge rule elsewhere.
+            if (grounded && h >= elevation - ((fromDeck || onDeck) ? MaxStep : Settling + 1.2 * travel)) {
                 elevation = h; vertical = 0;
             } else {
                 grounded = false;

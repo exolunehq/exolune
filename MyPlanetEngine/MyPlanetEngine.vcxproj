@@ -887,7 +887,7 @@
       <AdditionalInputs>FlightProbe.hlsli;FlightSweep.hlsli;FlightColumn.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="WorldSound.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;Vegetation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>CityLand.hlsli;Meadow.hlsli;ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;Vegetation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
       <AdditionalInputs>ColdHabitat.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;Celestial.hlsli;SurfaceProbe.hlsli;SurfaceWeights.hlsli;WorldWeather.hlsli;Materials.hlsli;Vegetation.hlsli;Planet.hlsli;Atmosphere.hlsli;Clouds.hlsli;Relief.hlsli;CityGrade.hlsli;Terrain.hlsli;Mesh.hlsli;Shadows.hlsli;%(AdditionalInputs)</AdditionalInputs>

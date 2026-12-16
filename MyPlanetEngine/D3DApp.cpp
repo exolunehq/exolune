@@ -2415,7 +2415,7 @@ bool D3DApp::InitDirect3D() {
         }
         md3dDevice->CreateShaderResourceView(mCityGardens.Get(),&srv,cpuDescriptor(GardenSrv));
     }
-    mCharacters.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CharactersSrv, charFolder, HdrFormat, SunFormat, VelocityFormat);
+    mCharacters.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CharactersSrv, charFolder, HdrFormat, SunFormat, VelocityFormat, mCity);
     flushStartupUploads();
     mCharacters.ReleaseUploads();
     // The bank on moon 1: its scene carries that moon's seed and its anchor in the moon's frame.
@@ -2642,7 +2642,8 @@ bool D3DApp::InitDirect3D() {
     if (!mSettings.cityProbe.empty()) { ExportCityGround(GpuDescriptor(TectonicSrv)); PostQuitMessage(0); return true; }
     InitCine(GpuDescriptor(TectonicSrv));
     CreatePlanetMap(tectonics);
-    InitializeWorld(GpuDescriptor(TectonicSrv),GpuDescriptor(PlanetMapSrv),GpuDescriptor(CloudSrv),GpuDescriptor(MaterialSrv));
+    InitializeWorld(GpuDescriptor(TectonicSrv),GpuDescriptor(PlanetMapSrv),GpuDescriptor(CloudSrv),GpuDescriptor(MaterialSrv),
+                    GardenSrv-MaterialSrv);
     InitializeFlightContact();
     if (ExportContactColumns()) { PostQuitMessage(0); return true; }
 
