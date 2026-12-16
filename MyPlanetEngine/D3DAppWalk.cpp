@@ -358,6 +358,7 @@ void D3DApp::ToggleWalking() {
 FootContact D3DApp::CurrentFootContact() const {
     if(NearMoon(mCamPos))return FootContact(FootSurface::Gravel);
     FootContact contact;
+    if(CityFootContact(contact))return contact;
     if (mWorldValid) {
         contact.shares={{mHabitat[3].x,mHabitat[3].y,mHabitat[3].z,mHabitat[3].w,mHabitat[4].x,mHabitat[4].y}};
         contact.wetness=mHabitat[4].z;
@@ -391,7 +392,19 @@ void D3DApp::UpdateWalking(float dt) {
     const double forward=held(mMoveKeys[0])+held(VK_UP)-held(mMoveKeys[1])-held(VK_DOWN);
     const double strafe=held(mMoveKeys[3])+held(VK_RIGHT)-held(mMoveKeys[2])-held(VK_LEFT);
     const Vec3d ahead=Normalize(mCamForward-up*Dot(mCamForward,up)), move=ahead*forward+right*strafe;
-    if (mWalkPatchValid) {
+    if(mSeated&&(mWalkJump||(mSeatBlend>=1 && (forward!=0||strafe!=0))))mSeated=false;
+    // Keep the certified standing point as the exit. Look freely during the
+    // short turn, then return to this point before allowing locomotion again.
+    const bool usingSeat=mSeatBlend>0||mSeated;
+    const auto ease=[](double t){return t*t*(3-2*t);};
+    const double before=ease(mSeatBlend);
+    mSeatBlend=std::min(1.0,std::max(0.0,mSeatBlend+dt*(mSeated?2.15:-2.7)));
+    if(mSeated){
+        mCamForward=Normalize(Rotate(mCamForward,up,mSeatYaw*(ease(mSeatBlend)-before)));
+        const double look=std::asin(std::min(1.,std::max(-1.,Dot(mCamForward,up))));
+        mCamForward=Normalize(Rotate(mCamForward,Normalize(Cross(up,mCamForward)),look*(ease(mSeatBlend)-before)*1.8));
+    }
+    if (mWalkPatchValid && !usingSeat) {
         const Vec3d foot=centre+up*radius-mWalkPatchCentre;
         mWalker.x=Dot(foot,mWalkPatchX); mWalker.y=Dot(foot,mWalkPatchY);
         mWalker.vx=Dot(mWalkVelocity,mWalkPatchX); mWalker.vy=Dot(mWalkVelocity,mWalkPatchY);
@@ -415,6 +428,7 @@ void D3DApp::UpdateWalking(float dt) {
         floor=mWalker.elevation; ceiling=mWalker.elevation+mWalker.eye;
     }
     mCamPos=mWalkFoot+vertical*std::min(mWalker.eye+bob,ceiling-mWalker.elevation); mCamUp=vertical;
+    if(mSeatBlend>0)mCamPos=mCamPos+(mSeatEye-mCamPos)*ease(mSeatBlend);
     mGroundHeight=floor; mOceanElevation=float(floor);
     mSunDir=Rotate(mSunDir,kNorth,(held('P')-held('O'))*0.2*dt);
 }
@@ -465,7 +479,7 @@ void D3DApp::ToggleAudio() {
 
 SoundListener D3DApp::AudioListener() const {
     switch(mView) {
-    case View::Walk: return SoundListener::Helmet;
+    case View::Walk: return mHelmetWorn?SoundListener::Helmet:SoundListener::Observer;
     case View::Cockpit: case View::Bare: return SoundListener::Cockpit;
     case View::Chase: return SoundListener::Chase;
     default: return SoundListener::Observer;
@@ -522,6 +536,8 @@ void D3DApp::UpdateWorldSound(float dt) {
     sound.right[0]=float(right.x); sound.right[1]=float(right.y); sound.right[2]=float(right.z);
     sound.forward[0]=float(ahead.x); sound.forward[1]=float(ahead.y); sound.forward[2]=float(ahead.z);
     sound.listener=focused?AudioListener():SoundListener::Observer;
+    sound.overhead=mCityShelter.x;
+    sound.enclosure=mCityShelter.y;
     sound.engine=float(mFlightCues.engine);
     sound.flightDensity=float(mFlightCues.density);
     sound.equivalentAirspeed=float(mFlightCues.equivalentAirspeed);

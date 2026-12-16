@@ -2,6 +2,8 @@
 #include "WeatherVisuals.hlsli"
 #include "WindGust.hlsli"
 
+StructuredBuffer<float> localRoof : register(t61);
+
 uint ParticleHash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu;
     return x ^ (x >> 16);
@@ -100,6 +102,17 @@ WeatherParticle VSMain(uint vertex : SV_VertexID, uint id : SV_InstanceID) {
         : smoothstep(0.55, 1.80, distance) * (1.0 - smoothstep(0.38, 0.49, distance/period));
     visible *= smoothstep(0, snow ? 0.35 : 0.08, age) * smoothstep(0, snow ? 0.55 : 0.18, life-age);
     if (shipSphere.w > 0) visible *= smoothstep(shipSphere.w,shipSphere.w+1.0,length(centre-shipSphere.xyz));
+    // Test the particle, not the camera. A view through the window keeps the storm outside.
+    [branch] if (roofGrid.z>0) {
+        const float3 pCity = mul(float4(centre,1),cityFromFace).xyz;
+        const float2 xy = pCity.xy*(1.0-pCity.z/faceParams.y);
+        const int2 cell = (int2)floor((xy-roofGrid.xy)*roofGrid.z);
+        if (all(cell>=0) && all(cell<(int)roofGrid.w)) {
+            const float top=localRoof[cell.y*(int)roofGrid.w+cell.x];
+            const float elevation=pCity.z+dot(xy,xy)*(.5/faceParams.y);
+            visible *= smoothstep(.015,.20,elevation-top);
+        }
+    }
     const float height = observerMotion.w + dot(centre,up);
     if (leaf) visible *= smoothstep(0.1,0.7,height)*(1.0-smoothstep(leafCeiling-1.0,leafCeiling+2.0,height));
     if (visible < 0.001) return o;

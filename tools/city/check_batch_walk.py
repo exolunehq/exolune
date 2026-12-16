@@ -45,7 +45,7 @@ TABLE_PROPS = {
 }
 
 
-def compile_probe(folder: Path) -> Path:
+def compile_cpu_probe(folder: Path, source: str) -> Path:
     src_root = ROOT / "MyPlanetEngine"
     compiler = max(Path(os.environ["ProgramFiles"]).glob(
         "Microsoft Visual Studio/2022/*/VC/Tools/MSVC/*/bin/Hostx64/x64/cl.exe"
@@ -60,6 +60,18 @@ def compile_probe(folder: Path) -> Path:
         INCLUDE=os.pathsep.join(map(str, [vc / "include", kit / "ucrt", kit / "shared", kit / "um", kit / "winrt"])),
         LIB=os.pathsep.join(map(str, [vc / "lib/x64", lib / "ucrt/x64", lib / "um/x64"])),
     )
+    (folder / "probe.cpp").write_text(source, encoding="utf-8")
+    subprocess.run(
+        [str(compiler), "/nologo", "/std:c++17", "/O2", "/EHsc", "/W3", "/utf-8", "/I", str(src_root), "probe.cpp"],
+        env=env,
+        cwd=folder,
+        check=True,
+    )
+    return folder / "probe.exe"
+
+
+def compile_probe(folder: Path) -> Path:
+    src_root = ROOT / "MyPlanetEngine"
     city = (src_root / "City.cpp").read_text(encoding="utf-8-sig")
     app = (src_root / "D3DAppCity.cpp").read_text(encoding="utf-8-sig")
     source = (
@@ -73,14 +85,7 @@ def compile_probe(folder: Path) -> Path:
         + app[app.index("void D3DApp::ApplyCityWalking("):app.index("void D3DApp::ExportCityGround(")]
         + CHECK
     )
-    (folder / "probe.cpp").write_text(source, encoding="utf-8")
-    subprocess.run(
-        [str(compiler), "/nologo", "/std:c++17", "/O2", "/EHsc", "/W3", "/utf-8", "/I", str(src_root), "probe.cpp"],
-        env=env,
-        cwd=folder,
-        check=True,
-    )
-    return folder / "probe.exe"
+    return compile_cpu_probe(folder, source)
 
 
 PREFIX = r"""
@@ -126,6 +131,7 @@ struct BarrierSpec {
 struct RouteSpec {
     std::string name;
     bool prepend_access = true;
+    std::vector<UINT> closedDoors;
     std::vector<Vec3d> points;
 };
 
@@ -214,6 +220,10 @@ int wmain(int argc, wchar_t** argv) {
             int npts = 0, prep = 1;
             std::cin >> routes[i].name >> npts >> prep;
             routes[i].prepend_access = (prep != 0);
+            unsigned closed;
+            std::cin >> closed;
+            routes[i].closedDoors.resize(closed);
+            for (auto& index : routes[i].closedDoors) std::cin >> index;
             routes[i].points.resize(npts);
             for (int j = 0; j < npts; ++j)
                 std::cin >> routes[i].points[j].x >> routes[i].points[j].y >> routes[i].points[j].z;
@@ -288,10 +298,15 @@ int wmain(int argc, wchar_t** argv) {
             printf("INSTANCE %s %d %.3f %.3f %.3f barriers=%s doors=%s\n",
                    model_name.c_str(), inst.id, base, pos.w, start.z,
                    barriers_ok ? "pass" : "FAIL", doors_ok ? "pass" : "FAIL");
-            // Walk interior/entry routes with interactive doors opened cleanly.
-            city.SetAllDoorsOpen(true, true);
-
+            // Park unused leaves in their specified pose. Swinging leaves have
+            // physical thickness and an open one can close off a second passage.
             for (const auto& rt : routes) {
+                city.SetAllDoorsOpen(true, true);
+                for (auto index : rt.closedDoors) {
+                    const auto& house = houses.at(inst.id);
+                    if (index >= house.doorCount) throw std::runtime_error("Door absent from walk fixture");
+                    city.SetDoorOpen(house.firstDoor + index, false, true);
+                }
                 for (bool up : {true, false}) {
                     std::vector<Vec3d> pts;
                     if (rt.prepend_access) pts.push_back(start);
@@ -407,9 +422,21 @@ def pick_instances(layout: dict, model_id: str, requested: list[int] | None = No
         return [(idx, 0.0, 0.0) for idx in seen]
 
     def access_start(h):
-        p, q, *_ = min(layout["access_lines"], key=lambda a: math.dist(a[0], h["entrance"]))
+        entrance = h.get("landside", h["entrance"])
+        index, line = min(enumerate(layout["access_lines"]), key=lambda it: math.dist(it[1][0], entrance))
+        p, q = line[:2]
         seg_len = max(math.dist(p, q), 1e-6)
-        step = min(2.0, seg_len * 0.5)
+        # A modeled stair or porch may extend beyond the old two-metre start.
+        # Probe the public pavement outside the first tread, then walk the entire approach.
+        apron = 0.0
+        if "access_docks" in layout:
+            dock = layout["access_docks"][index]
+            mouth = dock["mouth"]
+            tip = mouth[len(mouth) // 2]
+            apron = max(0.0, sum((t - a) * n for t, a, n in zip(tip, p, dock["normal"])))
+            if apron >= seg_len:
+                raise ValueError(f"{model_id} has no pavement outside the first tread")
+        step = apron + min(2.0, (seg_len - apron) * 0.5)
         x, y = [a + (b - a) * step / seg_len - d for a, b, d in zip(p, q, h["position"])]
         ex, ey = p[0] - h["position"][0], p[1] - h["position"][1]
         c, s = math.cos(h["yaw"]), math.sin(h["yaw"])
@@ -482,7 +509,8 @@ def format_stdin(bank: Path, layout: dict, overrides: dict, specs: dict[str, dic
             rname = (rt.get("name") or f"route_{i}").replace(" ", "_")
             pts = rt["points"]
             prep = 1 if rt.get("prepend_access", True) else 0
-            lines.append(f"{rname} {len(pts)} {prep}")
+            closed = rt.get("closed_doors", [])
+            lines.append(" ".join(map(str, [rname, len(pts), prep, len(closed), *closed])))
             for pt in pts:
                 lines.append(f"{pt[0]} {pt[1]} {pt[2]}")
 

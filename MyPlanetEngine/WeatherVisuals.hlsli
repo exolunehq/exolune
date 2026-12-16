@@ -8,6 +8,8 @@ cbuffer WeatherVisualFrame : register(b1) {
     uint weatherSeed, weatherKind;
     float leafCeiling, cloudExtinction;
     float4 snowState;      // falling snow, snow dryness [0 wet..1 dry powder], synchronized wind gust, reserved
+    float4 roofGrid;       // lower left in city coordinates, samples per metre, side
+    float4 wearer;         // xy apparent tangential acceleration (m/s²), z precipitation exposure, w enclosure
 };
 struct WeatherParticle {
     float4 position : SV_Position;

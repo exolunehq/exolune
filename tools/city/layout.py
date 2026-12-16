@@ -226,7 +226,7 @@ def make_level_fn(ground,lines=()):
     return level
 
 
-def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=(),piers=(),grade=None):
+def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=(),piers=(),grade=None,docks=()):
     """Built paths and commons, crops on their terraces, then steps and cables (`foundations.py`).
     A path surface stands at its level (`lift` above it); a crop, which carries its angle as a fourth value, lies
     `lift` above its terrace with its UVs along it. `lines` are the paths' centre lines. Returns vertices,
@@ -237,7 +237,8 @@ def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=
     vertices=[];indices=[]
     edge_shape=None;turn=None
     ground=exact_sampler(terrain,grade)
-    level=make_level_fn(ground,lines)
+    from thresholds import raised_level
+    level=raised_level(make_level_fn(ground,lines),docks)
     site_limit=terrain.half-terrain.cell
     def crop_ground(p):
         if abs(p[0])<site_limit and abs(p[1])<site_limit:return ground(*p)
@@ -347,7 +348,7 @@ def surface_mesh(terrain,surfaces,foundations=(),materials=None,cables=(),lines=
 def write_plan(out,report,surfaces,bits,terrain,grade):
     report['terrain_source']=str(terrain.path)
     vertices,indices,walkable=surface_mesh(terrain,surfaces,report['foundations'],report['foundation_materials'],report['cables'],
-                                           report['road_lines']+report['access_lines'],report.get('pier_members',()),grade=grade)
+                                           report['road_lines']+report['access_lines'],report.get('pier_members',()),grade=grade,docks=report.get('access_docks',()))
     out.mkdir(parents=True,exist_ok=True)
     # The guideway's tree-free corridor beyond the land grid (CITYCOR1): segment count, half width, segments.
     corridor=report['transport'].get('corridor') or {}
@@ -367,6 +368,7 @@ def write_plan(out,report,surfaces,bits,terrain,grade):
     report['street_triangles']=len(indices)//3;report['scene_sha256']=hashlib.sha256((out/'scene.bin').read_bytes()).hexdigest()
     report['planner_sha256']=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     report['composition_sha256']=hashlib.sha256(Path(__file__).with_name('settlement.py').read_bytes()).hexdigest()
+    report['thresholds_sha256']=hashlib.sha256(Path(__file__).with_name('thresholds.py').read_bytes()).hexdigest()
     report['masterplan_sha256']=hashlib.sha256(Path(__file__).with_name('masterplan.py').read_bytes()).hexdigest()
     (out/'layout.json').write_text(json.dumps(report,indent=2)+'\n')
     # A compact standalone plan is functional evidence, not a beauty render.
@@ -386,7 +388,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--terrain',type=Path,required=True);parser.add_argument('--library',type=Path,required=True)
     parser.add_argument('--out',type=Path,required=True);parser.add_argument('--seed',type=int,default=11072026)
-    args=parser.parse_args();terrain=Terrain(args.terrain);library=json.loads(args.library.read_text())
+    from thresholds import load_library
+    args=parser.parse_args();terrain=Terrain(args.terrain);library=load_library(args.library)
     report,surfaces,bits,grade=build_plan(terrain,library,args.seed)
     if not report['connected_pedestrian_network']:raise ValueError('Disconnected pedestrian network')
     if not any(p['zone'] in ['core','garden','mixed'] for p in report['instances']):raise ValueError('No supported residential parcels')

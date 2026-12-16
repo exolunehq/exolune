@@ -203,6 +203,8 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     [branch]
     if (v.able > 0.0 && (v.trees > 0.0 || v.shrubs * v.shrubCold > 0.0))
         WoodlandTerrainHandoff(q,pixel,m,elevation,grade,gRay*gPlantView.x,up,v,sourceView,woodlandLayoutStrength);
+    const float4 gardenSite=MeadowSite(gRay*gPlantView.x);
+    GardenCover(gardenSite,v);
     const float trees = TreesHere(v), shrubs = ShrubsHere(v);
     const bool wooded = v.trees * v.cold * v.able > 0.0;
     float3 slabs = 0.0, depth = 0.0;
@@ -247,7 +249,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
             Vegetation slab = v;
             slab.shrubs = 0.0;
             PlacedTreesOnlyAt(q - level * slabs.y, max(pixel, log2(shift)), m, elevation, grade, slab, woodlandLayoutStrength);
-            middle = TreesHere(slab);
+            middle = TreesHere(slab)*gardenSite.w;
         }
         const float3 woods = float3(middle, middle, lerp(trees, middle, slabs.z / max(slabs.y, 1e-3)));
         [unroll]
@@ -272,7 +274,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
         hitHeight=lerp(hitHeight,tileRay.height,tileWeight);
         hitAt=lerp(hitAt,tileRay.moment,tileWeight);
     }
-    float3 color = VegetatedGroundColor(m,v);
+    float3 color = GardenSubstrate(VegetatedGroundColor(m,v), m, gardenSite);
     const float litterCover = TEXTURE_DETAIL * ForestLitterCover(v);
 #if defined(PIXEL_FAR_TERRAIN) || defined(PIXEL_MID_TERRAIN)
     const float litterDetail = 0.0;
@@ -469,7 +471,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
     [branch] if (MeadowSurfaceEnabled() || filtered)
     {
         const float habitat = MeadowSurfaceEnabled()?MeadowGroundHabitat(m, floorTrees, SlopeOf(dot(normal, up)), elevation, waterCoverage,
-                                                  gRay * gPlantView.x) * EstablishedShoreCover(shore):0.0;
+                                                  gardenSite) * EstablishedShoreCover(shore):0.0;
 #if defined(PIXEL_FAR_TERRAIN) || defined(PIXEL_MID_TERRAIN) || defined(PIXEL_DRY_RING)
         const float resolved = 0.0;
 #else
@@ -487,7 +489,7 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
         [branch] if (filtered && resolved<1.0) {
             const float4 shares=MeanTuftHabitatShares(m,floorTrees,grade,inlandWet);
             const float ribbons=ApplyUnresolvedTuftsLeaf(color,m,q,pixel,shares,gPlantView.z,resolved,meadowCover,
-                EstablishedShoreCover(shore)*(1.0-waterCoverage)*smoothstep(0.025,0.40,elevation),gRay*gPlantView.x,
+                EstablishedShoreCover(shore)*(1.0-waterCoverage)*smoothstep(0.025,0.40,elevation),gardenSite,
                 hasMeadowLeaf,meadowLeaf);
             const float unresolved=meadowCover*(1.0-resolved)*(1.0-ribbons)+ribbons;
             color*=lerp(1.0,TuftIllumination(shares,gPlantView.z,dot(up,lightDir.xyz)),unresolved);
@@ -1054,8 +1056,9 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
                                        mobileBank, filterShore ? coastHeights : float2(elevation, 0.0), input.shingleHeight);
         albedo = ground.albedo;
         cavity = ground.cavity;
-        // Organic garden-apron & foundation contact transition around graded city building pads (all buildings, planetary rule).
-        [branch] if (cityNorth.w > 0.5)
+        // Legacy banks lack a clearance field. Never stamp the rectangular
+        // grading pads onto the continuous garden substrate.
+        [branch] if (cityNorth.w > 0.5 && cityLandGrid.w < 1.5)
         {
             const float padDist = CityPadProximity(PlanetDirection(up));
             if (padDist < 3.2)

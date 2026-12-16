@@ -67,6 +67,8 @@ GuardRadiance PSMain(WaterGuardVertex input)
     float3 sourceView=float3(distance,down,0.0);
     [branch] if (!VegetationAbsent() && vegetation.able > 0.0 && (vegetation.trees > 0.0 || vegetation.shrubs * vegetation.shrubCold > 0.0))
         WoodlandTerrainHandoff(q,pixel,m,bed,grade,p,up,vegetation,sourceView);
+    const float4 gardenSite=MeadowSite(p);
+    GardenCover(gardenSite,vegetation);
 
     const bool filtered=CanopyHandoffEnabled();
     FilteredStand stand=(FilteredStand)0;
@@ -81,7 +83,7 @@ GuardRadiance PSMain(WaterGuardVertex input)
     const float floorTrees=WoodlandFloorCover(vegetation,sourceView.z,trees,drawn);
     const float volcano = input.surface.y;
     const float3 rock = RockColor(input.geology, m.humidity) * (1.0 + 0.7 * m.local.z);
-    float3 albedo = lerp(VegetatedGroundColor(m, vegetation), VOLCANIC_ASH, VOLCANIC_COVER * volcano);
+    float3 albedo = lerp(GardenSubstrate(VegetatedGroundColor(m, vegetation),m,gardenSite), VOLCANIC_ASH, VOLCANIC_COVER * volcano);
     albedo = lerp(albedo, rock, lerp(0.40 * m.screeWeight, 1.0, m.rock));
     const float2 sediment = BeachSedimentMix(input.geology.x, volcano, m.local.y, m.sandyShore.w, grade);
     const float3 localSand = lerp(float3(0.50, 0.42, 0.30), VOLCANIC_ASH, volcano);
@@ -99,13 +101,13 @@ GuardRadiance PSMain(WaterGuardVertex input)
     albedo = lerp(albedo, float3(0.85, 0.86, 0.90), m.snow);
     [branch] if (MeadowSurfaceEnabled() || filtered)
     {
-        const float habitat = MeadowSurfaceEnabled()?MeadowGroundHabitat(m, floorTrees, SlopeOf(dot(normal, up)), bed, input.inland.x, p) * EstablishedShoreCover(shore):0.0;
+        const float habitat = MeadowSurfaceEnabled()?MeadowGroundHabitat(m, floorTrees, SlopeOf(dot(normal, up)), bed, input.inland.x, gardenSite) * EstablishedShoreCover(shore):0.0;
         float turf=0.0;
         [branch] if (habitat > 0.0) turf=ApplyMeadowTurf(albedo,m,q,pixel,habitat,0.0);
         if (filtered) {
             const float4 shares=MeanTuftHabitatShares(m,floorTrees,grade,wet);
             const float ribbons=ApplyUnresolvedTufts(albedo,m,q,pixel,shares,down,0.0,turf,
-                EstablishedShoreCover(shore)*(1.0-input.inland.x)*smoothstep(0.025,0.40,bed),p);
+                EstablishedShoreCover(shore)*(1.0-input.inland.x)*smoothstep(0.025,0.40,bed),gardenSite);
             albedo*=lerp(1.0,TuftIllumination(shares,down,dot(up,lightDir.xyz)),turf*(1.0-ribbons)+ribbons);
         }
     }

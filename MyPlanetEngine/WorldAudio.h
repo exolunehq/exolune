@@ -28,6 +28,7 @@ struct WorldSound {
     double strike[3] = {};
     double position[3] = {};
     float right[3] = {1,0,0}, forward[3] = {0,0,1};
+    float overhead = 0, enclosure = 0; // direct precipitation cover and acoustic closure, independently
 };
 
 class WorldAudio {
@@ -50,7 +51,7 @@ private:
     static constexpr unsigned FootVariants=6, BirdCount=6, Bird0=FootContact::Count*FootVariants,
         Frog=Bird0+BirdCount, Thunder=Frog+1, Cue0=Thunder+1, DoorOpen=Cue0+unsigned(ShipCue::Count),
         DoorClose=DoorOpen+1, ClipCount=DoorClose+1;
-    enum { Wind, Rain, Snow, SnowDry, SnowCover, Gust, SurfaceSand, SurfaceSnow, Downwash, Surf, Insects, Presence, Insulation, TargetCount };
+    enum { Wind, Rain, Snow, SnowDry, SnowCover, Gust, SurfaceSand, SurfaceSnow, Downwash, Surf, Insects, Presence, Insulation, Overhead, Enclosure, TargetCount };
     struct Clip { std::vector<float> samples; };
     std::array<Clip,ClipCount> mClips;
     std::array<float,unsigned(ShipCue::Count)> mCueGain = {}, mCueReach = {};

@@ -1,0 +1,12 @@
+Jardins et lisière | 459.901 -10.9977203579 63.6786554053 31.81 -30.81 sol-fixe | -2.9970 39.6811
+Du gazon au massif | 407.678 -10.9971740621 63.6781835891 8.92 82.55 sol-fixe marche | -2.9970 39.6811
+Bordure au pied des marches | 460.692 -11.0010926836 63.6868499996 29.80 171.87 sol-fixe | -2.9970 39.6811
+Entrée depuis le chemin | 459.292 -11.0011203951 63.6868681517 0.00 -148.61 sol-fixe marche | -2.9970 39.6811
+Place et cheminements | 458.630 -11.0012416799 63.6889381218 30.41 13.94 sol-fixe | -2.9970 39.6811
+Banc du jardin · E | 490.878 -11.0057991197 63.6854724436 31.26 12.07 sol-fixe marche | -2.9970 39.6811
+Salon · E sur le canapé | 401.409 -10.9975455234 63.6907973930 41.80 -61.11 sol-fixe marche | -2.9970 39.6811
+Sous la pluie · casque 0 | 562.823 -11.0041058109 63.6786290966 -2.61 45.00 sol-fixe marche averse | -2.9970 39.6811
+Sous l’auvent · porte E | 562.783 -11.0040308557 63.6787054569 0.00 45.00 sol-fixe marche averse | -2.9970 39.6811
+Hall à l’abri | 562.903 -11.0039794033 63.6787397545 5.19 14.50 sol-fixe marche averse | -2.9970 39.6811
+Sièges d’attente · E | 562.903 -11.0039139759 63.6787556741 42.82 -47.08 sol-fixe marche averse | -2.9970 39.6811
+Pluie sur la baie | 407.921 -10.9971269408 63.6782244336 2.57 -155.93 sol-fixe marche averse | -12.4970 -14.3189

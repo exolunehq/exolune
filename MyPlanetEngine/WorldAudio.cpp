@@ -233,8 +233,9 @@ void WorldAudio::UpdateImmersion(const WorldSound& s) {
     drive(Cabin,cabin?1.0f:0.0f,1.0f,10500.0f);
     drive(Airflow,flow*(cabin?.50f:1.0f),.89f+.16f*flow,cabin?2100.0f:14000.0f);
     drive(Entry,heat*(cabin?.73f:1.0f),.94f+.11f*heat,cabin?3100.0f:13000.0f);
-    drive(Foliage,Clamp(s.leaves)*Clamp(s.presence)*(cabin?.23f:helmet?.70f:1.0f),1.0f,
-        cabin?1800.0f:helmet?5900.0f:14500.0f);
+    const float room=Clamp(s.enclosure);
+    drive(Foliage,Clamp(s.leaves)*Clamp(s.presence)*(cabin?.23f:helmet?.70f:1.0f)*(1-.86f*room),1.0f,
+        1100.f+((cabin?1800.0f:helmet?5900.0f:14500.0f)-1100.f)*(1-room));
     drive(Breath,helmet?.48f+.52f*exertion:0.0f,1.0f+.32f*exertion,9000.0f);
     mListener.store(s.listener);
 }
@@ -323,6 +324,12 @@ void WorldAudio::Step(const FootContact& contact,float strength) {
         e.gain=gain*std::sqrt((layer==0?first:other)/(first+other));
         // Damp a wet sole gently; rain does not imply a puddle or change the material into mud.
         e.cutoff=18000.0f-6000.0f*Clamp(contact.wetness);
+        switch(contact.deck) {
+        case FootDeck::Wood: e.pitch*=.86f; e.cutoff=3800; e.gain*=.86f; break;
+        case FootDeck::Metal: e.pitch*=1.17f; e.cutoff=15500; break;
+        case FootDeck::Paving: e.pitch*=1.04f; e.cutoff=9300; e.gain*=.94f; break;
+        default: break;
+        }
         Push(e);
     }
 }
@@ -330,7 +337,7 @@ void WorldAudio::Step(const FootContact& contact,float strength) {
 void WorldAudio::Update(const WorldSound& s,float dt) {
     const float insulation=s.listener==SoundListener::Cockpit?1.0f:s.listener==SoundListener::Helmet?.48f:0.0f;
     const float gustNorm=Clamp(s.windGust-0.5f);
-    const float fields[TargetCount]={s.wind,s.rain,s.snow,s.snowDryness,s.snowCover,gustNorm,s.surfaceSand,s.surfaceSnow,s.downwash,s.surf,s.insects,s.presence,insulation};
+    const float fields[TargetCount]={s.wind,s.rain,s.snow,s.snowDryness,s.snowCover,gustNorm,s.surfaceSand,s.surfaceSnow,s.downwash,s.surf,s.insects,s.presence,insulation,s.overhead,s.enclosure};
     for (unsigned i=0;i<TargetCount;++i) mTarget[i]=Clamp(fields[i]);
     UpdateImmersion(s);
     for (int i=0;i<3;++i) { mPosition[i]=s.position[i]; mRight[i]=s.right[i]; mForward[i]=s.forward[i]; }
@@ -403,6 +410,11 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
                 cutoff=16000.0f/(1+distance*0.0025f)*(front<0?0.7f:1.0f);
             }
         }
+        if (!v.direct && !v.event.foot && v.event.clip!=DoorOpen && v.event.clip!=DoorClose) {
+            const float room=mLevel[Enclosure];
+            gain*=1-(thunder?.50f:.82f)*room;
+            cutoff*=1-.76f*room;
+        }
         v.gain[0]=gain*std::sqrt(0.5f*(1-pan)); v.gain[1]=gain*std::sqrt(0.5f*(1+pan));
         v.coefficient=Coefficient(cutoff);
     }
@@ -413,7 +425,7 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
     const float kWashLow=Coefficient(85),kWashMid=Coefficient(460);
     const float hull=Coefficient(1800+14000*(1-target[Insulation]));
     for (unsigned i=0;i<frames;++i) {
-        for (unsigned j=0;j<TargetCount;++j) mLevel[j]+=(target[j]-mLevel[j])*(j==Presence?presenceSmooth:smooth);
+        for (unsigned j=0;j<TargetCount;++j) mLevel[j]+=(target[j]-mLevel[j])*((j==Presence || j>=Overhead)?presenceSmooth:smooth);
         if (++mControl>=4800) { mControl=0; mGustTarget=Noise(); mSurfTarget=Noise(); }
         mGust+=(mGustTarget-mGust)*0.000025f; mSurf+=(mSurfTarget-mSurf)*0.000006f;
         const float syncGust=0.5f+mLevel[Gust];
@@ -423,7 +435,8 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         const float howlGain=howlDrive*howlDrive*(0.042f+0.028f*mLevel[Snow]+0.024f*mLevel[SurfaceSnow]);
         const float kSnowHigh=Coefficient(1450.0f+1050.0f*mLevel[SnowDry]);
         const float snowHush=Clamp(0.55f*mLevel[SnowCover]+0.65f*mLevel[Snow]-0.20f*mLevel[SurfaceSnow]);
-        const float kDamp=Coefficient(16000.0f-9500.0f*snowHush);
+        const float room=mLevel[Enclosure],roof=mLevel[Overhead];
+        const float kDamp=Coefficient(1100.f+(14900.0f-9500.0f*snowHush)*(1-room));
         const float sandLevel=mLevel[SurfaceSand]*(0.55f+0.55f*gustDrive);
         const float driftLevel=mLevel[SurfaceSnow]*(0.55f+0.55f*gustDrive);
         mInsectPhase=std::fmod(mInsectPhase+Tau*4100.0/Rate,Tau);
@@ -444,7 +457,10 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             const float hp=n-mHowlLp[c]-0.24f*mHowlBp[c];
             mHowlBp[c]+=f*hp; mHowlLp[c]+=f*mHowlBp[c];
             const float air=(mLow[c]*0.35f+mAir[c]*0.10f)*wind + mHowlBp[c]*howlGain;
-            const float rain=(n-mAir[c])*mLevel[Rain]*0.045f+mWater[c]*mLevel[Rain]*0.09f;
+            // Drops striking the roof replace part of the direct hiss. Doors, steps, breath and radio
+            // bypass this exterior bus, so entering a room preserves the sounds at the listener.
+            const float rain=((n-mAir[c])*.045f*(1-.83f*roof)+mWater[c]*(.09f-.035f*roof))*mLevel[Rain];
+            const float patter=(mAir[c]-mLow[c])*mLevel[Rain]*roof*.037f;
             // Falling snow has no harsh rain splash: soft mid-band whisper plus faint dry crystalline shimmer in wind.
             const float snowBand=mSnowHigh[c]-mSnowLow[c];
             const float dryCrystal=(mAir[c]-mSnowHigh[c])*mLevel[SnowDry]*(0.15f+0.85f*Clamp(wind))*0.008f;
@@ -459,7 +475,8 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             const float washThrob=0.76f+0.24f*float(std::sin(mWashPhase+c*1.1));
             const float downwash=((mWashMid[c]-mWashLow[c])*0.15f + mWashLow[c]*0.26f)*washThrob*mLevel[Downwash];
             const float surf=mWater[c]*mLevel[Surf]*(0.35f+0.18f*mSurf);
-            const float raw=(air+rain+snow+sandAir+driftAir+downwash+surf+insects)*mLevel[Presence]*ambienceMix;
+            const float raw=((air+rain+snow+sandAir+driftAir+downwash+surf+insects)*(1-.82f*room)
+                +patter*(1-.46f*room))*mLevel[Presence]*ambienceMix;
             mDamp[c]+=(raw-mDamp[c])*kDamp;
             out[c]=mDamp[c];
         }

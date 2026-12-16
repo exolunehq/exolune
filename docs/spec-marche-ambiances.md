@@ -13,6 +13,8 @@
 
 **Controls**
 - Enter calls the radio through the suit. Breathing follows exertion. [Helmet, cockpit and audio](spec-vol-immersion.md)
+- Press 0 or use the helmet button to remove or replace the helmet. This also controls the suit breath and personal radio.
+- E operates a door or sits on the indicated seat. E, a movement key or Space returns the player to the grounded approach point. Mouse look remains available while sitting.
 - J, or the upper-left Marcher/Vaisseau button, toggles walking and the saved flight view.
 - Hold Alt or toggle M to release the cursor and click a button.
 - WASD/ZQSD follows physical key positions; arrow keys also work.
@@ -46,6 +48,8 @@
 - The terrain renderer, free-flight contacts and walking probe share the fold review switch. [Terrain geometry](geometrie.md)
 
 **Foot contacts**
+
+- A supported city surface overrides the habitat sample at the foot. A nearby floor finish supplies the material on the current storey. Gravel and soil retain their recordings. Paving, timber and metal use separate pitch, level and filter settings on the hard contact recording.
 - Trigger by actual grounded distance; no repeated steps while blocked or airborne.
 - Stride: 0.78 m walking, 1.10 m running, 0.60 m crouching.
 - Add a contact on sufficiently strong landings.
@@ -61,6 +65,8 @@
 - Show the dominant contact material below the walking buttons.
 
 **Habitat and weather**
+
+- Rain contact uses overhead cover. Acoustic attenuation uses lateral enclosure and the current opening of nearby doors. Roof patter remains audible. Footsteps, nearby door sounds and personal audio retain their own signal paths.
 - Sample existing material and vegetation fields at a fixed physical footprint.
 - Read climate winds through `Climate::At`.
 - Read showers and cloud droplets through `WorldWeather.hlsli`, shared with canopy weather.

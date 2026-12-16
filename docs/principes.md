@@ -2,6 +2,13 @@
 
 Status: reference, since 2026-10-22. Any fix and any new function complies with it; the specs detail, this file is authoritative.
 
+**Continuity across settlements**
+
+- Derive path ends from the walkable side and first manufactured tread of the placed model. Keep the centre line clear through the door.
+- Use the same built footprint for paving, ground treatment, plant clearance and the transition back to native habitat.
+- Use the placed model transform for contact and interaction at every distance. Retain a reachable standing point when the player sits.
+- Separate overhead protection from acoustic enclosure. A porch can stop direct rainfall while remaining open to the landscape.
+
 **Flight computer authority**
 
 - Cloud agents issue typed orders. The game owns flight dynamics, equipment interlocks, terrain contact and manoeuvre outcomes.

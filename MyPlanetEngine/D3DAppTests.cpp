@@ -106,6 +106,7 @@ void D3DApp::ReadTests() {
                 if (month >> number && month.eof() && number >= 1 && number <= 12) t.month = number;
             }
             else if(view==L"sol-fixe")t.fixedLocation=true;
+            else if(view==L"averse")t.shower=true;
             else if(view==L"depuis-espace")t.incoming=true;
             else if(view.compare(0,9,L"sequence=")==0 && Gameplay::ParseSequence(view.substr(9),t.sequence))t.hasSequence=true;
             else if(Gameplay::ParseSequence(view,t.sequence))t.hasSequence=true;
@@ -244,6 +245,8 @@ void D3DApp::GoToTest(size_t index) {
     ++mTeleportGen;
     mHistoryValid = mTerrainHistoryValid = mCloudHistoryValid = false;
     mPlanetPlantPlacement.Reset();
+    mTestShower=t.shower && t.moon<0;
+    mTestShowerOrigin=mCamPos;
     mTestLabel = t.label;
     if(!mSettings.Automated() && !mFlightTake.Connected())SetForegroundWindow(mhMainWnd);
 }

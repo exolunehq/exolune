@@ -477,6 +477,7 @@ void D3DApp::SetView(View view) {
     ResetFlightContact();
     mCameraBody = -1;
     if (view == View::Cockpit && !mShip.Profile().cockpit) view = View::Chase;
+    mSeatAvailable=mSeated=false; mSeatBlend=mSeatYaw=0;
     if (mView == View::Walk) {
         mWalkProbePending=mWalkPatchValid=false; mWalkJump=false;
         mVisorWater = mVisorCondensation = 0;

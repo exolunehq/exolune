@@ -14,6 +14,22 @@ uint MeadowPaletteIndex() { return ((uint)(taa.z + 0.5) >> MEADOW_PALETTE_SHIFT)
 
 #ifdef MATERIALS_HLSLI
 #include "CityLand.hlsli"
+#ifdef VEGETATION_HLSLI
+// The same thinning applies to resolved plants, distant canopy and light.
+// Only existing climate-admitted species are invited into planted pockets.
+void GardenCover(float4 site, inout Vegetation v) {
+    [branch] if(cityLandGrid.w>1.5) {
+        const float free=smoothstep(.72,1.65,site.x);
+        const float scrub=(1.-site.y)*free;
+        v.wood*=site.w;
+        v.stand*=site.w;
+        v.lightTrees*=site.w;
+        v.shrub=max(v.shrub*scrub,site.z*free);
+        v.lightShrubs=max(v.lightShrubs*scrub,site.z*free*v.shrubCold*v.able*v.shrubs);
+        v.herbs*=max(scrub,site.z);
+    }
+}
+#endif
 float MeadowHabitat(Materials m, float soils, float trees, float slope)
 {
     float habitat = smoothstep(0.30, 0.57, m.humidity) * smoothstep(0.25, 0.65, m.grassAmount)
@@ -95,17 +111,34 @@ float MeadowResolved(float distance, float pixelAngle, float meshCell)
     return dot(visible, float3(0.36, 0.34, 0.30));
 }
 
-float MeadowGroundHabitat(Materials m, float trees, float slope, float elevation, float water, float3 facePoint)
+// One clearance read per pixel, shared by soil, unresolved ribbons and turf.
+float4 MeadowSite(float3 facePoint) {
+    if(cityLandGrid.w>1.5) return CityGarden(facePoint);
+    return float4(CityLegacyOccupied(facePoint)?0.:25.5,0,0,1);
+}
+float3 GardenSubstrate(float3 color, Materials m, float4 site) {
+    // Warm fines on the gravel shoulders, more organic soil below the beds.
+    // Keep the underlying grain, moisture, snow and local light response.
+    const float3 fines=lerp(float3(.17,.115,.068),float3(.28,.247,.199),saturate(.51+.84*m.local.z));
+    const float variation=.82+.45*m.local.y;
+    color=lerp(color,fines*variation,.72*GardenGravel(site));
+    return lerp(color,float3(.105,.068,.035)*variation,.68*site.z);
+}
+float MeadowGroundHabitat(Materials m, float trees, float slope, float elevation, float water, float4 site)
 {
     const float soils = (1.0 - m.snow) * (1.0 - m.beach) * (1.0 - m.rock) * (1.0 - m.screeWeight);
     const float cover = MeadowHabitat(m, soils, trees, slope) * smoothstep(0.025, 0.40, elevation) * (1.0 - saturate(water));
-    return cover > 0.001 && !CityOccupied(facePoint) ? cover : 0.0;
+    [branch] if(cityLandGrid.w>1.5) {
+        const float lawn=.91*soils*(1.-smoothstep(.31,.66,slope))*smoothstep(.025,.40,elevation)*(1.-saturate(water));
+        return lerp(cover,lawn*smoothstep(.47,1.15,site.x),GardenCut(site))*(1.-.54*site.z);
+    }
+    return cover > 0.001 && site.x>0. ? cover : 0.0;
 }
 
 float ApplyUnresolvedTuftsLeaf(inout float3 ground,Materials m,float3 q,float pixel,float4 shares,float down,
-                               float resolved,float turf,float support,float3 facePoint,bool hasLeaf,float3 cachedLeaf) {
-    const float available=(1.0-resolved)*(1.0-turf)*support;
-    if (available<=0.001 || dot(shares,1.0)<0.001 || CityOccupied(facePoint)) return 0.0;
+                               float resolved,float turf,float support,float4 site,bool hasLeaf,float3 cachedLeaf) {
+    const float available=(1.0-resolved)*(1.0-turf)*support*(1.-GardenGravel(site));
+    if (available<=0.001 || dot(shares,1.0)<0.001 || site.x<.52) return 0.0;
     const float tangent=sqrt(saturate(1.0-down*down))/max(0.22,down);
     // Mean squared size in a log-uniform octave, three density weights (1+1+0.92).
     const float2 shape = ColdTuftShape(m.coldCover);
@@ -121,8 +154,8 @@ float ApplyUnresolvedTuftsLeaf(inout float3 ground,Materials m,float3 q,float pi
 }
 
 float ApplyUnresolvedTufts(inout float3 ground,Materials m,float3 q,float pixel,float4 shares,float down,
-                           float resolved,float turf,float support,float3 facePoint) {
-    return ApplyUnresolvedTuftsLeaf(ground,m,q,pixel,shares,down,resolved,turf,support,facePoint,false,0.0);
+                           float resolved,float turf,float support,float4 site) {
+    return ApplyUnresolvedTuftsLeaf(ground,m,q,pixel,shares,down,resolved,turf,support,site,false,0.0);
 }
 
 float ApplyMeadowTurfLeaf(inout float3 ground, Materials m, float3 q, float pixel, float habitat, float resolved, out float3 leaf)

@@ -19,6 +19,7 @@
 #include "WaterGuardProjection.h"
 #include <windowsx.h>
 #include <future>
+#include <fstream>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -78,7 +79,8 @@ namespace
                              GalaxyCubeSrv = AdaptationMipSrv + Adaptation::MaxLevels,
                              GalaxyCubeUav = GalaxyCubeSrv + 1,
                              SlopeLutSrv = GalaxyCubeUav + 1,
-                             DescriptorCount = SlopeLutSrv + 1 };
+                             GardenSrv = SlopeLutSrv + 1,
+                             DescriptorCount = GardenSrv + 1 };
     // Render target views: the back buffers, then the HDR image, the composite image, the two histories and the terrain's
     // sunlit part, for the clouds' shade.
     // Then the cloud temporal pass's fresh light and data, its two histories, light, data and offset each, and the light
@@ -1174,7 +1176,10 @@ bool D3DApp::InitDirect3D() {
     const CD3DX12_STATIC_SAMPLER_DESC linearClamp(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
         D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
     CD3DX12_DESCRIPTOR_RANGE lutRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1); // t1..t3
-    CD3DX12_DESCRIPTOR_RANGE materialRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 5); // t5, t6
+    const CD3DX12_DESCRIPTOR_RANGE materialRange[] = {
+        CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 5),
+        CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 97, 0, GardenSrv - MaterialSrv)
+    };
     const CD3DX12_STATIC_SAMPLER_DESC foliageShadowSampler(5,
         D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -1203,7 +1208,7 @@ bool D3DApp::InitDirect3D() {
     params[1].InitAsShaderResourceView(0, 0, D3D12_SHADER_VISIBILITY_VERTEX);
     params[2].InitAsDescriptorTable(1, &lutRange, D3D12_SHADER_VISIBILITY_PIXEL);
     params[3].InitAsShaderResourceView(4, 0, D3D12_SHADER_VISIBILITY_PIXEL);
-    params[4].InitAsDescriptorTable(1, &materialRange); // terrain height and surface shading
+    params[4].InitAsDescriptorTable(_countof(materialRange), materialRange); // terrain height and surface shading
     params[5].InitAsShaderResourceView(7, 0, D3D12_SHADER_VISIBILITY_ALL); // the fine grid's normals, or TuftPrepData for tufts
     params[6].InitAsShaderResourceView(8, 0, D3D12_SHADER_VISIBILITY_VERTEX); // the objects' shapes
     params[7].InitAsDescriptorTable(1, &planetMapRange);
@@ -1267,7 +1272,7 @@ bool D3DApp::InitDirect3D() {
     objectParams[1].InitAsShaderResourceView(0);
     objectParams[2].InitAsUnorderedAccessView(0);
     objectParams[3].InitAsUnorderedAccessView(1);
-    objectParams[4].InitAsDescriptorTable(1, &materialRange);
+    objectParams[4].InitAsDescriptorTable(_countof(materialRange), materialRange);
     objectParams[5].InitAsConstants(sizeof(PlacementConstants) / 4, 1);
     objectParams[6].InitAsUnorderedAccessView(2);
     objectParams[7].InitAsUnorderedAccessView(3);
@@ -1324,7 +1329,7 @@ bool D3DApp::InitDirect3D() {
         adaptationRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 9), velocityRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 10);
     CD3DX12_DESCRIPTOR_RANGE visorEnvRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 11);
     CD3DX12_DESCRIPTOR_RANGE visorWaterRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 12);
-    CD3DX12_ROOT_PARAMETER resolveParams[15];
+    CD3DX12_ROOT_PARAMETER resolveParams[16];
     resolveParams[0].InitAsConstantBufferView(0);
     resolveParams[1].InitAsDescriptorTable(1, &compositeRange, D3D12_SHADER_VISIBILITY_PIXEL);
     resolveParams[2].InitAsDescriptorTable(1, &historyRange, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -1340,6 +1345,7 @@ bool D3DApp::InitDirect3D() {
     resolveParams[12].InitAsDescriptorTable(1, &visorEnvRange, D3D12_SHADER_VISIBILITY_PIXEL);
     resolveParams[13].InitAsConstants(4, 2, 0, D3D12_SHADER_VISIBILITY_PIXEL);
     resolveParams[14].InitAsDescriptorTable(1, &visorWaterRange, D3D12_SHADER_VISIBILITY_PIXEL);
+    resolveParams[15].InitAsShaderResourceView(61, 0, D3D12_SHADER_VISIBILITY_VERTEX); // local weather cover
     mResolveRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(_countof(resolveParams), resolveParams, 1, &linearClamp));
     CD3DX12_DESCRIPTOR_RANGE skyTransportRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4);
     CD3DX12_DESCRIPTOR_RANGE lunarRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,8);
@@ -2354,6 +2360,61 @@ bool D3DApp::InitDirect3D() {
                      float(PlanetRadius), mSettings.cityAssets.empty(), flushCb, &flushStartupUploads);
     flushStartupUploads();
     mCity.ReleaseUploads();
+    // Both terrain and placement read the same optional field. An older terrestrial
+    // bank or any lunar city retains the original occupancy/terrain contract.
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv={};
+        srv.Format=DXGI_FORMAT_R32_TYPELESS;
+        srv.ViewDimension=D3D12_SRV_DIMENSION_BUFFER;
+        srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.Buffer.Flags=D3D12_BUFFER_SRV_FLAG_RAW;
+        srv.Buffer.NumElements=1;
+        const auto file=cityFolder+L"\\gardens.bin";
+        if(mCity.Ready() && GetFileAttributesW(file.c_str())!=INVALID_FILE_ATTRIBUTES) {
+            std::ifstream input(file.c_str(),std::ios::binary);
+            struct Header {
+                char magic[8]; UINT grid,side,pages,instances;
+                float x,y,cell; UINT seed; double lat,lon;
+            } header={};
+            static_assert(sizeof(Header)==56);
+            const auto& g=mCity.LandGrid();
+            if(!input.read(reinterpret_cast<char*>(&header),sizeof(header)) || std::memcmp(header.magic,"CITYGRD2",8)
+                || header.grid!=256 || header.side!=32 || header.pages>65536 || header.seed!=mSettings.seed
+                || header.lat!=mCity.Latitude() || header.lon!=mCity.Longitude()
+                || header.x!=g.x || header.y!=g.y || header.cell!=g.z)
+                throw std::runtime_error("Garden field does not match the loaded city.");
+            const UINT words=65536+header.pages*33*33;
+            std::vector<UINT> pageTable(65536);
+            if(!input.read(reinterpret_cast<char*>(pageTable.data()),pageTable.size()*4))
+                throw std::runtime_error("Incomplete garden field index.");
+            UINT next=65536;
+            for(UINT page:pageTable) if(page) {
+                if(page!=next) throw std::runtime_error("Invalid garden field page.");
+                next+=33*33;
+            }
+            if(next!=words) throw std::runtime_error("Invalid garden field size.");
+            input.seekg(sizeof(header));
+            const UINT bytes=words*4;
+            mCityGardens=CreateBuffer(md3dDevice.Get(),bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
+            constexpr UINT batch=16*1024*1024;
+            auto staging=CreateBuffer(md3dDevice.Get(),std::min(bytes,batch),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+            for(UINT offset=0;offset<bytes;offset+=batch) {
+                const UINT length=std::min(batch,bytes-offset);
+                void* mapped=nullptr;
+                CD3DX12_RANGE none(0,0);
+                Check(staging->Map(0,&none,&mapped),"Garden upload mapping failed.");
+                input.read(static_cast<char*>(mapped),length);
+                staging->Unmap(0,nullptr);
+                if(!input) throw std::runtime_error("Truncated garden field.");
+                mCommandList->CopyBufferRegion(mCityGardens.Get(),offset,staging.Get(),0,length);
+                flushStartupUploads();
+            }
+            auto read=CD3DX12_RESOURCE_BARRIER::Transition(mCityGardens.Get(),D3D12_RESOURCE_STATE_COPY_DEST,ForestColumnRead);
+            mCommandList->ResourceBarrier(1,&read);
+            srv.Buffer.NumElements=words;
+        }
+        md3dDevice->CreateShaderResourceView(mCityGardens.Get(),&srv,cpuDescriptor(GardenSrv));
+    }
     mCharacters.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CharactersSrv, charFolder, HdrFormat, SunFormat, VelocityFormat);
     flushStartupUploads();
     mCharacters.ReleaseUploads();
@@ -3411,7 +3472,12 @@ void D3DApp::Draw() {
     ReadWalkGround();
     if (mStartWalking) {
         WaitForPreviousFrame();
+        // A walking test keeps its authored sightline when the ground probe
+        // places the feet. Ordinary disembarkation still levels the horizon.
+        const bool keepLook=mView==View::Free && !mSettings.tests.empty();
+        const Vec3d look=mCamForward;
         mStartWalking = false; ToggleWalking();
+        if(keepLook && mView==View::Walk && fabs(Dot(look,mCamUp))<.992)mCamForward=look;
     }
 
     LARGE_INTEGER now;
@@ -3668,7 +3734,9 @@ void D3DApp::Draw() {
         | (mView == View::Free ? unsigned(mCameraMode) << 4 : 0u) | (RadioAvailable()?64u:0u)
         | (TransportInView() && !mTransport.CanWalk() ? 128u : 0u) | (mClock<mMissionFarUntil ? 256u : 0u)
         | (mView==View::Walk && mDoorCity && mDoorState!=UINT(-1) ? 512u : 0u)
-        | (mDoorTargetOpen ? 1024u : 0u) | (mDoorSliding ? 2048u : 0u);
+        | (mDoorTargetOpen ? 1024u : 0u) | (mDoorSliding ? 2048u : 0u)
+        | (mHelmetWorn ? 4096u : 0u)
+        | (mSeatAvailable || mSeated ? 8192u : 0u) | (mSeated ? 16384u : 0u);
     if (mView==View::Walk) {
         const unsigned surface=CurrentFootContact().Primary();
         mConstants->coordinateInfo.w=surface<FootContact::Count?surface+1:0;
@@ -5840,8 +5908,9 @@ void D3DApp::Draw() {
         mShip.DrawTwinGlass(mCommandList.Get(), shipTables, dsvHandle, mTwinPlumes);
     }
     mShip.OverlayToRead(mCommandList.Get());
-    const bool walkingOptics = mView == View::Walk && mDiagnosticView == 0;
-    if (walkingOptics && mWeatherVisuals.visor.z > 0.002f)
+    const bool walkingOptics = mView == View::Walk && mHelmetWorn && mDiagnosticView == 0;
+    // Let deposited water drain while the helmet is in hand.
+    if (mView == View::Walk && mWeatherVisuals.visor.z > 0.002f)
         UpdateVisorRain(float(effectsDt), GpuDescriptor(VisorWaterUav));
     else mVisorRainReset = true;
     if (walkingOptics) {
@@ -6243,7 +6312,8 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
     if (!TemporalAA()) wcscat_s(title, L" | sans lissage (T)");
     if (mView == View::Walk) {
         wchar_t walk[128];
-        swprintf_s(walk,L" | marche %.2f m/s | J : vaisseau | Maj : courir | Ctrl : accroupir | H : balancement",Length(mWalkVelocity));
+        swprintf_s(walk,L" | marche %.2f m/s | J : vaisseau | Maj : courir | Ctrl : accroupir | H : balancement | 0 : %s le casque",
+                   Length(mWalkVelocity),mHelmetWorn?L"retirer":L"mettre");
         wcscat_s(title,walk);
     } else if (mView != View::Free) {
         wchar_t lever[64] = L"neutre";
@@ -6514,6 +6584,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (x>=12*s && x<114*s) { ToggleWalking(); return 0; }
                 if (x>=118*s && x<220*s) { ToggleAudio(); return 0; }
                 if (x>=224*s && x<326*s && RadioAvailable()) { RequestRadio(); return 0; }
+                if (x>=330*s && x<432*s && mView==View::Walk) { mHelmetWorn=!mHelmetWorn; return 0; }
             }
         }
         break;
@@ -6658,9 +6729,10 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (wParam == 'J') ToggleWalking();
         if (wParam == 'Y') ToggleAudio();
         if (wParam == VK_RETURN) RequestRadio();
-        if (wParam == 'E' && mView == View::Walk && !mComputerOpen) { if (ToggleNearbyDoor()) return 0; }
+        if (wParam == 'E' && mView == View::Walk && !mComputerOpen) { if (ToggleSeat() || ToggleNearbyDoor()) return 0; }
         if (wParam == VK_SPACE && mView == View::Walk) mWalkJump = true;
         if (wParam == 'H' && mView == View::Walk) mWalkBob = !mWalkBob;
+        if ((wParam=='0' || wParam==VK_NUMPAD0) && mView==View::Walk) { mHelmetWorn=!mHelmetWorn; return 0; }
         if (wParam == 'F') mWireframe = !mWireframe;
         if (wParam == 'G') mMeshFrozen = !mMeshFrozen; // diagnostic: the mesh stops following the camera
         if (wParam == 'R' && mView == View::Free) mFaceted = !mFaceted; // compare with the faceted shading

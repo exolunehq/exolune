@@ -114,12 +114,15 @@ protected:
         GrassReview grass = GrassReview::Off;
         MeadowPalette grassPalette = MeadowPalette::Off;
         bool fixedLocation=false; // sol-fixe pins a terrain landmark to its longitude as weather advances
+        bool shower=false; // averse exercises local precipitation at this test stop
         // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
         // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
         const Mission::Definition* mission=nullptr; bool airborne=false; int missionPadValues[2]={0,0}; double missionPad[2][4]={}; };
     std::vector<TestView> mTests;
     HWND mTestsWnd = nullptr;
     std::wstring mTestLabel;
+    bool mTestShower=false;
+    Vec3d mTestShowerOrigin={};
     void ReadTests();
     void CreateTestsWindow();
     void GoToTest(size_t index);
@@ -471,6 +474,7 @@ protected:
     static const UINT MaterialSize = 1024;
     static const UINT MaterialMips = 11;  // 1024 down to 1
     ComPtr<ID3D12Resource> mMaterials[2];
+    ComPtr<ID3D12Resource> mCityGardens; // Optional sparse land-use field of the terrestrial city.
 
     // Atmosphere tables, computed once at startup: transmittance, multiple scattering, sky irradiance.
     ComPtr<ID3D12Resource> mAtmosphereLuts[3];
@@ -922,7 +926,12 @@ protected:
     void ApplyCityWalking();
     void ConstrainCityWalking(Vec3d& next);
     void UpdateCityDoors(float dt);
+    XMFLOAT2 UpdateCityShelter(float wetness);
     bool ToggleNearbyDoor();
+    bool ToggleSeat();
+    bool mSeatAvailable=false,mSeated=false;
+    Vec3d mSeatEye={},mSeatForward={};
+    double mSeatBlend=0,mSeatYaw=0;
     City* mDoorCity = nullptr;
     UINT mDoorState = UINT(-1);
     bool mDoorTargetOpen = false, mDoorSliding = false;
@@ -1009,8 +1018,13 @@ protected:
         UINT seed, kind;
         float leafCeiling, cloudExtinction;
         XMFLOAT4 snowState; // falling snow, snow dryness [0..1], synchronized wind gust, reserved
+        XMFLOAT4 roofGrid, wearer; // city roof sampling, head acceleration xy, visor exposure, enclosure
     } mWeatherVisuals = {};
-    static_assert(sizeof(WeatherVisualFrame) == 24 * sizeof(float));
+    static_assert(sizeof(WeatherVisualFrame) == 32 * sizeof(float));
+    XMFLOAT2 mCityShelter={};
+    bool mHelmetWorn=true;
+    Vec3d mLastGaze={},mGazeRate={};
+    float mGlassWetness=0;
     struct Storm {
         Vec3d source = {};
         double chargeNeeded = 2.4, age = -1;
@@ -1047,6 +1061,7 @@ protected:
     uint32_t mDownwashUploaded = 0;
     bool mWeatherFilterValid = false;
     FootContact CurrentFootContact() const;
+    bool CityFootContact(FootContact& contact) const;
     bool mWorldPending = false, mWorldValid = false, mWorldWeatherValid = false;
     D3D12_GPU_DESCRIPTOR_HANDLE mWorldTectonics = {}, mWorldPlanet = {}, mWorldClouds = {}, mWorldMaterials = {};
     Vec3d mWorldProbePos = {};

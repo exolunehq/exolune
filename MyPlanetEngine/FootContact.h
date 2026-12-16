@@ -4,10 +4,13 @@
 #include <cmath>
 #include "SurfaceWeights.hlsli"
 enum class FootSurface { Soil, Grass, Gravel, Rock, Sand, Snow, Count };
+// The dry impact bank supplies the transient. The supporting deck colours its resonance.
+enum class FootDeck { Natural, Paving, Wood, Metal };
 struct FootContact {
     static constexpr unsigned Count=unsigned(FootSurface::Count);
     std::array<float,Count> shares = {};
     float wetness=0.0f;
+    FootDeck deck=FootDeck::Natural;
     FootContact() = default;
     explicit FootContact(FootSurface surface) { if (unsigned(surface)<Count) shares[unsigned(surface)]=1.0f; }
     explicit FootContact(const SurfaceWeights& w) : shares{{w.soil,w.grass,w.gravel,w.rock,w.sand,w.snow}} {}

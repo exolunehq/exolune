@@ -211,6 +211,7 @@
     <ClInclude Include="Ocean.h" />
     <ClInclude Include="Ship.h" />
     <ClInclude Include="City.h" />
+    <ClInclude Include="CityFurniture.inl" />
     <ClInclude Include="Characters.h" />
     <ClInclude Include="CharactersInternal.h" />
     <ClInclude Include="Gameplay.h" />
@@ -368,7 +369,7 @@
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>ColdHabitat.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;RiverBank.hlsli;WaterGuardTerrain.hlsli;Planet.hlsli;Materials.hlsli;SurfaceLighting.hlsli;Atmosphere.hlsli;Shadows.hlsli;Vegetation.hlsli;ShoreVegetation.hlsli;HabitatReview.hlsli;BeachSediment.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;RiverBank.hlsli;WaterGuardTerrain.hlsli;Planet.hlsli;Materials.hlsli;SurfaceLighting.hlsli;Atmosphere.hlsli;Shadows.hlsli;Vegetation.hlsli;ShoreVegetation.hlsli;HabitatReview.hlsli;BeachSediment.hlsli;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="WaterSsrResolve.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
@@ -454,26 +455,26 @@
       <EntryPointName>CountMasked</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantCandidates.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;CityLand.hlsli;ObjectPlacement.hlsl;WoodlandPlantSupport.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CullMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantGround.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;CityLand.hlsli;ObjectPlacement.hlsl;WoodlandPlantSupport.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>GroundMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ForestTileBuild.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;CityLand.hlsli;ObjectPlacement.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>BuildForestPage</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantPlacement.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;WoodlandPlantSupport.hlsli;RiverBank.hlsli;HabitatReview.hlsli;DrylandCrowns.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;WoodlandPlantSupport.hlsli;RiverBank.hlsli;HabitatReview.hlsli;DrylandCrowns.hlsli;CityLand.hlsli;ObjectPlacement.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
@@ -565,7 +566,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShader.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -574,7 +575,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderScreen.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -583,7 +584,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderFar.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -591,7 +592,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderMid.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -599,7 +600,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderDry.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -607,7 +608,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderDryNear.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -615,7 +616,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderDryScreen.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -631,7 +632,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderNear.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -640,7 +641,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderScreenNear.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -649,7 +650,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShaderDiagnostic.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;ShingleRelief.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;PixelShader.hlsl;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -794,14 +795,14 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ObjectPlacement.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;RiverBank.hlsli;HabitatReview.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;RiverBank.hlsli;HabitatReview.hlsli;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="ObjectCandidates.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;CityLand.hlsli;ObjectPlacement.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>CullMain</EntryPointName>
@@ -829,7 +830,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TuftVertex.hlsl">
-      <AdditionalInputs>HabitatReview.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>HabitatReview.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;ObjectVertex.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>VSMain</EntryPointName>
@@ -1396,13 +1397,13 @@
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CullMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;CityLand.hlsli;ObjectPlacement.hlsl;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessObjectPlacement.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;CityLand.hlsli;ObjectPlacement.hlsl;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="AirlessObjectPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>5.0</ShaderModel><EntryPointName>PSMain</EntryPointName>

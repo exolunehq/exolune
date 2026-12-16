@@ -2,6 +2,13 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-15 · City gardens and pedestrian contact, local review**
+
+- The V5 review uses variable-width paths, fitted thresholds and a sparse 32-interval field per land cell. Clearance controls short turf, gravel, planted beds and canopy admission across the city boundary. The 11.6 m cell gives a 0.3625 m interval.
+- The player uses a 0.28 m wall radius and a 0.21 m furniture radius. Seat reach is 1.65 m. The exposure grid covers 80 m at 0.25 m intervals.
+- The [review route](../tools/tests/2026-12-15.txt) uses a local shower on its last five stops. No global climate, relief or seed setting changes.
+- Load the parent bank to restore its layout, furniture lists and occupancy mask. Use the parent executable to restore the previous interactions. The review remains outside the published default bank.
+
 **2026-12-12 · Ship thruster downwash, convective dust devils, snow whirls and atmosphere/particle performance pass**
 
 - Added a world-space double-precision Lagrangian downwash simulation (`DownwashSim.h`) driven by exact per-ship nozzle positions and exhaust axes (`D3DApp.cpp`: main, ventral support, retro and all small RCS translation/attitude jets across Chasseur, Classique, Transport V9 and legacy Navette, plus fast low-pass wingtip wake vortices).

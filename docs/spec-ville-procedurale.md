@@ -1,5 +1,15 @@
 **Generated architecture and solarpunk settlements**
 
+## Pedestrian contact and gardens
+
+- The [city review recipe](../tools/city/README.md#pedestrian-review-bank) starts from a cooked parent. It preserves building geometry, support surfaces, all LODs, material slots and source hashes.
+- Fit the last apron under the sampled lip of the first opaque tread. Keep the curb off that lip. Leave the facade on its normal before turning toward the network. A terminal has separate flight and public gates.
+- Vary access width by use. Reserve a place to wait beside busier doors. Keep benches and planting islands outside through routes.
+- Rasterize the union of actual walking triangles and occupied footprints. Sample continuous clearance, mowing, beds and tree allowance across shared page borders. The renderer falls back to the original mask on banks without `gardens.bin`.
+- Group public waiting seats separately from private lounges. Reject unsupported seats or placements that exceed the space reserved for the original group. Move the setting with its table when clearing a double lounge.
+- Resolve walls, moving leaves and solid furnishings in their actual storey. Derive local vertical contact spans at 7 cm spacing from the first mesh level. Query the placed transform independently of visual LOD.
+- Check both directions after furnishing. A door that swings across a corridor must be closed to use the space behind it.
+
 **Scope and status**
 
 - The first settlement prioritizes building exteriors and pedestrian spaces.
