@@ -69,13 +69,14 @@ void Characters::PreparePlayer(const std::vector<RestVertex>& vertices,std::vect
             minX=std::min(minX,v.pos[0]);maxX=std::max(maxX,v.pos[0]);
             minZ=std::min(minZ,v.pos[2]);maxZ=std::max(maxZ,v.pos[2]);
         }
-        const RestVertex* bins[4*8]={};
+        constexpr int columns=8,rows=16;
+        const RestVertex* bins[columns*rows]={};
         for(uint32_t j=0;j<m.vertexCount;++j){
             const auto& v=vertices[m.firstVertex+j];
             if(!boot(v))continue;
-            const int x=std::min(3,int(4*(v.pos[0]-minX)/std::max(maxX-minX,.001f)));
-            const int z=std::min(7,int(8*(v.pos[2]-minZ)/std::max(maxZ-minZ,.001f)));
-            auto& bin=bins[4*z+x];
+            const int x=std::min(columns-1,int(columns*(v.pos[0]-minX)/std::max(maxX-minX,.001f)));
+            const int z=std::min(rows-1,int(rows*(v.pos[2]-minZ)/std::max(maxZ-minZ,.001f)));
+            auto& bin=bins[columns*z+x];
             if(!bin||v.pos[1]<bin->pos[1])bin=&v;
         }
         for(const auto* v:bins)if(v)mImpl->playerSoles[side].push_back(*v);
@@ -217,7 +218,17 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
         // rotations share one axis, so upstream bends preserve that axis.
         // The leg solve below refreshes the shoulders before arm IK.
         using namespace ozz::math;
-        const auto bend=f.pilot.posture.bend*f.seat;
+        auto bend=f.pilot.posture.bend*f.seat;
+        if(transfer){
+            bend.x+=f.stepLean;
+            // Look towards the panel before the legs turn in. Shift
+            // weight to the right as the left carrier settles into place.
+            const double brace=PlayerBodyFrame::Ease((f.seat-.05)/.33);
+            bend.y-=.40*brace*(1.-V9Station::Swivel(f.seat));
+            const double clear=V9Station::CarrierClearance(f.seat,.35);
+            bend.x+=.14*brace*clear;
+            bend.z+=.22*PlayerBodyFrame::Ease((f.seat-.35)/.42)*clear;
+        }
         const double angle=Length(bend);
         if(angle>1.e-8){
             const auto axis=simd_float4::Load(float(bend.x),float(bend.y),float(bend.z),0);
@@ -243,20 +254,42 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     // the stance recenter before we shift weight to the seat.
     const double flank=transfer?PlayerBodyFrame::Ease((Dot(f.foot-f.seatBase,across)-.125)/.25)*
         (1.-PlayerBodyFrame::Ease((advanceToSeat+.34)/.66)):0.;
-    const Vec3d hips=stance+across*(flank*.060)-(across*.055+f.seatForward*.193)*passage;
-    // Lead with the hip in the narrow gap, then sit back to leave room
-    // for the knees below the panel while the feet move to the pedals.
-    const double lead=.035*passage*(1.-PlayerBodyFrame::Ease((f.seat-.16)/.21));
-    const double settle=transfer?.024*4.*f.seat*(1.-f.seat):0.;
-    const Vec3d base=hips+(f.seatBase-hips)*f.seat+f.seatForward*(lead-settle);
+    // Step clear of the hinge while the trailing arm goes past it.
+    const double passWide=transfer?PlayerBodyFrame::Ease((advanceToSeat+.30)/.29)*
+        (1.-PlayerBodyFrame::Ease((advanceToSeat-.02)/.28)):0.;
+    const Vec3d hips=stance+across*(flank*.060+.080*passWide)-(across*.055+f.seatForward*.193)*passage;
+    // Load the cushion while the boots still support the turn. From
+    // contact onwards the yaw pivots around the fixed hip joint.
+    const double seatLoad=transfer?V9Station::SitWeight(f.seat):f.seat;
+    const double turnedOut=transfer?seatLoad*(1.-V9Station::Swivel(f.seat)):0.;
+    const double lead=.104*passage*(1.-PlayerBodyFrame::Ease((f.seat-.16)/.21));
+    const Vec3d base=hips+(f.seatBase-hips)*seatLoad+f.seatForward*lead;
     // The pilot anchor includes the hip height. Ordinary furniture gives
     // floor height plus the measured 10.5 cm hip-to-cushion offset.
-    const double low=mix(.979,.925,walking)-.565*crouch;
-    const double pelvis=pilot?low*(1.-f.seat):mix(low,f.cushion+.105,f.seat);
-    const double sway=(hip.x-.011)*(.14+.58*walking)*(1-f.seat);
+    const double low=transfer?f.standingHip:mix(.979,.925,walking)-.565*crouch;
+    const double pelvis=pilot?low*(1.-seatLoad):mix(low,f.cushion+.105,f.seat);
+    const double sway=(hip.x-.011)*(.14+.58*walking)*(1.-seatLoad);
     double height=pelvis-hip.y;
     BodyChain legs[2]={{rig.thighL,rig.calfL,rig.footL},{rig.thighR,rig.calfR,rig.footR}};
     double drop=0;
+    // Read the lowest weighted tread after the knee and ankle turn.
+    // The heels belong partly to the lower legs on this skeleton.
+    auto soleDepth=[&](int i,const XMFLOAT3& ankle){
+        double sole=0;
+        for(const auto& v:p.playerSoles[i]){
+            const auto rest=ozz::math::simd_float4::Load(v.pos[0],v.pos[1],v.pos[2],1.f);
+            double h=0;
+            for(int j=0;j<4;++j){
+                if(v.weights[j]<=0)continue;
+                const int k=v.joints[j];
+                const auto transform=p.models[m.meshToOzz[k]]*LoadColumnMajor(m.invBind[k].c);
+                h+=v.weights[j]*ozz::math::GetY(ozz::math::TransformPoint(transform,rest));
+            }
+            sole=std::max(sole,ankle.y-h);
+        }
+        return sole;
+    };
+    double deckWeight[2]={},soleHeight[2]={};
     for(int i=0;i<2;++i){
         auto& leg=legs[i];
         if(pilot&&!transfer){
@@ -292,20 +325,7 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
         }else lock.fixed=false;
         const double floor=f.HeightAt(point)-Dot(base-f.foot,f.up);
         const double lift=walking*.13*std::sin(3.141592653589793*swing);
-        // Estimate ankle clearance from this phase of the clip. This
-        // small CPU proxy follows heel roll and toe-off without readback.
-        double sole=0;
-        for(const auto& v:p.playerSoles[i]){
-            const auto rest=ozz::math::simd_float4::Load(v.pos[0],v.pos[1],v.pos[2],1.f);
-            double h=0;
-            for(int j=0;j<4;++j){
-                if(v.weights[j]<=0)continue;
-                const int k=v.joints[j];
-                const auto transform=p.models[m.meshToOzz[k]]*LoadColumnMajor(m.invBind[k].c);
-                h+=v.weights[j]*ozz::math::GetY(ozz::math::TransformPoint(transform,rest));
-            }
-            sole=std::max(sole,ankle.y-h);
-        }
+        const double sole=soleDepth(i,ankle);
         const double y=ClampD(sole,.025,.225)+floor+mix(lift,std::max(0.,.080-sole),f.passArm[i]);
         leg.target={float(hip.x+Dot(point-base,left)-sway),float(y-height),float(hip.z+Dot(point-base,ahead))};
         if(transfer){
@@ -322,43 +342,37 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
             pedal.inward=axes(pedal.inward);
             XMFLOAT3 end;
             p.pedals[i].Place(pedal,hip,end,leg.original);
-            // Plant beside the seat facing the turn. Slide the leading
-            // boot across the clear strip between the rails and the mast
-            // before advancing onto the pedal. The other foot follows.
-            const double guided=PlayerBodyFrame::Ease((advanceToSeat+.425)/.75);
-            const double t=PlayerBodyFrame::Ease((f.seat-(i?0.:.135))/(i?.82:.825));
-            const double advance=PlayerBodyFrame::Ease((f.seat-(i?.60:.16))/(i?.33:.74));
-            const Vec3d stepOut=axes({i?.364:.594,0,i?.412:.314});
-            // Hold the toe clear of the last rib until the boot has
-            // turned onto the slope. Set the sole down heel first.
-            const double landing=PlayerBodyFrame::Ease((f.seat-.79)/.195);
-            const double toeLift=i?.018*landing*(1.-landing):0.;
-            const double arc=(i?.070:.042)*4.*t*(1.-t)+.044*4.*guided*(1.-guided)+toeLift;
+            // Plant the right heel in the footwell before the cushion
+            // takes weight. The outside boot remains on the deck until
+            // the hip is supported. Both feet then fit the live pedals.
+            const double guided=f.deckGuide;
+            const double pivot=f.seat-V9Station::OnCushion;
+            const double t=PlayerBodyFrame::Ease((pivot-(i?0.:.05))/(i?.345:.445));
+            const double advance=i?PlayerBodyFrame::Ease((pivot-.27)/.16):t;
+            const auto stepOut=axes(f.deckSteps[i]);
+            const double arc=(i?.036:.052)*4.*t*(1.-t)+stepOut.y*(1.-t);
+            soleHeight[i]=arc;
+            deckWeight[i]=guided*(1.-t);
             const double x0=hip.x+Dot(d,left)-sway+stepOut.x;
             const double z0=hip.z+Dot(d,ahead)+stepOut.z;
             const double dx=end.x-x0,dz=end.z-z0;
             const double along=dx*Dot(f.seatForward,left)+dz*Dot(f.seatForward,ahead);
-            const double lead=(advance-t)*along;
+            const double lead=(advance-t)*along-(i?.009:0.)*4.*t*(1.-t);
 
-            // Reuse the fitted pedal sole on level decking. Pitch the
-            // whole boot up towards the tread only after the lateral step.
             PilotContact deck{};
-            deck.reach={side*(i?.12:.094),0,1};
+            deck.reach={side*(i?.12:.094)-(i?.21:.085)*turnedOut,i?f.toeLift:0.,1};
             deck.inward={0,1,0};
             XMFLOAT3 flat;
             ozz::math::SimdQuaternion upright;
             p.pedals[i].Place(deck,hip,flat,upright);
-            const double pitch=PlayerBodyFrame::Ease((f.seat-(i?.395:.427))/(i?.49:.48));
+            const double pitch=PlayerBodyFrame::Ease((pivot-(i?.155:.215))/.255);
             leg.original.xyzw=XMQuaternionSlerp(upright.xyzw,leg.original.xyzw,float(pitch));
-            leg.BlendOrientation(p.models[leg.end],float(bootGuide));
+            leg.BlendOrientation(p.models[leg.end],float(std::max(guided,bootGuide)));
 
-            // The two treads have different contributions from the calf.
-            // Account for their measured depth when flat, then unload them.
-            const double floorHeight=flat.y-hip.y+(i?.017:.004);
+            const double floorHeight=flat.y-hip.y+.022;
             const double startY=Dot(f.foot-base,f.up)+floorHeight-height;
-            const double plant=leg.target.y+(floorHeight-ClampD(sole,.025,.225))*bootGuide;
             leg.target={float(mix(leg.target.x,mix(x0,end.x,t)+lead*Dot(f.seatForward,left),guided)),
-                        float(mix(plant,mix(startY,end.y,pitch)+arc,guided)),
+                        float(mix(leg.target.y,mix(startY,end.y,pitch)+arc,guided)),
                         float(mix(leg.target.z,mix(z0,end.z,t)+lead*Dot(f.seatForward,ahead),guided))};
         }
         const auto thigh=JointPoint(p.models[leg.start]);
@@ -368,20 +382,41 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     }
     // Preserve the seat constraint. Only the standing pelvis follows uneven
     // support, with a bounded correction before the knee solve.
-    drop=std::min(drop,.16)*(1.-f.seat);
+    drop=std::min(drop,.16)*(1.-seatLoad);
     height-=drop;
-    for(int i=0;i<2;++i){
-        legs[i].target.y+=float(drop);
-        const auto k=V9Station::KneePole;
-        // Keep the pole in the pelvis frame while turning back to the
-        // aisle. A cabin-space pole would twist the knee across the shin.
-        const double stancePole=transfer?mix(.15,.02,bootGuide):.15;
-        const float side=float(mix(stancePole,k.x,pilot?f.seat:0.));
-        const XMFLOAT3 pole={i?-side:side,float(k.y),float(k.z)};
-        legs[i].Solve(p.locals,p.models,pole,1.f,pilot);
+    for(auto& leg:legs)leg.target.y+=float(drop);
+    auto solveLegs=[&](){
+        for(int i=0;i<2;++i){
+            const auto k=V9Station::KneePole;
+            // Keep the pole in the pelvis frame while turning back to the
+            // aisle. A cabin-space pole would twist the knee across the shin.
+            const double stancePole=transfer?mix(.15,.02,bootGuide):.15;
+            const float side=float(mix(stancePole,k.x,pilot?f.seat:0.)+turnedOut*(i?.105:.08));
+            const XMFLOAT3 pole={i?-side:side,float(k.y),float(k.z)};
+            legs[i].Solve(p.locals,p.models,pole,1.f,pilot);
+        }
+        if(!forwardKinematics())return false;
+        for(auto& leg:legs)leg.Orient(p.locals,p.models[leg.end]);
+        return true;
+    };
+    if(!solveLegs())return false;
+    if(transfer){
+        // Fit the loaded sole to the deck with the actual skin. A second
+        // two-bone solve preserves leg lengths while correcting heel roll.
+        for(int pass=0;pass<2;++pass){
+            if(!forwardKinematics())return false;
+            bool adjust=false;
+            for(int i=0;i<2;++i){
+                auto& leg=legs[i];
+                const auto ankle=JointPoint(p.models[leg.end]);
+                const double bottom=ankle.y-soleDepth(i,ankle)+height+Dot(base-f.foot,f.up);
+                const double error=(soleHeight[i]-bottom)*deckWeight[i];
+                if(std::abs(error)>.00025){leg.target.y+=float(error);adjust=true;}
+            }
+            if(!adjust)break;
+            if(!solveLegs())return false;
+        }
     }
-    if(!forwardKinematics())return false;
-    for(auto& leg:legs)leg.Orient(p.locals,p.models[leg.end]);
     // Clear the armrests during the load transfer. In a cockpit the grip
     // frames own the wrists at every deflection, including during free look.
     const float contact=pilot?std::max(hands[0],hands[1]):float(PlayerBodyFrame::Ease((f.seat-.12)/.50));
@@ -400,17 +435,37 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
                 const double side=i?-1.:1.;
                 const double flare=.8*std::max(0.,-side*f.pilot.posture.bend.y);
                 const double tuck=transfer?1.-PlayerBodyFrame::Ease(f.seat/.69):0.;
+                float c=1.f,s=0.f;
+                double wide=0.;
                 if(transfer){
                     p.grips[i].Transfer(hip,i,f.seat,arm.target,arm.original);
+                    if(i==1){
+                        // Lift the wrist around the moving thigh before
+                        // drawing it in to pass the carrier.
+                        arm.target.x-=.36f*(1.f-hands[i]*hands[i]);
+                    }else{
+                        // Carry the free wrist with the leaning chest.
+                        arm.target.z+=float(.22*f.stepLean);
+                        // Lead the turn with the left arm. Aim the wrist,
+                        // palm and elbow towards the same panel direction.
+                        const double align=PlayerBodyFrame::Ease((f.seat-.03)/.28);
+                        const double angle=align*std::atan2(Dot(f.seatForward,left),Dot(f.seatForward,ahead));
+                        c=float(std::cos(angle));s=float(std::sin(angle));
+                        const float x=arm.target.x-hip.x,z=arm.target.z-hip.z;
+                        arm.target.x=hip.x+c*x+s*z;
+                        arm.target.z=hip.z+c*z-s*x;
+                        const auto yaw=XMQuaternionRotationNormal(XMVectorSet(0,1,0,0),float(angle));
+                        arm.original.xyzw=XMQuaternionMultiply(arm.original.xyzw,yaw);
+                        wide=PlayerBodyFrame::Ease((f.seat-.02)/.40)*V9Station::CarrierClearance(f.seat,.38);
+                    }
                     arm.BlendOrientation(p.models[arm.end],hands[i]);
                 }
                 // Bring the right elbow forward while rounding the hinge.
                 // The left sleeve clears the lid as the lever comes down.
-                const double wide=transfer && !i ? PlayerBodyFrame::Ease((f.seat-.36)/.27)*
-                    (1.-PlayerBodyFrame::Ease((f.seat-.74)/.26)):0.;
-                const double swing=i?-1.14*tuck:-.32*tuck+.42*wide;
-                arm.Solve(p.locals,p.models,{float(side*(e.x+flare+swing)),float(e.y-.36*tuck+.90*wide),
-                          float(e.z+.66*tuck+.90*wide)},hands[i],true);
+                const double swing=i?-.57*tuck:-.32*tuck+.42*wide;
+                const double px=side*(e.x+flare+swing),pz=e.z+.66*tuck+1.14*wide-(i?.72*turnedOut:0.);
+                arm.Solve(p.locals,p.models,{float(c*px+s*pz),float(e.y-.36*tuck+.92*wide),
+                          float(c*pz-s*px)},hands[i],true);
                 continue;
             }
             const auto knee=JointPoint(p.models[legs[i].mid]);

@@ -19,6 +19,7 @@ void Same(const Pose& a,const Pose& b) {
           +std::abs(a.roll-b.roll)<1.e-7,"look jump");
     Check(std::abs(a.load-b.load)<1.e-7 && std::abs(a.height-b.height)<1.e-7,"seat jump");
     Check(std::abs(a.open-b.open)+std::abs(a.reach-b.reach)<1.e-7,"armrest or hand jump");
+    Check(std::abs(std::remainder(a.heading-b.heading,2.*Aft))<1.e-7,"hip direction jump");
 }
 
 void Sweep(double dt,bool entering,bool manual,double distance,double turn) {
@@ -99,7 +100,22 @@ void TransferBody(double dt) {
             Body(f,pose,world(pose.foot),0.);
             f.look=Rotate(f.seatForward,f.up,pose.yaw)*std::cos(pose.pitch)+f.up*std::sin(pose.pitch);
             tick(pose.foot);
-            if(f.seat==0)Check(Dot(body.heading,f.transferForward)>.999,"gaze turned the walking feet");
+            Check(Dot(body.heading,f.transferForward)>.999,"automatic alignment turned the pelvis early");
+            const auto weight=V9Station::SitWeight(pose.load);
+            const auto swivel=V9Station::Swivel(pose.load);
+            Check(weight==1. || swivel==0.,"legs swung in before sitting");
+            const auto left=f.deckSteps[0],right=f.deckSteps[1];
+            Check(std::min(left.y,right.y)<1.e-6,"both boots airborne on the approach");
+            if(pose.load>0. && swivel==0.){
+                Check(std::abs(right.x)<.13 && right.z>.43 && right.y<1.e-6,
+                      "right boot must be inside on the deck before loading the seat");
+                Check(left.x>.49 && left.z<.30 && left.y<1.e-6,"left foot left the aisle too early");
+            }
+            if(std::abs(pose.load-V9Station::OnCushion)<.025){
+                Check(pose.heading<-.38 && pose.heading>-.56 && pose.open==1.,
+                      "hips must face between both planted feet at contact");
+                Check(std::abs(pose.eye.z-cycle.pilot.eye.z)<.09,"eye stays high as legs pivot");
+            }
         }
         f.transferForward={};
         if(entering){

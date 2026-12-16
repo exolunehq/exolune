@@ -1,5 +1,17 @@
 # Pilot station history
 
+**2026-12-16 · Both boots outside the chair**
+
+- The [first seated pivot](../../tools/tests/2026-12-16-pivot-v9.txt) kept the pelvis at 43° to port until contact. Both boots then swung into the footwell. The user saw a crouching hop at the start.
+- During the approach both legs shared a lift of up to 44 mm. At 60 Hz the nearest sole was more than 10 mm off the deck for about a second. The earlier contact check covered only the last half-second of the descent.
+- The [foot-first entry](../recherche-poste-pilote.md#aisle-and-pilot-chair) gives each boot its own swing. On the 60 Hz entry the peak gap to the nearer tread fell from 30.9 to 5.3 mm. The right boot settled at frame 106, the pelvis at 151 and the left boot began to come in at 156. Frame 0 is the standing marker.
+- Shortening the outside step by 63 mm left just 66 mm between the ankles on the turning hip axis. Keep the longer step and lead the weight shift with the torso.
+
+**2026-12-16 · Turning during the descent**
+
+- In `1611e19` both knees began facing the instruments as the hips slid towards the seat. The left housing lowered from 55% to 92% load. The [first route](../../tools/tests/2026-12-16-geste-v9.txt) reproduced the movement in both directions.
+- The [side entry](../recherche-poste-pilote.md#aisle-and-pilot-chair) separates taking weight from turning. The contact test follows the bottom of the weighted boots to catch heel compression missed by an ankle-only check.
+
 **2026-12-16 · Fixed pilot armrest**
 
 - The first walkable V9 packet was `3cca059117fd1491ac62a7518b6bf921d9c63c2d2f4df3dae9c18862f13be43c`.
