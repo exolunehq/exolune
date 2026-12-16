@@ -1,5 +1,6 @@
 #include "D3DApp.h"
 #include "GpuHelpers.h"
+#include "SeatMotion.h"
 #include <fstream>
 #include <cstring>
 
@@ -122,8 +123,9 @@ void D3DApp::ApplyCityWalking() {
     }
     // A single grid cell can cross a stairwell or two different storeys. Resolve
     // the actual deck at every substep, including on initial disembarkation.
-    mWalkTerrain.support=[this,city,centre,origin,k](double x,double y,double& height){
-        const Vec3d offset=mWalkPatchCentre-origin+mWalkPatchX*x+mWalkPatchY*y;
+    const Vec3d patchOrigin=mWalkPatchCentre-origin;
+    mWalkTerrain.support=[this,city,centre,patchOrigin,k](double x,double y,double& height){
+        const Vec3d offset=patchOrigin+mWalkPatchX*x+mWalkPatchY*y;
         const double foot=mView==View::Walk?mWalker.elevation:
             std::max(height,Length(mCamPos-centre)-city->Radius()-Walker::Eye);
         // Resolve curbs and overlapping treads at the foot. Interpolating
@@ -137,6 +139,8 @@ void D3DApp::ApplyCityWalking() {
 }
 
 void D3DApp::ConstrainCityWalking(Vec3d& next) {
+    // The vehicle floor already resolved the apron below the first risers.
+    if(mWalkTerrain.fixture && mWalkTerrain.fixture(mWalker.x,mWalker.y,mWalker.elevation).support)return;
     Vec3d centre;City* city=CityAt(mWalkFoot,centre);
     if(!city)return;
     const Anchor k=AnchorOf(*city);const double radius=city->Radius();
@@ -146,7 +150,8 @@ void D3DApp::ConstrainCityWalking(Vec3d& next) {
     double x=Dot(wanted,k.east),y=Dot(wanted,k.north);
     const bool hit=city->ResolveMovement(Dot(old,k.east),Dot(old,k.north),x,y,mWalker.elevation);
     if(hit){
-        next=Normalize(origin+k.east*x+k.north*y);
+        // Invert the tangent projection exactly. Renormalising a flat point drifts towards the city on every hit.
+        next=Normalize(k.up*std::sqrt(radius*radius-x*x-y*y)+k.east*x+k.north*y);
         const Vec3d foot=next*radius-(mWalkPatchCentre-centre);
         mWalker.x=Dot(foot,mWalkPatchX);mWalker.y=Dot(foot,mWalkPatchY);
         mWalker.vx=mWalker.vy=0;
@@ -198,6 +203,8 @@ void D3DApp::ExportCityGround(D3D12_GPU_DESCRIPTOR_HANDLE tectonics) {
 
 XMFLOAT2 D3DApp::UpdateCityShelter(float wetness) {
     mWeatherVisuals.roofGrid={};
+    bool inside=false;
+    if(OnShuttle(&inside) && inside)return {1.f,.82f};
     if(!mCity.Ready() || NearMoon(mCamPos))return {};
     const Anchor k=AnchorOf(mCity);
     const Vec3d up=Normalize(mCamPos);
@@ -217,6 +224,7 @@ void D3DApp::UpdateCityDoors(float dt) {
     mDoorState = UINT(-1);
     mDoorTargetOpen = false;
     mDoorSliding = false;
+    if (UpdateCabin(dt)) return;
     if (mView != View::Walk) return;
     Vec3d centre;
     City* city = CityAt(mCamPos, centre);
@@ -233,11 +241,36 @@ void D3DApp::UpdateCityDoors(float dt) {
     if (!q.found) {
         if(city!=&mCity || !mWalker.grounded || !mWalkPatchValid || mWalker.eye<Walker::Eye-.05)return;
         const Vec3d base=(Normalize(mWalkFoot-centre)-k.up)*radius;
-        const auto seat=city->FindSeat(Dot(base,k.east),Dot(base,k.north),mWalker.elevation,forward);
+        const Vec3d start={Dot(base,k.east),Dot(base,k.north),0};
+        const auto seat=city->FindSeat(start.x,start.y,mWalker.elevation,forward);
         if(!seat.found)return;
+        // Approach from the seat's clear side with the whole chair still
+        // solid. Keep both support and standing headroom along that path.
+        auto fromStart=[&](Vec3d point){return k.east*(point.x-start.x)+k.north*(point.y-start.y);};
+        auto clear=[&](Vec3d a,Vec3d b){
+            double x=b.x,y=b.y;
+            if(city->ResolveMovement(a.x,a.y,x,y,mWalker.elevation))return false;
+            const int count=std::max(1,int(std::ceil(Length(b-a)/.20)));
+            for(int i=1;i<=count;++i){
+                const Vec3d delta=fromStart(a+(b-a)*(double(i)/count));
+                double h,sx,sy,ceiling;
+                if(!mWalkTerrain.Sample(mWalker.x+Dot(delta,mWalkPatchX),mWalker.y+Dot(delta,mWalkPatchY),
+                                        h,sx,sy,ceiling) || ceiling-h<Walker::Eye ||
+                   std::abs(h-mWalker.elevation)>Walker::MaxStep)return false;
+            }
+            return true;
+        };
+        Vec3d corner,approach;
+        if(!SeatMotion::Fit(start,{seat.contact.x,seat.contact.y,0},{seat.forward.x,seat.forward.y,0},
+                            clear,corner,approach))return;
+        mSeatCorner=mWalkFoot+fromStart(corner);
+        mSeatApproach=mWalkFoot+fromStart(approach);
         Vec3d east,north,up;
         mSeatAvailable=CityPoint(-1,seat.eye.x,seat.eye.y,seat.eye.z,mSeatEye,east,north,up);
         mSeatForward=east*seat.forward.x+north*seat.forward.y;
+        mSeatBase=mSeatEye-up*(seat.eye.z-seat.ground);
+        mSeatCushion=seat.contact.z-seat.ground;
+        if(mCharacters.HasPlayerBody())mSeatEye=mSeatEye+mSeatForward*.12;
         return;
     }
     mDoorCity = city;
@@ -252,6 +285,7 @@ bool D3DApp::ToggleSeat() {
     if(mSeated){mSeated=false;return true;}
     if(!mSeatAvailable||!mWalker.grounded||mSeatBlend>0)return false;
     const Vec3d up=SurfaceUp(mWalkFoot);
+    mSeatPitch=SeatMotion::Pitch(mCamForward,up);
     mSeatYaw=std::atan2(Dot(Cross(mCamForward,mSeatForward),up),
                         Dot(mCamForward,mSeatForward)-Dot(mCamForward,up)*Dot(mSeatForward,up));
     mSeated=true;mSeatAvailable=mWalkJump=false;

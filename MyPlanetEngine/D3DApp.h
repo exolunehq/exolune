@@ -30,6 +30,7 @@
 #include "FlightComputer.h"
 #include "Climate.h"
 #include "WalkController.h"
+#include "V9Transfer.h"
 #include "FlightContact.h"
 #include "TerrainFoldGrid.h"
 #include "AirlessTerrain.h"
@@ -104,7 +105,7 @@ protected:
     bool mGrassReviewRoute = false;
     bool mGrassSurfaceRoute = false;
     XMFLOAT4 mTuftProjection[2]{}; // summed ribbon areas per unit tuft, overhead and horizontal
-    struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false;
+    struct TestView { std::wstring label; double altitude, latitude, longitude, pitchDown, heading, sunLatitude, sunLongitude; bool sun; float windSpeed,windDirection,swellHeight;bool wind; float view; bool walk; bool seated=false; int moon=-1; double initialSpeed=0; bool incoming=false; bool hasSequence=false; Gameplay::SequenceId sequence=Gameplay::SequenceId::ShuttleBoarding; bool keepShip=false; bool cockpit=false;
         ShoreReview shore = ShoreReview::Off;
         BiomeReview biome = BiomeReview::Off;
         HabitatTrial habitat = HabitatTrial::Off;
@@ -930,8 +931,10 @@ protected:
     bool ToggleNearbyDoor();
     bool ToggleSeat();
     bool mSeatAvailable=false,mSeated=false;
-    Vec3d mSeatEye={},mSeatForward={};
-    double mSeatBlend=0,mSeatYaw=0;
+    Vec3d mSeatEye={},mSeatForward={},mSeatBase={};
+    double mSeatCushion=0;
+    Vec3d mSeatCorner={},mSeatApproach={};
+    double mSeatBlend=0,mSeatYaw=0,mSeatPitch=0;
     City* mDoorCity = nullptr;
     UINT mDoorState = UINT(-1);
     bool mDoorTargetOpen = false, mDoorSliding = false;
@@ -977,6 +980,8 @@ protected:
     Vec3d mShipRate = {};          // pitch up, yaw right, roll right (rad/s)
     double mStickX = 0.0, mStickY = 0.0; // the mouse's virtual stick, -1 to 1, recentring
     double mThrottle = 0.0;        // wheel notches from coasting to continuous full thrust
+    V9Station::GripCycle mPilotGrip;
+    V9Station::Posture mPilotPose{};
     double mHeadYaw = 0.0, mHeadPitch = 0.0; // free look with the right button (rad): the pilot's head, the chase's orbit
     bool mHud = false;      // U: the head-up display on the canopy, off at start
     bool mCoordinates = true; // I: camera coordinates in the final image, independent of the cockpit HUD
@@ -1005,7 +1010,7 @@ protected:
     bool mWalkSafeGrounded=false;
     Vec3d mWalkFoot = {}, mWalkVelocity = {}, mWalkPatchCentre = {}, mWalkPatchX = {}, mWalkPatchY = {};
     Vec3d mWalkReturnPos = {}, mWalkReturnForward = {}, mWalkReturnUp = {};
-    bool mWalkProbePending = false, mWalkPatchValid = false, mStartWalking = false;
+    bool mWalkProbePending = false, mWalkPatchValid = false, mStartWalking = false, mStartSeated = false;
     bool mWalkJump = false, mWalkBob = true, mAudioMuted = false, mAudioReady = false;
     double mWalkNoticeUntil = 0.0;
     ComPtr<ID3D12PipelineState> mWalkGroundPSO, mWalkSourcePSO, mWorldSoundPSO;
@@ -1074,8 +1079,27 @@ protected:
     void InitializeWalkGround();
     void ReadWalkGround();
     bool ExportContactColumns();
-    void ToggleWalking();
+    void ToggleWalking(bool immediate=false);
+    void PrepareWalker(double floor,double eye);
+    V9Transfer::Cycle mTransfer;
+    void BeginTransfer(bool entering);
+    void UpdateTransfer(double dt);
+    struct Cabin {
+        double travel=0, stepOffset=0;
+        bool requested=false, automatic=false, door=false, pilot=false;
+        int seat=-1;
+        double Open() const { return travel*travel*(3-2*travel); }
+    } mCabin;
+    Vec3d CabinLocal(Vec3d v) const;
+    Vec3d CabinPoint(Vec3d p) const;
+    void BindCabinFloor(Vec3d centre,double radius);
+    bool OnShuttle(bool* inside=nullptr) const;
+    bool UpdateCabin(float dt);
+    bool UseWalkAction();
     void UpdateWalking(float dt);
+    PlayerBodyFrame PlayerFrame() const;
+    bool V9PilotAvailable() const;
+    PlayerBodyFrame PilotFrame() const;
     void QueueWorldSound();
     void ReadWorldSound(UINT slot);
     void UpdateWorldSound(float dt);
@@ -1124,7 +1148,7 @@ protected:
     void UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);
     void PlaceShipAtCamera();
     void HoldMouse(bool hold);
-    void SetView(View view);
+    void SetView(View view,bool continuous=false);
     Gameplay mGameplay;
     // A transport mission (Mission.h, D3DAppMission.cpp): its two pads on their bodies, its checklist on the keys, its
     // guidance on the shuttle's navigation glass. Without a mission, every key, screen and automatism is as before.

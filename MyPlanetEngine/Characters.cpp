@@ -79,6 +79,8 @@ void AddSoaTranslation(ozz::vector<ozz::math::SoaTransform>& locals, int joint, 
 }
 } // namespace
 
+#include "CharacterTailor.inl"
+
 Characters::Characters() : mImpl(std::make_unique<Impl>()) {}
 Characters::~Characters() = default;
 
@@ -412,7 +414,9 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
     }
     // 2b. Optional scripted character sequence manifests (sequences/*.txt).
     LoadSequences(folder, modelCount);
-    if (mActors.empty()) return;
+    PreparePlayer(restVerts,indices);
+    if (mLocalCount) TailorPlayer(restVerts,indices);
+    if (mActors.empty() && !mLocalCount) return;
 
     const uint32_t totalActors = uint32_t(mActors.size());
     // Auto-pair nearby stationary/talking city actors (<= 3.6 m apart) for natural eye-contact Aim IK.
@@ -455,12 +459,12 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
     mSkinnedReadable = false;
 
     mBoneSlotBytes = (std::max<size_t>(size_t(mTotalBones) * sizeof(BoneMatrix), 256) + 255) & ~size_t(255);
-    mInstanceSlotBytes = (std::max<size_t>(totalActors * sizeof(InstanceGpu), 256) + 255) & ~size_t(255);
+    mInstanceSlotBytes = (std::max<size_t>((totalActors + (mLocalCount?1:0)) * sizeof(InstanceGpu), 256) + 255) & ~size_t(255);
     mBonesCurr = CreateBuffer(device, mBoneSlotBytes * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     mBonesPrev = CreateBuffer(device, mBoneSlotBytes * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     mInstances = CreateBuffer(device, mInstanceSlotBytes * 2,
                               D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    mConstants = CreateBuffer(device, 512, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+    mConstants = CreateBuffer(device, 2 * FrameSlotBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     CD3DX12_RANGE noRead(0, 0);
     Check(mBonesCurr->Map(0, &noRead, reinterpret_cast<void**>(&mBonesCurrBase)), "BonesCurr map failed.");
     Check(mBonesPrev->Map(0, &noRead, reinterpret_cast<void**>(&mBonesPrevBase)), "BonesPrev map failed.");
@@ -468,7 +472,7 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
     Check(mConstants->Map(0, &noRead, reinterpret_cast<void**>(&mFrameBase)), "CharConstants map failed.");
     SetFrameSlot(0);
     *reinterpret_cast<FrameConstants*>(mFrameBase) = {};
-    *reinterpret_cast<FrameConstants*>(mFrameBase + 256) = {};
+    *reinterpret_cast<FrameConstants*>(mFrameBase + FrameSlotBytes) = {};
 
     // 4. Root signatures and PSOs.
     {
@@ -506,7 +510,7 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
         p[8].InitAsDescriptorTable(1, &cityShad, D3D12_SHADER_VISIBILITY_PIXEL);
         p[9].InitAsDescriptorTable(1, &shipShad, D3D12_SHADER_VISIBILITY_PIXEL);
         p[10].InitAsDescriptorTable(1, &texArray, D3D12_SHADER_VISIBILITY_PIXEL);
-        p[11].InitAsConstants(4, 3, 0, D3D12_SHADER_VISIBILITY_VERTEX);
+        p[11].InitAsConstants(4, 3);
 
         CD3DX12_STATIC_SAMPLER_DESC samplers[3] = {
             CD3DX12_STATIC_SAMPLER_DESC(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
@@ -555,9 +559,60 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
     mReady = true;
 }
 
+void Characters::UploadPose(Actor& a,size_t i,bool historyValid,FXMMATRIX currModel,CXMMATRIX viewProj) {
+    const auto& m=mModels[a.model];
+    // Build current bone palette (modelMatrix * invBindMatrix) and upload curr + prev palettes.
+    BoneMatrix* dstCurr = mBonesCurrPtr + a.boneBaseOffset;
+    BoneMatrix* dstPrev = mBonesPrevPtr + a.boneBaseOffset;
+    for (uint32_t j = 0; j < mJointCount; ++j) {
+        const ozz::math::Float4x4 ibm = LoadColumnMajor(m.invBind[j].c);
+        const ozz::math::Float4x4 skinMat = mImpl->models[size_t(m.meshToOzz[j])] * ibm;
+        BoneMatrix bm;
+        StoreColumnMajor(skinMat, bm.c);
+        dstCurr[j] = bm;
+        dstPrev[j] = (a.hasPrev && historyValid) ? a.prevBones[j] : bm;
+        a.prevBones[j] = bm;
+    }
+
+    const XMMATRIX currClip = currModel * viewProj;
+    const XMMATRIX prevClip = (a.hasPrev && historyValid) ? XMLoadFloat4x4(&a.prevClipModel) : currClip;
+
+    XMStoreFloat4x4(&mInstancePtr[i].currModel, XMMatrixTranspose(currModel));
+    XMStoreFloat4x4(&mInstancePtr[i].prevClipModel, XMMatrixTranspose(prevClip));
+    mInstancePtr[i].tint = a.tint;
+    const bool owner = &a == &mPlayer;
+    mInstancePtr[i].meta = { owner ? mLocalVertex : m.firstVertex, owner ? mLocalVertices : m.vertexCount,
+                             a.dstVertexOffset, a.boneBaseOffset };
+
+    // Each close finger occludes its neighbours. Use final posed joints,
+    // including the thumb's independent opposition and distal rotation.
+    if(owner && mPilotFit){
+        for(const auto& bone:mImpl->pilotFingers){
+            if(bone.finger<0)continue; // toe lock
+            const auto& fit=PlayerHands::fit[bone.hand][bone.finger];
+            const auto& joint=mImpl->models[bone.joint];
+            auto& chain=mFramePtr->fingers[bone.hand][bone.finger];
+            const float radius=float(.00088*fit.radius);
+            auto emit=[&](int k,FXMVECTOR p,float r){
+                XMStoreFloat4(&chain[k],XMVectorSetW(XMVector3TransformCoord(p,currModel),r));
+            };
+            emit(bone.segment,joint.cols[3],radius);
+            if(bone.segment==2){
+                // Local Y follows the last bone. End inside the rounded pad.
+                const float along=float(.001*fit.tipLength)-.72f*radius;
+                emit(3,XMVectorAdd(joint.cols[3],XMVectorScale(joint.cols[1],along)),.80f*radius);
+            }
+        }
+    }
+
+    XMStoreFloat4x4(&a.prevClipModel, currClip);
+    a.hasPrev = true;
+}
+
 void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const Vec3d& faceX, const Vec3d& faceY,
                         const Vec3d& faceZ, FXMMATRIX viewProj, const XMFLOAT3& sunFace,
-                        UINT screenWidth, UINT screenHeight, const City& city, const SequenceFrame& sequence) {
+                        UINT screenWidth, UINT screenHeight, const City& city, const SequenceFrame& sequence,
+                        const PlayerBodyFrame& player) {
     if (!mReady) return;
     dt = std::min(std::max(dt, 0.0), 0.1);
 
@@ -934,34 +989,12 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
             }
         }
 
-        // Build current bone palette (modelMatrix * invBindMatrix) and upload curr + prev palettes.
-        BoneMatrix* dstCurr = mBonesCurrPtr + a.boneBaseOffset;
-        BoneMatrix* dstPrev = mBonesPrevPtr + a.boneBaseOffset;
-        for (uint32_t j = 0; j < mJointCount; ++j) {
-            const ozz::math::Float4x4 ibm = LoadColumnMajor(m.invBind[j].c);
-            const ozz::math::Float4x4 skinMat = mImpl->models[size_t(m.meshToOzz[j])] * ibm;
-            BoneMatrix bm;
-            StoreColumnMajor(skinMat, bm.c);
-            dstCurr[j] = bm;
-            dstPrev[j] = (a.hasPrev && historyValid) ? a.prevBones[j] : bm;
-            a.prevBones[j] = bm;
-        }
-
         const XMMATRIX currModel(
             XMVectorScale(toFace(left), sc),
             XMVectorScale(toFace(up), sc),
             XMVectorScale(toFace(fwd), sc),
             XMVectorSetW(toFace(rel), 1.0f));
-        const XMMATRIX currClip = currModel * viewProj;
-        const XMMATRIX prevClip = (a.hasPrev && historyValid) ? XMLoadFloat4x4(&a.prevClipModel) : currClip;
-
-        XMStoreFloat4x4(&mInstancePtr[i].currModel, XMMatrixTranspose(currModel));
-        XMStoreFloat4x4(&mInstancePtr[i].prevClipModel, XMMatrixTranspose(prevClip));
-        mInstancePtr[i].tint = a.tint;
-        mInstancePtr[i].meta = { m.firstVertex, m.vertexCount, a.dstVertexOffset, a.boneBaseOffset };
-
-        XMStoreFloat4x4(&a.prevClipModel, currClip);
-        a.hasPrev = true;
+        UploadPose(a,i,historyValid,currModel,viewProj);
 
         if (d2 < 80.0 * 80.0) {
             XMFLOAT3 relF;
@@ -973,24 +1006,42 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
         }
     }
 
-    mVisible = minDist2 < 600.0 * 600.0;
-    mFramePtr->screen = { float(screenWidth), float(screenHeight), 1.0f / float(ShadowSize), float(mActors.size()) };
+    mCrowdVisible = minDist2 < 600.0 * 600.0;
+    mPlayerVisible = PosePlayer(player,dt,historyValid,camPos,faceX,faceY,faceZ,viewProj);
+    mFramePtr->pilotPanel = {};
+    if (mPlayerVisible && player.pilot.active) {
+        const auto display = player.seatBase - camPos + player.seatForward * .56 + player.up * .36;
+        XMStoreFloat4(&mFramePtr->pilotPanel, XMVectorSetW(toFace(display), 1.f));
+        const auto left=Cross(player.seatForward,player.up);
+        for(int i=0;i<2;++i){
+            const auto& contact=player.pilot.hands[i];
+            const auto axis=Cross(contact.reach,contact.inward);
+            for(int j=0;j<2;++j){
+                const auto p=contact.centre+axis*((j?1.:-1.)*(i?.050:.047));
+                const auto at=player.seatBase-camPos+left*p.x+player.up*p.y+player.seatForward*p.z;
+                XMStoreFloat4(&mFramePtr->grips[i][j],XMVectorSetW(toFace(at),.015f));
+            }
+        }
+    }
+    mVisible = mCrowdVisible || mPlayerVisible;
+    mFramePtr->screen = { float(screenWidth), float(screenHeight), 1.0f / float(ShadowSize), float(DrawEnd()) };
+    if (mPlayerVisible) ++nearCount; // Local origin is the eye, in camera-relative metres.
 
     if (mVisible && nearCount > 0) {
         // Centre the 48x48m local character shadow map on the nearby actor cluster (or camera if closer).
         XMFLOAT3 centre = { clusterSum.x / nearCount, clusterSum.y / nearCount, clusterSum.z / nearCount };
         const float distToCluster = std::sqrt(centre.x * centre.x + centre.y * centre.y + centre.z * centre.z);
-        if (distToCluster > 18.0f) {
+        if (distToCluster > ShadowCentreLimitM) {
             // Pull shadow centre closer to camera when standing inside the spaceport so nearby actors stay sharp.
-            const float pull = 18.0f / distToCluster;
+            const float pull = ShadowCentreLimitM / distToCluster;
             centre.x *= pull; centre.y *= pull; centre.z *= pull;
         }
         const XMVECTOR cVec = XMLoadFloat3(&centre);
         const XMVECTOR sunV = XMVector3Normalize(XMLoadFloat3(&sunFace));
         const XMVECTOR sUp = std::fabs(sunFace.y) < 0.95f ? XMVectorSet(0, 1, 0, 0) : XMVectorSet(1, 0, 0, 0);
-        const XMMATRIX lightView = XMMatrixLookToLH(XMVectorAdd(cVec, XMVectorScale(sunV, 60.0f)),
+        const XMMATRIX lightView = XMMatrixLookToLH(XMVectorAdd(cVec, XMVectorScale(sunV, ShadowEyeM)),
                                                     XMVectorNegate(sunV), sUp);
-        const XMMATRIX lightProj = XMMatrixOrthographicLH(ShadowSpanM, ShadowSpanM, 1.0f, 140.0f);
+        const XMMATRIX lightProj = XMMatrixOrthographicLH(ShadowSpanM, ShadowSpanM, 1.0f, ShadowFarM);
         XMMATRIX shadowMat = lightView * lightProj;
         XMFLOAT4X4 stable;
         XMStoreFloat4x4(&stable, shadowMat);
@@ -1009,7 +1060,7 @@ void Characters::SetFrameSlot(UINT slot) {
     if (mBonesCurrBase) mBonesCurrPtr = reinterpret_cast<BoneMatrix*>(mBonesCurrBase + size_t(mFrameSlot) * mBoneSlotBytes);
     if (mBonesPrevBase) mBonesPrevPtr = reinterpret_cast<BoneMatrix*>(mBonesPrevBase + size_t(mFrameSlot) * mBoneSlotBytes);
     if (mInstanceBase) mInstancePtr = reinterpret_cast<InstanceGpu*>(mInstanceBase + size_t(mFrameSlot) * mInstanceSlotBytes);
-    if (mFrameBase) mFramePtr = reinterpret_cast<FrameConstants*>(mFrameBase + size_t(mFrameSlot) * 256);
+    if (mFrameBase) mFramePtr = reinterpret_cast<FrameConstants*>(mFrameBase + size_t(mFrameSlot) * FrameSlotBytes);
 }
 
 void Characters::Skin(ID3D12GraphicsCommandList* cmd) {
@@ -1027,8 +1078,9 @@ void Characters::Skin(ID3D12GraphicsCommandList* cmd) {
     cmd->SetComputeRootShaderResourceView(3, mBonesPrev->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mBoneSlotBytes);
     cmd->SetComputeRootShaderResourceView(4, mInstances->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mInstanceSlotBytes);
     cmd->SetComputeRootUnorderedAccessView(5, mSkinnedVertices->GetGPUVirtualAddress());
-    for (uint32_t i = 0; i < uint32_t(mActors.size()); ++i) {
-        const uint32_t vc = mModels[mActors[i].model].vertexCount;
+    for (uint32_t i = DrawBegin(); i < DrawEnd(); ++i) {
+        if (RenderActor(i).pilotClaimed) continue;
+        const uint32_t vc = i == mActors.size() ? mLocalVertices : mModels[RenderActor(i).model].vertexCount;
         const uint32_t c[4] = { i, vc, 0u, 0u };
         cmd->SetComputeRoot32BitConstants(0, 4, c, 0);
         cmd->Dispatch((vc + 63u) / 64u, 1, 1);
@@ -1056,16 +1108,18 @@ void Characters::DrawShadows(ID3D12GraphicsCommandList* cmd) {
     cmd->RSSetScissorRects(1, &rc);
     cmd->SetGraphicsRootSignature(mDrawRoot.Get());
     cmd->SetPipelineState(mShadowPso.Get());
-    cmd->SetGraphicsRootConstantBufferView(1, mConstants->GetGPUVirtualAddress() + UINT64(mFrameSlot) * 256);
+    cmd->SetGraphicsRootConstantBufferView(1, mConstants->GetGPUVirtualAddress() + UINT64(mFrameSlot) * FrameSlotBytes);
     cmd->SetGraphicsRootShaderResourceView(2, mSkinnedVertices->GetGPUVirtualAddress());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetIndexBuffer(&mIndexView);
-    for (uint32_t i = 0; i < uint32_t(mActors.size()); ++i) {
-        const auto& a = mActors[i];
+    for (uint32_t i = DrawBegin(); i < DrawEnd(); ++i) {
+        if (RenderActor(i).pilotClaimed) continue;
+        const auto& a = RenderActor(i);
         const auto& m = mModels[a.model];
         const uint32_t c[4] = { a.dstVertexOffset, i, 0u, 0u };
         cmd->SetGraphicsRoot32BitConstants(11, 4, c, 0);
-        cmd->DrawIndexedInstanced(m.indexCount, 1, m.firstIndex, 0, 0);
+        if (i == mActors.size()) cmd->DrawIndexedInstanced(mLocalShadowCount, 1, mLocalFirst, 0, 0);
+        else cmd->DrawIndexedInstanced(m.indexCount, 1, m.firstIndex, 0, 0);
     }
     auto b = CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -1080,7 +1134,7 @@ void Characters::Draw(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS 
     cmd->SetGraphicsRootSignature(mDrawRoot.Get());
     cmd->SetPipelineState(mDrawPso.Get());
     cmd->SetGraphicsRootConstantBufferView(0, frameCbv);
-    cmd->SetGraphicsRootConstantBufferView(1, mConstants->GetGPUVirtualAddress() + UINT64(mFrameSlot) * 256);
+    cmd->SetGraphicsRootConstantBufferView(1, mConstants->GetGPUVirtualAddress() + UINT64(mFrameSlot) * FrameSlotBytes);
     cmd->SetGraphicsRootShaderResourceView(2, mSkinnedVertices->GetGPUVirtualAddress());
     cmd->SetGraphicsRootShaderResourceView(3, mInstances->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mInstanceSlotBytes);
     cmd->SetGraphicsRootShaderResourceView(4, mMaterials->GetGPUVirtualAddress());
@@ -1092,11 +1146,14 @@ void Characters::Draw(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS 
     cmd->SetGraphicsRootDescriptorTable(10, mTextureTable);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetIndexBuffer(&mIndexView);
-    for (uint32_t i = 0; i < uint32_t(mActors.size()); ++i) {
-        const auto& a = mActors[i];
+    for (uint32_t i = DrawBegin(); i < DrawEnd(); ++i) {
+        if (RenderActor(i).pilotClaimed) continue;
+        const auto& a = RenderActor(i);
         const auto& m = mModels[a.model];
-        const uint32_t c[4] = { a.dstVertexOffset, i, 0u, 0u };
+        const bool local = i == mActors.size();
+        const uint32_t c[4] = { a.dstVertexOffset, i, local ? 1u : 0u, 0u };
         cmd->SetGraphicsRoot32BitConstants(11, 4, c, 0);
-        cmd->DrawIndexedInstanced(m.indexCount, 1, m.firstIndex, 0, 0);
+        if (local) cmd->DrawIndexedInstanced(mLocalCount, 1, mLocalFirst, 0, 0);
+        else cmd->DrawIndexedInstanced(m.indexCount, 1, m.firstIndex, 0, 0);
     }
 }

@@ -78,6 +78,10 @@ Output PSMain(float4 position : SV_POSITION)
     const float3 vDir = pos / max(currDist, 1e-4);
     const float turn = length(camMoveFace - dot(camMoveFace, vDir) * vDir) / max(currDist, 0.1);
     const float prevDist = length(pos + camMoveFace);
+    // A walking player always casts a local shadow. Refresh both its old
+    // and its new footprint, keeping distant static terrain reusable.
+    if (min(currDist, prevDist) < charShadowInfo.z)
+        discard;
     const float zoom = abs(log(max(prevDist, 0.1) / max(currDist, 0.1)));
     if (!(turn <= turnLimit) || !(zoom <= zoomLimit))
         discard;

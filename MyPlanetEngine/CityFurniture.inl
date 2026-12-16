@@ -12,7 +12,7 @@ void City::BuildFurniture(const std::vector<Vertex>& vertices,const std::vector<
         if(!m.walkTris.empty()||!m.wallTris.empty()||Ground(m.name)||m.name.rfind("prop_garden_",0)==0||
            m.hi.z<.27f||!m.FurnitureSize()||width<.12f||depth<.12f||
            m.name.find("fern")!=std::string::npos||m.name.find("calathea")!=std::string::npos)continue;
-        // Author only the local plan. All current source seats face -Y.
+        // Author only the local plan. The nominal front is -Y.
         if(m.name=="prop_custom_curved_sofa")shape.seats={{-1.03f,-.15f},{0,.09f},{1.03f,-.15f}};
         if(m.name=="prop_modern_arm_chair_01"||m.name=="prop_mid_century_lounge_chair")shape.seats={{0,-.08f}};
         if(m.name=="prop_custom_dining_chair")shape.seats={{0,-.02f}};
@@ -43,6 +43,9 @@ void City::BuildFurniture(const std::vector<Vertex>& vertices,const std::vector<
         }
         // Fit each cushion to the top of a 21 cm patch. A median bridges
         // plank gaps and upholstery seams. Reject missing or covered seats.
+        // Only steer a curved row. A single seat or a straight row has
+        // a reliable authored front even if one armrest is asymmetric.
+        const auto row=shape.seats;
         auto unsupported=[&](Cushion& seat){
             const int u=int((seat.x-m.lo.x)/cell),v=int((seat.y-m.lo.y)/cell);
             float samples[9];int count=0;
@@ -54,6 +57,33 @@ void City::BuildFurniture(const std::vector<Vertex>& vertices,const std::vector<
             if(count<5)return true;
             std::sort(samples,samples+count);
             seat.z=samples[count/2];
+            // Find the clear edge for both shins in the actual mesh. A
+            // curved row can have a different normal at each cushion. Favour
+            // the authored front on a straight row and across plank gaps.
+            float bend=0;
+            for(const auto& other:row){
+                const float dx=other.x-seat.x;
+                if(fabsf(dx)>cell)bend+=(other.y-seat.y)/dx;
+            }
+            if(fabsf(bend)<.05f)return false;
+            float best=1.e6f;
+            for(int a=-12;a<=12;++a){
+                if(a*bend<0)continue;
+                const float angle=a*.08726646f, s=sinf(angle),c=cosf(angle);
+                float cost=.35f*angle*angle;
+                for(float side:{-.21f,-.12f,.12f,.21f}){
+                    for(int step=0;step<16;++step){
+                        const float d=.16f+step*cell*.5f;
+                        const int i=int(floorf((seat.x+side*c+d*s-m.lo.x)/cell));
+                        const int j=int(floorf((seat.y+side*s-d*c-m.lo.y)/cell));
+                        if(i<0||j<0||i>=shape.width||j>=shape.height)continue;
+                        const float top=shape.spans[j*shape.width+i].y;
+                        if(top>seat.z+.10f)cost+=.25f;
+                        if(top>.18f)cost+=std::max(0.f,d-.31f);
+                    }
+                }
+                if(cost<best){best=cost;seat.frontX=s;seat.frontY=-c;}
+            }
             return false;
         };
         shape.seats.erase(std::remove_if(shape.seats.begin(),shape.seats.end(),unsupported),shape.seats.end());
@@ -97,8 +127,9 @@ double City::FurnitureDistance(const Solid& item,double x,double y,double elevat
     // Include a seated occupant's knees in the low furniture collision.
     if(item.occupied&&low<.7)for(UINT j=0;j<shape.seats.size();++j){
         if(!(item.occupied&(1u<<j)))continue;
-        const double dx=u+m.lo.x-shape.seats[j].x;
-        const double dy=v+m.lo.y-shape.seats[j].y+.45/item.scale;
+        const auto& seat=shape.seats[j];
+        const double dx=u+m.lo.x-seat.x-seat.frontX*.45/item.scale;
+        const double dy=v+m.lo.y-seat.y-seat.frontY*.45/item.scale;
         const double clearance=std::max(0.,std::hypot(dx,dy)-.20/item.scale);
         best=std::min(best,clearance*clearance);
     }
@@ -121,7 +152,8 @@ City::SeatQuery City::SeatAt(const Solid& item,const Cushion& seat) {
                             item.z+item.scale*seat.z};
     // The cushion scales with the prop, the seated observer does not.
     constexpr float seatedEyes=.785f;
-    return {true,{contact.x,contact.y,contact.z+seatedEyes},{item.s,-item.c,0},contact,item.z};
+    const XMFLOAT3 front={seat.frontX*item.c-seat.frontY*item.s,seat.frontX*item.s+seat.frontY*item.c,0};
+    return {true,{contact.x,contact.y,contact.z+seatedEyes},front,contact,item.z};
 }
 
 City::SeatQuery City::ReserveBench(const XMFLOAT3& hint) {

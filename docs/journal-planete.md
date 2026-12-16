@@ -2,6 +2,63 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-16 · V9 pilot movement · working tree**
+
+- Local tag `piste/geste-pilote-v9-2026-12-16-base` marks the common source base at `8273d82`. The [previous fit](log/recherche-poste-pilote-historique.md) and this movement share the uncommitted walkable V9.
+- Use the [new VSX4](../assets/vaisseau/navette/README.md) with rigid carrier 95. Lift through 63° on the hinge canted 2.5° towards the nose. Lower between 55% and 92% seat load. Rest geometry and CHR1 stay unchanged.
+- Allow 3⅓ s from the forward aisle, plus the live approach. Advance the turn at first and slow as weight transfers. Move the pelvis out by up to 60 mm and forward by 35 mm before sitting back 24 mm. Use 70 mm and 42 mm lateral boot arcs. Carry the knee axes around with the body.
+- Begin the reach 0.50 s before handing over at 20%. Allow 1 s more for closure. On release allow 0.864 s before the rise and 0.432 s more for withdrawal. Use a −1.30 rad glance and 28 mm of final settling.
+- Review the [two-body route](../tools/tests/2026-12-16-geste-v9.txt). Check both reversals and the live gripping poses.
+
+**2026-12-16 · V9 pilot chair · working tree**
+
+- Local tag `piste/transition-v9-2026-12-16-base` identifies the shared source base at `8273d82`. The uncommitted walkable cabin and player fit share that base.
+- The [side step](../MyPlanetEngine/V9Transfer.h) takes 2.95 s from the forward aisle. Allow up to 0.55 s more for a distant approach. Use 0.46 m strides. Transfer weight after 57% of the step. Keep the 1.52 s reach and 1.23 s release.
+- Move the eye up to 0.508 m to the left. Duck under the canopy before sitting. Turn towards the aft door on exit. Blend the current gaze at each endpoint. Ease the guided look back over the final 43% of the grip.
+- Draw the hips back by up to 0.12 m during the crossing. Lift the right boot through a 0.263 m arc, then the left through a 0.288 m arc. Guide the knees separately. Lift the right wrist by up to 0.118 m while the knee passes.
+- Allow ±0.38 rad of yaw and ±0.29 rad of pitch during the step. Narrow the downward look over the shoulder and allow 60 mm of forward lean to clear the collar. Keep the inner glass active throughout the cabin.
+- Check the [route](../tools/tests/2026-12-16-transition-v9.txt) on both bodies. Keep the VSX, CHR1, city banks and planetary settings unchanged.
+
+**2026-12-16 · V9 walkable cabin · working tree**
+
+- Local tag `piste/cabine-v9-2026-12-16-base` marks the common source base at `8273d82`. The uncommitted pilot work shares that base.
+- The [V9 packet](../assets/vaisseau/navette/README.md) opens a central passage 0.80 m wide with 1.83 m of headroom. Move each leaf 0.412 m over 0.72 s. Apply the same easing to clearance and appearance. Add diffuse light inside the stair well and cabin.
+- Keep eight 0.1862 m rises with a 0.2375 m going. Join the landing at −1.1492 m to the deck at −1.240 m. Return the pilot to the aisle at Y −3.575 m. Use a 0.426 m cushion and an eye 1.222 m above the deck on eight passenger seats.
+- Ease the eye over each tread with a 65 ms time constant. Keep the standing pelvis 111 mm farther back during the lateral transfer and give each boot 235 mm of forward reach at the armrest. Carry planted feet and offered seats with the local body.
+- Run the [cabin route](../tools/tests/2026-12-16-cabine-v9.txt) on the lunar pad and Exolune. Check the return along the same stair.
+
+**2026-12-16 · Dedicated player hands and V9 load response · working tree**
+
+- Local tag `piste/mains-v9-2026-12-16-base` marks the common source base at `8273d82`. The uncommitted changes share the existing CHR1 and V9 packets.
+- [Hand profiles](../MyPlanetEngine/CharacterHands.inl) sweep 32 samples per section and 24 rows over each fingertip. Smooth the palm attachments with 18 passes at load. Adjust both thumbs and little fingers to the controls. Raise the left palm rest 3.5 mm. Use the posed fingers and moving grips for short-range occlusion.
+- [Posture](../MyPlanetEngine/PilotStation.h) distributes rotation over the three spine joints in shares of 46%, 32% and 22%. Bound lateral, vertical and fore-aft spring travel at 45, 35 and 80 mm. Add up to 169 mm of forward travel with downward gaze. Set the boarding glance to -1.375 rad. Retain the view limits.
+- [Review](recherche-poste-pilote.md#reproduce-and-review) the ten pads through 81 control combinations, one full gesture and the collar across 245 views. F2 covers boost and braking. F3 shows the hands in daylight.
+
+**2026-12-16 · V9 grip and close skin · working tree**
+
+- Local tag `piste/gestes-v9-2026-12-16-base` marks the common base at `8273d82`. The [V9 packet](../assets/vaisseau/navette/README.md) now omits the decorative flight stick tab. The reviewed source GLB and CHR1 bank are unchanged.
+- Set reach to 1.52 s and release to 1.23 s. Lead with the right hand by 11.5% of the cycle. Use 142 mm and 84 mm arc terms on the stick and lever. Settle the eye over the final 92 mm. Let manual look override the glance.
+- Split eligible elbow and knee edges over 17 mm. Centre the bends on the character joints. Apply a filtered 310 × 245 cycles/m fabric weave and local hand masks.
+- Check the 81 held poses and the 60 Hz round trip with [the station probe](../tools/characters/check_v9_station.py). Use the [pilot route](../tools/tests/2026-12-16-pilote-v9.txt) for live boarding and release.
+
+**2026-12-16 · V9 pilot and seated motion · working tree**
+
+- Local tag `piste/pilote-v9-assises-2026-12-16-base` identifies the base at `8273d82`. The current CHR1, city and VSX4 banks are unchanged.
+- Try standing clearances of 0.75, 0.85, 0.67 and 0.95 m from the cushion. Check support every 0.20 m at most. Approach at 1.50 m/s average. Turn before the 0.67 s load transfer. Lean up to 0.136 m and settle by 0.020 m. Reverse at 1.12 times the entry rate.
+- Keep the seated eye 0.785 m above the cushion. Limit yaw to ±1.48 rad, narrowing to ±1.14 when looking down. Limit pitch to −1.39 to +1.10 rad. Ease input over the last 0.21 rad.
+- Set the [V9 fit](recherche-poste-pilote.md) from the physical grips and 42° pedals. Use distinct finger flexion and wrist orientation. Move the rest eye 0.197 m forward. Limit cockpit yaw to ±1.72 rad. Between −0.35 and −0.95 rad of pitch blend towards a 12 mm rearward spring limit. Add near-field panel spill to the local pilot with the existing night dimmer.
+- [Twelve-stop review](../tools/tests/2026-12-16-pilote-v9.txt) covers parked and flying views, transfer, two benches and side entry under cover.
+
+**2026-12-16 · First-person body · working tree**
+
+- The local tag `piste/corps-premiere-personne-2026-12-16-base` identifies the base at `8273d82`. The prototype uses the installed CHR1 bank unchanged.
+- Give `crew_lead` a private owner view. Keep the complete mesh in the shadow. Preserve more of the close material's normal response and separate boot leather from cloth.
+- Keep the 1.68 m standing eye and 0.785 m cushion offset. The seated eye advances 0.12 m. Downward lean reaches 0.17 m standing and 0.205 m seated. Keep the seated pelvis 0.105 m above the cushion.
+- Preserve step lengths of 0.78 m walking, 1.10 m running and 0.60 m crouched. Commit gait after collision. Use up to 32 sole points per boot and limit standing pelvis drop to 0.16 m.
+- Fit curved rows at 5° intervals using the 7 cm furniture grid. The two outer sofa seats turn 25° inward. Straight benches keep their existing front.
+- Keep distant terrain reuse outside the bounded character shadow volume. The shadow span, sun projection and terrain settings are unchanged.
+- [Body study](recherche-corps-premiere-personne.md) · [Pilot study](recherche-poste-pilote.md) · [Walking and furniture route](../tools/tests/2026-12-16-corps.txt)
+
 **2026-12-16 · Boarding, seating and floor sound · `jalon/ville-contacts-2026-12-16`**
 
 - The default city archive is `ville-2e865a335b9c.tar`. Layout seed 11072026 keeps the same terrain. Fitted bench bounds change the packing of street furniture.

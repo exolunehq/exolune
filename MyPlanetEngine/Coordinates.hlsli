@@ -81,9 +81,16 @@ uint ContactCharacter(uint surface,uint column) {
     const uint rock[18]={82,79,67,72,69,32,45,32,65,76,84,32,83,79,85,82,73,83};
     const uint sand[18]={83,65,66,76,69,32,45,32,65,76,84,32,83,79,85,82,73,83};
     const uint snow[18]={78,69,73,71,69,32,45,32,65,76,84,32,83,79,85,82,73,83};
+    // Built surfaces follow FootDeck after the six terrain channels.
+    const uint paving[18]={80,65,86,69,83,32,45,32,65,76,84,32,83,79,85,82,73,83};
+    const uint wood[18]={66,79,73,83,32,32,45,32,65,76,84,32,83,79,85,82,73,83};
+    const uint metal[18]={77,69,84,65,76,32,45,32,65,76,84,32,83,79,85,82,73,83};
+    const uint tile[18]={68,65,76,76,69,32,45,32,65,76,84,32,83,79,85,82,73,83};
+    const uint soft[18]={84,65,80,73,83,32,45,32,65,76,84,32,83,79,85,82,73,83};
     const uint wait[18]={83,79,76,32,69,78,32,65,84,84,69,78,84,69,32,32,32,32};
     return surface==1?soil[column]:surface==2?grass[column]:surface==3?gravel[column]:surface==4?rock[column]
-        :surface==5?sand[column]:surface==6?snow[column]:wait[column];
+        :surface==5?sand[column]:surface==6?snow[column]:surface==7?paving[column]:surface==8?wood[column]
+        :surface==9?metal[column]:surface==10?tile[column]:surface==11?soft[column]:wait[column];
 }
 
 // Interactive actions use existing frame metadata; no font, texture, or extra render pass.
@@ -95,7 +102,7 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     const int scale = clamp(size.x / 640,1,3);
     const int2 p = pixel / scale;
     const int2 vp = size / scale;
-    if ((flags & (512u | 8192u)) != 0u) {
+    if ((flags & (512u | 8192u | 32768u)) != 0u) {
         const int pw = 124, ph = 21;
         const int px0 = (vp.x - pw) / 2, py0 = vp.y - 44;
         if (p.x >= px0 && p.x < px0 + pw && p.y >= py0 && p.y < py0 + ph) {
@@ -117,7 +124,8 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
             const bool isSlide = (flags & 2048u) != 0u;
             const uint sit[18] = {69,32,32,80,82,69,78,68,82,69,32,80,76,65,67,69,32,32}; // E  PRENDRE PLACE
             const uint rise[18] = {69,32,32,83,69,32,82,69,76,69,86,69,82,32,32,32,32,32}; // E  SE RELEVER
-            const uint ch = (flags & 8192u) ? ((flags & 16384u) ? rise[dc] : sit[dc]) : isSlide ? (isOpen ? closeBay[dc] : openBay[dc]) : (isOpen ? closeDoor[dc] : openDoor[dc]);
+            const uint pilot[18] = {69,32,32,65,85,88,32,67,79,77,77,65,78,68,69,83,32,32}; // E  AUX COMMANDES
+            const uint ch = (flags & 32768u) ? pilot[dc] : (flags & 8192u) ? ((flags & 16384u) ? rise[dc] : sit[dc]) : isSlide ? (isOpen ? closeBay[dc] : openBay[dc]) : (isOpen ? closeDoor[dc] : openDoor[dc]);
             const uint glyph = ch >= 65u && ch <= 90u ? ch - 65u + 10u : 38u;
             const uint bit = uint(dq.y * 5 + dq.x % 6);
             const float3 ink = dc == 0u ? float3(0.55, 0.94, 0.90) : float3(0.92, 0.96, 1.0);
@@ -139,6 +147,7 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     if (any(q<0) || q.y>=7) return background;
     const uint walk[12] = {74,32,32,77,65,82,67,72,69,82,32,32};
     const uint ship[12] = {74,32,32,86,65,73,83,83,69,65,85,32};
+    const uint turnBack[12] = {74,32,32,73,78,86,69,82,83,69,82,32}; // J  INVERSER
     const uint sound[12] = {89,32,32,83,79,78,32,65,67,84,73,70};
     const uint mute[12] = {89,32,32,83,79,78,32,67,79,85,80,69};
     const uint radio[12] = {69,78,84,82,69,69,32,82,65,68,73,79};
@@ -155,7 +164,7 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     if (c >= (hint?18u:12u) || q.x%6>=5) return background;
     const uint ch = hint ? ((flags&8u)!=0u?blocked[c]:(flags&256u)!=0u?distant[c]:(flags&2u)!=0u?ContactCharacter(coordinateInfo.w,c):
                             cameraMode==3u?fixedCam[c]:cameraMode==2u?horizonCam[c]:cameraMode==1u?freeCam[c]:cursor[c])
-        : button0 ? ((flags&2u)!=0u?ship[c]:walk[c]) : button2 ? radio[c]
+        : button0 ? ((flags&65536u)!=0u?turnBack[c]:(flags&2u)!=0u?ship[c]:walk[c]) : button2 ? radio[c]
         : button3 ? ((flags&4096u)!=0u ? helmetOn[c]:helmetOff[c]) : ((flags&4u)!=0u?mute[c]:sound[c]);
     const uint glyph = ch>=65u && ch<=90u ? ch-65u+10u : ch==45u ? 37u : ch==48u ? 0u : 38u;
     const uint bit = uint(q.y*5+q.x%6);

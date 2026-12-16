@@ -1,0 +1,6 @@
+V9 · Lune · J pour se lever, demi-tour puis E | 0.000 -50.2644310 -69.1534180 0.000 16.000 lune1 mission=premier_vol cockpit depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 · Spatioport · J puis J pour inverser le geste | 563.000 -11.0033650 63.6790990 0.000 45.000 cockpit mission=retour_lune vers=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 · Lune · Passerelle, porte E, commandes E | 0.000 -50.2644310 -69.1534180 0.000 16.000 lune1 mission=premier_vol depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 · Spatioport · Fauteuil passager puis poste pilote | 563.000 -11.0033650 63.6790990 0.000 45.000 mission=retour_lune vers=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 · En vol · Sortie verrouillée | 15500.000 -11.2574440 63.4202460 0.000 45.000 cockpit mission=premier_vol v=250 | -59.7664 51.5299
+Ville · Revoir l’assise sur le banc | 490.879 -11.0057961550 63.6854844322 44 0.00 sol-fixe marche | -2.9970 39.6811

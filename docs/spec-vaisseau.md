@@ -12,7 +12,8 @@
 - The parked state fixes position and attitude relative to the body during camera motion, stair travel, disembarkation and boarding.
 - Departure completes stair closure before lifting. The shuttle hands back control in a stationary hover.
 - P displays the current phase, controls, throttle setting, main engine output and automatic wing thresholds in all ship views. [Transport controls](lancement.md#transport-shuttle)
-- J disembarks behind the fully open stair. [Walking controls and audio](spec-marche-ambiances.md)
+- J releases the pilot into the aisle when the stair is fully open. E operates the cabin door, the passenger seats and the pilot station. [Walking controls and audio](spec-marche-ambiances.md#v9-on-foot)
+- The [pilot armrest](../MyPlanetEngine/V9Armrest.h) lifts around the port hinge during access. VSX slots 95 and 2 share the swing. Only the local shuttle follows the player's transfer.
 
 **Try, in the game (`AGENTS.md`, `lancement.md`):** from the root of the worktree,
 ```powershell
@@ -50,7 +51,7 @@ after `tools\lance.ps1 -Build -NoLaunch` if the code has changed.
 | `chasseur` (default) | `assets/vaisseau/chasseur/` | VSX3 | 1.03 m | 4 | 6 | 1684 × 2450 |
 | `classique` | `assets/vaisseau/` | VSX2 | 1.07 m | 3 | 2 | 1584 × 3660 |
 | `navigateur` (cabin prototype) | `assets/vaisseau/navigateur/` | VSX3 | 0.70 m | 0 | 0 | 2560 × 1536 |
-| `navette` (V9 transport) | `assets/vaisseau/navette/` | VSX4 | −0.20 m | 2 | 2 + 75 clip nodes + 2 elevons | 3456 × 1256 |
+| `navette` (V9 transport) | `assets/vaisseau/navette/` | VSX4 | −0.20 m | 2 | 2 + 75 clip nodes + 2 elevons + 2 door leaves | 3456 × 1256 |
 
 - The executable alone selects the approved fighter.
 - `tools/lance.ps1 -ModeleVaisseau classique` selects the original triangular ship.

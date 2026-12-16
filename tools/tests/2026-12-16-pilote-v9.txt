@@ -1,0 +1,12 @@
+V9 Lune - prise et lâcher avec J | 0.000 -50.2644310 -69.1534180 0.000 16.000 lune1 mission=premier_vol cockpit depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 en vol - regarder à droite et en bas, pousser et freiner | 15500.000 -11.2574440 63.4202460 0.000 45.000 cockpit mission=premier_vol v=250 | -59.7664 51.5299
+V9 de jour - suivre les doigts sur le manche et les gaz | 563.000 -11.0033650 63.6790990 0.000 45.000 cockpit mission=retour_lune vers=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 à pied - s’installer avec J | 0.000 -50.2644310 -69.1534180 0.000 16.000 lune1 mission=premier_vol depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 approche lunaire - tester le regard en freinage | 30000.000 -50.1000000 -69.3000000 60.000 150.000 lune1 cockpit mission=retour_lune v=200 vers=-50.264431,-69.153418,16 | -59.7664 51.5299
+Face au banc - appuyer sur E | 490.879 -11.0057961550 63.6854844322 44 0.00 sol-fixe marche | -2.9970 39.6811
+Approche du banc bois - E | 490.879 -11.0058521673 63.6855245111 40 120.00 sol-fixe marche | -12.4970 -14.3189
+Canapé de côté - E | 401.409 -10.9975493588 63.6907896411 41 -10.08 sol-fixe marche | -2.9970 39.6811
+Fauteuil de côté - E | 562.903 -11.0039097183 63.6787571499 41 -80.98 sol-fixe marche | -2.9970 39.6811
+Banc - limites du regard | 490.879 -11.0057961550 63.6854844322 69 0.00 sol-fixe assis | -2.9970 39.6811
+Canapé - tourner la tête | 401.409 -10.9975455234 63.6907973930 68 -61.11 sol-fixe assis | -2.9970 39.6811
+Fauteuil - se relever | 562.903 -11.0039139759 63.6787556741 74 -47.08 sol-fixe assis | -2.9970 39.6811

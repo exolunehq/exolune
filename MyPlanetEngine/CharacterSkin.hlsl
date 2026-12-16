@@ -71,7 +71,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     o.prevClip   = mul(float4(pPrev, 1.0), inst.prevClipModel);
     o.uv         = v.uv;
     o.actorIdx   = actorIndex;
-    o.pad1       = 0u;
+    o.pad1       = v.pad; // private hand and nail masks in the owner's rest range
     o.restPos    = v.pos;
     o.skinZx     = skinZ.x;
     o.restNormal = v.normal;

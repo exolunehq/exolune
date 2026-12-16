@@ -1,5 +1,14 @@
 # Flight, canopy and suit
 
+**V9 cockpit**
+
+- [Walk aboard](spec-marche-ambiances.md#v9-on-foot) while parked with the stair deployed. E behind the pilot chair takes the player around its left edge and down onto the cushion. J releases the controls and turns the player towards the aisle.
+- Keep the hip centre on the cushion during head motion, roll and orbital travel. Share the inertial response between eye and spine. Resolve the arms after bending the spine. Drive the palms from the displayed stick and throttle transforms. Both soles follow the fixed pedal planes.
+- The [V9 station](recherche-poste-pilote.md) owns the view limits. Look with the mouse while parked. In manual flight hold the right button or toggle H. Release to steer with the view held. R restores the flight sightline.
+- Keep the inner glass visible on foot inside the shuttle. Dome reflections and deposits stay on the pane while stepping around the chair.
+- Start reaching as the hips lower. Lead with the right hand and clear the moving throttle with the left. Release both grips before rising. J reverses an unfinished exit. Moving the view takes over from the entry glance.
+- Claim the sequence pilot once per boarding cycle. Preserve the eight passenger paths and the completion event. Render the local body continuously from the aisle into the cockpit.
+
 **Pilot experience**
 
 - In space, steering brings the flight path back towards the nose. A reversal keeps momentum through the turn. The pilot can brake deliberately.

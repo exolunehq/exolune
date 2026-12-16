@@ -81,7 +81,16 @@ void D3DApp::UpdateCelestialFrame() {
         transport(mShipPos,&mPrevShipPos,true);
         if (mFlightSlideBody==1 && Dot(mFlightSlideNormal,mFlightSlideNormal)>.5)
             transport(mFlightSlideOrigin,nullptr,true);
+        const Vec3d previousFoot=mWalkFoot;
         transport(mWalkFoot);transport(mWalkReturnPos);transport(mWalkPatchCentre);
+        if (mView==View::Walk) mCharacters.CarryWalker(mWalkFoot-previousFoot);
+        transport(mWalkSafeFoot);
+        // A live input may accept the previous frame's offer just after the
+        // body moves. Carry the offered approach as well as an occupied one.
+        if (mSeatAvailable || mSeated || mSeatBlend>0) {
+            transport(mSeatCorner); transport(mSeatApproach);
+            transport(mSeatBase); transport(mSeatEye);
+        }
     }
     if (mView == View::Free) {
         if (!orbitLocked)

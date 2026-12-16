@@ -98,6 +98,7 @@
     <ClCompile Include="D3DAppShip.cpp" />
     <ClCompile Include="D3DAppTransportPanel.cpp" />
     <ClCompile Include="D3DAppWalk.cpp" />
+    <ClCompile Include="D3DAppCabin.cpp" />
     <ClCompile Include="D3DAppWeather.cpp" />
     <ClCompile Include="D3DAppCity.cpp" />
     <ClCompile Include="D3DAppTests.cpp" />
@@ -117,6 +118,8 @@
     <ClCompile Include="City.cpp" />
     <ClCompile Include="Characters.cpp" />
     <ClCompile Include="CharacterSequences.cpp" />
+    <ClCompile Include="CharacterPilot.cpp" />
+    <ClCompile Include="CharacterPlayer.cpp" />
     <ClCompile Include="..\third_party\ozz-animation\src\base\log.cc" />
     <ClCompile Include="..\third_party\ozz-animation\src\base\platform.cc" />
     <ClCompile Include="..\third_party\ozz-animation\src\base\containers\string_archive.cc" />
@@ -182,6 +185,13 @@
     <ClInclude Include="DownwashSim.h" />
     <ClInclude Include="FootContact.h" />
     <ClInclude Include="WalkController.h" />
+    <ClInclude Include="PilotStation.h" />
+    <ClInclude Include="SeatMotion.h" />
+    <ClInclude Include="V9Cabin.h" />
+    <ClInclude Include="V9Armrest.h" />
+    <ClInclude Include="V9Transfer.h" />
+    <ClInclude Include="V9Seats.h" />
+    <ClInclude Include="PlayerBody.h" />
     <ClInclude Include="FlightContact.h" />
     <ClInclude Include="D3DApp.h" />
     <ClInclude Include="FlightFrame.h" />
@@ -214,6 +224,8 @@
     <ClInclude Include="CityFurniture.inl" />
     <ClInclude Include="Characters.h" />
     <ClInclude Include="CharactersInternal.h" />
+    <ClInclude Include="CharacterHands.inl" />
+    <ClInclude Include="CharacterTailor.inl" />
     <ClInclude Include="Gameplay.h" />
     <ClInclude Include="Mission.h" />
     <ClInclude Include="FlightComputer.h" />
@@ -1354,7 +1366,7 @@
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>Characters.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>Characters.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;SceneExposure.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

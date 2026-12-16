@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 #include "FlightFrame.h"
+#include "PlayerBody.h"
 #include "Gameplay.h"
 
 class City;
@@ -33,6 +34,12 @@ public:
     static constexpr UINT DescriptorCount = 1 + MaxTextures; // shadow SRV + 96 material texture SRVs
     static constexpr UINT ShadowSize = 2048;
     static constexpr float ShadowSpanM = 48.0f;
+    static constexpr float ShadowCentreLimitM = 18.0f, ShadowEyeM = 60.0f, ShadowFarM = 140.0f;
+    // Enclose the shadow frustum even when the centre moves towards another actor.
+    static float ShadowReachM() {
+        const float depth = ShadowEyeM > ShadowFarM-ShadowEyeM ? ShadowEyeM : ShadowFarM-ShadowEyeM;
+        return ShadowCentreLimitM + std::sqrt(depth*depth + .5f*ShadowSpanM*ShadowSpanM) + 1.f;
+    }
     static constexpr double PlanetRadiusM = 6378000.0;
     static constexpr int ClipCount = 6; // 0 idle, 1 walk, 2 talk, 3 sit_idle, 4 sit_talk, 5 interact
 
@@ -41,6 +48,7 @@ public:
         double clock = 0.0;
         bool shuttleValid = false;
         bool cockpitCamera = false;
+        bool playerPilot = false;
         // Seconds since the passengers were released to leave; negative while they stay aboard.
         double leaveClock = -1.0;
         Vec3d pos = {}, left = {}, back = {}, up = {};
@@ -58,10 +66,14 @@ public:
 
     bool Ready() const { return mReady; }
     bool Visible() const { return mReady && mVisible; }
+    bool HasPlayerBody() const { return mReady && mLocalCount!=0; }
+    bool HasPilotBody() const { return HasPlayerBody() && mPilotFit; }
+    void CarryWalker(Vec3d translation) { mMotion.Carry(translation); }
     UINT ActorCount() const { return UINT(mActors.size()); }
     bool HasSequence(Gameplay::SequenceId id) const;
     SequenceAnchor SequenceOrigin(Gameplay::SequenceId id) const;
     SequenceProgress SequenceState(Gameplay::SequenceId id) const;
+    unsigned ReservedPassengerSeats() const;
     void ResetSequence(Gameplay::SequenceId id);
     DirectX::XMMATRIX Shadow() const;
     D3D12_GPU_DESCRIPTOR_HANDLE ShadowSrv() const { return mShadowSrv; }
@@ -73,7 +85,7 @@ public:
 
     void Update(double dt, bool historyValid, const Vec3d& camPos, const Vec3d& faceX, const Vec3d& faceY,
                 const Vec3d& faceZ, DirectX::FXMMATRIX viewProj, const DirectX::XMFLOAT3& sunFace,
-                UINT screenWidth, UINT screenHeight, const City& city, const SequenceFrame& sequence = {});
+                UINT screenWidth, UINT screenHeight, const City& city, const SequenceFrame& sequence, const PlayerBodyFrame& player);
     void Skin(ID3D12GraphicsCommandList* cmd);
     void DrawShadows(ID3D12GraphicsCommandList* cmd);
     void Draw(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS frameCbv,
@@ -109,7 +121,11 @@ private:
         DirectX::XMFLOAT4X4 shadow;
         DirectX::XMFLOAT4 screen;    // w, h, 1/shadowSize, actorCount
         DirectX::XMFLOAT4 shadowBox; // xyz centre, w enabled
+        DirectX::XMFLOAT4 pilotPanel; // xyz display centre in face space, w enabled
+        DirectX::XMFLOAT4 fingers[2][5][4]; // joint or tip xyz, occlusion radius in metres
+        DirectX::XMFLOAT4 grips[2][2];      // two capsule endpoints per occupied control
     };
+    static constexpr size_t FrameSlotBytes=(sizeof(FrameConstants)+255)&~size_t(255);
 
     struct IkJoints {
         int root = -1, pelvis = -1, neck = -1, head = -1;
@@ -147,7 +163,7 @@ private:
         float blinkTimer = 2.0f, blinkPhase = -1.0f;
         DirectX::XMFLOAT4X4 prevClipModel = {};
         bool hasPrev = false;
-        bool isSequence = false, isPilot = false;
+        bool isSequence = false, isPilot = false, pilotClaimed = false;
         Gameplay::SequenceId sequenceId = Gameplay::SequenceId::ShuttleBoarding;
         uint32_t waitClip = 0, seatClip = 3;
         float startDelay = 0.0f, seatYaw = -1.5707963f, sitBlend = 0.0f;
@@ -178,6 +194,23 @@ private:
     std::vector<std::string> mJointNames;
     std::vector<Model> mModels;
     std::vector<Actor> mActors;
+
+    // A separate GPU slot keeps the player out of crowd placement, dialogue,
+    // sequence indices and NPC visibility bounds. Only the eye pass hides the head.
+    Actor mPlayer;
+    PlayerMotion mMotion;
+    bool mCrowdVisible=false, mPlayerVisible=false, mPilotFit=false;
+    uint32_t mLocalFirst=0, mLocalCount=0, mLocalShadowCount=0;
+    uint32_t mLocalVertex=0, mLocalVertices=0;
+    void TailorPlayer(std::vector<RestVertex>& vertices, std::vector<uint32_t>& indices);
+    uint32_t DrawBegin() const { return mCrowdVisible ? 0u : uint32_t(mActors.size()); }
+    uint32_t DrawEnd() const { return uint32_t(mActors.size()) + uint32_t(mPlayerVisible); }
+    const Actor& RenderActor(uint32_t i) const { return i==mActors.size()?mPlayer:mActors[i]; }
+    void PreparePlayer(const std::vector<RestVertex>& vertices,std::vector<uint32_t>& indices);
+    bool FitPilot(const Model& model);
+    bool PosePlayer(const PlayerBodyFrame&,double dt,bool historyValid,const Vec3d& camera,
+                    const Vec3d& faceX,const Vec3d& faceY,const Vec3d& faceZ,DirectX::FXMMATRIX viewProj);
+    void UploadPose(Actor&,size_t slot,bool historyValid,DirectX::FXMMATRIX model,DirectX::CXMMATRIX viewProj);
 
     Resource mRestVertices, mIndices, mMaterials, mSkinnedVertices;
     Resource mBonesCurr, mBonesPrev, mInstances, mConstants, mShadow, mFallbackTex;
