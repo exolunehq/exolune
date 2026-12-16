@@ -2,14 +2,20 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
-**2026-12-16 · V9 foot-first entry · working tree**
+**2026-12-16 · First-person thumbnails · working tree**
+
+- Local tag `piste/pouces-v9-2026-12-16-base` marks `1611e19`. The [thumb profiles](../MyPlanetEngine/CharacterHands.inl) use 64 samples per section and 48 tip rows. Keep 32 and 24 for the other fingers.
+- Measure the plate across the skin. Shape a low crown, rounded cuticle and broad free edge. Anchor finger occlusion at the fitted section centres. Carry edge coverage in the tendon channel on generated nails.
+- Check the [station](../tools/characters/check_v9_station.py) and review both hands during the approach, grip and release at the spaceport and on the Moon.
+
+**2026-12-16 · V9 foot-first entry · `81f9215`**
 
 - Local tag `piste/appuis-v9-2026-12-16-base` marks `1611e19`. The [previous pivot](log/recherche-poste-pilote-historique.md) was a local iteration on the same base.
 - Keep the 3⅓ s path. Alternate deck contacts. Guide the standing hips from 979 to 783 mm above the deck. Land the right foot 490 mm ahead of the cushion centre on the deck. Keep the left foot outside. Take the seat at 26° to port and swing the left boot in.
 - Sample each tread on an 8 × 16 grid. Allow two further leg solves during the transfer. Curve the first right step behind the lifting carrier. Lean the chest by up to 0.225 rad during the step. Carry the free left hand with it. Bring the eye forward by up to 24 mm through the crossing and align the free right hand with the forearm.
 - Review [entry and release](../tools/tests/2026-12-16-appuis-v9.txt) on both worlds. Check support through the approach, the seated pivot and both pedal arrivals.
 
-**2026-12-16 · Side entry into the V9 · working tree**
+**2026-12-16 · Side entry into the V9 · local study before `81f9215`**
 
 - Local tag `piste/pivot-assis-v9-2026-12-16-base` marks `1611e19`. The [previous transition](log/recherche-poste-pilote-historique.md) let both legs slide in before the pilot sat down.
 - Keep the 3⅓ s path. Load the cushion by the halfway point of the seat curve with the hips turned 43° to port. Hold both heels on the deck until contact. Sweep the right boot in first. Keep the pelvis fixed while the legs turn.

@@ -2,6 +2,11 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**First-person thumbs, 2026-12-16**
+
+- Dynamic character geometry. Refine both [thumb surfaces](../MyPlanetEngine/CharacterHands.inl) in the private player mesh. Preserve the load-bearing pad profile and the original bone weights along each digit. The crew bank, grip meshes, collision and terrain stay unchanged.
+- Shading only. Anchor the finger shadow volumes to the fitted sections in joint space.
+
 **V9 pilot transfer, 2026-12-16**
 
 - Dynamic character contact. Define the [footfalls](../MyPlanetEngine/V9Transfer.h) relative to the cushion and deck. Fit each weighted tread after the ankle turns. Keep one foot inside and one outside until the [seated pivot](../tools/characters/check_v9_motion.py). The meshes, support surfaces, terrain and banks stay unchanged.

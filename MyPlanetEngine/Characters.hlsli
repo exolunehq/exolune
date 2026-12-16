@@ -91,7 +91,7 @@ struct CharPixel
     float3 skinX      : TEXCOORD7;
     float3 skinY      : TEXCOORD8;
     float3 skinZ      : TEXCOORD9;
-    float4 handFinish : TEXCOORD10; // skin, nail bed, knuckles, tendons
+    float4 handFinish : TEXCOORD10; // skin, nail bed, knuckles, tendon or free nail edge
 };
 
 struct CharDualQuat

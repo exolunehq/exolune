@@ -181,7 +181,22 @@ void Characters::TailorPlayer(std::vector<RestVertex>& vertices, std::vector<uin
         v.weights[0]=float(weight); v.weights[1]=1.f-v.weights[0];
         v.weights[2]=v.weights[3]=0;
     }
-    PlayerHands::replace(local,refined,head,joint,pivot);
+    // On the thumb the last bone runs close to the nail. Follow the
+    // centres of the skin sections so the nail cannot shadow itself.
+    auto fitShadow=[&](size_t side,size_t digit,const PlayerHands::Finger& finger){
+        auto& chain=mImpl->fingerCentres[side][digit];
+        auto anchor=[&](int k,int id,double x){
+            const auto p=finger.centre(x)*.001;
+            XMFLOAT4X4 v;
+            std::memcpy(&v,m.invBind[id].c,sizeof(v));
+            const auto q=XMVectorSet(float(p.x),float(p.y),float(p.z),1.f);
+            XMStoreFloat3(&chain[k],XMVector3TransformCoord(q,XMLoadFloat4x4(&v)));
+        };
+        anchor(1,finger.middle,finger.pip);
+        anchor(2,finger.tip,finger.dip);
+        anchor(3,finger.tip,finger.dip+finger.shape.tipLength-.72*.88*finger.shape.radius);
+    };
+    mImpl->fittedFingers=PlayerHands::replace(local,refined,head,joint,pivot,fitShadow);
     mLocalVertex=uint32_t(vertices.size());
     mLocalVertices=uint32_t(local.size());
     mTotalSkinnedVerts+=mLocalVertices-m.vertexCount;

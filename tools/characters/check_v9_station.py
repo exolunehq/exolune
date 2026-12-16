@@ -137,8 +137,10 @@ int main(int argc,char** argv) try {
     crew.PreparePlayer(vertices,indices);
     if(!crew.mPilotFit)return 3;
     crew.TailorPlayer(vertices,indices);
+    if(!impl.fittedFingers)throw std::runtime_error("Missing articulated player fingers");
     {
         std::ofstream close("local.bin",std::ios::binary);
+        close.write((char*)impl.fingerCentres,sizeof(impl.fingerCentres));
         close.write((char*)&crew.mLocalVertices,sizeof(unsigned));
         close.write((char*)&vertices[crew.mLocalVertex],crew.mLocalVertices*sizeof(Characters::RestVertex));
         close.write((char*)&indices[crew.mLocalFirst],crew.mLocalCount*sizeof(uint32_t));
@@ -269,6 +271,36 @@ def control_states(pivots):
         yield control_state(pivots, x, y, roll, throttle)
 
 
+def check_thumbnails(names, ibm, vertices, centres):
+    """Keep the plate on the back of the thumb and above its shadow capsule."""
+    bind = np.linalg.inv(ibm)
+    masks = vertices[:, 19].copy().view("u1").reshape(-1, 4)
+    ids = vertices[:, 12:14].copy().view("<u2")
+    dominant = ids[np.arange(len(ids)), vertices[:, 14:18].argmax(axis=1)]
+    for i, side in enumerate(("Left", "Right")):
+        def bone(name):
+            return names.index("mixamorig:"+side+"Hand"+name)
+
+        tip = bone("Thumb3")
+        base = bind[tip, :3, 3]
+        axis = normalise(base-bind[bone("Thumb2"), :3, 3])
+        radial = bind[bone("Index1"), :3, 3]-bind[bone("Pinky1"), :3, 3]
+        across = normalise(np.cross(radial, axis))
+        back = np.cross(axis, across)
+        plate = (dominant == tip) & (masks[:, 1] >= 128)
+        require(plate.any(), side+" missing thumbnail")
+        points = vertices[plate, :3]
+        require(np.ptp(points @ across) > .012, side+" pinched thumbnail")
+        require((vertices[plate, 3:6] @ back).min() > .70, side+" thumbnail rolls onto the pad")
+        edge = masks[plate, 3] >= 128
+        x = points @ axis
+        require(edge.any() and np.ptp(points[edge] @ across) > .007
+                and x[edge].min() > x.min()+.80*np.ptp(x), side+" misplaced thumbnail edge")
+        # Compare in bind space. The end of the occluder is in tip-bone space.
+        end = base+bind[tip, :3, :3] @ centres[i, 4, 3]
+        require(((points-end) @ back).min() > .006, side+" thumb casts a shadow on its own nail")
+
+
 def sample(bank, model, pivots, poses, views=None, *, include_skin=False, steps=None):
     index, _, _, _, names, ibm, pos, faces, *_ = model
     with tempfile.TemporaryDirectory() as work:
@@ -294,9 +326,11 @@ def sample(bank, model, pivots, poses, views=None, *, include_skin=False, steps=
             camera = np.fromfile(folder / "camera.bin", "<f8").reshape(len(poses), 3, 3)
             camera = camera[:, :, [0, 2, 1]] * [-1, -1, 1]
         with (folder / "local.bin").open("rb") as stream:
+            centres = np.fromfile(stream, "<f4", 2*5*4*3).reshape(2, 5, 4, 3)
             count, = struct.unpack("<I", stream.read(4))
             local = np.fromfile(stream, "<f4", count*20).reshape(-1, 20)
             local_faces = np.fromfile(stream, "<u4").reshape(-1, 3)
+        check_thumbnails(names, ibm, local, centres)
         with (folder / "poses.bin").open("rb") as stream:
             station = np.fromfile(stream, "<f8", 21).reshape(-1, 3)
             offsets = np.fromfile(stream, "<f8", 2)

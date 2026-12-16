@@ -596,11 +596,17 @@ void Characters::UploadPose(Actor& a,size_t i,bool historyValid,FXMMATRIX currMo
             auto emit=[&](int k,FXMVECTOR p,float r){
                 XMStoreFloat4(&chain[k],XMVectorSetW(XMVector3TransformCoord(p,currModel),r));
             };
-            emit(bone.segment,joint.cols[3],radius);
+            const auto& centres=mImpl->fingerCentres[bone.hand][bone.finger];
+            auto centre=[&](int k){
+                return ozz::math::TransformPoint(joint,XMLoadFloat3(&centres[k]));
+            };
+            emit(bone.segment,centre(bone.segment),radius);
             if(bone.segment==2){
-                // Local Y follows the last bone. End inside the rounded pad.
+                // Unmodified hands fall back to the original bone axis.
                 const float along=float(.001*fit.tipLength)-.72f*radius;
-                emit(3,XMVectorAdd(joint.cols[3],XMVectorScale(joint.cols[1],along)),.80f*radius);
+                const auto tip=mImpl->fittedFingers ? centre(3)
+                    : XMVectorAdd(joint.cols[3],XMVectorScale(joint.cols[1],along));
+                emit(3,tip,.80f*radius);
             }
         }
     }

@@ -136,7 +136,7 @@ float HandOcclusion(float3 p, float3 n, uint side)
 // Close hand finish. The crew skin, nails and regenerated finger rings share
 // one rest-space field. Sizes are in metres. The returned height moves only
 // the shading normal and leaves the measured control contacts unchanged.
-float HandMaterial(float3 p, float3 restN, float pixel, float4 masks, float3 edge,
+float HandMaterial(float3 p, float3 restN, float pixel, float4 masks,
                    float skin, float nail, inout float3 albedo, inout float rough, inout float ao)
 {
     const float side = sign(p.x);
@@ -144,7 +144,9 @@ float HandMaterial(float3 p, float3 restN, float pixel, float4 masks, float3 edg
     const float3 back = normalize(float3(side * 0.85, 0.49, 0.13));
     const float palm = smoothstep(-0.2, 0.72, -dot(restN, back));
     const float joint = saturate(masks.z);
-    const float tendon = saturate(masks.w);
+    // The swept plate supplies its own distal edge. The thumb and the
+    // four long fingers have different axes, even in the rest pose.
+    const float tendon = saturate(masks.w - masks.y);
 
     // Low-frequency blood and pigment variation, then epidermal grain.
     // Fade each band against the rest-space pixel footprint before it aliases.
@@ -159,12 +161,8 @@ float HandMaterial(float3 p, float3 restN, float pixel, float4 masks, float3 edg
     const float crease = joint * (1.0 - smoothstep(0.02,0.18,fold)) *
                          (1.0 - smoothstep(0.12,0.48,pixel * 408.));
     const float rim = 4.0 * nail * (1.0 - nail);
-    // At a rounded fingertip the gradient turns down over the pad. Combine
-    // it with the outward normal so the pale edge stays on the distal rim.
-    const float3 outward = restN - edge / max(length(edge), 1.0);
-    const float end = smoothstep(0.72, 1.22, dot(axis, outward));
-    const float cuticle = rim * (1.0 - end);
-    const float freeEdge = end * smoothstep(0.31, 0.62, masks.y) * (1.0 - smoothstep(0.69, 1.0, masks.y));
+    const float freeEdge = saturate(masks.w);
+    const float cuticle = rim * (1.0 - freeEdge);
 
     // The base tone is measured in linear light on crew_lead. Let the palm
     // catch more diffuse light and retain a little cool colour over tendons.
@@ -363,9 +361,8 @@ Output PSMain(CharPixel input)
             float height = 0.0;
             [branch] if (skinMask > 0.0) {
                 const float3 restN = normalize(input.restNormal);
-                const float3 edge = HandGradient(restDdx, restDdy, restN, edgeD);
                 const float size = sqrt(max(dot(restDdx,restDdx), dot(restDdy,restDdy)));
-                height = HandMaterial(input.restPos, restN, size, input.handFinish, edge,
+                height = HandMaterial(input.restPos, restN, size, input.handFinish,
                                       skinMask, nail, albedo, rough, ao);
                 ao *= lerp(1.,HandOcclusion(input.pos,skinNormal,input.restPos.x<0 ? 1u : 0u),skinMask);
                 metal *= 1.0 - skinMask;
