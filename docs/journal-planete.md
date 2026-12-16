@@ -2,7 +2,31 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
-**2026-12-16 · V9 pilot movement · working tree**
+**2026-12-16 · First-person thumbnails · working tree**
+
+- Local tag `piste/pouces-v9-2026-12-16-base` marks `1611e19`. The [thumb profiles](../MyPlanetEngine/CharacterHands.inl) use 64 samples per section and 48 tip rows. Keep 32 and 24 for the other fingers.
+- Measure the plate across the skin. Shape a low crown, rounded cuticle and broad free edge. Anchor finger occlusion at the fitted section centres. Carry edge coverage in the tendon channel on generated nails.
+- Check the [station](../tools/characters/check_v9_station.py) and review both hands during the approach, grip and release at the spaceport and on the Moon.
+
+**2026-12-16 · V9 foot-first entry · `81f9215`**
+
+- Local tag `piste/appuis-v9-2026-12-16-base` marks `1611e19`. The [previous pivot](log/recherche-poste-pilote-historique.md) was a local iteration on the same base.
+- Keep the 3⅓ s path. Alternate deck contacts. Guide the standing hips from 979 to 783 mm above the deck. Land the right foot 490 mm ahead of the cushion centre on the deck. Keep the left foot outside. Take the seat at 26° to port and swing the left boot in.
+- Sample each tread on an 8 × 16 grid. Allow two further leg solves during the transfer. Curve the first right step behind the lifting carrier. Lean the chest by up to 0.225 rad during the step. Carry the free left hand with it. Bring the eye forward by up to 24 mm through the crossing and align the free right hand with the forearm.
+- Review [entry and release](../tools/tests/2026-12-16-appuis-v9.txt) on both worlds. Check support through the approach, the seated pivot and both pedal arrivals.
+
+**2026-12-16 · Side entry into the V9 · local study before `81f9215`**
+
+- Local tag `piste/pivot-assis-v9-2026-12-16-base` marks `1611e19`. The [previous transition](log/recherche-poste-pilote-historique.md) let both legs slide in before the pilot sat down.
+- Keep the 3⅓ s path. Load the cushion by the halfway point of the seat curve with the hips turned 43° to port. Hold both heels on the deck until contact. Sweep the right boot in first. Keep the pelvis fixed while the legs turn.
+- Step up to 80 mm farther out as the right elbow passes the hinge. Move the eye 20 mm farther out during that step. Lower the raised carrier from 80% to 100% of the seat curve. Guide the shoulders and wrists around its full swept shape. Recheck both directions on the [V9 route](../tools/tests/2026-12-16-pivot-v9.txt).
+
+**2026-12-16 · Onboard computer startup · `671042b`**
+
+- Local tag `piste/diagnostic-ia-2026-12-16-base` marks `1611e19`. The local Python installation stopped before the worker was ready.
+- Reuse either line-ending variant of the same dependency list. Report setup and recovery to the pilot. Verify the worker import before marking a new installation ready. Keep the existing provider and credentials.
+
+**2026-12-16 · V9 pilot movement · `bbb7f91`**
 
 - Local tag `piste/geste-pilote-v9-2026-12-16-base` marks the common source base at `8273d82`. The [previous fit](log/recherche-poste-pilote-historique.md) and this movement share the uncommitted walkable V9.
 - Use the [new VSX4](../assets/vaisseau/navette/README.md) with rigid carrier 95. Lift through 63° on the hinge canted 2.5° towards the nose. Lower between 55% and 92% seat load. Rest geometry and CHR1 stay unchanged.

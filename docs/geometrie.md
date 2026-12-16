@@ -2,8 +2,14 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**First-person thumbs, 2026-12-16**
+
+- Dynamic character geometry. Refine both [thumb surfaces](../MyPlanetEngine/CharacterHands.inl) in the private player mesh. Preserve the load-bearing pad profile and the original bone weights along each digit. The crew bank, grip meshes, collision and terrain stay unchanged.
+- Shading only. Anchor the finger shadow volumes to the fitted sections in joint space.
+
 **V9 pilot transfer, 2026-12-16**
 
+- Dynamic character contact. Define the [footfalls](../MyPlanetEngine/V9Transfer.h) relative to the cushion and deck. Fit each weighted tread after the ankle turns. Keep one foot inside and one outside until the [seated pivot](../tools/characters/check_v9_motion.py). The meshes, support surfaces, terrain and banks stay unchanged.
 - Manufactured vehicle articulation. The [V9 cook](../assets/vaisseau/navette_aaa/flight_packet.py) assigns the port armrest to rigid slot 95 and supplies its support hull. [The hinge](../MyPlanetEngine/V9Armrest.h) carries the throttle after its own pivot. The stowed pose, vertices, materials and deck stay unchanged.
 - Dynamic character geometry. The [pilot approach](../MyPlanetEngine/V9Transfer.h) bends the player under the canopy and moves the limbs around the existing chair. The eye follows the same clock in hull space.
 - The [clearance check](../tools/characters/check_v9_transfer.py) reads the installed VSX. The seat, floor, control pivots, walking collision, city and planetary relief retain their geometry.

@@ -1,6 +1,6 @@
 # Launch the app
 
-**AI flight computer.** Press Insert in the cockpit. Ctrl+K configures the LiveKit connection or an HTTP service. Enter sends text. Hold End to speak to the same agent. Delete takes back the helm. [Setup and test flight](spec-ordinateur-bord.md)
+**AI flight computer.** Press Insert in the cockpit. Ctrl+K configures the LiveKit connection or an HTTP service. Keep the game open until the first local installation finishes. Enter sends text. Hold End to speak to the same agent. Delete takes back the helm. [Setup and test flight](spec-ordinateur-bord.md)
 
 **Two-seed tundra flight.** Close the first flight to start the second seed. F12 switches the treatment at the current camera. Each seed has nine stops. Clear skies make ground cover visible on both flanks. N restores the clouds.
 
@@ -168,8 +168,8 @@ python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs
 - **`-Parcours <fichier>`:** the “Tests” palette, one button per line and F1 to F12; defaults to `tools\tests\vues.txt`. Line format: `libellé | alt lat lon tangage cap [vue] | lat lon du soleil`, with an optional view name from `MYPLANETENGINE_VIEW`; without it, the game render. The fields are label, altitude, latitude, longitude, pitch, heading, optional view, and sun latitude and longitude.
 - Add `sol-fixe` after the heading to keep a terrain landmark at its geographic coordinates while the weather moves.
 - Use `assis` to request a seated walking start. The normal interaction must find a supported, free seat within reach. If it cannot, the walker stays at the approach. The authored pitch remains available for close review.
-- Start the [V9 transfer route](../tools/tests/2026-12-16-geste-v9.txt) with `-Parcours tools\tests\2026-12-16-geste-v9.txt -DepartTest 1 -ModeleVaisseau navette -Camera cockpit`.
-  - F1 starts at the lunar controls. Press J. Watch the lever lift and the feet turn with the knees. Turn back towards the nose and press E. Check that the right hand reaches during the descent and the left follows the lever without stopping on the thighs.
+- Start the [V9 transfer route](../tools/tests/2026-12-16-appuis-v9.txt) with `-Parcours tools\tests\2026-12-16-appuis-v9.txt -DepartTest 1 -ModeleVaisseau navette -Camera cockpit`.
+  - F1 starts at the lunar controls. Press J. Watch the left foot step out before the hips rise. Turn towards the nose and press E. Follow the first steps. The right foot enters below the panel. Both boots stay planted during the descent. The left leg comes in after seat contact. Watch the hands reach the controls.
   - F2 starts at the Exolune controls. Look sideways and press J. Press J again beside the chair. Check that the view follows the same arc back to the controls. Try R to recentre.
   - F3 and F4 begin outside. Walk up the stair, use E at the door and approach the pilot seat off centre. Reverse with E halfway through the sidestep. Check an empty passenger chair on the way.
   - F5 checks that J stays locked in flight. F6 checks standing up from a city bench.

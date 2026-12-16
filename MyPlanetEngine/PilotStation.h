@@ -45,6 +45,21 @@ inline double Ease(double x) {
     x=std::max(0.,std::min(1.,x));
     return x*x*(3.-2.*x);
 }
+// The transfer clock already eases out of standing. Bend and take weight
+// on the port edge before turning the seated pelvis towards the pedals.
+constexpr double OnCushion=.50;
+inline double SitWeight(double load) {
+    const double remaining=1.-std::max(0.,std::min(1.,load/OnCushion));
+    return 1.-remaining*remaining;
+}
+inline double Swivel(double load) {
+    return Ease((load-OnCushion)/(1.-OnCushion));
+}
+// Load eases to a stop quadratically. Recover time remaining so that the
+// shoulder, elbow and wrist can settle in sequence as the pod comes down.
+inline double CarrierClearance(double load,double span) {
+    return Ease(std::sqrt(std::max(0.,1.-load))/span);
+}
 // The arms already reach as the pelvis settles. The seated controller
 // takes over mid-arc, with the fingers still clear of both controls.
 constexpr double Handoff=.20, ReachSeconds=1.25, ReleaseSeconds=1.08;

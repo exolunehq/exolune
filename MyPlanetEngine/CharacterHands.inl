@@ -54,7 +54,7 @@ struct Finger {
 
     // Sweep an asymmetric section with a broad fingertip pad, narrower
     // shaft, extensor hood, compression crease and a curved nail plate.
-    Vec3d surface(double x,double angle,double& nail,double& flush) const {
+    Vec3d surface(double x,double angle,double& nail,double& flush,double& edge) const {
         const double s=std::sin(angle),c=std::cos(angle),r=shape.radius;
         const double t=(x-dip)/shape.tipLength;
         const double pad=fade(t/.51);
@@ -72,28 +72,51 @@ struct Finger {
         const double cap=std::sqrt(std::max(0.,1.-round*round));
         double y=r*breadth*c*cap;
         double z=(r*thickness+arch+underside)*s*cap;
-        // Rounded rectangular nail with a slightly longer central edge.
-        // Its rim and recessed cuticle are in the surface, even in shadow.
-        const double ny=c/(thumb?.622:.596);
-        const double nx=(t-.615+.037*ny*ny)/.303;
-        const double border=1.-std::sqrt(std::sqrt(nx*nx*nx*nx+ny*ny*ny*ny));
-        nail=fade((border+.094)/.188)*outer;
-        const double cuticle=bell((border+.052)/.102)*outer;
-        z+=cap*(nail*(.84+.33*ny*ny)-.42*cuticle-.44*pad*outer*outer);
+        // The thumbnail sits on a shallow bed, with a rounder root
+        // and a broad trimmed end. Measure its width across the skin,
+        // independently of the radius of the closing fingertip.
+        double cuticle;
+        if(thumb){
+            const double half=std::min(7.9,.285*shape.tipLength)/shape.tipLength;
+            const double ny=y/(.545*r);
+            const double nx=1.+(t-.864+.024*ny*ny)/half;
+            const double power=nx<0.?2.45:3.65;
+            const double border=1.-std::pow(std::pow(std::abs(nx),power)+std::pow(std::abs(ny),power),1./power);
+            nail=fade((border+.085)/.17)*outer;
+            edge=fade((nx+.06*ny*ny-.78)/.19)*nail;
+            cuticle=bell((border+.055)/.098)*outer;
+            // Blend into the side walls and leave the load-bearing pad
+            // untouched. Account for the offset of the distal joint.
+            const double bed=.844*r+shape.dorsal.z-offset(shape.dorsal,x)
+                -.155*(t-.57)*shape.tipLength-.42*nx*nx-1.68*ny*ny;
+            const double blend=fade((t-.085)/.21)*fade((1.-t)/.173)
+                *fade((s-.12)/.52)*fade((1.44-std::abs(ny))/.42);
+            z+=(bed-z)*blend+.20*nail-.105*cuticle;
+        }else{
+            // Rounded rectangular nail with a slightly longer central edge.
+            // Its rim and recessed cuticle are in the surface, even in shadow.
+            const double ny=c/.596;
+            const double nx=(t-.615+.037*ny*ny)/.303;
+            const double border=1.-std::sqrt(std::sqrt(nx*nx*nx*nx+ny*ny*ny*ny));
+            nail=fade((border+.094)/.188)*outer;
+            edge=fade((nx+.08*ny*ny-.78)/.19)*nail;
+            cuticle=bell((border+.052)/.102)*outer;
+            z+=cap*(nail*(.84+.33*ny*ny)-.42*cuticle-.44*pad*outer*outer);
+        }
         flush=std::min(1.,ridge*(.34+.48*outer)+.32*inner*crease+.30*cuticle+.28*pad*inner);
         return centre(x)+side*y+back*z;
     }
 
     template<class Vertex>
     void graft(std::vector<Vertex>& mesh,std::vector<uint32_t>& faces) const {
-        constexpr unsigned around=32;
+        const unsigned around=thumb?64:32;
         const double step=tau/around;
         const uint32_t first=uint32_t(mesh.size());
         const auto prototype=mesh[seam.front().a];
         auto vertex=[&](double x,double angle){
             Vertex v=prototype;
-            double nail,flush;
-            const auto pt=surface(x,angle,nail,flush);
+            double nail,flush,edge;
+            const auto pt=surface(x,angle,nail,flush,edge);
             put(v.pos,pt*.001);
             // Stock blend weights can cross into the neighbouring digit.
             // Articulate each hinge in its own continuous coordinate.
@@ -101,14 +124,17 @@ struct Finger {
             const double u=fade(.5+(x-pip)/(2.*span)),w=fade(.5+(x-dip)/(1.82*span));
             v.joints[0]=uint16_t(proximal); v.joints[1]=uint16_t(middle); v.joints[2]=uint16_t(tip);
             v.weights[0]=float(1.-u); v.weights[1]=float(u-w); v.weights[2]=float(w); v.weights[3]=0;
-            v.pad=255u|(uint32_t(255.*nail+.5)<<8)|(uint32_t(255.*flush+.5)<<16);
+            // Tendons only occur on the retained hand. On a nail this
+            // channel carries the free edge in the digit's own frame.
+            v.pad=255u|(uint32_t(255.*nail+.5)<<8)|(uint32_t(255.*flush+.5)<<16)
+                      |(uint32_t(255.*edge+.5)<<24);
             mesh.push_back(v);
         };
         auto tri=[&](uint32_t a,uint32_t b,uint32_t c){ faces.insert(faces.end(),{a,b,c}); };
         const double start=pip*shape.cut+3.;
         const auto rows=unsigned(std::ceil((dip-start)/1.32));
         const double startAngle=seam.front().angle;
-        constexpr unsigned endRows=24;
+        const unsigned endRows=thumb?48:24;
         const auto base=faces.size();
         for(unsigned k=0;k<rows+endRows;++k){
             const auto ring=uint32_t(mesh.size());
@@ -244,9 +270,9 @@ void palm(std::vector<Vertex>& mesh,const std::vector<uint32_t>& faces,
 // Follow the surface from a fingertip to its cut plane. Nearby digits can
 // project through the same plane. Only traverse connected edges. Weld UV
 // splits for this search only, keeping every actual edge at the join.
-template<class Vertex,class Joint,class Pivot>
+template<class Vertex,class Joint,class Pivot,class FitShadow>
 bool replace(std::vector<Vertex>& mesh,std::vector<uint32_t>& faces,
-             std::vector<uint32_t>& head,Joint joint,Pivot pivot){
+             std::vector<uint32_t>& head,Joint joint,Pivot pivot,FitShadow fitShadow){
     std::vector<Finger> fingers;
     std::vector<int> removed(mesh.size(),-1);
     std::vector<uint32_t> canonical(mesh.size());
@@ -371,7 +397,9 @@ bool replace(std::vector<Vertex>& mesh,std::vector<uint32_t>& faces,
     mesh.resize(count);
     for(auto& i:faces)i=remap[i];
     for(auto& i:head)i=remap[i];
-    for(auto& f:fingers){
+    for(size_t i=0;i<fingers.size();++i){
+        auto& f=fingers[i];
+        fitShadow(i/5,i%5,f);
         for(auto& edge:f.seam){edge.a=remap[edge.a];edge.b=remap[edge.b];}
         f.graft(mesh,faces);
     }

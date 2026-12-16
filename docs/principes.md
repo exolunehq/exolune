@@ -8,7 +8,10 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Use one opening fraction for the rendered leaves and the capsule clearance. Hold the opening while occupied. Reserve each scripted destination for its actual passenger and release it after exit.
 - Keep the controller in charge of the camera and capsule. Drive the player's pose and step clock from resolved displacement on the connected ground.
 - Resolve the seat, boots, palms and any moving controls in the frame that owns each contact. Keep one occupant per station.
+- Plan a side entry from the available supports. Alternate footfalls from the first step. For a foot-first entry, plant the inside foot before lowering the pelvis. Load the cushion before swinging the outside leg in.
+- Check the moving sole for clearance and the loaded sole for slip on the rendered skin. Review the full movement in both directions at normal speed and frame by frame.
 - Carry the knee bend axis with the pelvis through a turn. Transfer a moving hand between controllers with continuous position and speed. Check the skinned limbs against equipment throughout its travel.
+- Place short-range finger shadows inside the fitted skin. A joint pivot can run close to the nail. Measure the free edge in the frame of its own digit.
 - Share the pose, depth and motion between the local view and the full shadow. Hide the head only in the owner's colour draw.
 - Check the approach and return with the furniture still solid. Align before taking weight. Limit seated gaze around the seat heading and keep the eye clear of the collar.
 - Read control contacts from the final rendered rigid transforms. Preserve reach and occupancy through head and camera changes. Validate each hull independently. [Pilot stations](recherche-poste-pilote.md)
@@ -37,6 +40,7 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Answer geographical questions from continuous planetary layers at the requested position and scale. Give bearings in the local tangent frame. Distinguish climatology, the current cloud map and an observation at the pilot.
 - Give a new pilot turn immediate priority over speech and pending tool calls. Keep an accepted flight manoeuvre active across conversational interruptions. During guidance, route mouse motion to the camera.
 - Manual takeover expires outstanding movement orders. Journal a visit on accepted touchdown in the body's frame and terrain seed. [AI flight computer](spec-ordinateur-bord.md)
+- Report local runtime preparation separately from provider connection. Resume an interrupted install and check that the worker imports before marking it ready.
 
 **Wind-driven surface transport and cold precipitation**
 

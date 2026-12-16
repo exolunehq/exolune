@@ -61,14 +61,16 @@ void Characters::Impl::ContactFit::Reach(const PilotContact& contact,const XMFLO
 void Characters::Impl::ContactFit::Transfer(const XMFLOAT3& hip,int hand,double load,
                                            XMFLOAT3& target,ozz::math::SimdQuaternion& rotation) const {
     const bool right=hand!=0;
-    const double t=V9Station::Ease(right?(load-.04)/.96:(load-.24)/.76);
+    const double t=V9Station::Ease(right?(load-.04)/.96:(load-.03)/.75);
     const double arc=4.*t*(1.-t);
-    const Vec3d rest=right?Vec3d{-.103,.218,.221}:Vec3d{.243,.167,-.018};
+    const Vec3d rest=right?Vec3d{-.106,.233,.251}:Vec3d{.243,.167,-.018};
     const Vec3d approaching={target.x-hip.x,target.y-hip.y,target.z-hip.z};
-    const Vec3d sweep=right?Vec3d{.016,.005,.006}:Vec3d{-.026,.067,.042};
-    const auto wrist=rest*(1.-t)+approaching*t+sweep*arc;
+    const Vec3d sweep=right?Vec3d{.001,.044,-.049}:Vec3d{.025,.075,.120};
+    const double clear=right?0.:V9Station::Ease((load-.35)/.32)*V9Station::CarrierClearance(load,.40);
+    const auto wrist=rest*(1.-t)+approaching*t+sweep*arc+Vec3d{.036,.052,.109}*clear;
     target={hip.x+float(wrist.x),hip.y+float(wrist.y),hip.z+float(wrist.z)};
-    const auto reach=right?Vec3d{.64,-.55,.54}:Vec3d{.11,-.54,.84};
+    // Keep the loose hand in line with the forearm over the entering knee.
+    const auto reach=right?Vec3d{.48,.02,.88}:Vec3d{.11,-.54,.84};
     const auto palm=right?Vec3d{.42,-.75,-.47}:Vec3d{-.97,-.25,-.14};
     const auto down=Basis(Direction(reach),Direction(palm));
     const auto loose=XMQuaternionRotationMatrix(XMLoadFloat4x4(&orientation)*down);

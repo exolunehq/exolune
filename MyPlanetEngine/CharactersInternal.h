@@ -39,6 +39,9 @@ struct Characters::Impl {
         ozz::math::SimdQuaternion Sample(double grasp) const;
     };
     std::vector<FingerPose> pilotFingers;
+    // Centres of the swept finger sections in the owning bone's local frame.
+    DirectX::XMFLOAT3 fingerCentres[2][5][4]{};
+    bool fittedFingers=false;
     ozz::vector<ozz::math::SoaTransform> locals;
     ozz::vector<ozz::math::SoaTransform> localsA;
     ozz::vector<ozz::math::SoaTransform> localsB;

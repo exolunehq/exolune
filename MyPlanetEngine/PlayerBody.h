@@ -11,6 +11,8 @@ struct PlayerBodyFrame {
     Vec3d up{}, foot{}, look{};
     Vec3d seatBase{}, seatForward{};
     Vec3d transferForward{}; // Guided heading on the walk around the pilot chair.
+    Vec3d deckSteps[2]{}; // Port, sole clearance, forward in the station frame.
+    double deckGuide=0, standingHip=0, stepLean=0, toeLift=0;
     double eye=Walker::Eye, gait=0, stride=.78, seat=0, cushion=0;
     // Tight rows call for a short sideways step, hands and knees held in.
     bool sideStep=false;
@@ -117,7 +119,9 @@ struct PlayerMotion {
             const Vec3d along=Dot(travel,ahead)<-.1?travel*(-1.):travel;
             goal=Rotate(ahead,f.up,std::max(-.78,std::min(angle(ahead,along),.78))*walking);
         }
-        if(f.seat>0)goal=Rotate(goal,f.up,angle(goal,f.seatForward)*PlayerBodyFrame::Ease(f.seat*1.6));
+        // The V9 step owns the direction through contact and the seated
+        // pivot. A second alignment here would turn the knees mid-air.
+        if(!mounting && f.seat>0)goal=Rotate(goal,f.up,angle(goal,f.seatForward)*PlayerBodyFrame::Ease(f.seat*1.6));
         if(std::abs(Dot(heading,f.up))>.999)heading=ahead;
         const double yaw=angle(heading,goal);
         const double dead=(mounting||f.sideStep)?0.:.42*(1-walking)*(1-PlayerBodyFrame::Ease(f.seat*4));
