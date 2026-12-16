@@ -8,8 +8,8 @@ cbuffer VisorRainStep : register(b2) { float stepSeconds; uint stepNumber, clear
 #define WATER_ORIGIN (-0.5*float2(WATER_SIZE)*WATER_TEXEL)
 #define WATER_GROUPS VISOR_WATER_GROUPS
 
-static const float2 IMPACT_RATES = float2(1950,480);
-static const float2 RAIN_RADII = float2(0.00048,0.00265), MIST_RADII = float2(0.00032,0.00105);
+static const float2 IMPACT_RATES = float2(2300,480);
+static const float2 RAIN_RADII = float2(0.00040,0.00205), MIST_RADII = float2(0.00032,0.00105);
 static const float LEE_CATCH = 0.055, EXTRA_DRYING = 0.00009;
 bool WaterReset() { return clearPane != 0; }
 float FilmRetention() { return filmRetention; }
@@ -29,9 +29,9 @@ float3 ToWearer(float3 direction) {
 }
 PaneWeather PaneInput() {
     PaneWeather w;
-    const float3 air = 0.72*foliageWind.xyz*WindGust(foliageWind.w) - observerMotion.xyz;
+    const float3 air = 0.72*foliageWind.xyz*WindGust(foliageWind.w)*(1.0-.95*wearer.w) - observerMotion.xyz;
     w.dt = stepSeconds; w.air = length(air); w.frameKey = stepNumber;
     w.up = ToWearer(camVertical.xyz); w.airflow = ToWearer(air)/max(w.air,0.001);
-    w.rain = airborne.x; w.cloud = visor.w; w.catching = visor.w; w.vacuum = 0;
+    w.rain = airborne.x*wearer.z; w.cloud = visor.w*wearer.z; w.catching = w.cloud; w.vacuum = 0;
     return w;
 }

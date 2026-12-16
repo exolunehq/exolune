@@ -27,7 +27,7 @@ bool TransportWoodlandPlant(Candidate k, uint species, float strength, float pla
     const float grade = SlopeOf(dot(normal,localUp));
     if (drawn <= 0.0 || drawn < water-0.02 || grade > 1.10) return false;
     const float3 drawnPos = sea + localUp * drawn;
-    if (CityOccupied(drawnPos) || (k.size > 3.0 && CityCorridor(drawnPos))) return false;
+    if (CityPlantBlocked(drawnPos,k.size) || (k.size > 3.0 && CityCorridor(drawnPos))) return false;
     if (!sourceVisible) {
         const float3 targetSweep = (foliageShadowInfo.x > 0.5 && k.size >= 1.0 && length(drawnPos) < 180.0)
             ? -lightDir.xyz * min(k.size / max(dot(localUp, lightDir.xyz), 0.18), 115.0) : 0.0;

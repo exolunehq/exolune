@@ -2,6 +2,21 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-16 · Boarding, seating and floor sound · `jalon/ville-contacts-2026-12-16`**
+
+- The default city archive is `ville-2e865a335b9c.tar`. Layout seed 11072026 keeps the same terrain. Fitted bench bounds change the packing of street furniture.
+- Fit player eyes 0.785 m above the measured cushion. Both bench variants have two places at 0.46 m. Use a 40 m search radius and a 1 m level tolerance to rebind static crowd requests.
+- Recover missing structural contacts from LOD0. Allow the same 0.30 m limit on the last manufactured step. No change to natural slope limits.
+- Sample the finish over 0.12 m. Five floor responses reuse the recorded sole. The short stereo return on timber measures −21.5 dB relative to the dry step in a closed room and −31.4 dB at 32% enclosure.
+- The [contact route](../tools/tests/2026-12-16.txt) covers both platforms, occupied and free benches, the lounge and two terminal floors. Restore the previous executable and bank manifest together to roll back.
+
+**2026-12-15 · City gardens and pedestrian contact, local review · `piste/ville-immersion-2026-12-15`**
+
+- The V5 review uses variable-width paths, fitted thresholds and a sparse 32-interval field per land cell. Clearance controls short turf, gravel, planted beds and canopy admission across the city boundary. The 11.6 m cell gives a 0.3625 m interval.
+- The player uses a 0.28 m wall radius and a 0.21 m furniture radius. Seat reach is 1.65 m. The exposure grid covers 80 m at 0.25 m intervals.
+- The [review route](../tools/tests/2026-12-15.txt) uses a local shower on its last five stops. No global climate, relief or seed setting changes.
+- Load the parent bank to restore its layout, furniture lists and occupancy mask. Use the parent executable to restore the previous interactions. This stage used a separate local bank.
+
 **2026-12-12 · Ship thruster downwash, convective dust devils, snow whirls and atmosphere/particle performance pass**
 
 - Added a world-space double-precision Lagrangian downwash simulation (`DownwashSim.h`) driven by exact per-ship nozzle positions and exhaust axes (`D3DApp.cpp`: main, ventral support, retro and all small RCS translation/attitude jets across Chasseur, Classique, Transport V9 and legacy Navette, plus fast low-pass wingtip wake vortices).

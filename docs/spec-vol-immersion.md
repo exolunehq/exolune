@@ -92,6 +92,10 @@
 
 ## Weather, sightlines and perceived speed
 
+- In a settlement, the local roof field clips precipitation below cover. The worn visor stops accumulating drops under cover and drains existing water. Head motion changes the flow on the visor.
+- Exposed architectural glazing uses nearby roof samples, wind and wetness for small beads and moving trails. The field remains attached to the pane when the observer turns.
+- The [walking controls](spec-marche-ambiances.md) include a helmet toggle. Removing it also removes the visor layer.
+
 - A racing camera can blend its framing with vehicle speed. Driving-simulator research also relates perceived speed to geometric field of view and peripheral optic flow. Exolune opens the pilot's vertical field by up to 6° with equivalent airspeed and another 2.5° with nearby surface motion. In vacuum, main-engine effort can open the lens by up to 3.5° during a burn. The lens takes 0.55 s to cover 63% of a widening step and 0.85 s when recovering. [Unity racing camera sample](https://github.com/Unity-Technologies/com.unity.cinemachine/blob/main/com.unity.cinemachine/Documentation~/samples-tutorials.md) · [Mourant et al. on optic flow](https://www.sciencedirect.com/science/article/abs/pii/S0141938207000236)
 - Rain streaks are the projected path of falling drops over a short exposure. Wind and observer velocity determine their direction. A local rain curtain reduces distant contrast. [NVIDIA rain rendering](https://developer.download.nvidia.com/SDK/10/direct3d/Source/rain/doc/RainSDKWhitePaper.pdf)
 - Star Citizen uses nearby grains to give a pilot parallax. Motive describes the same need for an exterior reference in Squadrons. Redout 2 combines camera framing with motion cues. [Cloud Imperium VFX discussion, 55:03](https://www.youtube.com/watch?v=RpQ5ce-yVVU&t=3303s) · [Motive on cockpit motion](https://www.ea.com/ea-studios/motive/news/the-making-of-vr-part-1) · [34BigThings on Redout 2](https://www.unrealengine.com/blog/the-real-engine-driving-redout-2-s-liquid-fast-graphics?lang=en)

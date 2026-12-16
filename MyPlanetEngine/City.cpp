@@ -1,5 +1,6 @@
 #include "City.h"
 #include "GpuHelpers.h"
+#include "WalkController.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -22,6 +23,7 @@ struct Reader {
 float Size(const XMFLOAT3& a,const XMFLOAT3& b){return std::max({b.x-a.x,b.y-a.y,b.z-a.z});}
 float SmoothDoor(float u){u=std::min(std::max(u,0.0f),1.0f);return u*u*(3.0f-2.0f*u);}
 bool Ground(const std::string& name){return name=="streets"||name.rfind("ground_",0)==0;}
+constexpr double WallRadius=.28;
 }
 
 XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&mFrame->shadow)):XMMatrixIdentity(); }
@@ -80,6 +82,77 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     lib.bytes(indices.data(),indices.size()*4);lib.end();
     for(auto& v:vertices){for(float f:v.p)if(!std::isfinite(f))throw std::runtime_error("Nonfinite city vertex.");if(v.material<0||v.material>=materials)throw std::runtime_error("Invalid city material.");}
     for(UINT i:indices)if(i>=nv)throw std::runtime_error("Invalid city index.");
+    // Same role, roughness and metallic fraction as CityPixel and tools/city/materials.py.
+    // Non-bearing details (lights, paint, etc.) leave the actual finish audible.
+    auto materialContact=[](const XMFLOAT4& properties) {
+        const float rough=properties.x;
+        switch(UINT(properties.w+.5f)){
+        case 8: return FootContact(FootSurface::Grass);
+        case 9: case 27: return FootContact(FootSurface::Soil);
+        case 12: return FootContact(FootSurface::Gravel);
+        case 2: case 23: return FootContact(FootDeck::Wood,rough); // timber, slats
+        case 5: return properties.y>0 ? FootContact(FootDeck::Metal,rough) : FootContact{}; // bronze or paint
+        case 19: return FootContact(FootDeck::Metal,rough);
+        case 18: case 30: return FootContact(FootDeck::Soft,rough); // rubber, fabric
+        case 0: case 7: return FootContact(FootDeck::Tile,rough); // ceramic and cut stone
+        case 13: case 14: case 26: return FootContact(FootDeck::Paving,rough);
+        default: return FootContact{};
+        }
+    };
+    for(UINT i=0;i<materials;++i)mFootMaterials.push_back(materialContact(materialData[3*i+1]));
+    // A single walk proxy may bridge multiple finishes. Index the upward LOD0
+    // faces per model, including ramps, independently of the visible LOD.
+    mFloorFinishes.resize(mModels.size());
+    for(size_t id=0;id<mModels.size();++id){
+        auto& m=mModels[id];
+        auto& grid=mFloorFinishes[id];
+        const auto& l=m.levels.front();
+        // Keep authored proxies intact. Large unproxied structures (decks,
+        // staircases, parked craft) otherwise have either a box or no contact.
+        // Use the actual LOD0 faces within the bank's per-model collision budget.
+        const bool derive=m.walkTris.empty() && m.wallTris.empty() && !Ground(m.name) &&
+                          !m.FurnitureSize() && l.count/3<=65536;
+        if(derive)m.contacts.resize(FinishGrid::Side*FinishGrid::Side);
+        else if(m.walkTris.empty())continue;
+        for(UINT t=l.first;t+2<l.first+l.count;t+=3){
+            const auto& a=vertices[indices[t]];
+            const auto& b=vertices[indices[t+1]];
+            const auto& c=vertices[indices[t+2]];
+            const UINT material=UINT(a.material);
+            const Tri face={XMFLOAT3(a.p),XMFLOAT3(b.p),XMFLOAT3(c.p)};
+            const auto origin=XMLoadFloat3(&face.a);
+            const auto ab=XMVectorSubtract(XMLoadFloat3(&face.b),origin);
+            const auto ac=XMVectorSubtract(XMLoadFloat3(&face.c),origin);
+            XMFLOAT3 n; XMStoreFloat3(&n,XMVector3Cross(ab,ac));
+            // A narrow bevel can exceed the climbing slope without exceeding
+            // the controller's settling distance. Keep it continuous with its deck.
+            const double rise=std::max({face.a.z,face.b.z,face.c.z})-std::min({face.a.z,face.b.z,face.c.z});
+            const bool support=n.z>1e-8f && (rise<=Walker::Settling ||
+                n.x*n.x+n.y*n.y<=n.z*n.z*Walker::MaxSlope*Walker::MaxSlope);
+            const bool finish=support && n.z>=.001f && mFootMaterials[material].Primary()!=FootContact::Count;
+            if(!finish && !derive)continue;
+            // A foot tests a point. A wall also reaches into neighbouring cells
+            // wherever the walking capsule can touch the face.
+            const double margin=support?0:WallRadius;
+            int low[2],high[2];
+            for(unsigned axis=0;axis<2;++axis){
+                const float lo=axis?m.lo.y:m.lo.x,hi=axis?m.hi.y:m.hi.x;
+                low[axis]=FinishGrid::Cell(std::min({a.p[axis],b.p[axis],c.p[axis]})-margin,lo,hi);
+                high[axis]=FinishGrid::Cell(std::max({a.p[axis],b.p[axis],c.p[axis]})+margin,lo,hi);
+            }
+            auto& mesh=support?m.walkTris:m.wallTris;
+            for(int y=low[1];y<=high[1];++y)for(int x=low[0];x<=high[0];++x){
+                const int index=y*FinishGrid::Side+x;
+                if(finish)grid.cells[index].push_back(UINT(grid.faces.size()));
+                if(derive){
+                    auto& cell=m.contacts[index];
+                    (support?cell.walk:cell.wall).push_back(UINT(mesh.size()));
+                }
+            }
+            if(derive)mesh.push_back(face);
+            if(finish)grid.faces.push_back({face,material});
+        }
+    }
     mLatitude=scene.read<double>();mLongitude=scene.read<double>();
     if(!std::isfinite(mLatitude)||!std::isfinite(mLongitude)||std::abs(mLatitude)>89.9||std::abs(mLongitude)>180)throw std::runtime_error("Invalid city anchor.");
     const UINT np=scene.read<UINT>(),rv=scene.read<UINT>(),ri=scene.read<UINT>();
@@ -110,6 +183,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     else for(auto& v:mRoadVertices){scene.bytes(&v,36);v.ambient=1;v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
     scene.bytes(mRoadIndices.data(),size_t(ri)*4);scene.end();
     for(UINT i:mRoadIndices)if(i>=rv)throw std::runtime_error("City street index invalid.");
+    BuildFurniture(vertices,indices);
     if(rv&&ri){
         // Local ground chunks are culled separately; a street view no longer
         // submits every path and every foundation across the entire city.
@@ -174,6 +248,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     if(mBoundsLo.z>mBoundsHi.z){mBoundsLo.z=0;mBoundsHi.z=20;}
     mByModel.assign(mModels.size(),{});
     for(UINT i=0;i<mPlacements.size();++i)mByModel[mPlacements[i].model].push_back(i);
+    BuildCover(vertices,indices);
     mCapacity=UINT(mPlacements.size())*4+8192;mBatches.reserve(mModels.size()*7);
     auto upload=[&](const void* data,size_t bytes,D3D12_RESOURCE_STATES state){
         auto buffer=CreateBuffer(device,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
@@ -193,6 +268,8 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     mConstants=CreateBuffer(device,2*SlotBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     CD3DX12_RANGE noRead(0,0);Check(mInstances->Map(0,&noRead,reinterpret_cast<void**>(&mInstanceBase)),"City instance mapping failed.");
     Check(mConstants->Map(0,&noRead,reinterpret_cast<void**>(&mFrameBase)),"City constant mapping failed.");
+    mRoofUpload=CreateBuffer(device,2*RoofCount*sizeof(float),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    Check(mRoofUpload->Map(0,&noRead,reinterpret_cast<void**>(&mMappedRoof)),"City roof upload mapping failed.");
     std::memset(mFrameBase,0,2*SlotBytes);
     SetFrameSlot(mFrameSlot);
     const UINT stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -311,15 +388,16 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         device->CreateShaderResourceView(mAtlases[channel].Get(),&image,handle);
     }
     CD3DX12_DESCRIPTOR_RANGE luts(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,3,1),planet(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),shadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,33),images(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,34),charShadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,40),nearShadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,41),sceneHdr(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0);
-    CD3DX12_ROOT_PARAMETER params[12];params[0].InitAsConstantBufferView(0);params[1].InitAsConstantBufferView(2);
+    CD3DX12_ROOT_PARAMETER params[13];params[0].InitAsConstantBufferView(0);params[1].InitAsConstantBufferView(2);
     params[2].InitAsShaderResourceView(30);params[3].InitAsShaderResourceView(31);params[4].InitAsShaderResourceView(32);
     params[5].InitAsDescriptorTable(1,&luts);params[6].InitAsDescriptorTable(1,&planet);params[7].InitAsDescriptorTable(1,&shadow);
     params[8].InitAsDescriptorTable(1,&images);params[9].InitAsDescriptorTable(1,&charShadow);
     params[10].InitAsDescriptorTable(1,&nearShadow);params[11].InitAsDescriptorTable(1,&sceneHdr);
+    params[12].InitAsShaderResourceView(42,0,D3D12_SHADER_VISIBILITY_PIXEL);
     CD3DX12_STATIC_SAMPLER_DESC samplers[]={CD3DX12_STATIC_SAMPLER_DESC(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
         CD3DX12_STATIC_SAMPLER_DESC(4,D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,D3D12_TEXTURE_ADDRESS_MODE_BORDER,D3D12_TEXTURE_ADDRESS_MODE_BORDER,D3D12_TEXTURE_ADDRESS_MODE_BORDER,0,1,D3D12_COMPARISON_FUNC_LESS_EQUAL,D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE),
         CD3DX12_STATIC_SAMPLER_DESC(5,D3D12_FILTER_ANISOTROPIC)};
-    mRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(12,params,3,samplers));
+    mRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(_countof(params),params,3,samplers));
     mImageTable=mTable;mImageTable.ptr+=stride;
     auto vs=LoadShader(L"CityVertex.cso"),ps=LoadShader(L"CityPixel.cso"),sv=LoadShader(L"CityShadow.cso"),gp=LoadShader(L"CityGlass.cso");
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso={};pso.pRootSignature=mRoot.Get();pso.VS=CD3DX12_SHADER_BYTECODE(vs.Get());pso.PS=CD3DX12_SHADER_BYTECODE(ps.Get());
@@ -388,6 +466,143 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     mReady=true;
 }
 
+// Rain sees the first surface from the sky, including glass roofs and projecting upper floors.
+// Bake once from the detailed building mesh. Open courtyards stay open when the drawing LOD changes.
+void City::BuildCover(const std::vector<Vertex>& vertices,const std::vector<UINT>& indices) {
+    mCover.resize(mModels.size());
+    for(UINT k=0;k<mModels.size();++k) {
+        const auto& m=mModels[k];
+        if(mByModel[k].empty() || Ground(m.name) || m.hi.z<1.6f)continue;
+        const float dx=m.hi.x-m.lo.x,dy=m.hi.y-m.lo.y;
+        if(!(dx>0 && dy>0 && dx<=128 && dy<=128))continue;
+        auto& roof=mCover[k];
+        roof.width=int(std::ceil(dx/RoofCell));roof.height=int(std::ceil(dy/RoofCell));
+        roof.z.assign(size_t(roof.width)*roof.height,-1e6f);
+        const auto& lod=m.levels.front();
+        auto raster=[&](UINT first,UINT count) {
+            for(UINT index=first;index+2<first+count;index+=3) {
+                const float* a=vertices[indices[index]].p;
+                const float* b=vertices[indices[index+1]].p;
+                const float* c=vertices[indices[index+2]].p;
+                if(std::max({a[2],b[2],c[2]})<1.5f)continue;
+                const float bx=b[0]-a[0],by=b[1]-a[1],cx=c[0]-a[0],cy=c[1]-a[1];
+                const float det=bx*cy-cx*by;
+                if(std::abs(det)<1e-7f)continue;
+                auto cell=[&](float v,float lo,int n){return std::max(0,std::min(int((v-lo)/RoofCell),n-1));};
+                const int x0=cell(std::min({a[0],b[0],c[0]}),m.lo.x,roof.width);
+                const int x1=cell(std::max({a[0],b[0],c[0]}),m.lo.x,roof.width);
+                const int y0=cell(std::min({a[1],b[1],c[1]}),m.lo.y,roof.height);
+                const int y1=cell(std::max({a[1],b[1],c[1]}),m.lo.y,roof.height);
+                for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x) {
+                    const float px=m.lo.x+(x+.5f)*RoofCell-a[0],py=m.lo.y+(y+.5f)*RoofCell-a[1];
+                    const float u=(px*cy-py*cx)/det,v=(py*bx-px*by)/det;
+                    if(u<-.00001f || v<-.00001f || u+v>1.00001f)continue;
+                    float& h=roof.z[y*roof.width+x];
+                    h=std::max(h,a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]));
+                }
+            }
+        };
+        raster(lod.first,lod.count);raster(lod.glassFirst,lod.glassCount);
+        mCoverPlacements.insert(mCoverPlacements.end(),mByModel[k].begin(),mByModel[k].end());
+    }
+}
+
+void City::RecenterCover(float x,float y) {
+    // At most a 4 m drift inside an 80 m patch, so the complete 64 m local rain volume remains covered.
+    const float ox=8*roundf(x/8)-RoofSide*RoofCell*.5f,oy=8*roundf(y/8)-RoofSide*RoofCell*.5f;
+    if(mRoofGrid.z>0 && ox==mRoofGrid.x && oy==mRoofGrid.y)return;
+    mRoofGrid={ox,oy,1/RoofCell,float(RoofSide)};
+    mRoof.assign(RoofCount,-1e6f);
+    for(UINT index:mCoverPlacements) {
+        const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+        const auto& m=mModels[p.model];const auto& roof=mCover[p.model];
+        const float radius=std::max(fabsf(m.lo.x),fabsf(m.hi.x))+std::max(fabsf(m.lo.y),fabsf(m.hi.y));
+        if(q.x+radius<ox || q.y+radius<oy || q.x-radius>ox+RoofSide*RoofCell || q.y-radius>oy+RoofSide*RoofCell)continue;
+        const float c=cosf(q.w),s=sinf(q.w);
+        const int x0=std::max(0,int((q.x-radius-ox)/RoofCell)),x1=std::min(RoofSide-1,int((q.x+radius-ox)/RoofCell));
+        const int y0=std::max(0,int((q.y-radius-oy)/RoofCell)),y1=std::min(RoofSide-1,int((q.y+radius-oy)/RoofCell));
+        for(int j=y0;j<=y1;++j)for(int i=x0;i<=x1;++i) {
+            const float dx=ox+(i+.5f)*RoofCell-q.x,dy=oy+(j+.5f)*RoofCell-q.y;
+            const int u=int(floorf((dx*c+dy*s-m.lo.x)/RoofCell)),v=int(floorf((dy*c-dx*s-m.lo.y)/RoofCell));
+            if(u<0 || u>=roof.width || v<0 || v>=roof.height)continue;
+            float& h=mRoof[j*RoofSide+i];
+            h=std::max(h,q.z+roof.z[v*roof.width+u]);
+        }
+    }
+    mRoofDirty[0]=mRoofDirty[1]=true;
+}
+
+XMFLOAT2 City::UpdateWeather(const XMFLOAT3& eye,float wetness) {
+    mWetGlass=wetness;
+    if(!mReady || eye.z>mBoundsHi.z+48 || eye.z<mBoundsLo.z-48 ||
+       eye.x<mBoundsLo.x-48 || eye.x>mBoundsHi.x+48 || eye.y<mBoundsLo.y-48 || eye.y>mBoundsHi.y+48) {
+        mRoofGrid={};return {};
+    }
+    RecenterCover(eye.x,eye.y);
+    if(mRoofDirty[mFrameSlot]) {
+        memcpy(mMappedRoof+RoofCount*mFrameSlot,mRoof.data(),RoofCount*sizeof(float));
+        mRoofDirty[mFrameSlot]=false;
+    }
+    // A small head footprint softens the transition across the lip of an eave.
+    const int ix=int((eye.x-mRoofGrid.x)/RoofCell),iy=int((eye.y-mRoofGrid.y)/RoofCell);
+    float cover=0;
+    for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i) {
+        const float weight=(i==0?2.f:1.f)*(j==0?2.f:1.f)/16.f;
+        if(mRoof[(iy+j)*RoofSide+ix+i]>eye.z+.05f)cover+=weight;
+    }
+    // Horizontal wall slices estimate the solid angle of the room at ear height. Roof and closure
+    // are independent: an open shelter blocks direct precipitation without muting the outdoors.
+    constexpr int Rays=24;
+    std::array<float,Rays> stops={};
+    std::array<XMFLOAT2,Rays> dirs;
+    for(int r=0;r<Rays;++r)dirs[r]={cosf(r*XM_2PI/Rays),sinf(r*XM_2PI/Rays)};
+    float aperture=0;
+    for(UINT index:mCoverPlacements) {
+        const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+        const auto& m=mModels[p.model];
+        if(m.wallTris.empty() && !p.doorCount)continue;
+        const float z=eye.z-q.z;
+        if(z<m.lo.z || z>m.hi.z)continue;
+        const float dx=eye.x-q.x,dy=eye.y-q.y;
+        if(std::abs(dx)+std::abs(dy)>2*(Size(m.lo,m.hi)+8))continue;
+        const float c=cosf(q.w),s=sinf(q.w),x=dx*c+dy*s,y=dy*c-dx*s;
+        if(x<m.lo.x-4 || x>m.hi.x+4 || y<m.lo.y-4 || y>m.hi.y+4)continue;
+        auto wall=[&](XMFLOAT2 a,XMFLOAT2 b,float amount) {
+            const float ax=c*(a.x-x)-s*(a.y-y),ay=s*(a.x-x)+c*(a.y-y);
+            const float ex=c*(b.x-a.x)-s*(b.y-a.y),ey=s*(b.x-a.x)+c*(b.y-a.y);
+            const float side=ax*ey-ay*ex;
+            for(int r=0;r<Rays;++r) {
+                const auto& d=dirs[r];
+                const float det=d.x*ey-d.y*ex;
+                if(fabsf(det)<1e-7f)continue;
+                const float along=(ax*d.y-ay*d.x)/det;
+                if(side/det>0 && along>=0 && along<=1)stops[r]=std::max(stops[r],amount);
+            }
+        };
+        for(const auto& tri:m.wallTris) {
+            const bool a=tri.a.z<z,b=tri.b.z<z,cLow=tri.c.z<z;
+            if(a==b && b==cLow)continue;
+            auto cut=[&](const XMFLOAT3& l,const XMFLOAT3& h) {
+                const float t=(z-l.z)/(h.z-l.z);
+                return XMFLOAT2{l.x+t*(h.x-l.x),l.y+t*(h.y-l.y)};
+            };
+            wall(a==b?cut(tri.a,tri.c):cut(tri.a,tri.b),b==cLow?cut(tri.a,tri.c):cut(tri.b,tri.c),1);
+        }
+        for(UINT di=0;di<p.doorCount;++di) {
+            const auto& d=m.doors[di];
+            if(z<d.zMin || z>d.zMax)continue;
+            const float open=SmoothDoor(mDoorStates[p.firstDoor+di].open);
+            wall({d.ax,d.ay},{d.bx,d.by},1-open);
+            const float gap=std::hypot(x-.5f*(d.ax+d.bx),y-.5f*(d.ay+d.by));
+            aperture=std::max(aperture,open*std::max(0.f,std::min((4.f-gap)/3.f,1.f)));
+        }
+    }
+    float blocked=0;
+    for(float stop:stops)blocked+=stop/Rays;
+    const float room=SmoothDoor((blocked-.48f)/.46f)*(.18f+.82f*cover)*(1-.68f*aperture);
+    return {cover,room};
+}
+
 void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,const XMFLOAT3& sun,UINT screenHeight){
     if(!mReady)return;
     // camera.w carries the body's radius to CityBend (City.hlsli).
@@ -413,7 +628,8 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     nearStable._41+=(roundf(nearStable._41*NearShadowSize*.5f)-nearStable._41*NearShadowSize*.5f)*2/NearShadowSize;
     nearStable._42+=(roundf(nearStable._42*NearShadowSize*.5f)-nearStable._42*NearShadowSize*.5f)*2/NearShadowSize;
     XMStoreFloat4x4(&mFrame->nearShadow,XMMatrixTranspose(XMLoadFloat4x4(&nearStable)));
-    mFrame->shadowInfo={nearActive?1.0f:0.0f,nearSpan*.5f,1.0f/NearShadowSize,0.0f};
+    mFrame->shadowInfo={nearActive?1.0f:0.0f,nearSpan*.5f,1.0f/NearShadowSize,mWetGlass};
+    mFrame->roofGrid=mRoofGrid;
     *mNearFrame=*mFrame;mNearFrame->shadow=mFrame->nearShadow;
     mVisible=std::hypot(camera.x,camera.y)<18000&&std::abs(camera.z)<18000;
     mBatches.clear();mShadowBatches.clear();mNearShadowBatches.clear();mVisibleCount=0;mTriangles=0;mShadowTriangles=0;
@@ -651,6 +867,7 @@ void City::DrawGlass(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS fr
     cmd->SetGraphicsRootDescriptorTable(5,luts);cmd->SetGraphicsRootDescriptorTable(6,planet);cmd->SetGraphicsRootDescriptorTable(7,mTable);
     cmd->SetGraphicsRootDescriptorTable(8,mImageTable);cmd->SetGraphicsRootDescriptorTable(9,charShadow);
     cmd->SetGraphicsRootDescriptorTable(10,mNearShadowTable);cmd->SetGraphicsRootDescriptorTable(11,sceneHdr);
+    cmd->SetGraphicsRootShaderResourceView(12,RoofAddress());
     const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
     for(const auto& b:mBatches){const auto& l=mModels[b.model].levels[b.level];
         if(!l.glassCount)continue;
@@ -679,7 +896,7 @@ double City::Grade(double x,double y,double h) const {
     return h;
 }
 
-bool City::StreetSurface(double x,double y,double& height) const {
+bool City::StreetSurface(double x,double y,double& height,FootContact* contact) const {
     if(!mReady||mLandGrid.z<=0)return false;
     const int ix=int(floor((x-mLandGrid.x)/mLandGrid.z)),iy=int(floor((y-mLandGrid.y)/mLandGrid.z));
     double best=-1e12;
@@ -689,14 +906,69 @@ bool City::StreetSurface(double x,double y,double& height) const {
             const double d=(b.p[1]-c.p[1])*(a.p[0]-c.p[0])+(c.p[0]-b.p[0])*(a.p[1]-c.p[1]);if(fabs(d)<1e-10)continue;
             const double u=((b.p[1]-c.p[1])*(x-c.p[0])+(c.p[0]-b.p[0])*(y-c.p[1]))/d;
             const double v=((c.p[1]-a.p[1])*(x-c.p[0])+(a.p[0]-c.p[0])*(y-c.p[1]))/d;
-            if(u>=-1e-5&&v>=-1e-5&&u+v<=1.00001)best=std::max(best,u*a.p[2]+v*b.p[2]+(1-u-v)*c.p[2]);
+            if(u>=-1e-5&&v>=-1e-5&&u+v<=1.00001){
+                const double z=u*a.p[2]+v*b.p[2]+(1-u-v)*c.p[2];
+                if(z>best){
+                    best=z;
+                    if(contact){
+                        *contact=a.material>=0&&a.material<mFootMaterials.size()?mFootMaterials[UINT(a.material)]:FootContact{};
+                        if(contact->Primary()==FootContact::Count)*contact=FootContact(FootDeck::Paving);
+                    }
+                }
+            }
         }
     }
     if(best>-1e11){height=best;return true;}
     return false;
 }
 
-bool City::BuildingSurface(double x,double y,double ceiling,double& height) const {
+bool City::Footing(double x,double y,double elevation,FootContact& contact) const {
+    // Resolve the same support as walking. Only that placement and storey
+    // may supply a finish, even where an upper gallery crosses another floor.
+    double roadZ=0,deckZ=0;
+    const Placement* source=nullptr;
+    FootContact roadContact;
+    const bool road=StreetSurface(x,y,roadZ,&roadContact)&&fabs(roadZ-elevation)<.08;
+    const bool deck=BuildingSurface(x,y,elevation+.055,deckZ,&source)&&fabs(deckZ-elevation)<.08;
+    if(!deck || (road && roadZ>deckZ)){
+        if(road)contact=roadContact;
+        return road;
+    }
+    const auto& q=source->instance.originYaw;
+    const auto& m=mModels[source->model];
+    const auto& grid=mFloorFinishes[source->model];
+    const double dx=x-q.x,dy=y-q.y,c=cos(q.w),s=sin(q.w);
+    const double u=c*dx+s*dy,v=-s*dx+c*dy,z=deckZ-q.z;
+    auto topLayer=[&](double px,double py){
+        const int col=FinishGrid::Cell(px,m.lo.x,m.hi.x),row=FinishGrid::Cell(py,m.lo.y,m.hi.y);
+        double top=z-.085;
+        UINT material=UINT(-1);
+        for(UINT index:grid.cells[row*FinishGrid::Side+col]){
+            const auto& f=grid.faces[index];
+            const auto& a=f.face.a;const auto& b=f.face.b;const auto& r=f.face.c;
+            const double det=(b.y-r.y)*(a.x-r.x)+(r.x-b.x)*(a.y-r.y);
+            const double i=((b.y-r.y)*(px-r.x)+(r.x-b.x)*(py-r.y))/det;
+            const double j=((r.y-a.y)*(px-r.x)+(a.x-r.x)*(py-r.y))/det;
+            if(i<-.00001||j<-.00001||i+j>1.00001)continue;
+            const double h=i*a.z+j*b.z+(1-i-j)*r.z;
+            if(h>top && h<=z+.085){top=h;material=f.material;}
+        }
+        return material;
+    };
+    // Vote across the 12 cm sole, centre first on ties. Narrow trim and
+    // seams should not change an entire footfall into a metallic strike.
+    const UINT sole[]={topLayer(u,v),topLayer(u+.06,v),topLayer(u-.06,v),topLayer(u,v+.06),topLayer(u,v-.06)};
+    int most=0;
+    contact=FootContact(FootDeck::Paving);
+    for(UINT material:sole)if(material!=UINT(-1)){
+        const int count=int(std::count(std::begin(sole),std::end(sole),material));
+        if(count>most){most=count;contact=mFootMaterials[material];}
+    }
+    return true;
+}
+
+bool City::BuildingSurface(double x,double y,double ceiling,double& height,const Placement** source) const {
+    if(source)*source=nullptr;
     if(!mReady||mLandGrid.z<=0)return false;
     double best=-1e12;
     // Keep higher storeys out of the support query until the feet can reach them.
@@ -705,13 +977,16 @@ bool City::BuildingSurface(double x,double y,double ceiling,double& height) cons
         const auto& q=p.instance.originYaw;const double dx=x-q.x,dy=y-q.y;
         const double c=cos(q.w),s=sin(q.w),lx=c*dx+s*dy,ly=-s*dx+c*dy;
         if(lx<m.lo.x-.5||lx>m.hi.x+.5||ly<m.lo.y-.5||ly>m.hi.y+.5)continue;
-        for(const auto& tri:m.walkTris){
+        const auto* cell=m.ContactsAt(lx,ly);
+        const size_t count=cell?cell->walk.size():m.walkTris.size();
+        for(size_t i=0;i<count;++i){
+            const auto& tri=m.walkTris[cell?cell->walk[i]:i];
             const double d=(tri.b.y-tri.c.y)*(tri.a.x-tri.c.x)+(tri.c.x-tri.b.x)*(tri.a.y-tri.c.y);if(fabs(d)<1e-10)continue;
             const double u=((tri.b.y-tri.c.y)*(lx-tri.c.x)+(tri.c.x-tri.b.x)*(ly-tri.c.y))/d;
             const double v=((tri.c.y-tri.a.y)*(lx-tri.c.x)+(tri.a.x-tri.c.x)*(ly-tri.c.y))/d;
             if(u>=-1e-4&&v>=-1e-4&&u+v<=1.0001){
                 const double z=double(q.z)+u*tri.a.z+v*tri.b.z+(1.0-u-v)*tri.c.z;
-                if(z<=ceiling)best=std::max(best,z);
+                if(z<=ceiling && z>best){best=z;if(source)*source=&p;}
             }
         }
     }
@@ -720,14 +995,20 @@ bool City::BuildingSurface(double x,double y,double ceiling,double& height) cons
 }
 
 bool City::Surface(double x,double y,double current,double& height,double maxRise) const {
-    const bool street=StreetSurface(x,y,height);
-    double building;
-    if(!BuildingSurface(x,y,current+maxRise,building))return street;
-    height=street?std::max(height,building):building;
+    double path,building;
+    const double ceiling=current+maxRise;
+    const bool street=StreetSurface(x,y,path) && path<=ceiling;
+    if(!BuildingSurface(x,y,ceiling,building)){
+        if(street)height=path;
+        return street;
+    }
+    height=street?std::max(path,building):building;
     return true;
 }
 
-bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation) const {
+#include "CityFurniture.inl"
+
+bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation,UINT seat) const {
     if(!mReady)return false;
     const double minX=std::min(fromX,x),maxX=std::max(fromX,x),minY=std::min(fromY,y),maxY=std::max(fromY,y);
     if(maxX<mLandGrid.x-250.0||minX>mLandGrid.x+MaskSide*mLandGrid.z+250.0||
@@ -737,7 +1018,8 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
     for(const auto& p:mPlacements){
         const auto& m=mModels[p.model];
         const auto& q=p.instance.originYaw;
-        if((m.wallTris.empty()&&m.doors.empty()&&(Ground(m.name)||m.hi.z-m.lo.z<6))||elevation>q.z+m.hi.z+.1||elevation+1.8<q.z+m.lo.z)continue;
+        if(m.wallTris.empty() && m.doors.empty() && (Ground(m.name)||m.FurnitureSize()||!m.walkTris.empty()))continue;
+        if(elevation>q.z+m.hi.z+.1||elevation+1.8<q.z+m.lo.z)continue;
         const double r=std::hypot(std::max(fabs(double(m.lo.x)),fabs(double(m.hi.x)))+.35,
                                   std::max(fabs(double(m.lo.y)),fabs(double(m.hi.y)))+.35);
         if(q.x+r<minX||q.x-r>maxX||q.y+r<minY||q.y-r>maxY)continue;
@@ -747,7 +1029,7 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
         if(m.wallTris.empty()&&m.doors.empty()&&fu>loX&&fu<hiX&&fv>loY&&fv<hiY)continue; // exterior-only conservative hull
         nearby.push_back({q.x,q.y,c,s,loX,hiX,loY,hiY,q.z,&m,p.firstDoor,p.doorCount});
     }
-    if(nearby.empty())return false;
+    if(nearby.empty() && mSolids.empty())return false;
     auto segDist2=[](double px,double py,double ax,double ay,double bx,double by){
         const double vx=bx-ax,vy=by-ay,wx=px-ax,wy=py-ay,l2=vx*vx+vy*vy;
         const double t=l2>1e-12?std::min(1.0,std::max(0.0,(wx*vx+wy*vy)/l2)):0.0;
@@ -786,7 +1068,19 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
         return d2;
     };
     auto blocked=[&](double prevX,double prevY,double px,double py){
-        constexpr double r=0.28,r2=r*r;
+        constexpr double r=WallRadius,r2=r*r;
+        for(UINT index:FurnitureAt(px,py)){
+            if(index==seat)continue;
+            const auto& item=mSolids[index];
+            const double d2=FurnitureDistance(item,px,py,elevation);
+            // The hips can pass a low table more closely than the shoulders
+            // can pass a wall. Allow escape after spawning inside a solid.
+            constexpr double hip=.21;
+            if(d2<hip*hip){
+                const double previous=FurnitureDistance(item,prevX,prevY,elevation);
+                if(previous>1e-10 && d2<=previous+1e-8)return true;
+            }
+        }
         for(const auto& h:nearby){
             const auto& m=*h.model;
             const double u=h.c*(px-h.qx)+h.s*(py-h.qy),v=-h.s*(px-h.qx)+h.c*(py-h.qy);
@@ -794,7 +1088,10 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
             if(m.wallTris.empty()&&m.doors.empty())return true;
             const double fu=h.c*(prevX-h.qx)+h.s*(prevY-h.qy),fv=-h.s*(prevX-h.qx)+h.c*(prevY-h.qy);
             const double z0=elevation-h.base+0.35,z1=elevation-h.base+1.68;
-            for(const auto& tri:m.wallTris){
+            const auto* cell=m.ContactsAt(u,v);
+            const size_t count=cell?cell->wall.size():m.wallTris.size();
+            for(size_t i=0;i<count;++i){
+                const auto& tri=m.wallTris[cell?cell->wall[i]:i];
                 const double tMin=std::min({double(tri.a.z),double(tri.b.z),double(tri.c.z)});
                 const double tMax=std::max({double(tri.a.z),double(tri.b.z),double(tri.c.z)});
                 if(tMax<z0||tMin>z1)continue;
@@ -812,11 +1109,16 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
                 const float s=SmoothDoor(mDoorStates[h.firstDoor+di].open);
                 double ax=d.ax,ay=d.ay,bx=d.bx,by=d.by;
                 if((d.flags&1u)!=0u){
-                    if(s>=0.85f)continue;
                     ax+=double(d.slide.x)*s;ay+=double(d.slide.y)*s;
                     bx+=double(d.slide.x)*s;by+=double(d.slide.y)*s;
-                } else if(s>=0.65f){
-                    continue;
+                } else {
+                    // Follow the rendered leaf about its hinge throughout the swing.
+                    const double cs=cos(d.swingRad*s),sn=sin(d.swingRad*s);
+                    auto turn=[&](double& a,double& b){
+                        const double dx=a-d.pivot.x,dy=b-d.pivot.y;
+                        a=d.pivot.x+cs*dx-sn*dy;b=d.pivot.y+sn*dx+cs*dy;
+                    };
+                    turn(ax,ay);turn(bx,by);
                 }
                 const double d2=segDist2(u,v,ax,ay,bx,by);
                 if(d2<r2&&d2<segDist2(fu,fv,ax,ay,bx,by)+1e-6)return true;

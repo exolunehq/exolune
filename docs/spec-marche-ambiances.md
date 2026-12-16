@@ -13,6 +13,9 @@
 
 **Controls**
 - Enter calls the radio through the suit. Breathing follows exertion. [Helmet, cockpit and audio](spec-vol-immersion.md)
+- Press 0 or use the helmet button to remove or replace the helmet. This also controls the suit breath and personal radio.
+- Only free, supported seats within reach accept the player. Keep the standing approach clear for the return.
+- E operates a door or sits on the indicated seat. E, a movement key or Space returns the player to the grounded approach point. Mouse look remains available while sitting.
 - J, or the upper-left Marcher/Vaisseau button, toggles walking and the saved flight view.
 - Hold Alt or toggle M to release the cursor and click a button.
 - WASD/ZQSD follows physical key positions; arrow keys also work.
@@ -46,6 +49,11 @@
 - The terrain renderer, free-flight contacts and walking probe share the fold review switch. [Terrain geometry](geometrie.md)
 
 **Foot contacts**
+
+- Resolve the same support as the walker. Only faces on that placement within 8.5 cm of its current tread can supply the finish. Vote over the centre and four points 6 cm away. Give the centre priority on ties.
+- Paving, timber, metal, tile and soft coverings have distinct damped responses. Generate them once at load from the six hard sole takes. Use the actual surface roughness for the final filter and pitch.
+- Apply the same garden clearance, mowing, soil and gravel masks to natural contacts as to visible city ground. Preserve rock, sand and snow coverage.
+- Send only the local steps to a short stereo return. Lateral enclosure controls the level. Clear the tail on mute and scene reset. The direct attack is unchanged.
 - Trigger by actual grounded distance; no repeated steps while blocked or airborne.
 - Stride: 0.78 m walking, 1.10 m running, 0.60 m crouching.
 - Add a contact on sufficiently strong landings.
@@ -61,6 +69,8 @@
 - Show the dominant contact material below the walking buttons.
 
 **Habitat and weather**
+
+- Rain contact uses overhead cover. Acoustic attenuation uses lateral enclosure and the current opening of nearby doors. Roof patter remains audible. Footsteps, nearby door sounds and personal audio retain their own signal paths.
 - Sample existing material and vegetation fields at a fixed physical footprint.
 - Read climate winds through `Climate::At`.
 - Read showers and cloud droplets through `WorldWeather.hlsli`, shared with canopy weather.

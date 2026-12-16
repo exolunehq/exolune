@@ -170,6 +170,7 @@ def supports_materials(slots):
 
 
 def compose(terrain,library,seed):
+    from thresholds import approach, raised_level, partitions
     from layout import footprint,support,PATH_LIFT,CURB_M,exact_sampler,make_level_fn
     from grading import Grading,pad as earthwork,polygon as pad_shape,allowance,bank,talus_of,TALUS,TALUS_MAX,KNEE,ROUND
     rng=random.Random(seed);spec=proposal(seed)
@@ -303,8 +304,8 @@ def compose(terrain,library,seed):
         return None
     radii=[(12 if districts[i]['density']>.6 else 9) if i<len(districts) else 18 for i in range(len(hubs))]
     commons=[organic(x,y,radii[i],i*.8) for i,(x,y) in enumerate(hubs)]
-    # A planted off-centre island keeps each district's pedestrian surface porous.
-    gardens=[organic(x+3.3,y+2.8,radii[i]*.43,i*.5) for i,(x,y) in enumerate(hubs[:len(districts)])]
+    # Resolve islands after access placement, in the free sectors of each court.
+    docks=[]
     placed=[];lots=[];paths=[];walks=[];props=[];rejected=[];accesses=[]
     lot_bins,path_bins,prop_bins=Bins(),Bins(),Bins()
     # The guideway's footings come first, at its fixed datum: stations, then a small embanked
@@ -402,7 +403,7 @@ def compose(terrain,library,seed):
         if port and pad_shape(port).contains(Point(x,y)):continue
         r=radii[i];court=settle(earthwork(x,y,0,r+1,r+1,0,r*.9),ground(Point(x,y).buffer(r),2.0))
         if court:dig(court)
-    common_area=unary_union(commons);garden_area=unary_union(gardens);plaza=common_area.buffer(1)
+    common_area=unary_union(commons);plaza=common_area.buffer(1)
     # Circulation keeps every footing off paths, commons and the transport lines; buildings also keep
     # out of the nature corridors, which a cable car's pylon footings may cross.
     circulation=unary_union([clearance,common_area.buffer(.6),*([rail.buffer(13)] if elevated else []),
@@ -441,14 +442,16 @@ def compose(terrain,library,seed):
         p=settle(earthwork(x+mx*math.cos(yaw)-my*math.sin(yaw),y+mx*math.sin(yaw)+my*math.cos(yaw),yaw,
                            (hi[0]-lo[0])/2+PAD_MARGIN_M,(hi[1]-lo[1])/2+PAD_MARGIN_M,0,PAD_ROUND_M),heights)
         if p is None:return 'earthworks clash'
-        entrance=entrance_of(model,x,y,yaw);line=None;path=None
+        entrance=entrance_of(model,x,y,yaw);line=None;path=None;dock=None
         if accessible:
-            destination=nearest_points(entrance,network)[1];line=LineString([entrance,destination])
-            if line.length>105:return 'access too long'
-            path=line.buffer(1.05,quad_segs=5)
-            if lot_bins.hits(path):return 'access crosses a footprint'
-            if steepest and abs(p[7]-terrain.sample(destination.x,destination.y))>steepest*max(line.length,.5):return 'access too steep'
-        return {'lot':lot,'path':path,'line':line,'pad':p,'top':p[7],'low':low,'high':high,'entrance':entrance,
+            route=approach(model,x,y,yaw,network,lot,lot_bins.hits,SEAT_M)
+            if route is None:return 'no clear approach'
+            line,path,dock=route
+            entrance=Point(line.coords[0])
+            if any(terrain.wet(*line.interpolate(s).coords[0],WATER_MARGIN_M) for s in np.arange(0,line.length,3)):
+                return 'access water margin'
+            if steepest and abs(p[7]-terrain.sample(*line.coords[-1]))>steepest*max(line.length,.5):return 'access too steep'
+        return {'lot':lot,'path':path,'line':line,'dock':dock,'pad':p,'top':p[7],'low':low,'high':high,'entrance':entrance,
                 'access':line.length if line else 0,'score':float(np.mean(np.abs(np.asarray(heights)-p[7])))}
     def commit(name,model,x,y,yaw,best,zone,hub,extra=None):
         k=dig(best['pad'])
@@ -461,13 +464,14 @@ def compose(terrain,library,seed):
         lots.append(best['lot']);lot_bins.add(best['lot'])
         if best['path'] is not None:
             paths.append(best['path']);path_bins.add(best['path']);walks.append(best['path']);accesses.append(best['line'])
+            docks.append(best['dock'])
     def add(name,x,y,yaw,zone,hub,relief=EARTHWORK_M,turns=range(4),steepest=None):
         model=models[lookup[name]];options=[];reason='no orientation'
-        # The lot turned a quarter at a time: the least earthwork wins; facing the shared court breaks ties.
+        # Prefer modest grading and a short, forward walk to the common.
         for turn in turns:
             option=site(model,x,y,yaw+turn*math.pi/2,relief=relief,steepest=steepest)
             if isinstance(option,str):reason=option
-            else:options.append((option['score']+.3*min(turn,4-turn),turn,option))
+            else:options.append((option['score']+.3*min(turn,4-turn)+.012*option['access'],turn,option))
         if not options:
             rejected.append({'id':name,'xy':[x,y],'reason':reason});return False
         _,turn,best=min(options,key=lambda o:o[:2]);commit(name,model,x,y,yaw+turn*math.pi/2,best,zone,hub);return True
@@ -499,6 +503,14 @@ def compose(terrain,library,seed):
                     if shape.intersects(clearance) or shape.intersects(plaza) or prop_bins.hits(shape):continue
                     placed.append({'model':lookup['runway_beacon'],'id':'runway_beacon','position':[x,y,h-EMBED_M],'yaw':yaw,'tint':1,'zone':'arrival'})
                     props.append(shape);prop_bins.add(shape)
+        # The public ramp is on the other side of the hall from the flight-side gate.
+        tx,ty,tyaw=port_plan['terminal']
+        route=approach(terminal,tx,ty,tyaw,network,port_plan['shapes'][0],prop_bins.hits,SEAT_M,terminal=True)
+        if route is None:raise ValueError('Terminal has no clear landside route')
+        line,path,dock=route
+        hall=next(i for i in placed if i['id']==terminal['id'])
+        hall['landside']=list(line.coords[0]);hall['access_length']=line.length
+        paths.append(path);path_bins.add(path);walks.append(path);accesses.append(line);docks.append(dock)
     # Cable car on hill sites: the lowest, a middle and the highest district, each station beside its court.
     # Pylons stand on their own footing pads, as few as keep the cables clear of the graded ground.
     cable_lines=[];cable_reports=[];clearings=[]
@@ -730,7 +742,19 @@ def compose(terrain,library,seed):
                 placed.append({'id':'irrigation_node','model':lookup['irrigation_node'],'position':[x,y,seat(shape)-model['bounds_z_up'][0][2]-EMBED_M],
                                'yaw':yaw,'tint':1,'zone':'agriculture'})
                 props.append(shape);prop_bins.add(shape)
-    paved=prep(common_area.difference(garden_area))
+    # Place each planted bed in a free sector. Keep a continuous paved walk around it.
+    gardens=[]
+    walks_reserved=unary_union([clearance,*paths]).buffer(.55)
+    for i,(cx,cy) in enumerate(hubs[:len(districts)]):
+        free=commons[i].buffer(-1.35).difference(walks_reserved)
+        if free.is_empty:continue
+        from shapely import maximum_inscribed_circle
+        probe=maximum_inscribed_circle(free,tolerance=.12)
+        px,py=probe.coords[0]
+        if probe.length>.85:
+            gardens.append(organic(px,py,min(probe.length*.86,radii[i]*.41),i*.5))
+    garden_area=unary_union(gardens)
+    paved=prep(common_area.difference(garden_area).buffer(-.28))
     def prop(name,x,y,yaw=0,zone='public'):
         model=models[lookup[name]];shape=footprint(model,x,y,yaw,.18)
         if max(map(abs,shape.bounds))>terrain.half-4 or terrain.wet(x,y,WATER_MARGIN_M):return False
@@ -741,7 +765,7 @@ def compose(terrain,library,seed):
         if high-low>.2:return False
         # On a court's paving it stands on the paving (layout: the highest ground plus the path's lift, plus 1 cm);
         # across the paving's edge it would float on one side; elsewhere it is set into its lowest ground.
-        if paved.intersects(shape) and not paved.contains(shape):return False
+        if common_area.intersects(shape) and not paved.contains(shape):return False
         on_paving=paved.contains(shape);z=high+PATH_LIFT+.01 if on_paving else low-EMBED_M
         placed.append({'id':name,'model':lookup[name],'position':[x,y,z-model['bounds_z_up'][0][2]],
                        'yaw':yaw,'tint':1,'zone':zone,**({'seat':'paving'} if on_paving else {})})
@@ -777,12 +801,18 @@ def compose(terrain,library,seed):
         for j in range(12):
             angle=j*math.tau/12;rad=26+(j%3)*5
             if piece('bike_shelter',x+rad*math.cos(angle),y+rad*math.sin(angle),angle+math.pi/2,'transport'):break
-    # Each court: two shades, eight benches round it, six rain gardens beyond, four lamps, water, a sign, a cabinet.
+    # Keep a clear crossing. Search inward-facing seats on the actual pavement,
+    # grouped by the free sector of each common rather than an identical ring.
     for i,(cx,cy) in enumerate(hubs[:len(districts)]):
         prop('solar_canopy',cx-6,cy+2,.3*i);prop('solar_canopy',cx+6,cy-3,.3*i+math.pi)
-        for j in range(8):
-            angle=j*math.tau/8+i*.7
-            prop('planted_bench' if j%2 else 'planted_bench_wild',cx+9.5*math.cos(angle),cy+9.5*math.sin(angle),angle+math.pi/2)
+        count=0
+        for radius in (.72,.57,.82):
+            for j in range(24):
+                if count>=(3 if radii[i]>10 else 2):break
+                angle=(j*math.tau/24+i*.7)
+                bx=cx+radii[i]*radius*math.cos(angle);by=cy+radii[i]*radius*math.sin(angle)
+                if paved.contains(Point(bx,by)):
+                    count+=int(prop('planted_bench' if (i+count)%2 else 'planted_bench_wild',bx,by,angle-math.pi/2))
         for j in range(6):
             angle=j*math.tau/6+i*.7+.3
             prop('rain_garden' if j%2 else 'rain_garden_long',cx+14.5*math.cos(angle),cy+14.5*math.sin(angle),angle+math.pi/2)
@@ -798,7 +828,7 @@ def compose(terrain,library,seed):
                 prop('petal_lamp',*(at+n*(2.6 if k%4==0 else -2.6)),heading);continue
             for sd in (1,-1):
                 x,y=at+n*sd*2.9
-                if prop('planted_bench' if k%4==1 else 'planted_bench_wild',x,y,heading+(math.pi if sd>0 else 0)):
+                if prop('planted_bench' if k%4==1 else 'planted_bench_wild',x,y,heading+(math.pi if sd<0 else 0)):
                     prop('rain_garden' if k%4==1 else 'rain_garden_long',*(at+n*sd*3.1+d*2.9),heading);break
     # A bench and a planter on each building's level apron, either side of its door.
     for item in [q for q in placed if 'support_max' in q and not q.get('overhang') and 'entrance' in q]:
@@ -833,10 +863,21 @@ def compose(terrain,library,seed):
                 if count>=3:break
                 angle=local.uniform(0,math.tau);rr=local.uniform(14,district['radius'])
                 count+=prop('insect_hotel',cx+rr*math.cos(angle),cy+rr*math.sin(angle),local.uniform(0,math.tau))
+    # Leave meadow gaps only on quiet links. A branch needs a continuous
+    # surface through its junction and back out to the receiving paths.
+    from shapely.ops import substring
+    corners=Bins()
+    for line in accesses:corners.add(Point(line.coords[-1]).buffer(2.4))
+    for i in grass_links.copy():
+        gap=substring(roads[i],.32,.68,normalized=True)
+        if corners.hits(gap):
+            pathpieces.append(roads[i].buffer(1.15,quad_segs=5))
+            grass_links.remove(i)
+
     # Steps on the finished, exact graded ground: framed inside the stone curbs, clear of building footprints,
     # and always seated above the continuous path surface so neither relief nor aggregate clips through a tread.
     exact_ground=exact_sampler(terrain,grade)
-    level_at=make_level_fn(exact_ground,[list(l.coords) for l in roads]+[list(l.coords) for l in accesses])
+    level_at=raised_level(make_level_fn(exact_ground,[list(l.coords) for l in roads]+[list(l.coords) for l in accesses]),docks)
     body_bins=Bins()
     for q in placed:
         if 'pad' in q and not q.get('overhang'):
@@ -870,6 +911,12 @@ def compose(terrain,library,seed):
             top=max(ha+(hb-ha)*(k+1)/count+PATH_LIFT,tread_level_max(p0,p1,width/2)+.015)
             step_item=tread(p0,p1,width,top)
             if avoid_bodies and body_bins.hits(step_item[0]):continue
+            # Keep crossing lanes clear of transverse risers. On the final
+            # approach leave the ramp exposed wherever a tread would create a
+            # drop higher than a normal step onto the uninterrupted pavement.
+            if corners.hits(step_item[0]):continue
+            if (top-level_at(*p0)>STAIR_RISE_M-.01 and
+                    corners.hits(Point(p0).buffer(8,quad_segs=4))):continue
             out_steps.append(step_item)
         return out_steps
     for i,line in enumerate(roads):
@@ -880,11 +927,13 @@ def compose(terrain,library,seed):
             trail=i in grass_links and .32<(distance+1.5)/line.length<.68
             if not trail and not plaza.contains(Point((p.x+q.x)/2,(p.y+q.y)/2)):stairs+=climb((p.x,p.y),(q.x,q.y),stair_w)
     steepest=0.0
-    for line in accesses:
-        for s in np.arange(0,line.length,3):
-            p=line.interpolate(s);q=line.interpolate(min(s+3,line.length))
-            if p.distance(q)>.2:steepest=max(steepest,abs(exact_ground(q.x,q.y)-exact_ground(p.x,p.y))/p.distance(q))
-            stairs+=climb((p.x,p.y),(q.x,q.y),2*(1.05-.18)+.04,avoid_bodies=True)
+    for line,dock in zip(accesses,docks):
+        for a,b in zip(line.coords,list(line.coords)[1:]):
+            leg=LineString([a,b])
+            for s in np.arange(0,leg.length,3):
+                p=leg.interpolate(s);q=leg.interpolate(min(s+3,leg.length))
+                if p.distance(q)>.2:steepest=max(steepest,abs(exact_ground(q.x,q.y)-exact_ground(p.x,p.y))/p.distance(q))
+                stairs+=climb((p.x,p.y),(q.x,q.y),dock['width']-.32,avoid_bodies=True)
     # Continuous guidebeams, separated supports and cabins share one datum.
     support_shapes=[]
     guide=models[lookup['canopy_guideway']];lo,hi=guide['bounds_z_up']
@@ -944,10 +993,7 @@ def compose(terrain,library,seed):
     # Union before material partition: no doubled ribbons or dark overlaps at
     # junctions. An inset stone course tells how aggregate paths are made.
     whole=unary_union([*pathpieces,*walks,common_area]).buffer(.28,quad_segs=4).buffer(-.28,quad_segs=4).difference(garden_area).simplify(.035,preserve_topology=True)
-    border=whole.difference(whole.buffer(-.18,quad_segs=4))
-    inner=whole.difference(border)
-    common_surface=inner.intersection(common_area.buffer(.65))
-    aggregate=inner.difference(common_surface)
+    aggregate,common_surface,border=partitions(whole,common_area,docks)
     crops=[(strip.buffer(-.5,quad_segs=2).difference(whole.buffer(.3)),yaw) for strip,yaw,_ in fields]
     # Trees keep a garden's width from every building: the forest stays between groups. Fields,
     # the spaceport platform and the cable's corridor are open ground too.
@@ -966,6 +1012,7 @@ def compose(terrain,library,seed):
             'terrain_sha256':terrain.digest,'library_sha256':library['library_sha256'],'masterplan':spec,
             'composition':'approved braided archipelago; stacked habitats; protected nature corridors',
             'districts':districts,'habitat_centres':hubs,'commons':[list(p.exterior.coords) for p in components(common_area)],
+            'garden_islands':[list(g.exterior.coords) for g in gardens],'access_docks':docks,
             'instances':placed,'rejected':rejected,'road_lines':[list(line.coords) for line in roads],
             'pedestrian_edges':edges,'grass_links':grass_links,'parcels':[list(lot.exterior.coords) for lot in lots],
             'access_paths':[list(path.exterior.coords) for path in paths],'access_lines':[list(line.coords) for line in accesses],
@@ -982,7 +1029,8 @@ def compose(terrain,library,seed):
             'land_use':{'path_area_m2':aggregate.area,'common_surface_m2':common_surface.area,'border_m2':border.area,
                         'field_area_m2':sum(f[0].area for f in fields),
                         'built_surface_fraction':unary_union([whole,*lots,*station_shapes]).area/(terrain.half*2)**2},
-            'policy':{'earthwork_relief_m':EARTHWORK_M,'pad_margin_m':PAD_MARGIN_M,'talus':TALUS,'ramp_grade':STAIR_GRADE,
+            'policy':{'access_width_m':[min(d['width'] for d in docks),max(d['width'] for d in docks)],
+                      'earthwork_relief_m':EARTHWORK_M,'pad_margin_m':PAD_MARGIN_M,'talus':TALUS,'ramp_grade':STAIR_GRADE,
                       'max_path_grade':MAX_GRADE,'stair_m':{'rise':STAIR_RISE_M,'going':STAIR_GOING_M,'width':STAIR_WIDTH_M},
                       'water_level_m':terrain.water_level,'water_margin_m':WATER_MARGIN_M,'path_width_m':[2.2,2.9],
                       'private_plots':False,'vehicle_roads':False,'minimum_building_clearance_m':.8,'protected_corridors':True,

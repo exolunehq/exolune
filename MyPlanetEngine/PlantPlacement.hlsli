@@ -963,7 +963,7 @@ void PlacePlantTile(uint4 record, uint tileIndex, bool isPass2)
                 continue;
             meshEvaluated = true;
             const float3 prePos = FaceLocal((float3)(k.p + (double3)(k.up * drawn) - cam));
-            if (CityOccupied(prePos) || (k.size > 3.0 && CityCorridor(prePos)))
+            if (CityPlantBlocked(prePos,k.size) || (k.size > 3.0 && CityCorridor(prePos)))
                 continue;
             const float preDist = length(prePos);
             const float preSpanCheck = k.size / (preDist * pixelAngle);
@@ -992,6 +992,7 @@ void PlacePlantTile(uint4 record, uint tileIndex, bool isPass2)
         const float3 along = (float3)(k.p - p0);
         const double3 planeFoot = k.p + (double3)(k.up * (e0 + slope.x * dot(along, t1) + slope.y * dot(along, t2)));
         WoodsAt((float3)(planeFoot - (double3)detailAnchor.xyz * (double)detailOrigin.w), log2(k.cell), v);
+        GardenCover(CityGarden(FaceLocal((float3)(planeFoot-cam))),v);
         uint species;
         const float chance = min(bound, PlantChance(k, PlantFootprints(v, k.octave), v.spread, species));
         // Record habitat before waterline, distance, mesh support and visibility can affect the draw.
@@ -1018,7 +1019,7 @@ void PlacePlantTile(uint4 record, uint tileIndex, bool isPass2)
             continue;
         float e = drawn;
         float3 pos = FaceLocal((float3)(k.p + (double3)(k.up * e) - cam));
-        if(CityOccupied(pos)||(k.size>3.0&&CityCorridor(pos)))continue; // the guideway's corridor: trees and tall shrubs only
+        if(CityPlantBlocked(pos,k.size)||(k.size>3.0&&CityCorridor(pos)))continue;
         float span = k.size / (length(pos) * pixelAngle);
         const float preSpan = span;
         const bool wantRoots = rooted && preSpan > 192.0;

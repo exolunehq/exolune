@@ -131,6 +131,52 @@ float3 GardenWaterNormal(CityPixel input,float3 plane,float3 axisX,float3 axisY,
     return normalize(plane-axisX*slope.x-axisY*slope.y);
 }
 
+StructuredBuffer<float> cityRoof : register(t42);
+
+// Probe both sides in fixed city space. Winding or the side the viewer is on must not change the wet side.
+// Distance taps leave a drying band behind projecting eaves and reject sheltered room partitions.
+float SkyAccess(float3 p) {
+    const int2 cell = (int2)floor((p.xy-cityRoofGrid.xy)*cityRoofGrid.z);
+    if (any(cell<0) || any(cell>=(int)cityRoofGrid.w)) return 0;
+    return smoothstep(-.05,.10,p.z-cityRoof[cell.y*(int)cityRoofGrid.w+cell.x]);
+}
+float PaneExposure(float3 p,float3 direction,float3 wind) {
+    const float facing = saturate(.33-dot(direction,wind)*.12+max(direction.z,0)*.62);
+    const float3 probe = direction+float3(0,0,.7);
+    return facing*(.50*SkyAccess(p+.36*probe)+.34*SkyAccess(p+1.05*probe)+.16*SkyAccess(p+1.85*probe));
+}
+float3 BeadHash(float2 cell) {
+    float3 h=frac(cell.xyx*float3(.1031,.1030,.0973));
+    h+=dot(h,h.yxz+33.33);
+    return frac((h.xxy+h.yzz)*h.zyx);
+}
+// Return the two local normal slopes and the fractional wet footprint.
+// Pin each small bead to the glass. Sparse rivulets break the still field as rain collects.
+float3 PaneWater(float2 uv,float wet,float footprint,float slide) {
+    const float2 tile=uv*57;
+    const float3 rnd=BeadHash(floor(tile));
+    float2 q=(frac(tile)-(.18+.64*rnd.xy))/float2(1,1.13);
+    const float r=(.044+.098*rnd.z*rnd.z)*smoothstep(rnd.y*.82,rnd.y*.82+.18,wet);
+    const float aa=clamp(footprint*38,.013,.32);
+    const float bead=(1-smoothstep(r-aa,r+aa,length(q)))*saturate(r/aa);
+    const float2 slope=q/max(r,.01)*bead;
+    // The local wind clock wraps at 4096 seconds. Each lane repeats an integer number of turns.
+    const float lane=floor(uv.x*10);
+    const float3 h=BeadHash(float2(lane,134.2));
+    const float t=foliageWind.w*(144+floor(h.x*280))/4096;
+    const float y=frac(uv.y*1.35+h.y+t+.03*sin(6.283185*t))-.5;
+    const float x=frac(uv.x*10)-.22-.56*h.z+.016*sin(uv.y*31+lane)+.021*sin(uv.y*13);
+    const float2 delta=float2(x*0.1,y/1.35);
+    const float smear=1-smoothstep(.02,.26,delta.y);
+    const float2 head=delta/float2(.0034,.006);
+    const float fade=smoothstep(.12,.73,wet)*slide*(1-smoothstep(.28,.5,abs(y)));
+    const float moving=(1-smoothstep(.52,1.12,length(head)))*fade;
+    const float trail=(1-smoothstep(.00035,.0016+footprint,abs(delta.x)))*smear*fade
+                     *smoothstep(-.002,.007,delta.y)*saturate(.0016/max(.0016,footprint));
+    return float3(.48*slope+.38*head*moving+float2(delta.x*100*trail,0),
+                  saturate(bead+moving+trail*.52));
+}
+
 float4 PSMain(CityPixel input) : SV_TARGET
 {
     uint2 pixel = uint2(input.position.xy);
@@ -191,6 +237,31 @@ float4 PSMain(CityPixel input) : SV_TARGET
     }
 
     // Role 28: Physically based double-pane low-iron architectural glass.
+    // Glazed door leaves use the same path as fixed panes. Derivatives include the instance scale.
+    const float3 surface=input.model*(input.propLight.w>0?input.propLight.w:1);
+    const float footprint=max(length(ddx(surface)),length(ddy(surface)));
+    const float wetRange=cityShadowInfo.w*(1-smoothstep(16,32,viewDist));
+    float3 water=0;
+    float3 bend=0;
+    float film=0;
+    [branch] if (wetRange>.002 && cityRoofGrid.z>0) {
+        const float3 pane=normalize(CityRotate(input.modelNormal,input.eye.w));
+        float3 site=input.local;
+        site.xy*=1-site.z/cityCamera.w;
+        site.z+=dot(site.xy,site.xy)*(.5/cityCamera.w);
+        const float3 wind=mul(float4(foliageWind.xyz,0),transpose(cityModel)).xyz;
+        film=wetRange*max(PaneExposure(site,pane,wind),PaneExposure(site,-pane,wind));
+        // Metric coordinates inherited from the pane. No screen-space drift when the eye turns.
+        const float3 localNormal=normalize(input.modelNormal);
+        const float3 lateral=normalize(cross(abs(localNormal.z)<.99?float3(0,0,1):float3(0,1,0),localNormal));
+        const float3 verticalPane=cross(localNormal,lateral);
+        const float2 chart=float2(dot(surface,lateral),dot(surface,verticalPane));
+        const float detail=1-smoothstep(.002,.009,footprint);
+        water=PaneWater(chart,sqrt(saturate(film)),footprint,saturate(verticalPane.z))*detail;
+        const float3 offset=CityRotate(lateral*water.x+verticalPane*water.y,input.eye.w);
+        bend=mul(float4(offset,0),cityModel).xyz;
+        n=normalize(n+bend*sign(dot(input.normal,v)));
+    }
     // Very slight architectural pane waviness so tall curtain walls catch organic sky reflections.
     const float wave = sin(input.model.x * 1.4 + input.model.z * 1.1) * 0.0014;
     const float3 tAxis = normalize(cross(abs(n.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0), n));
@@ -216,7 +287,20 @@ float4 PSMain(CityPixel input) : SV_TARGET
 
     // Low-iron glazing reflects a slightly cool tint and transmits most light head-on.
     const float3 tint = lerp(float3(0.92, 0.98, 0.98), m.color.rgb, 0.20);
-    const float3 added = fresnel * (envRefl * tint + sunGlint) * aerial;
-    const float through = saturate((1.0 - fresnel) * 0.93);
+    float3 added = fresnel * (envRefl * tint + sunGlint) * aerial;
+    float through = saturate((1.0 - fresnel) * 0.93);
+    // Replace part of the transmission with the deflected opaque scene. Keep indoor glazing dry.
+    [branch] if (water.z>.002) {
+        uint width,height;
+        citySceneHdr.GetDimensions(width,height);
+        const float2 offset=float2(dot(bend,camRight.xyz),-dot(bend,camUp.xyz));
+        const float2 uv=(input.position.xy+offset*clamp(29/(1+.55*viewDist),2,25))/float2(width,height);
+        const float4 behind=citySceneHdr.SampleLevel(linearClamp,uv,0);
+        const float amount=water.z*through*.77*(abs(behind.a)<1e-6 || abs(behind.a)*1000>viewDist-.03);
+        added+=behind.rgb*amount+(.016*water.z)*envRefl;
+        through-=amount;
+    }
+    added+=.014*film*envRefl;
+    through*=1-.025*film;
     return float4(added, through);
 }

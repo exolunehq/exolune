@@ -74,8 +74,12 @@ void D3DApp::UpdateLocalWeather(double dt, bool airless, double clearance, const
     // Macro cloud weather varies over kilometres, not 250 m: keep it valid across flight steps and filter smoothly
     // so flying forward never strobes the precipitation veil on/off and stopping never pops it in instantaneously.
     const bool weather = !airless && mWorldWeatherValid && mCloudsOn && SurfaceAltitude(mCamPos) < 8200 && probeDist < 6000.0;
-    const float rawRain = weather ? mHabitat[2].x : 0.0f;
-    const float rawSnow = weather ? mHabitat[5].w : 0.0f;
+    // A test row can request a local shower without changing the planet's weather map, clock or cloud lighting.
+    // Fade back into the live field when leaving the test stop. Both sound and drawing read the filtered value.
+    const float shower=mTestShower && !airless && mCloudsOn
+        ? float(1.0-Smooth(180.0,250.0,Length(mCamPos-mTestShowerOrigin))) : 0.0f;
+    const float rawRain = std::max(.85f*shower,weather ? mHabitat[2].x : 0.0f);
+    const float rawSnow = weather ? mHabitat[5].w*(1-shower) : 0.0f;
     const float rawCloud = weather ? mHabitat[2].y : 0.0f;
     const float rawCloudExt = weather ? mHabitat[2].z : 0.0f;
     const float rawCloudSunT = weather ? std::max(0.0f, std::min(1.0f, mHabitat[4].w)) : 1.0f;
@@ -99,6 +103,13 @@ void D3DApp::UpdateLocalWeather(double dt, bool airless, double clearance, const
     const double rain = mSmoothRain;
     const double snow = mSmoothSnow;
     const double cloud = mSmoothCloud;
+    // Keep atmospheric precipitation intact for the view through doors and windows.
+    // Only the local detector and the water on a particular surface are sheltered.
+    mGlassWetness += (mSmoothRain-mGlassWetness) * (snapWeather ? 1.f :
+        -std::expm1(-float(dt)/(mSmoothRain>mGlassWetness?1.6f:25.f)));
+    const auto shelter=UpdateCityShelter(mGlassWetness);
+    mCityShelter.x=shelter.x;
+    mCityShelter.y+=(shelter.y-mCityShelter.y)*(snapWeather?1.f:-std::expm1(-float(dt)/.18f));
     const double charge = weather ? mHabitat[5].z : 0.0;
     const double clock = mSettings.Automated() && mCine.empty() ? double(mFrameNumber)/60.0 : mClock;
     const double phase = clock - 4096.0 * std::floor(clock / 4096.0);
@@ -139,10 +150,27 @@ void D3DApp::UpdateLocalWeather(double dt, bool airless, double clearance, const
         ? std::sqrt(FlightDynamics::Clamp(mHabitat[1].x, 0.0, 1.0)) * Smooth(0.8, 7.0, Length(wind))
           * (1.0 - Smooth(frame.leafCeiling, frame.leafCeiling + 12, clearance)) * (1.0 - mHabitat[0].w) : 0.0;
     const double wetSnow = snow * (1.0 - snowDryness) * 0.30;
-    const double moisture = std::max({rain, cloud, wetSnow});
+    const bool worn=mView==View::Walk && mHelmetWorn;
+    const float exposure=worn?1.f-mCityShelter.x:0.f;
+    const double moisture = std::max({rain, cloud, wetSnow}) * exposure;
+    // The change in gaze velocity accelerates the dome tangentially. Filter the mouse impulses,
+    // bound cuts and hitch frames, and leave the water attached to the visor when the head stops.
+    const Vec3d gaze=worn?Normalize(mCamForward):Vec3d{};
+    Vec3d kick={};
+    if(worn && mHistoryValid && dt>.0001 && dt<.15 && Dot(gaze,mLastGaze)>.75) {
+        const Vec3d target=(gaze-mLastGaze)*(1./dt);
+        const Vec3d change=(target-mGazeRate)*-std::expm1(-dt/.055);
+        mGazeRate=mGazeRate+change;
+        const double strength=std::min(double(VISOR_INNER_RADIUS)/dt,5.5/std::max(Length(change),1e-6));
+        kick=change*(-strength);
+    } else mGazeRate={};
+    mLastGaze=gaze;
+    const Vec3d lateral=Cross(mCamUp,gaze);
+    const Vec3d right=Length(lateral)>1e-6?Normalize(lateral):Vec3d{};
+    frame.wearer={float(Dot(kick,right)),float(Dot(kick,Cross(gaze,right))),exposure,mCityShelter.y};
     if (mView != View::Walk || airless) mVisorWater = 0;
     else mVisorWater += float((moisture - mVisorWater) * -std::expm1(-dt / (moisture > mVisorWater ? 0.65 : 9.0)));
-    if (mView == View::Walk) {
+    if (worn) {
         const double effort = mWalker.exertion;
         mVisorBreathPhase = std::fmod(mVisorBreathPhase + dt*(1.0+0.32*effort)/4.4,1.0);
         const double exhale = Smooth(-0.15,0.85,std::sin(2.0*XM_PI*mVisorBreathPhase));
@@ -150,7 +178,7 @@ void D3DApp::UpdateLocalWeather(double dt, bool airless, double clearance, const
         const double coldBreath = std::max(Smooth(0.16,0.90,effort), 0.14*snow*chill);
         const double demand = coldBreath*(0.20+0.80*exhale)*(0.73+0.27*chill);
         mVisorCondensation += float((demand-mVisorCondensation)*-std::expm1(-dt/(demand>mVisorCondensation?0.38:1.75)));
-    }
+    } else mVisorCondensation*=float(std::exp(-dt/1.2));
     const double surfaceNear = std::exp(-std::max(clearance, 0.0) / 36.0);
     const double localWindSpeed = Length(wind) * (0.76 + 0.80 * FlightDynamics::Clamp(windGust - 0.5, 0.0, 1.0));
     const double dryFactor = habitat && mHabitat[1].w > 0.3f ? (1.0 - Smooth(0.04, 0.28, rain)) : 0.0;
@@ -162,7 +190,7 @@ void D3DApp::UpdateLocalWeather(double dt, bool airless, double clearance, const
         ? std::max(sandDustShare * dryFactor * Smooth(2.3, 6.8, localWindSpeed),
                    snowDriftShare * Smooth(2.4, 7.2, localWindSpeed)) * surfaceNear
         : 0.0;
-    frame.visor = {mView == View::Walk ? 1.0f : 0.0f, mVisorCondensation, mVisorWater, float(cloud)};
+    frame.visor = {worn ? 1.0f : 0.0f, mVisorCondensation, mVisorWater, float(cloud)};
     frame.airborne = {float(rain), float(leaves), float(streaks), float(phase)};
     frame.snowState = {float(snow), float(snowDryness), float(windGust), float(FlightDynamics::Clamp(surfaceDrift, 0.0, 1.0))};
     frame.cloudExtinction = mSmoothCloudExt;
@@ -255,7 +283,7 @@ void D3DApp::UpdateVisorRain(float dt, D3D12_GPU_DESCRIPTOR_HANDLE maps) {
     const UINT steps = std::min(4u,std::max(1u,UINT(std::ceil(dt*45.0f))));
     struct Step { float seconds; UINT frameKey, reset; float retention; };
     const float h = dt/steps;
-    const float wet = std::max(mWeatherVisuals.airborne.x,mWeatherVisuals.visor.w);
+    const float wet = std::max(mWeatherVisuals.airborne.x,mWeatherVisuals.visor.w)*mWeatherVisuals.wearer.z;
     for (UINT i=0; i<steps; ++i) {
         const Step step = {h,mFrameNumber*4+i,UINT(mVisorRainReset),CanopyFilmRetention(h,0,wet,0)};
         mCommandList->SetComputeRoot32BitConstants(2,4,&step,0);
@@ -300,6 +328,7 @@ void D3DApp::DrawLocalWeather(D3D12_CPU_DESCRIPTOR_HANDLE depth, const Ship::Tab
     mCommandList->SetGraphicsRootDescriptorTable(1, tables.composite);
     mCommandList->SetGraphicsRootDescriptorTable(3, tables.luts);
     mCommandList->SetGraphicsRoot32BitConstants(8, sizeof(f)/sizeof(float), &f, 0);
+    mCommandList->SetGraphicsRootShaderResourceView(15,mCity.Ready()?mCity.RoofAddress():mConstantBuffer->GetGPUVirtualAddress());
     if (f.airborne.x > 0.015f || f.snowState.x > 0.015f || f.lightning.w > 0.001f) {
         mCommandList->OMSetRenderTargets(1, &target, FALSE, nullptr);
         mCommandList->SetPipelineState(mWeatherFlashPSO.Get());

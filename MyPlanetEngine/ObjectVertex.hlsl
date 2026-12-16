@@ -43,7 +43,7 @@ ObjectPixel VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     instanceId = tuftIds[instanceId];
     ObjectInstance o = LoadTuft(instanceId);
     float2 tuftShape = 1.0;
-    if (((uint)detailAnchor.w & COLD_HABITAT_FLAG) != 0u) {
+    if (((uint)detailAnchor.w & COLD_HABITAT_FLAG) != 0u || cityLandGrid.w>1.5) {
         tuftShape = float2(length(o.axisX), length(o.axisY));
         o.axisX /= tuftShape.x;
         o.axisY /= tuftShape.y;

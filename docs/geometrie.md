@@ -2,6 +2,18 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Bench and boarding contact, 2026-12-16**
+
+- Two manufactured bench variants replace the closed shells inside their reserved footprints. Keep their soil, plant instances and five levels. The slats, backrests, feet and rim are manufactured geometry.
+- Stair, landing and parked hull contact use the existing structural surfaces. Missing collision comes from the first mesh level. The walker still samples the underlying terrain on the way off the last step.
+- Seat height, walking clearance and floor finish are queries on placed geometry. They leave the terrain and building meshes unchanged.
+
+**City ground and contact, 2026-12-15**
+
+- The graded terrain remains the source of ground height. Paths, fitted aprons, commons and exposed treads are manufactured overlays. The apron follows the first tread and joins the graded path.
+- Lawn blades, shrubs and gravel use existing procedural ground and plant detail. Their distribution follows a sampled distance to the manufactured surfaces. The field leaves the relief and its collision surface unchanged.
+- Furniture contact spans, seat anchors and weather cover derive from placed models. These CPU queries and the glass water normals add no building geometry. [Settlement integration](spec-ville-procedurale.md#pedestrian-contact-and-gardens)
+
 **Flight speed streaks, 2026-12-06.** Transient observer effects. Each ribbon spans two points along the apparent travel of a world-space grain. Its depth and the ship's opaque surfaces determine visibility. The same field works over land, ocean and in vacuum. [Flight optics](spec-vol-immersion.md#weather-sightlines-and-perceived-speed)
 
 **Walking visor water, 2026-12-06.** The exterior water surface is a height field on the existing curved glass. Longitude and latitude locate droplets in metres along the dome. The height gradient supplies the water normal at each optical exit point. [Walking visor optics](spec-vol-immersion.md#weather-sightlines-and-perceived-speed)

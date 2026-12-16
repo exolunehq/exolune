@@ -24,5 +24,16 @@ SURFACE_INLINE SurfaceWeights GroundContactWeights(float soil,float grass,float 
     w.sand=(1.0f-snow)*beach+base*sand; w.snow=snow;
     return w;
 }
+// Managed ground replaces only the exposed soil and grass. Snow, rocks,
+// beach and the original mineral fractions keep their physical cover.
+SURFACE_INLINE SurfaceWeights GardenContactWeights(SurfaceWeights w,float lawn,float cut,float border,float gravel) {
+    const float loose=w.grass+w.soil;
+    const float grit=SurfaceUnit(gravel)*(1.0f-SurfaceUnit(border));
+    const float turf=w.grass+(SurfaceUnit(lawn)*loose-w.grass)*SurfaceUnit(cut);
+    w.gravel+=loose*grit;
+    w.grass=turf*(1.0f-grit)*(1.0f-SurfaceUnit(border));
+    w.soil=loose*(1.0f-grit)-w.grass;
+    return w;
+}
 #undef SURFACE_INLINE
 #endif

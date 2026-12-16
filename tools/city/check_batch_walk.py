@@ -45,7 +45,7 @@ TABLE_PROPS = {
 }
 
 
-def compile_probe(folder: Path) -> Path:
+def compile_cpu_probe(folder: Path, source: str) -> Path:
     src_root = ROOT / "MyPlanetEngine"
     compiler = max(Path(os.environ["ProgramFiles"]).glob(
         "Microsoft Visual Studio/2022/*/VC/Tools/MSVC/*/bin/Hostx64/x64/cl.exe"
@@ -60,6 +60,18 @@ def compile_probe(folder: Path) -> Path:
         INCLUDE=os.pathsep.join(map(str, [vc / "include", kit / "ucrt", kit / "shared", kit / "um", kit / "winrt"])),
         LIB=os.pathsep.join(map(str, [vc / "lib/x64", lib / "ucrt/x64", lib / "um/x64"])),
     )
+    (folder / "probe.cpp").write_text(source, encoding="utf-8")
+    subprocess.run(
+        [str(compiler), "/nologo", "/std:c++17", "/O2", "/EHsc", "/W3", "/utf-8", "/I", str(src_root), "probe.cpp"],
+        env=env,
+        cwd=folder,
+        check=True,
+    )
+    return folder / "probe.exe"
+
+
+def compile_probe(folder: Path) -> Path:
+    src_root = ROOT / "MyPlanetEngine"
     city = (src_root / "City.cpp").read_text(encoding="utf-8-sig")
     app = (src_root / "D3DAppCity.cpp").read_text(encoding="utf-8-sig")
     source = (
@@ -73,14 +85,7 @@ def compile_probe(folder: Path) -> Path:
         + app[app.index("void D3DApp::ApplyCityWalking("):app.index("void D3DApp::ExportCityGround(")]
         + CHECK
     )
-    (folder / "probe.cpp").write_text(source, encoding="utf-8")
-    subprocess.run(
-        [str(compiler), "/nologo", "/std:c++17", "/O2", "/EHsc", "/W3", "/utf-8", "/I", str(src_root), "probe.cpp"],
-        env=env,
-        cwd=folder,
-        check=True,
-    )
-    return folder / "probe.exe"
+    return compile_cpu_probe(folder, source)
 
 
 PREFIX = r"""
@@ -103,9 +108,11 @@ PREFIX = r"""
 """
 
 FIXTURE = r"""
+#include "CelestialManifest.h"
 struct D3DApp {
     City mCity;
-    City* CityAt(const Vec3d&,Vec3d& centre){centre={};return &mCity;}
+    City* active=&mCity;
+    City* CityAt(const Vec3d&,Vec3d& centre){centre={};return active;}
     bool mWalkPatchValid=true;
     Vec3d mWalkPatchCentre,mWalkFoot,mWalkPatchX,mWalkPatchY,mCamPos{};
     Walker mWalker;
@@ -126,6 +133,7 @@ struct BarrierSpec {
 struct RouteSpec {
     std::string name;
     bool prepend_access = true;
+    std::vector<UINT> closedDoors;
     std::vector<Vec3d> points;
 };
 
@@ -137,9 +145,12 @@ struct InstanceSpec {
 
 int wmain(int argc, wchar_t** argv) {
     try {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
     D3DApp app;
-    City& city = app.mCity;
+    City lunar;
+    auto* moon = argc == 4 ? &Celestial::Moons.at(std::stoul(argv[3])) : nullptr;
+    if (moon) app.active=&lunar;
+    City& city = *app.active;
     Reader terrain(argv[2]);
     terrain.magic("CITYGRD1");
     const int side = terrain.read<int>();
@@ -153,9 +164,13 @@ int wmain(int argc, wchar_t** argv) {
         if (i < 0 || j < 0 || i >= side - 1 || j >= side - 1) throw std::runtime_error("Outside terrain");
         const auto* a = &grid[j * side + i];
         const double u = gx - i, v = gy - j;
-        return float(((1 - u) * a[0] + u * a[1]) * (1 - v) + ((1 - u) * a[side] + u * a[side + 1]) * v);
+        const double h=((1 - u) * a[0] + u * a[1]) * (1 - v) + ((1 - u) * a[side] + u * a[side + 1]) * v;
+        // Airless::MoonSurface already includes the current bank's grading.
+        return float(moon ? city.Grade(x,y,h) : h);
     };
-    city.Initialize(nullptr, nullptr, nullptr, 0, argv[1], seed, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN);
+    if (moon && moon->seed!=seed) throw std::runtime_error("Different moon seed");
+    city.Initialize(nullptr, nullptr, nullptr, 0, argv[1], seed, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN,
+                    moon ? float(moon->radius) : City::PlanetRadiusM);
     if (city.Latitude() != lat || city.Longitude() != lon) throw std::runtime_error("Different terrain anchor");
 
     const auto all = city.mPlacements;
@@ -165,7 +180,10 @@ int wmain(int argc, wchar_t** argv) {
     bool all_ok = true;
     std::string tag;
     while (std::cin >> tag) {
-        if (tag != "MODEL") throw std::runtime_error("Protocol error: expected MODEL");
+        // SITE checks an entire layout, including contacts generated from LOD0
+        // at load time. MODEL keeps the source comparison for authored proxies.
+        const bool site=tag=="SITE";
+        if (!site && tag != "MODEL") throw std::runtime_error("Protocol error: expected MODEL or SITE");
         std::string model_name;
         std::cin >> model_name;
 
@@ -175,7 +193,9 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (houses.empty()) throw std::runtime_error("Model absent from city placements: " + model_name);
         const auto& m = city.mModels[houses.at(0).model];
-        for (auto* mesh : {&m.walkTris, &m.wallTris}) {
+        if (site && (m.walkTris.empty() || m.wallTris.empty()))
+            throw std::runtime_error("No native support or barriers for " + model_name);
+        if (!site) for (auto* mesh : {&m.walkTris, &m.wallTris}) {
             unsigned n;
             std::cin >> n;
             std::vector<City::Tri> reference(n);
@@ -214,6 +234,10 @@ int wmain(int argc, wchar_t** argv) {
             int npts = 0, prep = 1;
             std::cin >> routes[i].name >> npts >> prep;
             routes[i].prepend_access = (prep != 0);
+            unsigned closed;
+            std::cin >> closed;
+            routes[i].closedDoors.resize(closed);
+            for (auto& index : routes[i].closedDoors) std::cin >> index;
             routes[i].points.resize(npts);
             for (int j = 0; j < npts; ++j)
                 std::cin >> routes[i].points[j].x >> routes[i].points[j].y >> routes[i].points[j].z;
@@ -235,7 +259,7 @@ int wmain(int argc, wchar_t** argv) {
             for (const auto& p : all) {
                 const auto& b = city.mModels[p.model];
                 const auto& q = p.instance.originYaw;
-                if (hypot(q.x - pos.x, q.y - pos.y) < 22 + 1.5 * std::max({fabs(b.lo.x), fabs(b.lo.y), fabs(b.hi.x), fabs(b.hi.y)}))
+                if (site || hypot(q.x - pos.x, q.y - pos.y) < 22 + 1.5 * std::max({fabs(b.lo.x), fabs(b.lo.y), fabs(b.hi.x), fabs(b.hi.y)}))
                     city.mPlacements.push_back(p);
             }
             Vec3d start = {inst.sx, inst.sy, 0}, a = at(start);
@@ -288,10 +312,15 @@ int wmain(int argc, wchar_t** argv) {
             printf("INSTANCE %s %d %.3f %.3f %.3f barriers=%s doors=%s\n",
                    model_name.c_str(), inst.id, base, pos.w, start.z,
                    barriers_ok ? "pass" : "FAIL", doors_ok ? "pass" : "FAIL");
-            // Walk interior/entry routes with interactive doors opened cleanly.
-            city.SetAllDoorsOpen(true, true);
-
+            // Park unused leaves in their specified pose. Swinging leaves have
+            // physical thickness and an open one can close off a second passage.
             for (const auto& rt : routes) {
+                city.SetAllDoorsOpen(true, true);
+                for (auto index : rt.closedDoors) {
+                    const auto& house = houses.at(inst.id);
+                    if (index >= house.doorCount) throw std::runtime_error("Door absent from walk fixture");
+                    city.SetDoorOpen(house.firstDoor + index, false, true);
+                }
                 for (bool up : {true, false}) {
                     std::vector<Vec3d> pts;
                     if (rt.prepend_access) pts.push_back(start);
@@ -299,6 +328,7 @@ int wmain(int argc, wchar_t** argv) {
                     if (!up) std::reverse(pts.begin(), pts.end());
                     auto& w = app.mWalker;
                     w = {};
+                    if (moon) { w.gravity=moon->gravity; w.waterFloor=-1e10; }
                     Vec3d p = at(pts[0]);
                     w.elevation = p.z;
                     double change = 0, err = 0;
@@ -336,7 +366,8 @@ int wmain(int argc, wchar_t** argv) {
                         air += !w.grounded;
                         p = {Dot(next, k.east) * radius, Dot(next, k.north) * radius, w.elevation};
                     }
-                    const bool pass = (target == int(pts.size()) && change <= 0.195 && err <= 0.22 && air == 0 && hits == 0);
+                    const double stepLimit=site ? Walker::MaxStep : 0.195;
+                    const bool pass = (target == int(pts.size()) && change <= stepLimit && err <= 0.22 && air == 0 && hits == 0);
                     if (!pass) model_ok = false;
                     printf("ROUTE %s %d %s %s %d %zu %.3f %.3f %.3f %d %d %s\n",
                            model_name.c_str(), inst.id, rt.name.c_str(), up ? "up" : "down",
@@ -407,9 +438,21 @@ def pick_instances(layout: dict, model_id: str, requested: list[int] | None = No
         return [(idx, 0.0, 0.0) for idx in seen]
 
     def access_start(h):
-        p, q, *_ = min(layout["access_lines"], key=lambda a: math.dist(a[0], h["entrance"]))
+        entrance = h.get("landside", h["entrance"])
+        index, line = min(enumerate(layout["access_lines"]), key=lambda it: math.dist(it[1][0], entrance))
+        p, q = line[:2]
         seg_len = max(math.dist(p, q), 1e-6)
-        step = min(2.0, seg_len * 0.5)
+        # A modeled stair or porch may extend beyond the old two-metre start.
+        # Probe the public pavement outside the first tread, then walk the entire approach.
+        apron = 0.0
+        if "access_docks" in layout:
+            dock = layout["access_docks"][index]
+            mouth = dock["mouth"]
+            tip = mouth[len(mouth) // 2]
+            apron = max(0.0, sum((t - a) * n for t, a, n in zip(tip, p, dock["normal"])))
+            if apron >= seg_len:
+                raise ValueError(f"{model_id} has no pavement outside the first tread")
+        step = apron + min(2.0, (seg_len - apron) * 0.5)
         x, y = [a + (b - a) * step / seg_len - d for a, b, d in zip(p, q, h["position"])]
         ex, ey = p[0] - h["position"][0], p[1] - h["position"][1]
         c, s = math.cos(h["yaw"]), math.sin(h["yaw"])
@@ -482,7 +525,8 @@ def format_stdin(bank: Path, layout: dict, overrides: dict, specs: dict[str, dic
             rname = (rt.get("name") or f"route_{i}").replace(" ", "_")
             pts = rt["points"]
             prep = 1 if rt.get("prepend_access", True) else 0
-            lines.append(f"{rname} {len(pts)} {prep}")
+            closed = rt.get("closed_doors", [])
+            lines.append(" ".join(map(str, [rname, len(pts), prep, len(closed), *closed])))
             for pt in pts:
                 lines.append(f"{pt[0]} {pt[1]} {pt[2]}")
 

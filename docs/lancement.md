@@ -167,6 +167,9 @@ python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs
 - **`-Build`,** **`-NoLaunch`:** build, then do not open.
 - **`-Parcours <fichier>`:** the “Tests” palette, one button per line and F1 to F12; defaults to `tools\tests\vues.txt`. Line format: `libellé | alt lat lon tangage cap [vue] | lat lon du soleil`, with an optional view name from `MYPLANETENGINE_VIEW`; without it, the game render. The fields are label, altitude, latitude, longitude, pitch, heading, optional view, and sun latitude and longitude.
 - Add `sol-fixe` after the heading to keep a terrain landmark at its geographic coordinates while the weather moves.
+- Add `averse` for a local rain test with clouds enabled. The minimum rain fraction is 0.85 within 180 m. The override fades by 250 m and ends on the next unmarked row. Sky lighting stays live.
+- The [garden route](../tools/tests/2026-12-15.txt) and [boarding and seating route](../tools/tests/2026-12-16.txt) use the default city bank. Launch with `-Camera libre -DepartTest 1 -Resolution fenetre`. Use `-Ville` for a separate [review bank](../tools/city/README.md#pedestrian-review-bank).
+- On the boarding route, walk forward at F1 to climb to the shuttle and at F2 to descend the other platform. F3 and F4 have occupied benches. At F5–F7 and F11, use E to sit or stand. Compare the rain outside at F8, the door at F9, the hard floor at F10 and timber upstairs at F12. Use 0 on foot to toggle the helmet.
 - **`-Position '<alt> <lat> <lon> <tangage> <cap>'`:** starting view, the globe by default.
 - **`-Soleil '<lat> <lon>'`:** sun position, `10 -5` by default.
 - **`-Resolution '1920 1080'`** by default, full screen; `fenetre` for a 1280x720 window, where the palette is visible.

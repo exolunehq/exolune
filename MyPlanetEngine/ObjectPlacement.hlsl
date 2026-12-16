@@ -342,6 +342,13 @@ float PebbleShare(float d)
     return PEBBLES.x * exp(-d / PEBBLES.y);
 }
 
+// Two existing size classes, 3 to 12 cm. The light pass must admit these even
+// where the region has very few natural stones.
+float VergePebbles(Candidate k)
+{
+    return k.d < .125 ? .018 * k.clumps : 0.;
+}
+
 // The candidate of cell `index` of the plane planes[plane] in `slice`. False outside the plane's own ground, where the
 // vertical's largest component is along its axis, or when nothing can be kept there, whatever the ground.
 // Geometric lattice half of MakeCandidate: pure hashes + sphere point, zero Fbm noise.
@@ -453,9 +460,15 @@ bool MakeCandidateNoise(inout Candidate k)
     const float extraStones = WoodlandBoulderBound(k);
 #else
     // Habitat boulders (cliff talus, coastal sea-boulders, alpine outcrops, riverbank cobbles) bypass regional stoniness.
-    const float extraStones = WoodlandBoulderBound(k)
+    float extraStones = WoodlandBoulderBound(k)
                             + k.patches * TalusBoulderShare(k.d) * 1.45
                             + k.clumps * RiverCobbleShare(k.d);
+    [branch] if (cityLandGrid.w > 1.5 && k.d < .125)
+    {
+        const float3 sea = FaceLocal((float3)(k.p - Double3(camX, camY, camZ)));
+        const float4 site = CityGarden(sea);
+        if (site.x < 1.4 && site.y > 0.) extraStones += VergePebbles(k);
+    }
 #endif
     if (!census && k.accept >= (most + extraStones) * k.chance)
         return false;
@@ -879,8 +892,13 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
 #endif
         return;
     }
-    // Both Exolune's city and the airless spaceport reserve their occupied ground.
-    if (!census && CityOccupied(pos))
+    // Keep roots and horizontal spreads off steps, paving and the structure
+    // itself. Only very small stones may reach the gravel at the curb.
+    const float4 gardenSite = CityGarden(pos);
+    const bool reserved = cityLandGrid.w > 1.5
+        ? gardenSite.x < min(21., .32 + (stone ? .65 : .78) * k.size)
+        : CityLegacyOccupied(pos);
+    if (!census && reserved)
     {
 #if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
         ObjKeepGround(objKey, rawE0, cachedE1, cachedE2, waterLevel, riverBank, mobileBank, cachedHasSlope, true);
@@ -1012,6 +1030,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     v.able = PlantGround(m);
     if (soils > 0.0)
         WoodsAt(q, log2(k.cell), v);
+    GardenCover(gardenSite, v);
     const float treeCover = TreesHere(v);
     const float scree = loose * m.screeWeight, grass = soils * m.grassAmount * (1.0 - treeCover);
     const float sand = soils * m.sandAmount + (1.0 - m.snow) * m.beach, soil = soils * m.soilAmount, bare = sand + soil;
@@ -1052,6 +1071,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         const float woodlandPart = WoodlandBoulderBound(k) * rest * soils * wet * MossShelter(GroundLightCover(v));
 
         share = screePart + grassPart + pebblePart + talusPart + coastalPart + alpinePart + riverCobblePart + woodlandPart;
+        share = share * (1. - gardenSite.y) + VergePebbles(k) * GardenGravel(gardenSite) * loose * rest;
         // Variants 0..3: weathered/rounded (coastal, river, woodland, meadow); 4..7: angular/fractured (talus, alpine, scree).
         const bool angular = (talusPart + alpinePart + screePart) > (coastalPart + riverCobblePart + woodlandPart + grassPart);
         variantBits = (angular ? 4u : 0u) + (k.looks.z & 3u);
@@ -1185,6 +1205,17 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
             const bool flowers = m.temperature > 6.0 && m.humidity > 0.35 && ((k.looks.z & 7u) == 0u);
             variantBits = flowers ? (12u + ((k.looks.z >> 3u) & 1u)) : (k.looks.z & 3u);
         }
+        // Managed verges use the meadow's actual leaf batches. Keep wildflower
+        // and understorey diversity in the pockets among the mown areas.
+        const float mown = GardenCut(gardenSite);
+        const float turf = .42 * k.clumps * octaveWeight * soils * smoothstep(.47, 1.15, gardenSite.x)
+            * (1. - smoothstep(.33, .64, steepness));
+        share = lerp(share, turf, mown);
+        if (mown > .5)
+        {
+            variantBits = k.looks.z & 3u;
+            tuftHabitatWeight = 0.;
+        }
         const ShoreHabitat shore = ShoreAt(m, rawE0, steepness, mobileBank, up);
         share *= ShoreTuftShare(shore, k.patches);
         [branch] if (share > 0.0 && (census || k.accept < share * k.chance))
@@ -1198,6 +1229,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
             tuftHabitatWeight = 0.0;
         }
     }
+    if (deadwood || outcrop) share *= 1. - gardenSite.y;
 #endif
     const float chance = share * k.chance;
     if (census)
@@ -1387,13 +1419,18 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     o.axisY = axisY;
     o.elevation = placedE0;
 #if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
+    // Scale blade height, never the footprint, the support or the root
+    // offsets. All three size octaves taper to the same local cutting height.
+    const float cut = GardenCut(gardenSite);
+    if (k.kind == TUFTS)
+        o.axisY *= lerp(1., clamp(.105 / min(k.size, .24 + .40 * k.size), .13, .85), cut);
     if (((flags & 4u) || CanopyHandoffEnabled()) && k.kind == TUFTS && meshElevation >= 0.0)
     {
         const float2 shape = ColdTuftShape(m.coldCover);
         o.axisX *= shape.x;
         o.axisY *= shape.y;
         const bool openGrass = variantBits < MEADOW_SHAPES || variantBits == 12u || variantBits == 13u;
-        const float meadow = ((flags & 4u) && openGrass) ? MeadowHabitat(m, soils, treeCover, steepness) : 0.0;
+        const float meadow = ((flags & 4u) && openGrass) ? max(cut, MeadowHabitat(m, soils, treeCover, steepness)) : 0.0;
         if (MeadowSurfaceEnabled() || CanopyHandoffEnabled())
         {
             // Soil/whole-biome reflectance can approach black on a bare or wooded slope. A leaf still has

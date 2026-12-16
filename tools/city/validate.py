@@ -21,8 +21,29 @@ def validate(terrain,library,seed):
         assert lot.is_valid and lot.area>0
         for j,other in enumerate(lots):
             if i!=j:assert lot.intersection(other).area<1e-7
-    # An access leaves its own lot only: pylons and the spaceport terminal have none, so no index pairing.
+    # Each access leaves its own lot only. Pylons need none.
     for path in paths:assert sum(lot.intersection(path).area>=1e-7 for lot in lots)<=1,'Access crosses another footprint'
+    # No transverse curb at the first tread, no return through the facade,
+    # and no plant island blocking a path between buildings.
+    docks=report['access_docks']
+    lines=[LineString(points) for points in report['access_lines']]
+    assert len(docks)==len(paths)==len(lines)
+    kerb=next(g for g,mat,*_ in surfaces if mat==library['material_slots']['path_border'])
+    street=unary_union([LineString(points) for points in report['road_lines']])
+    from shapely.prepared import prep
+    rims=prep(kerb)
+    plants=prep(unary_union([Polygon(points) for points in report['garden_islands']]))
+    assert not plants.intersects(street)
+    for dock,line,path in zip(docks,lines,paths):
+        assert 1.6<=dock['width']<=3
+        assert line.is_simple and street.distance(Point(line.coords[-1]))<1e-5
+        assert not rims.intersects(LineString(dock['mouth']))
+        assert not plants.intersects(path)
+        v=np.subtract(line.coords[1],line.coords[0])
+        assert np.dot(v,dock['normal'])>.999*float(np.linalg.norm(v))
+    for obj in report['instances']:
+        if obj.get('foundation')=='spaceport platform':
+            assert any(line.coords[0]==tuple(obj['landside']) for line in lines)
     assert not report['policy']['vehicle_roads'] and not report['policy']['private_plots']
     assert report['policy']['path_width_m'][1]<=3
     collective=[p for p in report['instances'] if p['id'].startswith('ribbon_')]
@@ -101,7 +122,8 @@ def main():
     p.add_argument('--library',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--recipe',type=Path,default=Path(__file__).resolve().parents[2]/'assets/city/solarpunk.json')
     p.add_argument('--jobs',type=int,default=1,help='Independent CPU placement workers')
-    a=p.parse_args();terrain=Terrain(a.terrain);library=json.loads(a.library.read_text())
+    from thresholds import load_library
+    a=p.parse_args();terrain=Terrain(a.terrain);library=load_library(a.library)
     recipe=json.loads(a.recipe.read_text(encoding='utf8'));budgets=recipe['source_geometry_budgets']
     small={'bench','lamp','fountain','planter','growing_bed','canopy','irrigation','cabinet','wayfinding','beacon','cable_cabin','sorting','insect_hotel','interior_prop'}
     geometry=[]

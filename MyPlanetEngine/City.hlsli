@@ -7,7 +7,8 @@ cbuffer CityFrame : register(b2) {
     float4x4 cityNearShadow;
     float4 citySun;
     float4 cityCamera;
-    float4 cityShadowInfo; // x: nearActive, y: nearHalfSpan, z: 1/NearShadowSize, w: unused
+    float4 cityShadowInfo; // x: nearActive, y: nearHalfSpan, z: 1/NearShadowSize, w: wet glass
+    float4 cityRoofGrid; // lower corner in city metres, sample density, side
 };
 struct CityVertex { float3 pos;float3 normal;float2 uv;float material;float ambient;float2 uv2; };
 struct CityInstance { float4 originYaw;float4 detail;float4 propLight; };

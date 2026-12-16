@@ -73,6 +73,7 @@ void D3DApp::UpdateCityFrame(const Vec3d& faceX,const Vec3d& faceY,const Vec3d& 
     XMStoreFloat4x4(&mConstants->cityFromFace,XMMatrixTranspose(inverse));
     XMStoreFloat4x4(&mConstants->citySunShadow,XMMatrixTranspose(inverse*city.Shadow()));
     mConstants->cityLandGrid=city.LandGrid();
+    if(owner==&mCity && mCityGardens) mConstants->cityLandGrid.w=2.0f;
     memcpy(mConstants->cityLandBits,city.LandBits().data(),sizeof(mConstants->cityLandBits));
     mConstants->cityCorridorInfo=city.CorridorInfo();
     if(!city.Corridor().empty()){
@@ -93,35 +94,43 @@ void D3DApp::UpdateCityFrame(const Vec3d& faceX,const Vec3d& faceY,const Vec3d& 
     memcpy(&mConstants->cityGrade,&g,sizeof(g));
 }
 
+bool D3DApp::CityFootContact(FootContact& contact) const {
+    const int moon=MoonAt(mWalkFoot);
+    const City& city=moon<0?mCity:mMoonCity;
+    if(!city.Ready() || (moon>=0 && moon!=int(MoonCityBody)))return false;
+    const Anchor k=AnchorOf(city);
+    const Vec3d up=Normalize(mWalkFoot-SurfaceCentre(mWalkFoot));
+    if(Dot(up,k.up)<.9999)return false;
+    const Vec3d delta=(up-k.up)*double(city.Radius());
+    return city.Footing(Dot(delta,k.east),Dot(delta,k.north),mWalker.elevation,contact);
+}
+
 void D3DApp::ApplyCityWalking() {
     mWalkTerrain.support={};
     Vec3d centre;City* city=mWalkPatchValid?CityAt(mWalkPatchCentre,centre):nullptr;
-    // A moon's surface already carries its bank's grading (Airless::MoonGrades): only Exolune's probe is natural.
-    if(!city||city!=&mCity)return;
+    if(!city)return;
     const Anchor k=AnchorOf(*city);
     if(Dot(Normalize(mWalkPatchCentre-centre),k.up)<0.9999)return;
     const Vec3d origin=centre+k.up*double(city->Radius());
-    for(int y=0;y<WalkTerrain::Side;++y)for(int x=0;x<WalkTerrain::Side;++x){
+    // Keep only continuous relief on the grid. The lunar probe already
+    // includes the local bank's grading through Airless::MoonGrades.
+    if(city==&mCity)for(int y=0;y<WalkTerrain::Side;++y)for(int x=0;x<WalkTerrain::Side;++x){
         const Vec3d point=mWalkPatchCentre+mWalkPatchX*((x-WalkTerrain::Side/2)*WalkTerrain::Cell)+mWalkPatchY*((y-WalkTerrain::Side/2)*WalkTerrain::Cell);
         const Vec3d offset=point-origin;const double cx=Dot(offset,k.east),cy=Dot(offset,k.north);
-        // Only continuous relief and paths belong on the half-metre terrain grid.
-        double height=city->Grade(cx,cy,mWalkTerrain.heights[y*WalkTerrain::Side+x]);
-        double surf=height;
-        if(city->StreetSurface(cx,cy,surf))height=std::max(height,surf);
-        mWalkTerrain.heights[y*WalkTerrain::Side+x]=float(height);
+        auto& height=mWalkTerrain.heights[y*WalkTerrain::Side+x];
+        height=float(city->Grade(cx,cy,height));
     }
     // A single grid cell can cross a stairwell or two different storeys. Resolve
     // the actual deck at every substep, including on initial disembarkation.
     mWalkTerrain.support=[this,city,centre,origin,k](double x,double y,double& height){
         const Vec3d offset=mWalkPatchCentre-origin+mWalkPatchX*x+mWalkPatchY*y;
-        const double ceiling=mView==View::Walk?mWalker.elevation+Walker::MaxStep:
-            std::max(height,Length(mCamPos-centre)-city->Radius()-Walker::Eye)+1.15;
-        const double cx=Dot(offset,k.east),cy=Dot(offset,k.north);
-        double z,path;
-        if(!city->BuildingSurface(cx,cy,ceiling,z))return false;
-        // A path may overlap the first tread. Keep the higher of both surfaces.
-        if(city->StreetSurface(cx,cy,path))z=std::max(z,path);
-        if(z<height)return false;
+        const double foot=mView==View::Walk?mWalker.elevation:
+            std::max(height,Length(mCamPos-centre)-city->Radius()-Walker::Eye);
+        // Resolve curbs and overlapping treads at the foot. Interpolating
+        // them into the grid leaves walkers briefly airborne at the edge.
+        double z;
+        if(!city->Surface(Dot(offset,k.east),Dot(offset,k.north),foot,z,
+                          mView==View::Walk?Walker::MaxStep:1.15) || z<height)return false;
         height=z;
         return true;
     };
@@ -187,9 +196,23 @@ void D3DApp::ExportCityGround(D3D12_GPU_DESCRIPTOR_HANDLE tectonics) {
     if(!output)throw std::runtime_error("City terrain output write failed.");
 }
 
+XMFLOAT2 D3DApp::UpdateCityShelter(float wetness) {
+    mWeatherVisuals.roofGrid={};
+    if(!mCity.Ready() || NearMoon(mCamPos))return {};
+    const Anchor k=AnchorOf(mCity);
+    const Vec3d up=Normalize(mCamPos);
+    if(Dot(up,k.up)<.9999)return {};
+    const double r=mCity.Radius();
+    const XMFLOAT3 eye={float(Dot(up,k.east)*r),float(Dot(up,k.north)*r),float(Length(mCamPos)-r)};
+    const auto shelter=mCity.UpdateWeather(eye,wetness);
+    mWeatherVisuals.roofGrid=mCity.RoofGrid();
+    return shelter;
+}
+
 void D3DApp::UpdateCityDoors(float dt) {
     if (mCity.Ready()) mCity.AdvanceDoors(dt);
     if (mMoonCity.Ready()) mMoonCity.AdvanceDoors(dt);
+    mSeatAvailable=false;
     mDoorCity = nullptr;
     mDoorState = UINT(-1);
     mDoorTargetOpen = false;
@@ -205,14 +228,36 @@ void D3DApp::UpdateCityDoors(float dt) {
     const Vec3d offset = mCamPos - origin;
     const XMFLOAT3 camera = { float(Dot(offset, k.east)), float(Dot(offset, k.north)), float(Dot(offset, k.up)) };
     const XMFLOAT3 forward = { float(Dot(mCamForward, k.east)), float(Dot(mCamForward, k.north)), float(Dot(mCamForward, k.up)) };
+    if(mSeated||mSeatBlend>0)return;
     const City::DoorQuery q = city->FindDoor(camera, forward);
-    if (!q.found) return;
+    if (!q.found) {
+        if(city!=&mCity || !mWalker.grounded || !mWalkPatchValid || mWalker.eye<Walker::Eye-.05)return;
+        const Vec3d base=(Normalize(mWalkFoot-centre)-k.up)*radius;
+        const auto seat=city->FindSeat(Dot(base,k.east),Dot(base,k.north),mWalker.elevation,forward);
+        if(!seat.found)return;
+        Vec3d east,north,up;
+        mSeatAvailable=CityPoint(-1,seat.eye.x,seat.eye.y,seat.eye.z,mSeatEye,east,north,up);
+        mSeatForward=east*seat.forward.x+north*seat.forward.y;
+        return;
+    }
     mDoorCity = city;
     mDoorState = q.stateIndex;
     mDoorTargetOpen = q.targetOpen;
     mDoorSliding = q.sliding;
     const double bend = (double(q.pos.x) * q.pos.x + double(q.pos.y) * q.pos.y) / (2.0 * radius);
     mDoorWorldPos = centre + k.up * (radius + double(q.pos.z) - bend) + k.east * double(q.pos.x) + k.north * double(q.pos.y);
+}
+
+bool D3DApp::ToggleSeat() {
+    if(mSeated){mSeated=false;return true;}
+    if(!mSeatAvailable||!mWalker.grounded||mSeatBlend>0)return false;
+    const Vec3d up=SurfaceUp(mWalkFoot);
+    mSeatYaw=std::atan2(Dot(Cross(mCamForward,mSeatForward),up),
+                        Dot(mCamForward,mSeatForward)-Dot(mCamForward,up)*Dot(mSeatForward,up));
+    mSeated=true;mSeatAvailable=mWalkJump=false;
+    mWalker.vx=mWalker.vy=mWalker.vertical=0;
+    mWalkVelocity={};
+    return true;
 }
 
 bool D3DApp::ToggleNearbyDoor() {

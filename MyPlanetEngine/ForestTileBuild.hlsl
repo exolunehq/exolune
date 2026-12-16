@@ -71,6 +71,7 @@ void BuildForestPage(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, ui
             [branch] if (!OnActiveBeachScarp(m, ground, water, u, east, north)) {
                 v.shrubs=0.0;
                 PlacedWoodsAt(q,pixel,m,ground,grade,v);
+                GardenCover(CityGarden(pos),v);
                 cover=TreesHere(v);
                 height=v.height;
                 tropical=v.tropical*(1.0-v.conifer);

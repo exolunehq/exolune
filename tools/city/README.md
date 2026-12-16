@@ -7,6 +7,39 @@
 - All generated files belong outside Git.
 - The existing ComfyUI and model paths are documented in [local3d](../foliage/local3d/README.md).
 
+## Pedestrian review bank
+
+Start with a furnished CITYLIB1 v5 parent. Use two separate working copies for `$seating` and `$bank`. Keep the texture, door, grading, corridor and source metadata files in both. The ground pass uses OpenCV. Run the bench pass with Blender 5.2 and the common city Python packages.
+
+```powershell
+python tools/city/seat_groups.py $parent $seating
+python tools/city/layout.py --terrain $terrain --library "$seating/library.json" --out $seating --seed 11072026
+python tools/city/check_city_furniture.py $seating --parent $parent
+blender -b --factory-startup --python-exit-code 1 -P tools/city/open_benches.py -- --source $seating --out $bank
+blender -b --factory-startup --python-exit-code 1 -P tools/city/open_benches.py -- --source $seating --out $bank --check
+python tools/city/layout.py --terrain $terrain --library "$bank/library.json" --out $bank --seed 11072026
+python tools/city/garden_ground.py $bank
+python tools/city/check_city_gardens.py $bank
+python tools/city/check_city_access.py $bank
+python tools/city/check_city_weather.py $bank
+python tools/city/check_city_footsteps.py $bank
+python tools/city/check_spaceport_walk.py $bank --lunar assets/banks/spatioport
+python tools/city/check_batch_lods.py $bank
+python tools/city/furnished_walk.py $bank --out "$review/walk-fitted.json"
+python tools/city/check_batch_walk.py $bank --manifest "$review/walk-fitted.json" --out "$review/walk.json"
+python tools/city/review_immersion.py $bank --route $route
+python tools/city/check_city_furniture.py $bank --route $route
+python tools/city/review_immersion.py $bank --contacts --route $contactRoute
+python tools/city/check_city_furniture.py $bank --actors assets/banks/personnages/placements.bin --route $contactRoute
+```
+
+- The seating pass preserves every model. The bench pass replaces only the two closed bench shells. It retains the parent hash, cooker hash, planted inserts, prop transforms and five levels. Check the original seating pass separately from the changed geometry.
+- Use the exact terrain export named by the parent layout. Rebuild the field after any placement, library or path change. Ship the matching `gardens.bin` with its scene. Keep `gardens.json` for hashes.
+- The V5 fitted walking fixtures keep doors, stair heights, barrier checks and round trips. They depend on the exact source routes in the bank overrides.
+- After the Release x64 build, run `python tools/city/review_immersion.py $bank --capture $review` with the GPU free. The captures use natural weather. The interactive [F1–F12 route](../../tools/tests/2026-12-15.txt) adds local rain for the last five stops.
+- Add `--contacts` to capture the [boarding route](../tools/tests/2026-12-16.txt). Inspect both occupied variants, free seats, the first and last steps and the terminal gallery.
+- Launch with `tools/lance.ps1 -Ville $bank -Parcours $route -DepartTest 1 -Camera libre -Resolution fenetre`. The built-in palette remains available in a window.
+
 <a id="generated-first-draft-building"></a>
 
 **Generated first-draft building**

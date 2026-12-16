@@ -45,17 +45,20 @@ void D3DApp::InitializeWalkGround() {
 }
 
 void D3DApp::InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics,D3D12_GPU_DESCRIPTOR_HANDLE planet,
-    D3D12_GPU_DESCRIPTOR_HANDLE clouds,D3D12_GPU_DESCRIPTOR_HANDLE materials) {
+    D3D12_GPU_DESCRIPTOR_HANDLE clouds,D3D12_GPU_DESCRIPTOR_HANDLE materials,UINT gardenOffset) {
     // The same world probe supplies observer lighting in hidden captures.
     mWorldTectonics=tectonics; mWorldPlanet=planet; mWorldClouds=clouds; mWorldMaterials=materials;
     const CD3DX12_DESCRIPTOR_RANGE tectonicRanges[2]={CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,18),
         CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,60)}; // and the erosion's built courses (Erosion.hlsli)
     CD3DX12_DESCRIPTOR_RANGE planetRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),
-        cloudRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,4,24), materialRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,2,5);
+        cloudRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,4,24);
+    const CD3DX12_DESCRIPTOR_RANGE materialRanges[] = {
+        CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,2,5),
+        CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,97,0,gardenOffset) };
     CD3DX12_ROOT_PARAMETER params[7];
     params[0].InitAsConstantBufferView(0); params[1].InitAsConstantBufferView(1); params[2].InitAsUnorderedAccessView(0);
     params[3].InitAsDescriptorTable(2,tectonicRanges); params[4].InitAsDescriptorTable(1,&planetRange);
-    params[5].InitAsDescriptorTable(1,&cloudRange); params[6].InitAsDescriptorTable(1,&materialRange);
+    params[5].InitAsDescriptorTable(1,&cloudRange); params[6].InitAsDescriptorTable(2,materialRanges);
     const CD3DX12_STATIC_SAMPLER_DESC samplers[] = {
         CD3DX12_STATIC_SAMPLER_DESC(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
         CD3DX12_STATIC_SAMPLER_DESC(1,D3D12_FILTER_ANISOTROPIC), CD3DX12_STATIC_SAMPLER_DESC(2,D3D12_FILTER_MIN_MAG_MIP_LINEAR),
@@ -101,7 +104,9 @@ void D3DApp::QueueWalkGround() {
                 +mWalkPatchY*((y-WalkTerrain::Side/2)*WalkTerrain::Cell);
             mWalkTerrain.heights[y*WalkTerrain::Side+x]=float(surface.Height({p.x,p.y,p.z}));
         }
-        mWalkPatchValid=true;mWalkProbePending=false;return;
+        mWalkPatchValid=true;mWalkProbePending=false;
+        if(mMoonCity.Ready() && MoonAt(mWalkFoot)==int(MoonCityBody))ApplyCityWalking();
+        return;
     }
     const Vec3d axes[]={mWalkPatchCentre,mWalkPatchX,mWalkPatchY};
     InitializeWalkGround();
@@ -356,11 +361,15 @@ void D3DApp::ToggleWalking() {
 }
 
 FootContact D3DApp::CurrentFootContact() const {
-    if(NearMoon(mCamPos))return FootContact(FootSurface::Gravel);
     FootContact contact;
+    if(CityFootContact(contact)){
+        if(mWorldValid && !NearMoon(mWalkFoot)) contact.wetness=mHabitat[4].z*(1-mCityShelter.x);
+        return contact;
+    }
+    if(NearMoon(mWalkFoot))return FootContact(FootSurface::Gravel);
     if (mWorldValid) {
         contact.shares={{mHabitat[3].x,mHabitat[3].y,mHabitat[3].z,mHabitat[3].w,mHabitat[4].x,mHabitat[4].y}};
-        contact.wetness=mHabitat[4].z;
+        contact.wetness=mHabitat[4].z*(1-mCityShelter.x);
     }
     return contact;
 }
@@ -391,7 +400,19 @@ void D3DApp::UpdateWalking(float dt) {
     const double forward=held(mMoveKeys[0])+held(VK_UP)-held(mMoveKeys[1])-held(VK_DOWN);
     const double strafe=held(mMoveKeys[3])+held(VK_RIGHT)-held(mMoveKeys[2])-held(VK_LEFT);
     const Vec3d ahead=Normalize(mCamForward-up*Dot(mCamForward,up)), move=ahead*forward+right*strafe;
-    if (mWalkPatchValid) {
+    if(mSeated&&(mWalkJump||(mSeatBlend>=1 && (forward!=0||strafe!=0))))mSeated=false;
+    // Keep the certified standing point as the exit. Look freely during the
+    // short turn, then return to this point before allowing locomotion again.
+    const bool usingSeat=mSeatBlend>0||mSeated;
+    const auto ease=[](double t){return t*t*(3-2*t);};
+    const double before=ease(mSeatBlend);
+    mSeatBlend=std::min(1.0,std::max(0.0,mSeatBlend+dt*(mSeated?2.15:-2.7)));
+    if(mSeated){
+        mCamForward=Normalize(Rotate(mCamForward,up,mSeatYaw*(ease(mSeatBlend)-before)));
+        const double look=std::asin(std::min(1.,std::max(-1.,Dot(mCamForward,up))));
+        mCamForward=Normalize(Rotate(mCamForward,Normalize(Cross(up,mCamForward)),look*(ease(mSeatBlend)-before)*1.8));
+    }
+    if (mWalkPatchValid && !usingSeat) {
         const Vec3d foot=centre+up*radius-mWalkPatchCentre;
         mWalker.x=Dot(foot,mWalkPatchX); mWalker.y=Dot(foot,mWalkPatchY);
         mWalker.vx=Dot(mWalkVelocity,mWalkPatchX); mWalker.vy=Dot(mWalkVelocity,mWalkPatchY);
@@ -415,6 +436,7 @@ void D3DApp::UpdateWalking(float dt) {
         floor=mWalker.elevation; ceiling=mWalker.elevation+mWalker.eye;
     }
     mCamPos=mWalkFoot+vertical*std::min(mWalker.eye+bob,ceiling-mWalker.elevation); mCamUp=vertical;
+    if(mSeatBlend>0)mCamPos=mCamPos+(mSeatEye-mCamPos)*ease(mSeatBlend);
     mGroundHeight=floor; mOceanElevation=float(floor);
     mSunDir=Rotate(mSunDir,kNorth,(held('P')-held('O'))*0.2*dt);
 }
@@ -465,7 +487,7 @@ void D3DApp::ToggleAudio() {
 
 SoundListener D3DApp::AudioListener() const {
     switch(mView) {
-    case View::Walk: return SoundListener::Helmet;
+    case View::Walk: return mHelmetWorn?SoundListener::Helmet:SoundListener::Observer;
     case View::Cockpit: case View::Bare: return SoundListener::Cockpit;
     case View::Chase: return SoundListener::Chase;
     default: return SoundListener::Observer;
@@ -522,6 +544,8 @@ void D3DApp::UpdateWorldSound(float dt) {
     sound.right[0]=float(right.x); sound.right[1]=float(right.y); sound.right[2]=float(right.z);
     sound.forward[0]=float(ahead.x); sound.forward[1]=float(ahead.y); sound.forward[2]=float(ahead.z);
     sound.listener=focused?AudioListener():SoundListener::Observer;
+    sound.overhead=mCityShelter.x;
+    sound.enclosure=mCityShelter.y;
     sound.engine=float(mFlightCues.engine);
     sound.flightDensity=float(mFlightCues.density);
     sound.equivalentAirspeed=float(mFlightCues.equivalentAirspeed);

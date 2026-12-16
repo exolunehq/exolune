@@ -88,7 +88,7 @@ XMMATRIX Characters::Shadow() const {
 
 void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, ID3D12DescriptorHeap* heap,
                             UINT baseDescriptor, const std::wstring& folder, DXGI_FORMAT hdrFormat,
-                            DXGI_FORMAT sunFormat, DXGI_FORMAT velocityFormat) {
+                            DXGI_FORMAT sunFormat, DXGI_FORMAT velocityFormat, City& city) {
     const UINT stride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     auto cpuAt = [&](UINT offset) {
         auto h = heap->GetCPUDescriptorHandleForHeapStart();
@@ -280,6 +280,19 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
         m.ik.eyelidL = findOzz("eyelid_upper_l");
         m.ik.eyelidR = findOzz("eyelid_upper_r");
 
+        // The seated crowd and locomotion masters can have different rigs.
+        m.seatedLegs = m.ik;
+        if (m.seatedLegs.pelvis < 0) {
+            auto& legs = m.seatedLegs;
+            legs.pelvis = findOzz("mixamorig:Hips");
+            legs.thighL = findOzz("mixamorig:LeftUpLeg");
+            legs.calfL = findOzz("mixamorig:LeftLeg");
+            legs.footL = findOzz("mixamorig:LeftFoot");
+            legs.thighR = findOzz("mixamorig:RightUpLeg");
+            legs.calfR = findOzz("mixamorig:RightLeg");
+            legs.footR = findOzz("mixamorig:RightFoot");
+        }
+
         maxOzzJoints = std::max(maxOzzJoints, m.skeleton->num_joints());
         maxOzzSoa = std::max(maxOzzSoa, m.skeleton->num_soa_joints());
     }
@@ -325,13 +338,14 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
             mModels[i].strideMeters = std::max(plc.read<float>(), 0.35f);
     }
 
-    mActors.resize(actorCount);
-    mImpl->contexts.resize(actorCount);
-    mImpl->idleContexts.resize(actorCount);
+    mActors.reserve(actorCount);
+    std::vector<Actor> requests;
+    const bool sameCity = city.Ready() && std::abs(mAnchorLat-city.Latitude()) < 1e-7
+                                      && std::abs(mAnchorLon-city.Longitude()) < 1e-7;
     mTotalSkinnedVerts = 0;
     mTotalBones = 0;
-    for (uint32_t i = 0; i < actorCount; ++i) {
-        Actor& a = mActors[i];
+    for (uint32_t record = 0; record < actorCount; ++record) {
+        Actor a;
         a.model = plc.read<uint32_t>();
         a.clip = plc.read<uint32_t>();
         a.speed = plc.read<float>();
@@ -343,6 +357,27 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
             throw std::runtime_error("CHRPLC1 actor record invalid.");
         a.waypoints.resize(wpCount);
         plc.bytes(a.waypoints.data(), size_t(wpCount) * sizeof(XMFLOAT3));
+        // Only static sit clips from CHRPLC1 request a public seat. Boarding
+        // passengers are loaded separately in the moving vessel's own frame.
+        if (a.clip == 3 || a.clip == 4) {
+            if (!sameCity || wpCount != 1 || !mModels[a.model].clips[a.clip]) continue;
+            const auto pose = city.ReserveBench(a.waypoints.front());
+            if (!pose.found) continue;
+            a.waypoints.front() = {pose.contact.x, pose.contact.y, pose.ground};
+            a.cushionHeight = pose.contact.z - pose.ground;
+            a.yaw = std::atan2(pose.forward.y, pose.forward.x);
+        }
+        requests.push_back(std::move(a));
+    }
+    plc.end();
+
+    for (auto& a : requests) {
+        if (sameCity && !a.cushionHeight) {
+            if (!city.FitCrowdPath(a.waypoints)) continue;
+            if (a.clip == 5 && !city.InReachOfFurniture(a.waypoints.front(), a.yaw)) a.clip = 0;
+        }
+        const size_t i = mActors.size();
+        const size_t wpCount = a.waypoints.size();
         a.pathLength = 0.0;
         const double idleDur = std::max<double>(mModels[a.model].clips[0]->duration(), 1e-4);
         a.idleTime = std::fmod(std::max(0.0, double(a.phase)) * 3.17, idleDur);
@@ -370,13 +405,14 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
         a.prevBones.resize(mJointCount);
         a.blinkTimer = 1.4f + std::fmod(float(i) * 1.37f + a.phase * 4.2f, 3.8f);
         a.blinkPhase = -1.0f;
-        mImpl->contexts[i] = std::make_unique<ozz::animation::SamplingJob::Context>(mModels[a.model].skeleton->num_joints());
-        mImpl->idleContexts[i] = std::make_unique<ozz::animation::SamplingJob::Context>(mModels[a.model].skeleton->num_joints());
+        const int joints = mModels[a.model].skeleton->num_joints();
+        mImpl->contexts.push_back(std::make_unique<ozz::animation::SamplingJob::Context>(joints));
+        mImpl->idleContexts.push_back(std::make_unique<ozz::animation::SamplingJob::Context>(joints));
+        mActors.push_back(std::move(a));
     }
-    plc.end();
-
     // 2b. Optional scripted character sequence manifests (sequences/*.txt).
     LoadSequences(folder, modelCount);
+    if (mActors.empty()) return;
 
     const uint32_t totalActors = uint32_t(mActors.size());
     // Auto-pair nearby stationary/talking city actors (<= 3.6 m apart) for natural eye-contact Aim IK.
@@ -645,7 +681,8 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
         }
 
         // Snap Z to exact cooked city walkable surface if present beneath the actor.
-        if (city.Ready()) {
+        const bool seated = a.cushionHeight > 0;
+        if (!seated && city.Ready()) {
             double surfaceZ = cz;
             if (city.Surface(cx, cy, cz, surfaceZ) && std::abs(surfaceZ - cz) < 1.5)
                 cz = surfaceZ;
@@ -705,9 +742,19 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
         const float sc = a.tint.w;
         const double baseGroundZ = a.waypoints[0].z;
 
-        // Milestone 2: Two-Bone Foot IK on sloped ground and raised concourse curbs.
-        if (city.Ready() && m.ik.pelvis >= 0 && m.ik.thighL >= 0 && m.ik.calfL >= 0 && m.ik.footL >= 0
-            && m.ik.thighR >= 0 && m.ik.calfR >= 0 && m.ik.footR >= 0) {
+        const auto& legs = seated ? m.seatedLegs : m.ik;
+        if (seated && legs.pelvis >= 0) {
+            // Centre the actual animated hips above the slats. Scale anatomical
+            // offsets with the actor only. The support is in city metres.
+            float hip[4];
+            ozz::math::StorePtrU(mImpl->models[size_t(legs.pelvis)].cols[3], hip);
+            cx -= (hip[2] * cYaw - hip[0] * sYaw) * sc;
+            cy -= (hip[2] * sYaw + hip[0] * cYaw) * sc;
+            cz += a.cushionHeight - (hip[1] - .105f) * sc;
+        }
+
+        if (city.Ready() && legs.pelvis >= 0 && legs.thighL >= 0 && legs.calfL >= 0 && legs.footL >= 0
+            && legs.thighR >= 0 && legs.calfR >= 0 && legs.footR >= 0) {
             auto footWorldDelta = [&](int footJoint, float& outLocalX, float& outLocalY, float& outLocalZ) -> float {
                 float col3[4];
                 ozz::math::StorePtrU(mImpl->models[size_t(footJoint)].cols[3], col3);
@@ -717,13 +764,15 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
                 const double fy = cy + ( cYaw * double(col3[0]) + sYaw * double(col3[2])) * double(sc);
                 double surfZ = baseGroundZ;
                 if (!city.Surface(fx, fy, baseGroundZ, surfZ)) surfZ = baseGroundZ;
-                return float(ClampD((surfZ - cz) / std::max(double(sc), 0.1), -0.24, 0.24));
+                // The soles of the seated clips extend just below their origin.
+                const float sole = seated ? -.025f : 0.f;
+                return float(ClampD((surfZ - cz) / std::max(double(sc), 0.1) - sole, -0.24, 0.24));
             };
 
             float lxL, lyL, lzL, lxR, lyR, lzR;
-            const float dyL = footWorldDelta(m.ik.footL, lxL, lyL, lzL);
-            const float dyR = footWorldDelta(m.ik.footR, lxR, lyR, lzR);
-            const float targetPelvis = std::min(0.0f, std::min(dyL, dyR));
+            const float dyL = footWorldDelta(legs.footL, lxL, lyL, lzL);
+            const float dyR = footWorldDelta(legs.footR, lxR, lyR, lzR);
+            const float targetPelvis = seated ? 0.f : std::min(0.0f, std::min(dyL, dyR));
             a.smoothPelvisY = !a.hasPrev ? targetPelvis
                 : a.smoothPelvisY + (targetPelvis - a.smoothPelvisY) * float(1.0 - std::exp(-dt * 12.0));
 
@@ -752,6 +801,15 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
                     ik.start_joint = &mImpl->models[size_t(thigh)];
                     ik.mid_joint = &mImpl->models[size_t(calf)];
                     ik.end_joint = &mImpl->models[size_t(foot)];
+                    if (seated) {
+                        // Follow the authored knee plane across different rigs.
+                        using namespace ozz::math;
+                        const auto thighAxis = XMVectorSubtract(ik.mid_joint->cols[3], ik.start_joint->cols[3]);
+                        const auto shinAxis = XMVectorSubtract(ik.end_joint->cols[3], ik.mid_joint->cols[3]);
+                        const auto axis = TransformVector(Invert(*ik.mid_joint), Cross3(shinAxis, thighAxis));
+                        ik.mid_axis = NormalizeSafe3(axis, ik.mid_axis);
+                        ik.pole_vector = thighAxis;
+                    }
                     ozz::math::SimdQuaternion startCorr, midCorr;
                     ik.start_joint_correction = &startCorr;
                     ik.mid_joint_correction = &midCorr;
@@ -760,8 +818,8 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
                         MultiplySoaQuaternion(mImpl->locals, calf, midCorr);
                     }
                 };
-                solveLeg(m.ik.thighL, m.ik.calfL, m.ik.footL, lxL, lyL, lzL, dyL);
-                solveLeg(m.ik.thighR, m.ik.calfR, m.ik.footR, lxR, lyR, lzR, dyR);
+                solveLeg(legs.thighL, legs.calfL, legs.footL, lxL, lyL, lzL, dyL);
+                solveLeg(legs.thighR, legs.calfR, legs.footR, lxR, lyR, lzR, dyR);
                 runLtm();
             }
         }

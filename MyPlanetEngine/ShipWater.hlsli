@@ -116,7 +116,12 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     // grows by about half a millimetre a second, until it is heavy enough to run.
     uint more;
     InterlockedExchange(gathered[i], 0, more);
+#ifdef VISOR_RAIN
+    // Growth slows before a bead starts to run. The larger drops come from coalescence.
+    const float grown = dt * (0.22e-3 * w.catching + 0.13e-3 * w.rain) * saturate((2.55e-3 - d.r) / .95e-3);
+#else
     const float grown = dt * (0.5e-3 * w.catching + 0.3e-3 * w.rain) * saturate((4.0e-3 - d.r) / 1e-3);
+#endif
     d.r = pow((DropVolume(d.r) + float(more) * 1e-12) / 0.785, 1.0 / 3.0) + grown;
 
     // Touching a bigger drop (the map's last frame: the highest drop there), it joins it.
@@ -140,7 +145,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     // less.
     float3 n, chartX, chartY;
     CanopyFrame(d.p, n, chartX, chartY);
-    const float3 g = -w.up * 9.81;
+    float3 g = -w.up * 9.81;
+#ifdef VISOR_RAIN
+    g += float3(wearer.xy,0);
+#endif
     const float3 alongAir = w.airflow - n * dot(w.airflow, n);
     const float flow = saturate(air / 27.8) + 0.78*smoothstep(27.8,155.0,air);
     const float3 a3 = g - n * dot(g, n) + alongAir * (0.08 * flow / d.r);

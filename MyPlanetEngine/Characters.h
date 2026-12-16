@@ -67,7 +67,7 @@ public:
     D3D12_GPU_DESCRIPTOR_HANDLE ShadowSrv() const { return mShadowSrv; }
 
     void Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, ID3D12DescriptorHeap* heap, UINT baseDescriptor,
-                    const std::wstring& folder, DXGI_FORMAT hdrFormat, DXGI_FORMAT sunFormat, DXGI_FORMAT velocityFormat);
+                    const std::wstring& folder, DXGI_FORMAT hdrFormat, DXGI_FORMAT sunFormat, DXGI_FORMAT velocityFormat, City& city);
     void ReleaseUploads() { mUploads.clear(); }
     void SetFrameSlot(UINT slot);
 
@@ -127,7 +127,7 @@ private:
         std::unique_ptr<ozz::animation::Skeleton> skeleton;
         std::array<std::unique_ptr<ozz::animation::Animation>, ClipCount> clips; // 0 idle, 1 walk, 2 talk, 3 sit_idle, 4 sit_talk, 5 interact
         std::vector<int> meshToOzz; // maps canonical joint index -> ozz skeleton joint index
-        IkJoints ik;
+        IkJoints ik, seatedLegs;
     };
 
     struct Actor {
@@ -141,7 +141,7 @@ private:
         int lastWaypoint = -1;
         uint32_t dstVertexOffset = 0, boneBaseOffset = 0;
         int partnerIndex = -1;
-        float smoothPelvisY = 0.0f;
+        float smoothPelvisY = 0.0f, cushionHeight = 0.0f;
         DirectX::XMFLOAT3 smoothAimLocal = { 0.0f, 1.58f, 3.0f };
         float aimBlend = 0.0f;
         float blinkTimer = 2.0f, blinkPhase = -1.0f;

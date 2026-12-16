@@ -15,11 +15,11 @@
                     {
                         "nom":  "ville",
                         "dest":  "assets/banks/ville",
-                        "fichier":  "ville-616a361cc9ad.tar",
-                        "sha256":  "616a361cc9ad4db6e30b046b4cdc0f79271661928699a6a7b097032c0c713f4c",
-                        "octets":  1013296128,
-                        "source":  "G:/ExoluneAssets/city-tripo-2026-11-11/delivery-08/bank",
-                        "parts":  4
+                        "fichier":  "ville-2e865a335b9c.tar",
+                        "sha256":  "2e865a335b9c6cd883a9ecef4161dc4298961e607c313ccfbccb3733b6412cec",
+                        "octets":  1493264384,
+                        "source":  "G:/ExoluneAssets/ville-2026-12-16/final",
+                        "parts":  6
                     },
                     {
                         "nom":  "spatioport",

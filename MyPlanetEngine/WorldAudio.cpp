@@ -43,6 +43,52 @@ namespace {
         if (samples.size()<64) throw std::runtime_error("Expected PCM16 at 48 kHz with the bank's channel count.");
         return samples;
     }
+
+    // At load time excite a small bank of damped floor modes with each real
+    // shoe recording. Keep its heel/toe timing and shorten loose stone scuff.
+    // Frequencies in Hz, amplitude decay times in ms. The dry gain is RMS
+    // referred to a 100 ms contact, so a resonant deck cannot dominate the mix.
+    std::vector<float> DeckStep(const std::vector<float>& shoe,unsigned deck) {
+        struct Tone { float cutoff,scuffMs,level; struct Mode { float hz,ms,gain; } modes[3]; };
+        static constexpr Tone tones[]={
+            {4340,106,.116f, {{ 93, 7,.62f},{309, 5,.67f},{ 839,4,.26f}}}, // paving
+            {1240, 67,.111f, {{147, 9,1.25f},{348,7,1.12f},{798,5,.24f}}}, // wood
+            {6500, 78,.117f, {{217,13,.85f},{716,11,.42f},{1429,7,.25f}}}, // metal
+            {6250, 41,.112f, {{139, 7,.74f},{445, 5,.33f},{1360,3,.18f}}}, // tile
+            { 485,143,.071f, {{ 94, 7,1.2f},{171, 6,.69f},{ 365,4,.15f}}}  // soft
+        };
+        static_assert(sizeof(tones)/sizeof(tones[0])+1==unsigned(FootDeck::Count),"Missing floor response");
+        const auto& tone=tones[deck-1];
+        struct Pole { float a,b,drive,last,prev; } poles[3]={};
+        for(unsigned j=0;j<3;++j) {
+            const auto mode=tone.modes[j];
+            const float r=std::exp(-1000.f/(mode.ms*WorldAudio::Rate)), w=2*Pi*mode.hz/WorldAudio::Rate;
+            poles[j]={2*r*std::cos(w),-r*r,.235f*mode.gain*std::sin(w)*std::sqrt(2*(1-r*r))};
+        }
+        std::vector<float> pcm(shoe.size()+WorldAudio::Rate/8);
+        const float k=Coefficient(tone.cutoff), decay=std::exp(-1000.f/(tone.scuffMs*WorldAudio::Rate));
+        const size_t toe=shoe.size()/6; // low-frequency weight transfer, 49-57 ms after the heel
+        float scuff=1,sole=0,energy=0,peak=0,roll=0,heel=0;
+        for(size_t i=0;i<pcm.size();++i) {
+            const float input=i<shoe.size()?shoe[i]:0.f;
+            sole+=k*(input-sole);
+            heel+=.021f*(sole-heel);
+            roll+=.040f*((i>=toe && i<shoe.size()+toe?shoe[i-toe]:0.f)-roll);
+            float value=(.11f+.89f*scuff)*sole+.75f*roll+.50f*heel;
+            for(auto& pole:poles) {
+                const float y=pole.a*pole.last+pole.b*pole.prev+pole.drive*input;
+                pole.prev=pole.last; pole.last=y;
+                value+=y;
+            }
+            scuff*=decay;
+            pcm[i]=value;
+            energy+=value*value;
+            peak=std::max(peak,std::abs(value));
+        }
+        const float gain=std::min(.72f/std::max(peak,1.e-6f),tone.level*std::sqrt(.1f*WorldAudio::Rate/std::max(energy,1.e-6f)));
+        for(float& value:pcm)value*=gain;
+        return pcm;
+    }
 }
 
 float WorldAudio::Random() {
@@ -60,6 +106,11 @@ void WorldAudio::Initialize(const std::wstring& directory) {
     for (unsigned surface=0;surface<FootContact::Count;++surface)
         for (unsigned take=0;take<FootVariants;++take)
             mClips[surface*FootVariants+take].samples=LoadWave(directory+L"\\step-"+names[surface]+L"-"+std::to_wstring(take)+L".wav");
+    for(unsigned deck=1;deck<unsigned(FootDeck::Count);++deck)
+        for(unsigned take=0;take<FootVariants;++take)
+            mClips[(FootContact::Count+deck-1)*FootVariants+take].samples=
+                DeckStep(mClips[unsigned(FootSurface::Rock)*FootVariants+take].samples,deck);
+    mLastFoot.fill(FootVariants);
     for (unsigned i=0;i<BirdCount;++i) mClips[Bird0+i].samples=LoadWave(directory+L"\\bird"+std::to_wstring(i)+L".wav");
     const auto folder=directory+L"\\immersion\\", bank=folder+L"bank.ini";
     const wchar_t* roles[]={L"reactor",L"cabin",L"airflow",L"entry",L"foliage",L"breath",L"radio"};
@@ -233,8 +284,9 @@ void WorldAudio::UpdateImmersion(const WorldSound& s) {
     drive(Cabin,cabin?1.0f:0.0f,1.0f,10500.0f);
     drive(Airflow,flow*(cabin?.50f:1.0f),.89f+.16f*flow,cabin?2100.0f:14000.0f);
     drive(Entry,heat*(cabin?.73f:1.0f),.94f+.11f*heat,cabin?3100.0f:13000.0f);
-    drive(Foliage,Clamp(s.leaves)*Clamp(s.presence)*(cabin?.23f:helmet?.70f:1.0f),1.0f,
-        cabin?1800.0f:helmet?5900.0f:14500.0f);
+    const float room=Clamp(s.enclosure);
+    drive(Foliage,Clamp(s.leaves)*Clamp(s.presence)*(cabin?.23f:helmet?.70f:1.0f)*(1-.86f*room),1.0f,
+        1100.f+((cabin?1800.0f:helmet?5900.0f:14500.0f)-1100.f)*(1-room));
     drive(Breath,helmet?.48f+.52f*exertion:0.0f,1.0f+.32f*exertion,9000.0f);
     mListener.store(s.listener);
 }
@@ -314,15 +366,22 @@ void WorldAudio::Step(const FootContact& contact,float strength) {
     for (unsigned layer=0;layer<2;++layer) {
         const unsigned surface=layer==0?primary:secondary;
         if (surface==FootContact::Count) continue;
-        const unsigned previous=mLastFoot[surface];
+        const bool built=surface==unsigned(FootSurface::Rock) && contact.deck>FootDeck::Natural && contact.deck<FootDeck::Count;
+        const unsigned bank=built?FootContact::Count+unsigned(contact.deck)-1:surface;
+        const unsigned previous=mLastFoot[bank];
         unsigned take=unsigned(Random()*(previous<FootVariants?FootVariants-1:FootVariants));
         if (previous<FootVariants && take>=previous) ++take;
-        mLastFoot[surface]=take;
-        Event e; e.epoch=mEpoch.load(); e.foot=true; e.clip=surface*FootVariants+take;
+        mLastFoot[bank]=take;
+        Event e; e.epoch=mEpoch.load(); e.foot=true; e.clip=bank*FootVariants+take;
         e.pitch=0.985f+0.03f*Random(); e.pan=mLeftFoot?-0.08f:0.08f;
         e.gain=gain*std::sqrt((layer==0?first:other)/(first+other));
         // Damp a wet sole gently; rain does not imply a puddle or change the material into mud.
         e.cutoff=18000.0f-6000.0f*Clamp(contact.wetness);
+        if(built){
+            const float rough=Clamp(contact.roughness);
+            e.cutoff*=std::exp(-2.6f*rough);
+            e.pitch*=1.08f-.20f*rough;
+        }
         Push(e);
     }
 }
@@ -330,7 +389,7 @@ void WorldAudio::Step(const FootContact& contact,float strength) {
 void WorldAudio::Update(const WorldSound& s,float dt) {
     const float insulation=s.listener==SoundListener::Cockpit?1.0f:s.listener==SoundListener::Helmet?.48f:0.0f;
     const float gustNorm=Clamp(s.windGust-0.5f);
-    const float fields[TargetCount]={s.wind,s.rain,s.snow,s.snowDryness,s.snowCover,gustNorm,s.surfaceSand,s.surfaceSnow,s.downwash,s.surf,s.insects,s.presence,insulation};
+    const float fields[TargetCount]={s.wind,s.rain,s.snow,s.snowDryness,s.snowCover,gustNorm,s.surfaceSand,s.surfaceSnow,s.downwash,s.surf,s.insects,s.presence,insulation,s.overhead,s.enclosure};
     for (unsigned i=0;i<TargetCount;++i) mTarget[i]=Clamp(fields[i]);
     UpdateImmersion(s);
     for (int i=0;i<3;++i) { mPosition[i]=s.position[i]; mRight[i]=s.right[i]; mForward[i]=s.forward[i]; }
@@ -357,12 +416,30 @@ void WorldAudio::Update(const WorldSound& s,float dt) {
     }
 }
 
+// A quiet, short stereo return, only for local footfalls. Two non-coincident
+// reflections feed a damped tail. The send follows lateral enclosure, so an
+// open canopy shelters the visor without sounding like a room.
+void WorldAudio::StepRoom::Add(float send,float* out) {
+    if(std::abs(send)>1.e-7f)tail=Rate/3;
+    if(!tail)return;
+    const unsigned mask=unsigned(delay.size())-1;
+    auto tap=[&](unsigned lag){return delay[(cursor-lag)&mask];};
+    const float a=tap(1559),b=tap(1973);
+    low+=.35f*(send+.25f*a-.15f*b-low);
+    delay[cursor]=low;
+    out[0]+=.060f*tap(533)+.040f*tap(1187)-.033f*b;
+    out[1]+=.058f*tap(719)-.038f*tap(1291)+.035f*a;
+    cursor=(cursor+1)&mask;
+    if(!--tail){low=0;delay.fill(0);}
+}
+
 void WorldAudio::Render(float* stereo,unsigned frames) {
     const bool alive=GetTickCount64()-mLastUpdate.load()<250;
     float target[TargetCount];
     for (unsigned i=0;i<TargetCount;++i) target[i]=alive?mTarget[i].load():0.0f;
     const float stepMix=mFootMix.load(), ambienceMix=mAmbienceMix.load();
     const unsigned epoch=mEpoch.load();
+    if(mStepRoom.tail && (!alive || epoch!=mMixEpoch || stepMix==0))mStepRoom={};
     for (auto& v:mVoices) if (v.active && (v.event.epoch!=epoch || !alive)) v.active=false;
     unsigned read=mRead.load(std::memory_order_relaxed);
     while (read!=mWrite.load(std::memory_order_acquire)) {
@@ -403,6 +480,11 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
                 cutoff=16000.0f/(1+distance*0.0025f)*(front<0?0.7f:1.0f);
             }
         }
+        if (!v.direct && !v.event.foot && v.event.clip!=DoorOpen && v.event.clip!=DoorClose) {
+            const float room=mLevel[Enclosure];
+            gain*=1-(thunder?.50f:.82f)*room;
+            cutoff*=1-.76f*room;
+        }
         v.gain[0]=gain*std::sqrt(0.5f*(1-pan)); v.gain[1]=gain*std::sqrt(0.5f*(1+pan));
         v.coefficient=Coefficient(cutoff);
     }
@@ -413,7 +495,7 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
     const float kWashLow=Coefficient(85),kWashMid=Coefficient(460);
     const float hull=Coefficient(1800+14000*(1-target[Insulation]));
     for (unsigned i=0;i<frames;++i) {
-        for (unsigned j=0;j<TargetCount;++j) mLevel[j]+=(target[j]-mLevel[j])*(j==Presence?presenceSmooth:smooth);
+        for (unsigned j=0;j<TargetCount;++j) mLevel[j]+=(target[j]-mLevel[j])*((j==Presence || j>=Overhead)?presenceSmooth:smooth);
         if (++mControl>=4800) { mControl=0; mGustTarget=Noise(); mSurfTarget=Noise(); }
         mGust+=(mGustTarget-mGust)*0.000025f; mSurf+=(mSurfTarget-mSurf)*0.000006f;
         const float syncGust=0.5f+mLevel[Gust];
@@ -423,14 +505,15 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         const float howlGain=howlDrive*howlDrive*(0.042f+0.028f*mLevel[Snow]+0.024f*mLevel[SurfaceSnow]);
         const float kSnowHigh=Coefficient(1450.0f+1050.0f*mLevel[SnowDry]);
         const float snowHush=Clamp(0.55f*mLevel[SnowCover]+0.65f*mLevel[Snow]-0.20f*mLevel[SurfaceSnow]);
-        const float kDamp=Coefficient(16000.0f-9500.0f*snowHush);
+        const float room=mLevel[Enclosure],roof=mLevel[Overhead];
+        const float kDamp=Coefficient(1100.f+(14900.0f-9500.0f*snowHush)*(1-room));
         const float sandLevel=mLevel[SurfaceSand]*(0.55f+0.55f*gustDrive);
         const float driftLevel=mLevel[SurfaceSnow]*(0.55f+0.55f*gustDrive);
         mInsectPhase=std::fmod(mInsectPhase+Tau*4100.0/Rate,Tau);
         mInsectPulse=std::fmod(mInsectPulse+Tau*27.3/Rate,Tau);
         mWashPhase=std::fmod(mWashPhase+Tau*6.4/Rate,Tau);
         const float insects=float(std::sin(mInsectPhase))*std::max(0.0f,float(std::sin(mInsectPulse)))*0.007f*mLevel[Insects];
-        float out[2]={}, direct[2]={};
+        float out[2]={}, direct[2]={},foot=0;
         for (int c=0;c<2;++c) {
             const float n=Noise(); mLow[c]+=(n-mLow[c])*kl; mAir[c]+=(n-mAir[c])*ka;
             mWater[c]+=(n-mWater[c])*kwater;
@@ -444,7 +527,10 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             const float hp=n-mHowlLp[c]-0.24f*mHowlBp[c];
             mHowlBp[c]+=f*hp; mHowlLp[c]+=f*mHowlBp[c];
             const float air=(mLow[c]*0.35f+mAir[c]*0.10f)*wind + mHowlBp[c]*howlGain;
-            const float rain=(n-mAir[c])*mLevel[Rain]*0.045f+mWater[c]*mLevel[Rain]*0.09f;
+            // Drops striking the roof replace part of the direct hiss. Doors, steps, breath and radio
+            // bypass this exterior bus, so entering a room preserves the sounds at the listener.
+            const float rain=((n-mAir[c])*.045f*(1-.83f*roof)+mWater[c]*(.09f-.035f*roof))*mLevel[Rain];
+            const float patter=(mAir[c]-mLow[c])*mLevel[Rain]*roof*.037f;
             // Falling snow has no harsh rain splash: soft mid-band whisper plus faint dry crystalline shimmer in wind.
             const float snowBand=mSnowHigh[c]-mSnowLow[c];
             const float dryCrystal=(mAir[c]-mSnowHigh[c])*mLevel[SnowDry]*(0.15f+0.85f*Clamp(wind))*0.008f;
@@ -459,7 +545,8 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             const float washThrob=0.76f+0.24f*float(std::sin(mWashPhase+c*1.1));
             const float downwash=((mWashMid[c]-mWashLow[c])*0.15f + mWashLow[c]*0.26f)*washThrob*mLevel[Downwash];
             const float surf=mWater[c]*mLevel[Surf]*(0.35f+0.18f*mSurf);
-            const float raw=(air+rain+snow+sandAir+driftAir+downwash+surf+insects)*mLevel[Presence]*ambienceMix;
+            const float raw=((air+rain+snow+sandAir+driftAir+downwash+surf+insects)*(1-.82f*room)
+                +patter*(1-.46f*room))*mLevel[Presence]*ambienceMix;
             mDamp[c]+=(raw-mDamp[c])*kDamp;
             out[c]=mDamp[c];
         }
@@ -472,8 +559,10 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             v.filter+=(sample-v.filter)*v.coefficient;
             float* bus=v.direct?direct:out;
             bus[0]+=v.filter*v.gain[0]; bus[1]+=v.filter*v.gain[1];
+            if(v.event.foot)foot+=v.filter*(v.gain[0]+v.gain[1])*.5f;
             v.cursor+=v.event.pitch;
         }
+        mStepRoom.Add(room*foot,out);
         for (int c=0;c<2;++c) {
             mHull[c]+=(out[c]-mHull[c])*hull;
             stereo[2*i+c]+=mHull[c]*(1.0f-0.75f*mLevel[Insulation])+direct[c];
