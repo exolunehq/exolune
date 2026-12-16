@@ -20,6 +20,25 @@
 struct Characters::Impl {
     std::vector<std::unique_ptr<ozz::animation::SamplingJob::Context>> contexts;
     std::vector<std::unique_ptr<ozz::animation::SamplingJob::Context>> idleContexts;
+    std::unique_ptr<ozz::animation::SamplingJob::Context> playerIdle,playerWalk,playerSit;
+    ozz::vector<ozz::math::SoaTransform> playerSeated;
+    struct Arm { int upper=-1, forearm=-1, hand=-1; } playerArms[2];
+    int pilotSpine[3]={-1,-1,-1};
+    std::vector<RestVertex> playerSoles[2];
+    struct ContactFit {
+        DirectX::XMFLOAT3 offset;
+        DirectX::XMFLOAT4X4 orientation;
+        void Place(const PilotContact&,const DirectX::XMFLOAT3&,DirectX::XMFLOAT3&,ozz::math::SimdQuaternion&) const;
+        void Reach(const PilotContact&,const DirectX::XMFLOAT3&,int,double,
+                   DirectX::XMFLOAT3&,ozz::math::SimdQuaternion&) const;
+        void Transfer(const DirectX::XMFLOAT3&,int,double,DirectX::XMFLOAT3&,ozz::math::SimdQuaternion&) const;
+    } grips[2],pedals[2];
+    struct FingerPose {
+        int joint,hand,finger,segment;
+        DirectX::XMFLOAT4 relaxed,open,closed;
+        ozz::math::SimdQuaternion Sample(double grasp) const;
+    };
+    std::vector<FingerPose> pilotFingers;
     ozz::vector<ozz::math::SoaTransform> locals;
     ozz::vector<ozz::math::SoaTransform> localsA;
     ozz::vector<ozz::math::SoaTransform> localsB;
@@ -49,7 +68,7 @@ inline void StoreColumnMajor(const ozz::math::Float4x4& in, float out[16]) {
 }
 
 inline void MultiplySoaQuaternion(ozz::vector<ozz::math::SoaTransform>& locals, int joint,
-                                  const ozz::math::SimdQuaternion& corr) {
+                                  const ozz::math::SimdQuaternion& corr,bool absolute=false,float weight=1.f) {
     if (joint < 0) return;
     ozz::math::SoaQuaternion& r = locals[size_t(joint / 4)].rotation;
     const int lane = joint & 3;
@@ -60,7 +79,8 @@ inline void MultiplySoaQuaternion(ozz::vector<ozz::math::SoaTransform>& locals, 
     ozz::math::StorePtrU(r.w, qw);
     ozz::math::SimdQuaternion cur;
     cur.xyzw = ozz::math::simd_float4::Load(qx[lane], qy[lane], qz[lane], qw[lane]);
-    const ozz::math::SimdQuaternion next = cur * corr;
+    ozz::math::SimdQuaternion next = absolute ? corr : cur * corr;
+    if(weight<1.f)next.xyzw=DirectX::XMQuaternionSlerp(cur.xyzw,next.xyzw,weight);
     float out[4];
     ozz::math::StorePtrU(next.xyzw, out);
     qx[lane] = out[0]; qy[lane] = out[1]; qz[lane] = out[2]; qw[lane] = out[3];

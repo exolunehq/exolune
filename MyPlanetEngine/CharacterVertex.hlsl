@@ -16,6 +16,7 @@ CharPixel VSMain(uint id : SV_VertexID)
     o.prevClip   = v.prevClip;
     o.uv         = v.uv;
     o.material   = v.material;
+    o.handFinish = float4(v.pad1 & 255u, (v.pad1 >> 8u) & 255u, (v.pad1 >> 16u) & 255u, v.pad1 >> 24u) / 255.0;
     o.tint       = inst.tint;
     o.localY     = v.localY;
     o.restPos    = v.restPos;

@@ -13,6 +13,13 @@ struct WalkTerrain {
     // Explicit walk meshes can overlap in plan. Query them at the foot point,
     // after interpolating only the continuous ground underneath.
     std::function<bool(double,double,double&)> support;
+    // A parked vehicle has its own connected floor, roof and capsule-inflated
+    // walls. Resolve this after terrain and apron grading at every substep.
+    struct Fixture {
+        bool blocked=false, support=false;
+        double floor=0, ceiling=OpenSky, nx=0, ny=0, penetration=0;
+    };
+    std::function<Fixture(double,double,double)> fixture;
 
     std::array<float, Count> ceilings;
     std::array<bool, Count> inflated = {};
@@ -52,7 +59,9 @@ struct WalkTerrain {
         }
     }
 
-    bool Sample(double x,double y,double& h,double& sx,double& sy,double& ceiling,bool* capsule=nullptr,bool* onDeck=nullptr) const {
+    bool Sample(double x,double y,double& h,double& sx,double& sy,double& ceiling,bool* capsule=nullptr,
+                bool* onDeck=nullptr,double* penetration=nullptr) const {
+        if (penetration) *penetration=0;
         const double gx = x / Cell + Side / 2, gy = y / Cell + Side / 2;
         if (gx < 0 || gy < 0 || gx >= Side - 1 || gy >= Side - 1) return false;
         const int ix = int(gx), iy = int(gy);
@@ -70,8 +79,21 @@ struct WalkTerrain {
         h = (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
         sx = ((b - a) * (1 - v) + (d - c) * v) / Cell;
         sy = ((c - a) * (1 - u) + (d - b) * u) / Cell;
-        const bool deck = support && support(x, y, h);
+        bool deck = support && support(x, y, h);
         if (deck) sx = sy = 0;
+        if (fixture) {
+            const auto part=fixture(x,y,h);
+            if (capsule && (part.blocked || part.support || part.ceiling<OpenSky)) *capsule=true;
+            if (part.blocked) {
+                sx=part.nx; sy=part.ny;
+                if (penetration) *penetration=part.penetration;
+                return false;
+            }
+            ceiling=std::min(ceiling,part.ceiling);
+            if (part.support) {
+                h=part.floor; sx=sy=0; deck=true;
+            }
+        }
         if (onDeck) *onDeck = deck;
         return std::isfinite(h) && std::isfinite(sx) && std::isfinite(sy) && highest<ceiling && h<ceiling;
     }
@@ -87,12 +109,16 @@ struct Walker {
     static constexpr double RunSpeed = 3.6, MaxStep = 0.30, Settling = 0.04;
     struct Input { double x = 0, y = 0; bool sprint = false, crouch = false, jump = false; };
     double x = 0, y = 0, elevation = 0, vx = 0, vy = 0, vertical = 0, eye = Eye;
-    double stride = 0, distance = 0;
+    double distance = 0;
     bool grounded = true;
     unsigned steps = 0;
     float landing = 0;
     float exertion = 0; // shared by the helmet glass and the regulator sound
     double gravity=9.81,waterFloor=.15;
+
+    // Alternating contacts at 1 and 0, independent of changes in stride length.
+    double Gait() const { return gait; }
+    double Stride() const { return strideLength; }
 
     // A patch's new centre may expose a wall between the previous half-metre grid samples.
     // Keep only a pose already verified on this layer; reject a whole-body jump across its floor or roof.
@@ -102,13 +128,20 @@ struct Walker {
 
     // The caller rebases x/y and vx/vy into each new patch before advancing. No motion beyond sampled ground.
     void Advance(double dt, Input in, const WalkTerrain& terrain) {
+        Advance(dt, in, terrain, [] {});
+    }
+
+    // Resolve the final position in this patch once before committing foot contacts.
+    template<class Resolve>
+    void Advance(double dt, Input in, const WalkTerrain& terrain, Resolve resolve) {
         steps = 0; landing = 0;
         dt = std::min(std::max(dt, 0.0), 0.1);
         const double magnitude = std::hypot(in.x, in.y);
         if (magnitude > 1.0) { in.x /= magnitude; in.y /= magnitude; }
         const double speed = in.crouch ? 0.75 : in.sprint ? RunSpeed : 1.5;
-        const double previousDistance = distance;
-        const double strideLength = in.crouch ? 0.6 : in.sprint ? 1.1 : 0.78;
+        const double startX = x, startY = y, startElevation = elevation;
+        double travelled = 0;
+        strideLength = in.crouch ? 0.6 : in.sprint ? 1.1 : 0.78;
         for (double remaining = dt; remaining > 1e-8;) {
             const double step = std::min(remaining, 1.0 / 120.0); remaining -= step;
             double h=0,sx=0,sy=0,ceiling=WalkTerrain::OpenSky;
@@ -126,9 +159,11 @@ struct Walker {
             const double response = 1.0 - std::exp(-step / (grounded ? 0.1 : 0.6));
             vx += (in.x * speed - vx) * response; vy += (in.y * speed - vy) * response;
             const double oldX = x, oldY = y, oldElevation = elevation;
+            double penetration=0;
             auto allowed = [&](double nx, double ny) {
                 bool padded=false;
-                if (!terrain.Sample(nx,ny,h,sx,sy,ceiling,&padded) || h<waterFloor
+                if (!terrain.Sample(nx,ny,h,sx,sy,ceiling,&padded,nullptr,&penetration) || h<waterFloor
+                    || (terrain.fixture && padded && h>elevation+MaxStep)
                     || std::max(elevation,h)+eye>std::min(previousCeiling,ceiling)) return false;
                 if (!padded) {
                     double edge,dx,dy,cap;
@@ -144,11 +179,21 @@ struct Walker {
             };
             double nx = x + vx * step, ny = y + vy * step;
             if (!allowed(nx, ny)) {
-                // Remove the uphill component, so contact slides along a wall rather than sticking to it.
-                const double norm = sx * sx + sy * sy, into = vx * sx + vy * sy;
-                if (norm > 1e-8 && into > 0) { vx -= sx * into / norm; vy -= sy * into / norm; }
-                nx = x + vx * step; ny = y + vy * step;
-                if (!allowed(nx, ny)) { nx = x; ny = y; vx = vy = 0; }
+                // Project the trial point onto the contact itself. Restarting
+                // at the old foot along a new tangent can stick on a curved
+                // jamb. A second contact can be met at a narrow corner.
+                for (int pass=0;;++pass) {
+                    const double norm = sx * sx + sy * sy, into = vx * sx + vy * sy;
+                    if (norm > 1e-8 && into > 0) { vx -= sx * into / norm; vy -= sy * into / norm; }
+                    if (penetration>0 && norm>1e-8) {
+                        const double push=(penetration+1.e-6)/norm;
+                        nx-=sx*push; ny-=sy*push;
+                    } else {
+                        nx = x + vx * step; ny = y + vy * step;
+                    }
+                    if (allowed(nx, ny)) break;
+                    if (pass>0 || penetration<=0) { nx = x; ny = y; vx = vy = 0; break; }
+                }
             }
             x = nx; y = ny;
             bool onDeck=false;
@@ -158,6 +203,7 @@ struct Walker {
             // Keep the continuous terrain's slope and ledge rule elsewhere.
             if (grounded && h >= elevation - ((fromDeck || onDeck) ? MaxStep : Settling + 1.2 * travel)) {
                 elevation = h; vertical = 0;
+                if (travel > 1e-7) travelled += std::hypot(travel, elevation - oldElevation);
             } else {
                 grounded = false;
                 vertical -= gravity * step;
@@ -168,15 +214,24 @@ struct Walker {
                     elevation = h; vertical = 0; grounded = true;
                 }
             }
-            if (grounded && travel > 1e-7) {
-                const double length = std::hypot(travel, elevation - oldElevation);
-                distance += length; stride += length;
-                if (stride >= strideLength) { stride = std::fmod(stride, strideLength); ++steps; }
-            }
         }
+        const double wantedX = x, wantedY = y;
+        resolve();
+        if (x != wantedX || y != wantedY) {
+            // A wall can cut a step short or leave only its sliding component.
+            const double accepted = std::hypot(x - startX, y - startY);
+            travelled = accepted > 1e-7 ? std::min(travelled, std::hypot(accepted, elevation - startElevation)) : 0;
+        }
+        distance += travelled;
+        const double phase = gait + travelled / strideLength;
+        steps = unsigned(phase) - unsigned(gait);
+        gait = std::fmod(phase, 2.0);
         if (dt > 0) {
-            const double demand = std::min((distance - previousDistance) / (dt * RunSpeed), 1.0);
+            const double demand = std::min(travelled / (dt * RunSpeed), 1.0);
             exertion += float((demand - exertion) * (1.0 - std::exp(-dt / (demand > exertion ? 1.8 : 4.0))));
         }
     }
+
+private:
+    double gait = 0, strideLength = .78;
 };

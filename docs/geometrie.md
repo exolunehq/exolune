@@ -2,6 +2,39 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**V9 pilot transfer, 2026-12-16**
+
+- Manufactured vehicle articulation. The [V9 cook](../assets/vaisseau/navette_aaa/flight_packet.py) assigns the port armrest to rigid slot 95 and supplies its support hull. [The hinge](../MyPlanetEngine/V9Armrest.h) carries the throttle after its own pivot. The stowed pose, vertices, materials and deck stay unchanged.
+- Dynamic character geometry. The [pilot approach](../MyPlanetEngine/V9Transfer.h) bends the player under the canopy and moves the limbs around the existing chair. The eye follows the same clock in hull space.
+- The [clearance check](../tools/characters/check_v9_transfer.py) reads the installed VSX. The seat, floor, control pivots, walking collision, city and planetary relief retain their geometry.
+
+**Walkable V9, 2026-12-16**
+
+- Manufactured vehicle geometry. The [door cook](../assets/vaisseau/navette_aaa/flight_door.py) opens both faces of the aft bulkhead and fits sliding leaves. The existing stair, deck, seat shells, flight controls and landing gear retain their source geometry.
+- Moving pedestrian support. The [V9 profile](../MyPlanetEngine/V9Cabin.h) samples each tread, the hinge, deck and headroom over the local terrain or apron. Project wall contacts onto the walking tangent plane. Planetary relief, grading and city geometry remain unchanged.
+- Dynamic character geometry. The [passenger fit](../MyPlanetEngine/V9Seats.h) folds the legs inside the measured row pitch. Preserve the walking capsule in the aisle.
+
+**First-person hands and seated posture, 2026-12-16**
+
+- Dynamic actor geometry replaces ten finger ends on the local skin. It preserves the webs and wrist attachment, refines the palms and rebuilds the hinges, pads and nail beds. The same indices and weights serve the colour and shadow passes.
+- The upper spine bends with the occupied V9 station. The eye follows that motion. The existing cushion, controls, pedals, collision surfaces and planetary relief stay unchanged.
+
+**V9 close contacts, 2026-12-16**
+
+- Dynamic actor geometry gains a private elbow and knee subdivision at bank upload. Preserve the boot soles and source crowd. The same refined surface casts the shadow.
+- Manufactured interior geometry loses one separate 44-triangle tab from the flight stick. The V9 cook rebuilds the corresponding support envelope. Keep both control pivots, lever and pedal planes. Planetary terrain and walking support are unchanged.
+
+**Seating and V9 pilot, 2026-12-16**
+
+- Dynamic character geometry follows the supported approach, cushion and articulated limb pose. The checked path uses the existing city solids and walking patch.
+- The V9 pelvis, grip points and tread planes are metric contacts on the existing VSX4 mesh. The panel light and eye arc affect appearance and visibility only. Terrain, support geometry, hull and furniture meshes are unchanged.
+
+**First-person character, 2026-12-16**
+
+- The local index subset and articulated body are dynamic character geometry. Sole samples come from the same weighted vertices. The complete player mesh casts the shadow.
+- Foot placement reads the existing walking patch and manufactured support. Invert the city tangent projection on the same sphere after a collision.
+- The front of a curved row follows the clear edge of each placed cushion. This affects posture and knee clearance. Terrain, plant, building and furniture meshes are unchanged.
+
 **Bench and boarding contact, 2026-12-16**
 
 - Two manufactured bench variants replace the closed shells inside their reserved footprints. Keep their soil, plant instances and five levels. The slats, backrests, feet and rim are manufactured geometry.

@@ -1,5 +1,6 @@
 // CharacterSequences.cpp - Choreographed scripted character sequences driven by Gameplay state.
 #include "CharactersInternal.h"
+#include "V9Seats.h"
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -107,12 +108,24 @@ Characters::SequenceAnchor Characters::SequenceOrigin(Gameplay::SequenceId id) c
     return id == Gameplay::SequenceId::ShuttleBoarding ? mBoardingOrigin : SequenceAnchor{};
 }
 
+unsigned Characters::ReservedPassengerSeats() const {
+    unsigned mask=0;
+    for (const Actor& a : mActors) {
+        if (!a.isSequence || a.isPilot || a.boardPhase==6 || a.waypoints.empty()) continue;
+        const auto& p=a.waypoints.back();
+        mask |= V9Seats::MaskAt({p.x,p.y,p.z});
+    }
+    return mask;
+}
+
 Characters::SequenceProgress Characters::SequenceState(Gameplay::SequenceId id) const {
     SequenceProgress prog = {};
     for (const Actor& a : mActors) {
         if (!a.isSequence || a.sequenceId != id) continue;
         ++prog.total;
-        if (a.boardPhase == 3 && a.sitBlend >= 0.99f) ++prog.done;
+        // The player fulfils the manifest's pilot slot. Keep the denominator
+        // and the independent boarding gates of every passenger unchanged.
+        if (a.pilotClaimed || (a.boardPhase == 3 && a.sitBlend >= 0.99f)) ++prog.done;
     }
     return prog;
 }
@@ -120,6 +133,7 @@ Characters::SequenceProgress Characters::SequenceState(Gameplay::SequenceId id) 
 void Characters::ResetSequence(Gameplay::SequenceId id) {
     for (Actor& a : mActors) {
         if (!a.isSequence || a.sequenceId != id) continue;
+        a.pilotClaimed = false;
         a.boardPhase = 0;
         a.boardDist = 0.0;
         a.walkWeight = 0.0f;
@@ -140,7 +154,11 @@ void Characters::UpdateSequenceActor(size_t i, double dt, bool historyValid, con
     Actor& a = mActors[i];
     const Model& m = mModels[a.model];
 
-    if (seq.phase == Gameplay::SequencePhase::Dormant || !seq.shuttleValid) {
+    // Transfer the role once per cast, including a takeover mid-boarding.
+    // Changing camera or releasing passengers must never respawn its pilot.
+    const bool active = seq.shuttleValid && seq.phase != Gameplay::SequencePhase::Dormant;
+    if (active && a.isPilot && seq.playerPilot) a.pilotClaimed = true;
+    if (!active || a.pilotClaimed) {
         a.hasPrev = false;
         const XMMATRIX hideModel = XMMatrixScaling(0.0f, 0.0f, 0.0f);
         XMStoreFloat4x4(&mInstancePtr[i].currModel, hideModel);

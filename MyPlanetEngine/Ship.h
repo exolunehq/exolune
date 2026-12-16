@@ -90,6 +90,7 @@ public:
     void SetFrameSlot(UINT slot) { mFrameSlot = slot & 1u; mUploaded[0] = mUploaded[1] = false; }
     bool Ready() const { return mReady; }
     Constants& Frame() { return *mConstants; }
+    const Constants& Frame() const { return *mConstants; }
     // A parked twin of the shuttle: the same pack drawn a second time, with its own frame and shadow maps. Its frame
     // starts each time from the ship's, then takes the twin's pose and lights.
     Constants& TwinFrame() { return *mTwinConstants; }
@@ -99,6 +100,10 @@ public:
     void SetLights(const DirectX::XMFLOAT3& sun, const DirectX::XMFLOAT3& up);
     void SetFlightSurfaces(float wings, float airbrakes);
     bool HasTransportRig() const { return !mTransportClips[0].empty(); }
+    bool HasTransportPose(unsigned slot) const {
+        for(const auto& hull:mTransportBounds)if(hull.slot==slot)return true;
+        return false;
+    }
     void SetTransportPose(const TransportEquipment& equipment);
     bool HasTransportControls() const { return mElevons[0].slot!=0; }
     float TransportDepth(DirectX::XMFLOAT3 up, const TransportEquipment& state) const;

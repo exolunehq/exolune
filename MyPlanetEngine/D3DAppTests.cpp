@@ -47,6 +47,7 @@ void D3DApp::ReadTests() {
         std::wstring view;
         while (place >> view) {
             if(view==L"marche")t.walk=true;
+            else if(view==L"assis")t.walk=t.seated=true;
             else if (view == L"toundra-a" || view == L"toundra-b") {
                 t.habitat = HabitatTrial::ColdLandscape;
                 t.habitatAfter = view.back() == L'b';
@@ -181,8 +182,17 @@ void D3DApp::GoToTest(size_t index) {
     mComputerSettled = false;
     if (mTransportMenu) SetTransportMenu(false);
     const TestView& t = mTests[index];
+    mPilotGrip={};
+    mTransfer={};
+    mCabin={};
     const bool walking = mView==View::Walk;
     if (walking) SetView(mWalkReturnView);
+    // A fixed walking row names the standing point, even when the previous
+    // test was a cockpit. Preserve the normal exit for parked ship missions.
+    if(t.walk&&t.fixedLocation&&!t.mission&&!t.keepShip&&!t.hasSequence&&mView!=View::Free)
+        SetView(View::Free);
+    if(t.cockpit&&!t.keepShip&&!t.hasSequence&&mView!=View::Cockpit&&mShip.Ready())
+        SetView(View::Cockpit);
     mGroundHeight = 0.0; // the previous place's ground is not a valid collision sample at this one
     mOceanElevation = -1000.0f;
     if (t.wind) {
@@ -221,8 +231,10 @@ void D3DApp::GoToTest(size_t index) {
             }
         }
     }
+    mStartSeated = t.seated;
     mStartWalking = t.walk; // each route row selects its own mode, including after an inter-body teleport
     StartMission(t); // a mission row parks the shuttle on its pad, the pilot at its ramp; any other row ends the mission
+    if(t.cockpit && !t.airborne && mTransport.GroundLocked() && V9PilotAvailable())mPilotGrip.Sit();
     mSunDir = t.sun ? LatLonToDir(t.sunLatitude, t.sunLongitude) : mStartSunDir;
     mFixedDate = t.month != 0;
     mYearDay = mFixedDate ? PlanetYear::MidMonth(t.month) : mStartYearDay;

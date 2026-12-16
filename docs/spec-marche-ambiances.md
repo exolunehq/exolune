@@ -16,7 +16,7 @@
 - Press 0 or use the helmet button to remove or replace the helmet. This also controls the suit breath and personal radio.
 - Only free, supported seats within reach accept the player. Keep the standing approach clear for the return.
 - E operates a door or sits on the indicated seat. E, a movement key or Space returns the player to the grounded approach point. Mouse look remains available while sitting.
-- J, or the upper-left Marcher/Vaisseau button, toggles walking and the saved flight view.
+- J or the upper-left Marcher/Vaisseau button leaves the controls or boards from outside. Inside the parked V9, return to the pilot station first.
 - Hold Alt or toggle M to release the cursor and click a button.
 - WASD/ZQSD follows physical key positions; arrow keys also work.
 - Shift runs; Ctrl crouches; Space jumps; H toggles the small walking bob.
@@ -29,8 +29,18 @@
 - Query the dry ground beside the ship. Under a folded bed, place the walker on the floor of the connected air interval if the crouched body fits.
 - Refuse submerged ground and slopes above 45 degrees; show a message in the action overlay.
 - Hold the ship at its saved pose, with throttle and jets stopped.
-- J returns to that pose from any walking distance.
-- The V9 transport requires parked gear and a fully deployed rear stair. Disembarkation starts at the foot of the stair. Other models use their existing dry-ground placement. [Transport landing](spec-vaisseau.md)
+- The V9 requires parked gear and a fully deployed stair. Other models retain dry-ground placement and return to the saved flight view. [Transport landing](spec-vaisseau.md)
+
+**V9 on foot**
+
+- Mission departures on foot begin facing the stair. J releases the cockpit controls into the forward aisle, facing aft. The pilot station accepts E when approached from behind. A passenger seat never advances the pilot checklist.
+- Follow the [pilot chair](recherche-poste-pilote.md#aisle-and-pilot-chair) around the raised left armrest. Turn both feet with the hips. Start reaching during the descent. E or J reverses the sidestep and carrier motion. J also reverses the hand gesture. The mission takes the seat when the hips settle. Keep the original standing point available if the player turns back.
+- Keep metal footfalls in step with the guided gait. Resume the ordinary walking solver at the supported aisle point. Refresh its floor patch during the rise.
+- [Sample the parked hull](../MyPlanetEngine/D3DAppCabin.cpp) in its own frame after the underlying apron or terrain. Each walker substep resolves a tread, the landing or the deck. Check headroom against the lower of the terrain roof and liner. Reserve the full capsule radius at the hull, seat shells and jambs.
+- E moves the two leaves from either side. Use the clear width at the current pose. Protect a crossing and keep the passage open for the boarding cast. A closed door blocks walking and chair selection across it.
+- Face a free seat from the aisle and press E. Keep the standing point in the aisle for the return. The [seated body and eye](../MyPlanetEngine/V9Seats.h) follow the same approach and load clock as furniture. The final waypoint of each scripted passenger reserves a physical seat.
+- Use exposed metal on the steps and sheltered metal on the deck. The liner removes weather exposure and contributes to the enclosed listener mix.
+- Check the packet with `python assets/vaisseau/navette_aaa/check_cabin.py`. Run `tools/tests/check_walking.ps1 -BodyOnly` and `python tools/characters/check_pilot_cast.py`. Walk the [route](../tools/tests/2026-12-16-cabine-v9.txt) in both directions.
 
 **Controller**
 - Standing eye: 1.68 m; crouched eye: 1.05 m.
@@ -47,6 +57,15 @@
 - A ceiling arrests a jump and limits standing height until the walker leaves the low passage. If a recentered terrain sample cuts the body, restore the last nearby verified position and probe it again.
 - Trees, placed rocks and the hull currently have no solid collision; swimming is not implemented.
 - The terrain renderer, free-flight contacts and walking probe share the fold review switch. [Terrain geometry](geometrie.md)
+
+**First-person body**
+
+- Look down while walking or seated. The [local player](recherche-corps-premiere-personne.md) uses the existing camera, a bounded lean and independent head and body heading.
+- Seat height follows the cushion. The legs face its fitted front. Look around without rotating the pelvis. A missing compatible character bank preserves walking and seat controls.
+- Commit the gait after terrain and city collision. The accepted stride drives both the walking pose and the two alternating foot contacts. Obstruction and airborne motion stop that clock.
+- E checks a supported standing path past the arms. Align in front of the seat before lowering the hips. Use E again or a movement key to stand and return along the checked path.
+- The head turns up to 85° each side. Looking down narrows this to 65°. Resist outward input near the stop. Reverse immediately.
+- The [walking route](../tools/tests/2026-12-16-corps.txt) covers the gait. The [mixed route](../tools/tests/2026-12-16-pilote-v9.txt) includes lateral approaches to the sofa and chair on F8 and F9.
 
 **Foot contacts**
 

@@ -3,6 +3,8 @@
 #include <sstream>
 #include <fstream>
 #include "D3DApp.h"
+#include "V9Cabin.h"
+#include "V9Armrest.h"
 #include "Ocean.h"
 #include <algorithm>
 
@@ -215,18 +217,33 @@ void D3DApp::UpdateShip(float dt) {
     const double clearance=flying ? TransportClearance() : 0;
     const auto site=flying && clearance<600 ? CurrentLandingSite() : LandingSite{};
     if (flying && mTransport.phase!=Phase::Takeoff && clearance<7) GroundTransport(site);
+    const bool stationLook = mView == View::Cockpit && V9PilotAvailable();
+    if (stationLook && (mLooking || mHeadFree || dx != 0 || dy != 0 ||
+                        (mFlightTake.Connected() && input[FlightTake::CentreHead] != 0)))
+        mPilotGrip.glance=false;
+    // At a parking stand the mouse always looks. R must still return to the
+    // flight sightline. Any new head movement immediately retakes control.
+    if (mouseLooks && stationLook && (dx != 0 || dy != 0)) mHeadKept = true;
+    if (stationLook && mPilotGrip.glance) {
+        mHeadPitch=mPilotGrip.Pitch(RestingHeadPitch());
+    } else if (!mHeadKept && (!mouseLooks || (stationLook && !mHeadFree && !mLooking))) {
+        const double back = 1.0 - std::exp(-dt / 0.15);
+        mHeadYaw -= mHeadYaw * back;
+        mHeadPitch += (RestingHeadPitch() - mHeadPitch) * back;
+    }
     if (mouseLooks) {
         if (mView == View::Chase) { // all around the ship, from below to above
             mHeadYaw = std::remainder(mHeadYaw + dx * 0.003, 2.0 * XM_PI);
             mHeadPitch = std::min(std::max(mHeadPitch - dy * 0.003, -1.45), 1.45);
+        } else if (stationLook) {
+            mHeadYaw+=dx*.003;
+            mHeadPitch-=dy*.003;
+            V9Station::LimitLook(mHeadYaw,mHeadPitch);
         } else {
             mHeadYaw = std::min(std::max(mHeadYaw + dx * 0.003, -2.6), 2.6);
             mHeadPitch = std::min(std::max(mHeadPitch - dy * 0.003, -1.2), 1.3);
         }
     } else {
-        const double back = mHeadKept ? 0.0 : 1.0 - std::exp(-dt / 0.15);
-        mHeadYaw -= mHeadYaw * back;
-        mHeadPitch += (RestingHeadPitch() - mHeadPitch) * back;
         mStickX = std::min(std::max(mStickX + dx * 0.004, -1.0), 1.0);
         mStickY = std::min(std::max(mStickY + dy * 0.004, -1.0), 1.0);
     }
@@ -403,6 +420,58 @@ double D3DApp::RestingHeadPitch() const {
     return mView == View::Cockpit || mView == View::Bare ? (mShip.HasTransportRig() ? -.265 : kHeadRest) : 0.0;
 }
 
+bool D3DApp::V9PilotAvailable() const {
+    if(!mShip.Ready()||!mShip.HasTransportRig()||!mCharacters.HasPilotBody())return false;
+    const auto& stick=mShip.pivots[0].point;
+    const auto& lever=mShip.pivots[1].point;
+    return V9Station::Matches({stick.x,stick.y,stick.z},{lever.x,lever.y,lever.z},
+                              mShip.Profile().eyeAhead,mShip.Profile().eyeUp);
+}
+
+// The lever pivots within its carrier. Apply the carrier motion last, in
+// ship space, so the mesh and the target read by the hand stay together.
+static void SetArmrestPose(DirectX::XMFLOAT4X4& lever,DirectX::XMFLOAT4X4& carrier,double open) {
+    using namespace DirectX;
+    if(open<=0.)return;
+    const auto p=V9Armrest::Pivot;
+    const auto a=V9Armrest::Axis;
+    const auto hinge=XMMatrixTranslation(float(-p.x),float(-p.y),float(-p.z))*
+        XMMatrixRotationAxis(XMVectorSet(float(a.x),float(a.y),float(a.z),0),float(V9Armrest::Angle(open)))*
+        XMMatrixTranslation(float(p.x),float(p.y),float(p.z));
+    XMStoreFloat4x4(&carrier,XMMatrixTranspose(hinge));
+    XMStoreFloat4x4(&lever,XMMatrixTranspose(XMMatrixTranspose(XMLoadFloat4x4(&lever))*hinge));
+}
+
+PlayerBodyFrame D3DApp::PilotFrame() const {
+    PlayerBodyFrame f;
+    if(!V9PilotAvailable())return f;
+    using namespace V9Station;
+    // The control matrices have already been pivoted and smoothed by
+    // UpdateShipFrame. Read the very same frame as the opaque draw.
+    auto grasp=[&](int slot,Vec3d point,Vec3d reach,Vec3d inward){
+        const auto matrix=DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&mShip.Frame().pose[slot]));
+        auto transform=[&](Vec3d v,float w){
+            DirectX::XMFLOAT3 out;
+            DirectX::XMStoreFloat3(&out,DirectX::XMVector4Transform(
+                DirectX::XMVectorSet(float(v.x),float(v.y),float(v.z),w),matrix));
+            return Vec3d{out.x,out.y,out.z};
+        };
+        return Contact(transform(point,1.f),transform(reach,0.f),transform(inward,0.f));
+    };
+    f.active=f.pilot.active=true;
+    f.pilot.grasp=mPilotGrip.progress;
+    f.pilot.posture=mPilotPose;
+    f.up=mShipUp; f.look=mCamForward;
+    f.seat=1; f.seatForward=mShipForward;
+    f.seatBase=mShipPos+Cross(mShipForward,mShipUp)*Pelvis.x-mShipForward*Pelvis.y+mShipUp*Pelvis.z;
+    f.foot=f.seatBase;
+    f.pilot.hands[0]=grasp(1,LeverGrip,LeverReach,LeverInward);
+    f.pilot.hands[1]=grasp(0,StickGrip,StickReach,StickInward);
+    f.pilot.feet[0]=Contact(PedalLeft,PedalTangent,PedalNormal);
+    f.pilot.feet[1]=Contact(PedalRight,PedalTangent,PedalNormal);
+    return f;
+}
+
 void D3DApp::UpdateShipCamera(float dt) {
     const double eyeAhead=mShip.Profile().eyeAhead;
     Vec3d look = Rotate(mShipForward, mShipUp, mHeadYaw);
@@ -410,8 +479,13 @@ void D3DApp::UpdateShipCamera(float dt) {
     look = Rotate(look, headRight, -mHeadPitch);
     const Vec3d headUp = Rotate(mShipUp, headRight, -mHeadPitch);
     if (mView != View::Chase) {
-        mCamPos = mShipPos + mShipForward * (eyeAhead + mHeadSway.z) + mShipUp * (mShip.Profile().eyeUp + mHeadSway.y)
-                + Normalize(Cross(mShipUp, mShipForward)) * mHeadSway.x;
+        if(mView==View::Cockpit && V9PilotAvailable()){
+            mPilotPose=V9Station::ResolvePosture(mHeadYaw,mHeadPitch,mHeadSway,mHeadTilt,mPilotGrip.Lift());
+            mCamPos=V9Station::EyePosition(mPilotPose,mShipPos,mShipForward,mShipUp);
+        }else{
+            mCamPos = mShipPos + mShipForward * (eyeAhead + mHeadSway.z) + mShipUp * (mShip.Profile().eyeUp + mHeadSway.y)
+                    + Normalize(Cross(mShipUp, mShipForward)) * mHeadSway.x;
+        }
         mCamForward = look;
         mCamUp = Rotate(headUp, look, mHeadTilt); // towards the left: behind a roll to the right
     } else {
@@ -428,6 +502,9 @@ void D3DApp::UpdateShipCamera(float dt) {
 // The ship takes the camera's position and attitude, including roll.
 void D3DApp::PlaceShipAtCamera() {
     mShip.ResetSurfaceWeather();
+    mPilotGrip={};
+    mTransfer={};
+    mCabin={};
     mFlightFovOffset = 0.0;
     mShipForward=mCamForward;mShipUp=mCamUp;
     FlightFrame::Orthonormalize(mShipForward,mShipUp);
@@ -472,12 +549,14 @@ void D3DApp::HoldMouse(bool hold) {
     mRawDx = mRawDy = 0.0;
 }
 
-void D3DApp::SetView(View view) {
+void D3DApp::SetView(View view,bool continuous) {
+    mTransfer={};
     if (view == View::Free || view == View::Walk) CancelComputer("left_helm", true);
     ResetFlightContact();
     mCameraBody = -1;
     if (view == View::Cockpit && !mShip.Profile().cockpit) view = View::Chase;
     mSeatAvailable=mSeated=false; mSeatBlend=mSeatYaw=0;
+    mCabin.door=mCabin.pilot=false; mCabin.seat=-1;
     if (mView == View::Walk) {
         mWalkProbePending=mWalkPatchValid=false; mWalkJump=false;
         mVisorWater = mVisorCondensation = 0;
@@ -487,12 +566,16 @@ void D3DApp::SetView(View view) {
         mFlightLoads = {};
     }
     if (view != View::Free && view != View::Walk && mView == View::Free) PlaceShipAtCamera(); // the ship comes to the free camera
+    const bool boarding=mView==View::Walk && view==View::Cockpit;
+    if(view==View::Free || view==View::Walk)mPilotGrip={};
+    else if(boarding && V9PilotAvailable())mPilotGrip.Sit();
+    else if(view!=View::Cockpit)mPilotGrip.glance=false;
     mView = view;
     mHeadYaw = 0.0;
     mHeadPitch = RestingHeadPitch();
     mHeadFree = mHeadKept = false;
     FlightFrame::Orthonormalize(mCamForward,mCamUp);
-    mHistoryValid = false;
+    if(!continuous)mHistoryValid = false;
     HoldMouse(view != View::Free && GetForegroundWindow() == mhMainWnd && !(GetAsyncKeyState(VK_MENU)&0x8000));
 }
 
@@ -649,6 +732,10 @@ void D3DApp::UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY,
     equipment.position[TransportEquipment::Wings] = std::max(0.0, std::min(1.0, (now.speed - 25.0) / 17.0));
     Ship::Constants& twin = mShip.TwinFrame();
     twin = mShip.Frame();
+    // Traffic has its own pilot. Do not copy a folded or deflected lever
+    // onto a carrier that is down on the other ship.
+    XMStoreFloat4x4(&twin.pose[0], XMMatrixIdentity());
+    XMStoreFloat4x4(&twin.pose[V9Armrest::Lever-1], XMMatrixIdentity());
     const Vec3d back = pose.forward * -1.0;
     const XMMATRIX model(toLocal(pose.left), toLocal(back), toLocal(pose.up), XMVectorSetW(toLocal(pose.position - mCamPos), 1.0f));
     XMStoreFloat4x4(&twin.model, XMMatrixTranspose(model));
@@ -701,7 +788,11 @@ void D3DApp::UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, c
     ship.up = { upInShip.x, upInShip.y, upInShip.z, (float)((Length(mShipPos) - PlanetRadius) / 1000.0) };
     const double speed = Length(mShipVelocity);
     ship.air = { float(mFlightCues.equivalentAirspeed), dt, (float)std::fmod(mClock, 3600.0), mSettings.glassTest };
-    ship.options = { mHud ? 1.0f : 0.0f, mView == View::Cockpit ? 1.0f : 0.0f, float(mShip.Profile().model), float(mFlightCues.density) };
+    // The inside of the pane remains visible while walking to the chair.
+    // Changing who owns the controls must not switch the glass coating.
+    bool inside=false;
+    const bool cabin=mView==View::Cockpit || mTransfer.active || (OnShuttle(&inside) && inside);
+    ship.options = { mHud ? 1.0f : 0.0f, cabin ? 1.0f : 0.0f, float(mShip.Profile().model), float(mFlightCues.density) };
     const double airspeed = Length(mFlightCues.airVelocity);
     const XMFLOAT3 flow = inShip(airspeed > 0.01 ? mFlightCues.airVelocity * (-1.0 / airspeed) : Vec3d{});
     ship.airflow = { flow.x, flow.y, flow.z, float(mFlightCues.heat) };
@@ -787,5 +878,13 @@ void D3DApp::UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, c
         ship.supportExhaust.w = float(1-mTransport.airAuthority);
         ship.airframe.z = float(std::max(0.0, -mTransportExhaust.ahead));
         mShip.SetTransportPose(mTransport);
+        static_assert(SHIP_POSE_COUNT>=V9Armrest::Slot);
+        if(mTransfer.active && mShip.HasTransportPose(V9Armrest::Slot))
+            SetArmrestPose(ship.pose[V9Armrest::Lever-1],ship.pose[V9Armrest::Slot-1],mTransfer.Current().open);
+        // VSX slots 93 and 94 slide within the fixed bulkhead.
+        static_assert(SHIP_POSE_COUNT>=94,"V9 door leaf slots");
+        const float slide=float(V9Cabin::DoorTravel*mCabin.Open());
+        XMStoreFloat4x4(&ship.pose[92],XMMatrixTranspose(XMMatrixTranslation(-slide,0,0)));
+        XMStoreFloat4x4(&ship.pose[93],XMMatrixTranspose(XMMatrixTranslation( slide,0,0)));
     } else mShip.SetFlightSurfaces(ship.airframe.x, ship.airframe.y);
 }

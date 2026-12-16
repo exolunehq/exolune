@@ -40,7 +40,7 @@
 
 | Step | Key | Done when |
 | --- | --- | --- |
-| Board | J | The pilot sits at the controls. |
+| Board | E at the station or J outside | The pilot sits at the controls. |
 | Passengers | 7 | The cast has taken its seats, or the stand-in clock has run. |
 | Ramp | 5 | The ramp is closed. |
 | Cabin | 8 | The cabin announcement has run for 4 s. |
@@ -49,7 +49,7 @@
 | Take-off | L | The shuttle is clear of the pad: 30 m above it or 60 m away. |
 
 - **Order:** a command out of turn is refused. The current line flashes and the transport strip names it.
-- **Boarding on foot:** J boards only within 14 m of the shuttle. The action overlay says when the shuttle is too far.
+- **Boarding on foot.** Follow the stair and use E at the cabin door and pilot station. The [step around the chair](recherche-poste-pilote.md#aisle-and-pilot-chair) completes before the checklist accepts the pilot. Turning back or choosing a passenger chair keeps the boarding step pending. J retains direct boarding from outside within 14 m.
 - **Cast:** the boarding sequence is armed at the start and waits for key 7. The ramp cannot close before everyone is aboard.
 - **Reopened ramp:** the cabin, engine and clearance steps start over.
 - **Engines:** key 9 plays the ignition and holds an idle cue on the pad. The take-off does not play it twice.

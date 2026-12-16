@@ -120,7 +120,7 @@ def normaliser_tangentes_glb(path):
         start = 28+json_length; data[start:start+len(mutable)] = mutable; path.write_bytes(data)
     print('GLB tangent poles repaired:', repaired)
 
-def cuire(glb_path=None, vsx_path=None, *, roles=ROLES, pivot_names=PIVOTS, control_axes=None, rigid_poses=None):
+def cuire(glb_path=None, vsx_path=None, *, roles=ROLES, pivot_names=PIVOTS, control_axes=None, rigid_poses=None, omit_primitives=()):
     gltf, binary = lire_glb(glb_path or ROOT / 'vaisseau.glb')
     # glTF (x, y, z) vers Blender (x, -z, y).
     axes = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], np.float64)
@@ -137,6 +137,9 @@ def cuire(glb_path=None, vsx_path=None, *, roles=ROLES, pivot_names=PIVOTS, cont
             pivots[name] = ((axes @ m)[:3, 3], control_axes[name])
         if 'mesh' in node:
             for prim in gltf['meshes'][node['mesh']]['primitives']:
+                mat = gltf['materials'][prim.get('material', 0)]
+                if (name, mat.get('name')) in omit_primitives:
+                    continue
                 at = prim['attributes']; get = lambda k: accesseur(gltf, binary, at[k]) if k in at else None
                 pos = get('POSITION').astype(np.float64); count = len(pos)
                 nrm = get('NORMAL'); tan = get('TANGENT')
@@ -154,7 +157,6 @@ def cuire(glb_path=None, vsx_path=None, *, roles=ROLES, pivot_names=PIVOTS, cont
                     pose = np.full((count, 1), rigid_poses[name])
                 idx = accesseur(gltf, binary, prim['indices']).astype(np.uint32).ravel()
                 if np.linalg.det(lin) < 0: idx = idx.reshape(-1, 3)[:, ::-1].ravel()
-                mat = gltf.get('materials', [])[prim.get('material', 0)]
                 # VSX can carry a second UV for a tiled normal and roughness pair.
                 normal_info = mat.get('normalTexture', {})
                 transform = normal_info.get('extensions', {}).get('KHR_texture_transform')

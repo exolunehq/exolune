@@ -2,6 +2,21 @@
 
 Status: reference, since 2026-10-22. Any fix and any new function complies with it; the specs detail, this file is authoritative.
 
+**First-person contact**
+
+- Bind a parked vehicle's walk surfaces, overhead clearance, moving openings and seat anchors to the same vehicle frame as the rendered parts. Preserve body-relative offsets through an orbital update. Test the crossing in both directions on different bodies.
+- Use one opening fraction for the rendered leaves and the capsule clearance. Hold the opening while occupied. Reserve each scripted destination for its actual passenger and release it after exit.
+- Keep the controller in charge of the camera and capsule. Drive the player's pose and step clock from resolved displacement on the connected ground.
+- Resolve the seat, boots, palms and any moving controls in the frame that owns each contact. Keep one occupant per station.
+- Carry the knee bend axis with the pelvis through a turn. Transfer a moving hand between controllers with continuous position and speed. Check the skinned limbs against equipment throughout its travel.
+- Share the pose, depth and motion between the local view and the full shadow. Hide the head only in the owner's colour draw.
+- Check the approach and return with the furniture still solid. Align before taking weight. Limit seated gaze around the seat heading and keep the eye clear of the collar.
+- Read control contacts from the final rendered rigid transforms. Preserve reach and occupancy through head and camera changes. Validate each hull independently. [Pilot stations](recherche-poste-pilote.md)
+- Bind reach and release to the occupied station. Verify the whole gesture from rest to grip and back. Keep the controls live, preserve manual look and release the station only after the hands clear it.
+- Cross a walkable station on one reversible path in the vehicle frame. Preserve the supported aisle position. Fit the eye, shoulders, hands and feet around the installed seat before transferring weight. Match the live eye at each change of controller and preserve camera history.
+- Drive the cockpit eye and upper body from one load response. Solve the limbs afterwards. Check the collar cut and the near plane at both gaze stops under opposing loads.
+- Check every close skin against the same metre-scale support and grip frames. Measure each finger pad and the intervening faces on the deformed player mesh. Recheck the whole gesture after a change of skin. [Player body](recherche-corps-premiere-personne.md)
+
 **Continuity across settlements**
 
 - Derive path ends from the walkable side and first manufactured tread of the placed model. Keep the centre line clear through the door.

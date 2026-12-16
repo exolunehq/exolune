@@ -15,6 +15,32 @@
 #include "ShipReflections.hlsli"
 #endif
 
+// Diffuse spill from the two rows of cabin lamps and the amber stair edges.
+// Bound it to the liner and stair well in the deployed ship's own frame.
+float3 ShuttleWalkLight(float3 p, float3 n, float3 v, float3 albedo, float metallic, float roughness)
+{
+    const float stair = smoothstep(3.35, 3.98, p.y);
+    const float floorZ = -1.24 + 0.09*smoothstep(2.45,3.38,p.y) - 0.784*max(p.y-4.0675,0.0);
+    const float width = lerp(1.25,0.59,smoothstep(-0.4,0.24,p.y)) - 0.18*stair;
+    const float mask = smoothstep(-4.05,-3.48,p.y) * (1-smoothstep(5.73,5.84,p.y))
+        * (1-smoothstep(width-.055,width,abs(p.x))) * smoothstep(floorZ-.19,floorZ-.035,p.z)
+        * (1-smoothstep(.70,.84,p.z)) * (1-stair*smoothstep(.14,.46,p.z-floorZ));
+    if (mask<=0) return 0;
+    const float3 f = lerp(.04,albedo,metallic);
+    float3 light=0;
+    [unroll] for (int side=-1;side<=1;side+=2) {
+        const float3 delta=float3(side*lerp(.34,.32,stair)-p.x,
+            clamp(p.y,-3.42,3.44)-p.y, .59-p.z);
+        const float3 l=normalize(lerp(delta,float3(side*.34-p.x,.1,floorZ+.22-p.z),stair));
+        const float falloff=1/(.64+dot(delta,delta)*.42);
+        const float lambert=saturate(dot(l,n)*.76+.24);
+        const float sheen=pow(saturate(dot(n,normalize(l+v))),lerp(64.,10.,roughness));
+        light+=(albedo*(1-.77*metallic)*(.065+.48*lambert)+f*(.078+.24*sheen))
+            * lerp(falloff,.42,stair);
+    }
+    return light * lerp(float3(1,.84,.68),float3(1,.54,.22),stair) * (mask*NightInstrumentGain());
+}
+
 struct Output
 {
     float4 radiance : SV_Target0; // alpha: distance (km), for the atmosphere and the temporal smoothing
@@ -122,6 +148,11 @@ Output PSMain(ShipPixel input)
     const float panelGain=dimmable?NightInstrumentGain():1.0;
     o.radiance = float4(sunLit + skyLit + panelGain*(instrumentEmission + glow * emission * (screen ? image : ShipImage(m.image[4], m.uv[4], input.uv, 1.0).rgb)),
                         length(input.pos) / 1000.0);
+    [branch] if (ShipShuttle() && shipAutomation.y>.5 && !screen) {
+        const float3 localN = float3(dot(n,shipModel[0].xyz),dot(n,shipModel[1].xyz),dot(n,shipModel[2].xyz));
+        const float3 localV = float3(dot(v,shipModel[0].xyz),dot(v,shipModel[1].xyz),dot(v,shipModel[2].xyz));
+        o.radiance.rgb+=ShuttleWalkLight(input.local,localN,localV,albedo,metallic,roughness)*occlusion;
+    }
     const float heat = EntryIntensity();
     if (heat > 0.002 && !screen && !navigatorDial && m.role != SHIP_ROLE_HOT) {
         const bool innerField = ShipNavigator() && m.role == 11;

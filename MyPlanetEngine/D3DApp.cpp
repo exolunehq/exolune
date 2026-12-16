@@ -3477,8 +3477,17 @@ void D3DApp::Draw() {
         // places the feet. Ordinary disembarkation still levels the horizon.
         const bool keepLook=mView==View::Free && !mSettings.tests.empty();
         const Vec3d look=mCamForward;
-        mStartWalking = false; ToggleWalking();
+        mStartWalking = false; ToggleWalking(true);
         if(keepLook && mView==View::Walk && fabs(Dot(look,mCamUp))<.992)mCamForward=look;
+        if(mStartSeated && mView==View::Walk){
+            // A route may start seated only via the live reach and occupancy checks.
+            UpdateCityDoors(0);
+            if(ToggleSeat()){
+                mSeatBlend=1;
+                mCamForward=Normalize(Rotate(mCamForward,mCamUp,mSeatYaw));
+            }
+        }
+        mStartSeated=false;
     }
 
     LARGE_INTEGER now;
@@ -3518,6 +3527,13 @@ void D3DApp::Draw() {
     mClock += dt;
     if (!mSettings.Automated() && mCine.empty() && !mFlightTake.Connected() && !mTransportMenu)
         AdvanceComputer(dt);
+    if (mCine.empty() && !mTransportMenu) {
+        if (mFlightTake.Connected() && mFlightTake.board) ToggleWalking();
+        // Keep the seat until both hands are clear. Recheck the hatch and
+        // ground on the exit frame. A failed transfer restores both grips.
+        if (TransportInView() && mPilotGrip.Advance(dt,mView==View::Cockpit && mTransport.CanWalk()))
+            BeginTransfer(false);
+    }
     const FlightPose flightBefore=FlightPoseNow();
     if (mCine.empty()) {
         if (mView == View::Walk) { if (!mComputerOpen) UpdateWalking(dt); }
@@ -3733,14 +3749,19 @@ void D3DApp::Draw() {
     mConstants->coordinateInfo.z = (mSettings.Automated() || mFlightTake.Connected()) ? 0u : 1u | (mView==View::Walk ? 2u : 0u)
         | (mAudioMuted || !mAudioReady ? 4u : 0u) | (mClock<mWalkNoticeUntil ? 8u : 0u)
         | (mView == View::Free ? unsigned(mCameraMode) << 4 : 0u) | (RadioAvailable()?64u:0u)
-        | (TransportInView() && !mTransport.CanWalk() ? 128u : 0u) | (mClock<mMissionFarUntil ? 256u : 0u)
-        | (mView==View::Walk && mDoorCity && mDoorState!=UINT(-1) ? 512u : 0u)
+        | ((TransportInView() && !mTransport.CanWalk()) || (OnShuttle() && !mCabin.pilot && !mTransfer.active) ? 128u : 0u)
+        | (mClock<mMissionFarUntil ? 256u : 0u)
+        | (mView==View::Walk && ((mDoorCity && mDoorState!=UINT(-1)) || mCabin.door) ? 512u : 0u)
         | (mDoorTargetOpen ? 1024u : 0u) | (mDoorSliding ? 2048u : 0u)
         | (mHelmetWorn ? 4096u : 0u)
-        | (mSeatAvailable || mSeated ? 8192u : 0u) | (mSeated ? 16384u : 0u);
+        | (mSeatAvailable || mSeated ? 8192u : 0u) | (mSeated ? 16384u : 0u)
+        | (mCabin.pilot ? 32768u : 0u)
+        | (mTransfer.active || mPilotGrip.leaving ? 65536u : 0u);
     if (mView==View::Walk) {
-        const unsigned surface=CurrentFootContact().Primary();
-        mConstants->coordinateInfo.w=surface<FootContact::Count?surface+1:0;
+        const auto contact=CurrentFootContact();
+        const unsigned surface=contact.Primary();
+        mConstants->coordinateInfo.w=contact.deck!=FootDeck::Natural ? FootContact::Count+unsigned(contact.deck)
+                                   : surface<FootContact::Count?surface+1:0;
     }
     if (mCoordinates) {
         const bool orbit = mView == View::Free && mCameraMode != CameraMode::Free;
@@ -3809,7 +3830,7 @@ void D3DApp::Draw() {
     const bool terrainTemporalAllowed = mHistoryValid && mTerrainHistoryValid && !mTerrainFullMode
         && Dot(Normalize(mSunDir), mPrevTerrainSunDir) > 0.999999 && Length(move) < terrainMoveMax
         && !(shipDrawn && clearance < 2000.0 && Length(mShipPos - mPrevShipPos) > 0.02)
-        && !mCharacters.Visible();
+        && (!mCharacters.Visible() || mView==View::Walk || (mView==View::Cockpit && V9PilotAvailable()));
     const Vec3d axes[3] = { faceX, faceY, faceZ };
     XMFLOAT4X4 toPrevious = {};
     for (int i = 0; i < 3; ++i)
@@ -4183,7 +4204,8 @@ void D3DApp::Draw() {
         XMStoreFloat3(&sunFace, toLocal(mSunDir));
         const bool shuttleValid = shipDrawn && mShip.HasTransportRig();
         const bool boardingReady = shuttleValid && mTransport.phase == TransportEquipment::Phase::Parked
-            && mTransport.position[TransportEquipment::Hatch] >= 0.96 && MissionBoardingCalled();
+            && mTransport.position[TransportEquipment::Hatch] >= 0.96 && MissionBoardingCalled()
+            && !(mCabin.seat>=0 && (mSeated || mSeatBlend>0));
         mGameplay.Advance(Gameplay::SequenceId::ShuttleBoarding, charDt, boardingReady);
         mGameplay.Advance(Gameplay::SequenceId::ShuttleDisembark, charDt, boardingReady);
         const auto& boardState = mGameplay.State(Gameplay::SequenceId::ShuttleBoarding);
@@ -4195,13 +4217,14 @@ void D3DApp::Draw() {
         if (shuttleValid) {
             seq.shuttleValid = true;
             seq.cockpitCamera = (mView == View::Cockpit);
+            seq.playerPilot = (TransportInView() || mTransfer.active || (mView==View::Walk && mMission.Active())) && V9PilotAvailable();
             seq.pos = mShipPos;
             seq.left = Cross(mShipForward, mShipUp);
             seq.back = mShipForward * -1.0;
             seq.up = mShipUp;
         }
         mCharacters.Update(charDt, mHistoryValid, mCamPos, faceX, faceY, faceZ, view * proj, sunFace,
-                           mClientWidth, mClientHeight, mCity, seq);
+                           mClientWidth, mClientHeight, mCity, seq, PlayerFrame());
         const auto prog = mCharacters.SequenceState(Gameplay::SequenceId::ShuttleBoarding);
         if (mGameplay.SyncProgress(Gameplay::SequenceId::ShuttleBoarding, prog.done, prog.total)) {
             if (TransportInView())
@@ -4210,7 +4233,7 @@ void D3DApp::Draw() {
         }
         if (mCharacters.Visible()) {
             XMStoreFloat4x4(&mConstants->charSunShadow, XMMatrixTranspose(mCharacters.Shadow()));
-            mConstants->charShadowInfo = { 1.0f, 1.0f / float(Characters::ShadowSize), 0.0f, 0.0f };
+            mConstants->charShadowInfo = { 1.0f, 1.0f / float(Characters::ShadowSize), Characters::ShadowReachM(), 0.0f };
         } else {
             XMStoreFloat4x4(&mConstants->charSunShadow, XMMatrixIdentity());
             mConstants->charShadowInfo = { 0.0f, 1.0f / float(Characters::ShadowSize), 0.0f, 0.0f };
@@ -6649,6 +6672,8 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_KEYDOWN: {
         if (lParam & (1 << 30)) break; // ignore auto-repeat
+        if (mTransfer.active && (wParam==VK_TAB || wParam==VK_BACK || wParam==VK_SPACE ||
+                                 wParam=='7' || wParam==VK_NUMPAD7)) return 0;
         if ((wParam == VK_F5 || wParam == VK_F6) && (GetKeyState(VK_SHIFT) & 0x8000)) {
             mYearDay = PlanetYear::StepMonth(mYearDay, wParam == VK_F6 ? 1 : -1);
             mOrbitalSun = true;
@@ -6701,6 +6726,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
         }
         const WPARAM equipmentKey = wParam>=VK_NUMPAD2 && wParam<=VK_NUMPAD6 ? wParam-VK_NUMPAD0+'0' : wParam;
+        if ((wParam=='7' || wParam==VK_NUMPAD7) && mCabin.seat>=0 && (mSeated || mSeatBlend>0)) return 0;
         if (MissionKey(wParam)) return 0; // a mission's checklist takes or refuses its own commands first
         if (wParam=='L' && TransportInView()) {
             if (mComputerPilot.mode!=FlightComputer::Mode::Manual) CancelComputer("manual_control");
@@ -6730,7 +6756,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (wParam == 'J') ToggleWalking();
         if (wParam == 'Y') ToggleAudio();
         if (wParam == VK_RETURN) RequestRadio();
-        if (wParam == 'E' && mView == View::Walk && !mComputerOpen) { if (ToggleSeat() || ToggleNearbyDoor()) return 0; }
+        if (wParam == 'E' && mView == View::Walk && !mComputerOpen && UseWalkAction()) return 0;
         if (wParam == VK_SPACE && mView == View::Walk) mWalkJump = true;
         if (wParam == 'H' && mView == View::Walk) mWalkBob = !mWalkBob;
         if ((wParam=='0' || wParam==VK_NUMPAD0) && mView==View::Walk) { mHelmetWorn=!mHelmetWorn; return 0; }
@@ -6738,6 +6764,8 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (wParam == 'G') mMeshFrozen = !mMeshFrozen; // diagnostic: the mesh stops following the camera
         if (wParam == 'R' && mView == View::Free) mFaceted = !mFaceted; // compare with the faceted shading
         if (wParam == 'R' && mView != View::Free) {
+            if(mTransfer.active){mTransfer.targetYaw=mTransfer.targetPitch=0; return 0;}
+            mPilotGrip.glance=false;
             mHeadFree = mHeadKept = false;
             if (mComputerPilot.mode != FlightComputer::Mode::Manual) {
                 mRawDx = mRawDy = mHeadYaw = 0;
@@ -6850,6 +6878,8 @@ void D3DApp::ParkTransportAtSpaceport(bool resetHatch) {
 
 // The transport at rest on `ground`, gear down and engines off, on any body.
 void D3DApp::ParkTransport(Vec3d ground, Vec3d localUp, Vec3d flatFwd, bool resetHatch) {
+    mCabin={};
+    mTransfer={};
     mShip.ResetSurfaceWeather();
     mShipUp = localUp;
     mShipForward = flatFwd;

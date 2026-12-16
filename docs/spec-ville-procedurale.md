@@ -16,6 +16,7 @@
 - The settlement is finite. Global streaming is separate work. The [city history](log/ville-procedurale-historique.md) records the original neutral kit and exterior review.
 - Keep the original building geometry and authored contact proxies. For large structures without proxies, split LOD0 into reachable upper faces and barriers within the collision budget. Use the same finishing faces for [footsteps](spec-marche-ambiances.md#foot-contacts).
 - Fit the seat surface from the median top of a 21 cm patch. The visible cushion scales with the prop. Eye clearance follows the player.
+- Keep the authored front on a single chair or straight row. For a curved row, sample both shin corridors on the LOD0 contact grid towards the opening. Use the fitted front for reach, posed knees and seated view.
 - Static crowd waypoints are neighbourhood hints. Reserve the nearest free public place with leg clearance before fitting other standing positions and walking loops. Omit a seated pose when no place remains. Ship sequences keep their own moving coordinate frame.
 - Art and performance acceptance remain false until reviewed for the exact bank.
 - The approved braided-archipelago plan has 23 sectors and three stations. Exact model and placement counts belong to the current external production report.

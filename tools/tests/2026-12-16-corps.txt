@@ -1,0 +1,12 @@
+Bottes au repos puis en marche | 562.823 -11.0041058109 63.6786290966 79 45.00 sol-fixe marche | -2.9970 39.6811
+Face au banc - E puis regarder en bas | 490.879 -11.0057961550 63.6854844322 44 0.00 sol-fixe marche | -2.9970 39.6811
+Assis - banc à accoudoir | 490.879 -11.0057961550 63.6854844322 69 0.00 sol-fixe assis | -2.9970 39.6811
+Assis - banc à lattes | 490.879 -11.0058521673 63.6855245111 78 120.00 sol-fixe assis | -12.4970 -14.3189
+Assis - canapé du salon | 401.409 -10.9975455234 63.6907973930 68 -61.11 sol-fixe assis | -2.9970 39.6811
+Assis - fauteuil du hall | 562.903 -11.0039139759 63.6787556741 74 -47.08 sol-fixe assis | -2.9970 39.6811
+Montée du quai | 562.653 -11.0035196608 63.6792262336 55 45.00 sol-fixe marche | -2.9970 39.6811
+Descente au second quai | 564.835 -11.0031005078 63.6796532411 65 45.00 sol-fixe marche | -2.9970 39.6811
+Galerie - pas de côté | 567.313 -11.0038936495 63.6788322928 72 -135.00 sol-fixe marche averse | -2.9970 39.6811
+Jardin - marcher et courir | 407.678 -10.9971740621 63.6781835891 76 82.55 sol-fixe marche | -2.9970 39.6811
+Hall - reculer et pivoter | 562.903 -11.0039794033 63.6787397545 78 14.50 sol-fixe marche averse | -2.9970 39.6811
+Terminal - place occupée | 562.813 -11.0036992620 63.6792712566 18 114.94 sol-fixe marche | -2.9970 39.6811

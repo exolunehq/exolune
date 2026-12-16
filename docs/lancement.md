@@ -85,7 +85,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours to
 - Roll the wheel down to zero or tap Down or X to brake to a powered hover. The retro jets slow the shuttle, then the main grilles turn down and the ventral jets stabilize it. Space and Ctrl change height. Release to hold position. Advance the wheel to fly on.
 - In vacuum, zero allows an inertial coast. Up gives full thrust while held. Hold X or Down to stop. With the gear down below 120 m, Space and Ctrl also control manual landing on the Moon.
 - L initiates automatic landing below 5 km and 1,200 km/h ground speed. The shuttle levels, brakes, deploys the gear and descends. It searches nearby when the surface is wet or too steep. L returns control in flight.
-- After touchdown the hull locks to the surface. Mouse movement controls the camera. J disembarks once the rear stair is fully open. J boards again.
+- After touchdown the hull locks to the surface. Mouse movement controls the camera. Once the rear stair is fully open, J stands the pilot in the aisle. Turn back and press E to resume piloting, or walk out. J remains available for direct boarding from outside.
 - L from park closes the stair before liftoff and establishes a hover 8 m above the pads. L during closure cancels departure. F4 and F7 start parked. F10 and F11 start airborne over the plain and Moon 1.
 - At F7 press L to see the two side grilles discharge straight down during takeoff. At F8 hold Up for aft exhaust, Space for downward exhaust, or both for diagonal exhaust. X brakes in orbit. F9 shows the attitude outlets during lunar roll and lateral translation. Use Tab for the exterior view.
 - Automatic wings open at 150 km/h indicated and retract at 90 km/h indicated. Between these speeds they keep their previous state. Vacuum, 1,340 km/h indicated or 48% entry heat engages protection. In supporting air it releases below 1,140 km/h and 22% heat. The automatic landing and departure sequences also stow the wings.
@@ -102,7 +102,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours to
 
 - Run `tools\tests\check_mission.ps1` first. It checks the mission's state on the CPU, without the engine.
 - A `mission=<id>` row parks the shuttle on its departure pad with the pilot at the ramp's foot. `cockpit` seats the pilot. `v=<m/s>` starts en route. `depart=` and `vers=` replace a pad with `latitude,longitude[,heading[,altitude]]`.
-- Departure checklist: J boards within 14 m of the shuttle, 7 calls the passengers, 5 closes the ramp, 8 prepares the cabin, 9 starts the engines, Enter asks for clearance, L takes off. A command out of turn is refused.
+- Walk the stair. Use E at the door and again at the pilot station. J from outside within 14 m also boards. Continue with 7 to call the passengers, 5 to close the ramp, 8 to prepare the cabin, 9 to start the engines, Enter to request clearance and L to take off.
 - In flight, read the navigation glass. Bring the gold diamond to the centre. Brake with X while `FREIN` is lit. Press L once `AUTO L` is lit, then 5 to open the ramp.
 - F1 and F2 depart from the regolith beside lunar Aire 1, on foot and seated. F3 departs from Aire 1 itself and needs a bank with a free pad. F4 to F6 start en route, on approach and on final. F7 and F8 fly the return. F9 and F10 check that nothing changes without a mission.
 - Pass the Exolune bank, the lunar bank and the character bank. The route's header lists the last known paths.
@@ -167,6 +167,23 @@ python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs
 - **`-Build`,** **`-NoLaunch`:** build, then do not open.
 - **`-Parcours <fichier>`:** the “Tests” palette, one button per line and F1 to F12; defaults to `tools\tests\vues.txt`. Line format: `libellé | alt lat lon tangage cap [vue] | lat lon du soleil`, with an optional view name from `MYPLANETENGINE_VIEW`; without it, the game render. The fields are label, altitude, latitude, longitude, pitch, heading, optional view, and sun latitude and longitude.
 - Add `sol-fixe` after the heading to keep a terrain landmark at its geographic coordinates while the weather moves.
+- Use `assis` to request a seated walking start. The normal interaction must find a supported, free seat within reach. If it cannot, the walker stays at the approach. The authored pitch remains available for close review.
+- Start the [V9 transfer route](../tools/tests/2026-12-16-geste-v9.txt) with `-Parcours tools\tests\2026-12-16-geste-v9.txt -DepartTest 1 -ModeleVaisseau navette -Camera cockpit`.
+  - F1 starts at the lunar controls. Press J. Watch the lever lift and the feet turn with the knees. Turn back towards the nose and press E. Check that the right hand reaches during the descent and the left follows the lever without stopping on the thighs.
+  - F2 starts at the Exolune controls. Look sideways and press J. Press J again beside the chair. Check that the view follows the same arc back to the controls. Try R to recentre.
+  - F3 and F4 begin outside. Walk up the stair, use E at the door and approach the pilot seat off centre. Reverse with E halfway through the sidestep. Check an empty passenger chair on the way.
+  - F5 checks that J stays locked in flight. F6 checks standing up from a city bench.
+- Start the [walkable V9 route](../tools/tests/2026-12-16-cabine-v9.txt) with `-Parcours tools\tests\2026-12-16-cabine-v9.txt -DepartTest 1 -ModeleVaisseau navette -Camera cockpit`.
+  - F1 starts on the Moon. Hold forward to climb. Stop at the closed door. Press E and watch the leaves separate. Continue along the centre.
+  - F2 starts on the Exolune apron. Before calling passengers, look sideways from the aisle at a free chair. E sits down. Look at the boots, then stand with E. Approach the pilot seat looking forward. E takes the controls.
+  - F3 and F4 start at the controls. Press J and let the hands release. Walk aft, open the door from the cabin and descend. Turn around and board again.
+  - F5 checks the in-flight lock. F6 checks the city bench.
+- Start the [V9 and seating route](../tools/tests/2026-12-16-pilote-v9.txt) with `-Parcours tools\tests\2026-12-16-pilote-v9.txt -DepartTest 1 -ModeleVaisseau navette -Camera cockpit -Resolution fenetre`. Use the V9 and crew banks.
+  - F1 replays the seated reach. Let the pilot look down or move the mouse to take over. Press J to stand in the aisle. Turn back towards the pilot seat and press E to reboard. During release J reverses the movement.
+  - F2 starts in flight. Hold right mouse to look down and fully right. Hold Up and Shift, release both, then brake with X. Repeat to the left. Check the collar edge and both grips. Release to work the stick with the mouse and the left lever with the wheel. R recentres. H toggles free look.
+  - F3 starts at pad 43 in daylight. Look right during the reach, then left while releasing with J. F4 starts beside the lunar shuttle for J. F5 approaches the Moon.
+  - F6–F9 start beside two benches, a sofa and a chair. Press E to sit. F10–F12 start seated. Check the head stops and use E or a movement key to stand.
+- [First-person route](../tools/tests/2026-12-16-corps.txt) starts with `-Parcours tools\tests\2026-12-16-corps.txt -DepartTest 1 -Camera libre -Resolution fenetre`. Use F2 for manual seating with E and F3–F6 for seated starts.
 - Add `averse` for a local rain test with clouds enabled. The minimum rain fraction is 0.85 within 180 m. The override fades by 250 m and ends on the next unmarked row. Sky lighting stays live.
 - The [garden route](../tools/tests/2026-12-15.txt) and [boarding and seating route](../tools/tests/2026-12-16.txt) use the default city bank. Launch with `-Camera libre -DepartTest 1 -Resolution fenetre`. Use `-Ville` for a separate [review bank](../tools/city/README.md#pedestrian-review-bank).
 - On the boarding route, walk forward at F1 to climb to the shuttle and at F2 to descend the other platform. F3 and F4 have occupied benches. At F5–F7 and F11, use E to sit or stand. Compare the rain outside at F8, the door at F9, the hard floor at F10 and timber upstairs at F12. Use 0 on foot to toggle the helmet.

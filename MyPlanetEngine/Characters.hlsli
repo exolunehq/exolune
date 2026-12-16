@@ -8,13 +8,16 @@ cbuffer CharFrame : register(b2)
     float4x4 charShadow;    // face-local camera-relative -> character local shadow clip space (transposed)
     float4   charScreen;    // xy: render target dimensions, z: 1/shadowSize, w: actorCount
     float4   charShadowBox; // xyz: shadow volume centre in face-local, w: enabled (0 or 1)
+    float4   charPilotPanel; // xyz: display centre in face-local, w: enabled
+    float4   charFingers[40]; // two hands, five fingers, four points per finger
+    float4   charGrips[4];
 };
 
 cbuffer CharDraw : register(b3)
 {
     uint charBaseVertex;
     uint charActorIndex;
-    uint charDrawPad0;
+    uint charLocalView; // owner colour draw only
     uint charDrawPad1;
 };
 
@@ -88,6 +91,7 @@ struct CharPixel
     float3 skinX      : TEXCOORD7;
     float3 skinY      : TEXCOORD8;
     float3 skinZ      : TEXCOORD9;
+    float4 handFinish : TEXCOORD10; // skin, nail bed, knuckles, tendons
 };
 
 struct CharDualQuat

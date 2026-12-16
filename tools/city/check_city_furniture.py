@@ -6,6 +6,8 @@ import tempfile
 from check_batch_walk import PREFIX, ROOT, compile_cpu_probe
 
 CHECK = r"""
+#include "SeatMotion.h"
+
 int wmain(int argc, wchar_t** argv) {
     if(argc!=2&&argc!=3)return 2;
     const std::wstring folder=argv[1];
@@ -95,7 +97,9 @@ int wmain(int argc, wchar_t** argv) {
         if(shape.seats.empty()||seen[a.model]>=4)continue;
         for(const auto& seat:shape.seats){
             const double x=a.x+a.scale*(seat.x*a.c-seat.y*a.s),y=a.y+a.scale*(seat.x*a.s+seat.y*a.c);
-            const double fx=a.s,fy=-a.c;
+            const auto pose=city.SeatAt(a,seat);
+            const double fx=pose.forward.x,fy=pose.forward.y;
+            if(fabs(std::hypot(fx,fy)-1.)>1e-5)return 21;
             bool ok=false;
             for(double angle:{0.,.67,-.67,1.35,-1.35}){
                 const double dx=fx*cos(angle)-fy*sin(angle),dy=fy*cos(angle)+fx*sin(angle);
@@ -126,10 +130,10 @@ int wmain(int argc, wchar_t** argv) {
         return 7;
     }
     std::cout<<found<<" seated approaches with collision, support and return space. "<<city.mSolids.size()<<" solids.\n";
-    int id,action;
+    int id,action,weather;
     double x,y,z,fx,fy;
     bool valid=true;
-    while(std::cin>>id>>x>>y>>z>>fx>>fy>>action){
+    while(std::cin>>id>>x>>y>>z>>fx>>fy>>action>>weather){
         double floor=z-1.68;
         const bool support=city.Surface(x,y,floor,floor,.6);
         const XMFLOAT3 look={float(fx),float(fy),0};
@@ -140,8 +144,41 @@ int wmain(int argc, wchar_t** argv) {
         const auto cover=city.UpdateWeather({float(x),float(y),float(floor+1.68)},1.f);
         printf("F%d city support %d floor %.3f action %d target %.3f %.3f roof %.2f room %.2f\n",
                id,support,floor,actual,seat.eye.x,seat.eye.y,cover.x,cover.y);
-        if((id==8&&cover.x>.15f)||(id>=9&&cover.x<.85f)||(id>=10&&cover.y<.5f))valid=false;
+        if(weather&&((id==8&&cover.x>.15f)||(id>=9&&cover.x<.85f)||(id>=10&&cover.y<.5f)))valid=false;
         if(action!=0&&(!support||action!=actual))valid=false;
+        if(!weather && action==1 && seat.found){
+            // Exercise the same front approach and optional armrest turn
+            // as the live interaction, with the original chair solid.
+            auto clear=[&](Vec3d a,Vec3d b){
+                double tx=b.x,ty=b.y;
+                if(city.ResolveMovement(a.x,a.y,tx,ty,floor))return false;
+                const int count=std::max(1,int(std::ceil(Length(b-a)/.20)));
+                for(int i=1;i<=count;++i){
+                    const Vec3d p=a+(b-a)*(double(i)/count);
+                    double z;
+                    if(!city.Surface(p.x,p.y,floor,z,.27)||std::abs(z-floor)>.26)return false;
+                }
+                return true;
+            };
+            Vec3d corner,front;
+            if(!SeatMotion::Fit({x,y,0},{seat.contact.x,seat.contact.y,0},
+                                {seat.forward.x,seat.forward.y,0},clear,corner,front) ||
+               !clear(front,corner)||!clear(corner,{x,y,0})){
+                std::cerr<<"F"<<id<<" no clear seated round trip\n";
+                valid=false;
+            }
+            for(float side:{-.15f,.15f}){
+                const double bx=seat.contact.x+.60*seat.forward.x-side*seat.forward.y;
+                const double by=seat.contact.y+.60*seat.forward.y+side*seat.forward.x;
+                for(UINT i:city.FurnitureAt(bx,by)){
+                    const auto& item=city.mSolids[i];
+                    if(city.FurnitureDistance(item,bx,by,floor)<.065*.065){
+                        std::cerr<<"F"<<id<<" shin in "<<city.mModels[item.model].name<<"\n";
+                        valid=false;
+                    }
+                }
+            }
+        }
         for(UINT index:city.FurnitureAt(x,y)){
             const auto& item=city.mSolids[index];
             if(city.FurnitureDistance(item,x,y,floor)<.21*.21){
@@ -211,6 +248,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bank", type=Path)
     parser.add_argument("--route", type=Path, help="Check walking spawns on the immersion route")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--body-route", action="store_true", help="Check free and seated player views without the weather sequence")
+    mode.add_argument("--seating-route", action="store_true", help="Require a reachable seat on every walking or seated row")
     parser.add_argument("--actors", type=Path, help="Check static sit requests against CHRPLC1 placements.bin")
     parser.add_argument("--parent", type=Path, help="Compare the original furnished library")
     args = parser.parse_args()
@@ -223,14 +263,17 @@ def main():
         lat,lon = json.loads((args.bank / "layout.json").read_text(encoding="utf-8"))["anchor"]
         for n,row in enumerate(args.route.read_text(encoding="utf-8-sig").splitlines(),1):
             values = row.split("|")[1].split()
-            if "marche" not in values:
+            if "marche" not in values and "assis" not in values:
                 continue
             z,a,b,_,heading = map(float,values[:5])
             x = math.radians(b-lon)*6378000*math.cos(math.radians(lat))
             y = math.radians(a-lat)*6378000
             heading = math.radians(heading)
-            action = {5:1,6:1,7:1,9:2,11:1}.get(n,0)
-            checks.append(f"{n} {x} {y} {z} {math.sin(heading)} {math.cos(heading)} {action}")
+            if args.body_route or args.seating_route:
+                action = int(args.seating_route or "assis" in values)
+            else:
+                action = {5:1,6:1,7:1,9:2,11:1}.get(n,0)
+            checks.append(f"{n} {x} {y} {z} {math.sin(heading)} {math.cos(heading)} {action} {int(not (args.body_route or args.seating_route))}")
     city = (ROOT / "MyPlanetEngine/City.cpp").read_text(encoding="utf-8-sig")
     source = (
         PREFIX + "#include <algorithm>\n"

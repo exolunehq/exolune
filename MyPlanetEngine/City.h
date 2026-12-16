@@ -121,7 +121,7 @@ private:
         }
     };
     struct Placement { UINT model;Instance instance;UINT firstDoor=0,doorCount=0; };
-    struct Cushion { float x,y,z=0; };
+    struct Cushion { float x,y,z=0,frontX=0,frontY=-1; };
     struct ContactShape {
         static constexpr float Cell=.07f;
         int width=0,height=0;

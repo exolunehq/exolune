@@ -13,8 +13,10 @@ _STATE = struct.Struct("<25d")
 _INPUT = struct.Struct("<10d")
 
 
-def record(executable, directory, pilot, environment, radio_meter=None, translation=None):
-    """Run one live flight. Optional translation(state) returns signed (strafe right, lift up)."""
+def record(executable, directory, pilot, environment, radio_meter=None, translation=None, board=None):
+    """Run one live flight. translation(state) returns (strafe, lift). board(state) sends a J pulse."""
+    if board and not translation:
+        translation = lambda state: (0.0, 0.0)
     directory = Path(directory).resolve()
     directory.mkdir(exist_ok=False, parents=True)
     executable = Path(executable).resolve()
@@ -32,6 +34,8 @@ def record(executable, directory, pilot, environment, radio_meter=None, translat
                     extras = ["rxLevel"] if radio_meter or translation else []
                     if translation:
                         extras += ["strafe", "lift"]
+                    if board:
+                        extras.append("board")
                     suffix = struct.Struct("<" + "d" * len(extras))
                     rows.writerow(INSTRUMENTS + CONTROLS + extras)
                     pts.write("# timestamp format v2\n")
@@ -45,6 +49,8 @@ def record(executable, directory, pilot, environment, radio_meter=None, translat
                         if translation:
                             side, lift = translation(state)
                             values.extend((side, lift))
+                        if board:
+                            values.append(float(board(state)))
                         connection.send_bytes(_INPUT.pack(*controls) + suffix.pack(*values))
                         rows.writerow((*state, *controls, *values))
                         elapsed += state[1]

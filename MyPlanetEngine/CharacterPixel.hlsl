@@ -4,6 +4,7 @@
 #include "Planet.hlsli"
 #include "PlanetSettings.hlsli"
 #include "Atmosphere.hlsli"
+#include "SceneExposure.hlsli"
 #include "PlanetMap.hlsli"
 #include "FoliageSequence.hlsli"
 #include "Characters.hlsli"
@@ -94,6 +95,92 @@ void SampleOilTriplanar(int texIdx, float3 pChar, float3 nChar, float scale,
     paintV = sXY.a * bw.z + sZY.a * bw.x + sXZ.a * bw.y;
 }
 
+// A metric surface gradient from a height field, including on the fingers
+// whose new topology has no source texture chart. Suppress grazing singularities.
+float3 HandGradient(float3 dx, float3 dy, float3 n, float2 dh)
+{
+    const float3 tx = cross(dy, n), ty = cross(n, dx);
+    const float det = dot(dx, tx);
+    return (dh.x * tx + dh.y * ty) * sign(det) / max(abs(det), 1e-10);
+}
+
+// Project a nearby phalanx into the hemisphere above this patch of skin.
+// The major radius vanishes behind the surface and outside the hand.
+float FingerOcclusion(float3 p, float3 n, float4 a, float4 b)
+{
+    const float3 axis = b.xyz - a.xyz;
+    const float t = saturate(dot(p-a.xyz,axis) / max(1e-8,dot(axis,axis)));
+    const float3 d = a.xyz + t*axis - p;
+    const float r = lerp(a.w,b.w,t);
+    const float d2 = max(1.e-6, dot(d,d));
+    const float horizon = saturate((dot(d,n) + 0.30*r) * rsqrt(d2));
+    return horizon * saturate(r*r/d2) * saturate(1.0 - d2*260.);
+}
+
+float HandOcclusion(float3 p, float3 n, uint side)
+{
+    float blocked = 0;
+    [loop] for (uint i=0; i<5; ++i) {
+        const uint b = 20*side+4*i;
+        // Avoid counting the same joint twice at the end of a shaft.
+        float shade = 0;
+        [unroll] for (uint k=0; k<3; ++k)
+            shade = max(shade, FingerOcclusion(p,n,charFingers[b+k],charFingers[b+k+1]));
+        blocked += shade;
+    }
+    if (charPilotPanel.w > 0.5)
+        blocked += 1.15*FingerOcclusion(p,n,charGrips[2*side],charGrips[2*side+1]);
+    return max(0.35, rcp(1.0 + 1.28*blocked));
+}
+
+// Close hand finish. The crew skin, nails and regenerated finger rings share
+// one rest-space field. Sizes are in metres. The returned height moves only
+// the shading normal and leaves the measured control contacts unchanged.
+float HandMaterial(float3 p, float3 restN, float pixel, float4 masks, float3 edge,
+                   float skin, float nail, inout float3 albedo, inout float rough, inout float ao)
+{
+    const float side = sign(p.x);
+    const float3 axis = normalize(float3(side * 0.30, -0.94, 0.18));
+    const float3 back = normalize(float3(side * 0.85, 0.49, 0.13));
+    const float palm = smoothstep(-0.2, 0.72, -dot(restN, back));
+    const float joint = saturate(masks.z);
+    const float tendon = saturate(masks.w);
+
+    // Low-frequency blood and pigment variation, then epidermal grain.
+    // Fade each band against the rest-space pixel footprint before it aliases.
+    const float3 fade = 1.0 - smoothstep(0.20, 0.65, pixel * float3(72., 265., 810.));
+    const float flush = (CelestialNoise(p * 72.) - 0.5) * fade.x;
+    const float grain = (CelestialNoise(p * 265.) - 0.5) * fade.y;
+    const float pores = (CelestialNoise(p * 810.) - 0.5) * fade.z;
+    // Short, broken creases follow the phalanges. Weighted by the knuckle
+    // envelope, they disappear across the nail and towards the wrist.
+    const float3 folds = p * 113. + axis * (dot(p,axis) * 295. + 0.50 * grain + flush);
+    const float fold = abs(CelestialNoise(folds) - 0.5);
+    const float crease = joint * (1.0 - smoothstep(0.02,0.18,fold)) *
+                         (1.0 - smoothstep(0.12,0.48,pixel * 408.));
+    const float rim = 4.0 * nail * (1.0 - nail);
+    // At a rounded fingertip the gradient turns down over the pad. Combine
+    // it with the outward normal so the pale edge stays on the distal rim.
+    const float3 outward = restN - edge / max(length(edge), 1.0);
+    const float end = smoothstep(0.72, 1.22, dot(axis, outward));
+    const float cuticle = rim * (1.0 - end);
+    const float freeEdge = end * smoothstep(0.31, 0.62, masks.y) * (1.0 - smoothstep(0.69, 1.0, masks.y));
+
+    // The base tone is measured in linear light on crew_lead. Let the palm
+    // catch more diffuse light and retain a little cool colour over tendons.
+    float3 colour = float3(0.49,0.218,0.132);
+    colour *= 1.0 + float3(0.05,0.10,0.10)*palm + float3(0.10,-0.072,-0.066)*joint
+            + float3(0.035,0.085,0.115)*tendon + float3(0.13,0.055,0.04)*flush
+            + 0.090*grain + 0.055*pores - 0.045*crease;
+    const float3 bed = float3(0.57,0.276,0.202) * (1.0 + 0.08*flush + 0.035*grain);
+    colour = lerp(colour, lerp(bed,float3(0.66,0.47,0.35),freeEdge), nail);
+    albedo = lerp(albedo, colour * (1.0 - 0.16*cuticle), skin);
+    ao = lerp(ao, 1.0 - 0.038*crease - 0.17*cuticle, skin);
+    rough = lerp(rough, lerp(0.57 + 0.055*palm + 0.095*grain + 0.075*pores, 0.39 + 0.035*grain, nail), skin);
+    const float relief = 0.00026*tendon + 0.000066*grain + 0.000035*pores - 0.000066*crease;
+    return skin * (lerp(relief, 0.00010, nail) - 0.000053*cuticle);
+}
+
 Output PSMain(CharPixel input)
 {
     const CharMaterial m = charMaterials[input.material];
@@ -148,8 +235,17 @@ Output PSMain(CharPixel input)
 
     const float3 v = normalize(-input.pos);
     float3 n = normalize(input.normal);
-    const bool back = dot(n, v) < 0.0;
-    if (back)
+    const float facing = dot(n, v);
+    const bool back = facing < 0.0;
+    const float3 posDdx = ddx(input.pos), posDdy = ddy(input.pos);
+    if (charLocalView != 0 && input.handFinish.x > 0.1) {
+        // A bent phalanx can rotate the interpolated normal past the
+        // silhouette inside a visible triangle. Ease back to the surface
+        // normal across that band instead of flipping the skin abruptly.
+        float3 surface = normalize(cross(posDdx, posDdy) + 1e-10);
+        if (dot(surface, v) < 0.0) surface = -surface;
+        n = normalize(lerp(surface, n, smoothstep(-0.15, 0.35, facing)));
+    } else if (back)
         n = -n;
 
     if (isPainterlyTripo)
@@ -161,8 +257,9 @@ Output PSMain(CharPixel input)
         const float paintBands = 0.36;
         const float termBreak  = 0.48;
         const float paintSmear = 0.15;
-        const float mattePaint = 0.94;
-        const float skinPaint  = 0.54;
+        const bool localView = charLocalView != 0;
+        const float mattePaint = localView ? 0.52 : 0.94;
+        const float skinPaint  = localView ? 0.0 : 0.54;
         const float coolShadow = 0.54;
 
         const float hs = max(m.extra.x, 0.5);
@@ -196,12 +293,18 @@ Output PSMain(CharPixel input)
                              * (1.0 - smoothstep(0.08 * hs, 0.105 * hs, ax));
         const float armZone = smoothstep(0.22 * hs, 0.30 * hs, ax) * (1.0 - smoothstep(1.08 * hs, 1.24 * hs, y));
         const float armSkinTone = smoothstep(0.03, 0.18, albedo.r - albedo.b) * smoothstep(0.01, 0.12, albedo.r - albedo.g * 0.85);
-        const float skinMask = saturate(max(faceBand, armZone * armSkinTone) * (1.0 - corneaMask));
+        // Grip skin extends around the fingers and into the shaded palm.
+        // Bone coverage survives very dark albedo and changes in skin tone.
+        const float skinMask = localView ? smoothstep(0.18, 0.80, input.handFinish.x)
+            : saturate(max(faceBand, armZone * armSkinTone) * (1.0 - corneaMask));
+        const float2 edgeD = float2(ddx(input.handFinish.y), ddy(input.handFinish.y));
+        const float edgeAA = min(0.42, 0.5 * length(edgeD));
+        const float nail = localView ? skinMask * smoothstep(0.34 - edgeAA, 0.66 + edgeAA, input.handFinish.y) : 0.0;
 
         const float nonProt = 1.0 - protMask;
         const float nonCornea = 1.0 - corneaMask;
         const float clothWeight = saturate(nonCornea * (1.0 - skinMask));
-        const float pStrength = nonProt * (clothWeight + skinMask * skinPaint);
+        const float pStrength = nonProt * (clothWeight + skinMask * skinPaint) * (localView ? 0.09 : 1.0);
 
         // Edge-preserving 5-tap directional brushstroke smoothing on ColorMap (zero cross-seam bleed).
         if (m.textures.x >= 0 && paintSmear > 0.01 && pStrength > 0.02)
@@ -230,14 +333,46 @@ Output PSMain(CharPixel input)
             }
         }
 
-        if (m.textures.y >= 0)
+        if (m.textures.y >= 0 && !(localView && skinMask >= 1.0))
         {
             const float3 t = normalize(input.tangent.xyz - n * dot(n, input.tangent.xyz) + 1e-6);
             const float3 b = cross(n, t) * input.tangent.w * (back ? 1.0 : -1.0);
             const float2 rawRg = charTextures[NonUniformResourceIndex(m.textures.y)].SampleGrad(charSampler, input.uv, uvDdx, uvDdy).rg * 2.0 - 1.0;
-            const float2 rg = rawRg * (m.pbr.z * lerp(1.0, 0.48, nonProt));
-            const float3 bump = float3(rg, sqrt(saturate(1.0 - dot(rawRg, rawRg))));
+            const float normalGain = localView ? 0.66 * (1.0 - skinMask) : 0.48;
+            const float2 rg = rawRg * (m.pbr.z * lerp(1.0, normalGain, nonProt));
+            const float3 bump = float3(rg, sqrt(saturate(1.0 - dot(localView ? rg : rawRg, localView ? rg : rawRg))));
             n = normalize(bump.x * t + bump.y * b + bump.z * n);
+        }
+
+        const float3 skinNormal = n;
+        if (localView) {
+            // A fine diagonal twill, anchored to the undeformed jacket and
+            // trousers. Integrate across the footprint so it fades in motion.
+            const float3 warp = float3(0.79, 0.50, -0.35);
+            const float3 weft = float3(-0.49, 0.86, 0.12);
+            const float2 thread = float2(dot(warp, input.restPos),dot(weft, input.restPos)) * float2(310, 245);
+            const float2 phase = thread * (2.0 * PI);
+            const float2 resolve = 1.0 - smoothstep(0.16, 0.59, fwidth(thread));
+            const float cloth = clothWeight * (1.0 - metal) * smoothstep(0.18, 0.26, y);
+            const float3 grain = warp * (resolve.x * sin(phase.x)) + weft * (resolve.y * sin(phase.y));
+            const float3 worldGrain = input.skinX * grain.x + input.skinY * grain.y + input.skinZ * grain.z;
+            n = normalize(n + worldGrain * (0.046 * cloth));
+            albedo *= 1.0 + dot(resolve,cos(phase)) * (0.041 * cloth);
+            rough = lerp(rough, 0.76, 0.56 * cloth);
+
+            float height = 0.0;
+            [branch] if (skinMask > 0.0) {
+                const float3 restN = normalize(input.restNormal);
+                const float3 edge = HandGradient(restDdx, restDdy, restN, edgeD);
+                const float size = sqrt(max(dot(restDdx,restDdx), dot(restDdy,restDdy)));
+                height = HandMaterial(input.restPos, restN, size, input.handFinish, edge,
+                                      skinMask, nail, albedo, rough, ao);
+                ao *= lerp(1.,HandOcclusion(input.pos,skinNormal,input.restPos.x<0 ? 1u : 0u),skinMask);
+                metal *= 1.0 - skinMask;
+            }
+            // Derivatives belong outside the material branch, including at a cuff.
+            const float3 slope = HandGradient(posDdx, posDdy, n, float2(ddx(height), ddy(height)));
+            n = normalize(n - slope * min(1.0, 0.20 / max(length(slope), 0.001)));
         }
 
         // Normal-map variance widens highlights as fine detail falls below a pixel (skip crisp wet cornea).
@@ -260,6 +395,17 @@ Output PSMain(CharPixel input)
         const float3 dNPerp = dNW - n * dot(n, dNW);
         const float facetAmp = brushFacet * pStrength * (1.0 - 0.75 * metal);
         const float3 nDiff = normalize(n + dNPerp * facetAmp);
+
+        // At arm's length preserve the normal map and separate dark fabric
+        // from the smoother leather. Use bind height so the finish follows
+        // the boots through a seated bend. Both keep scene light and shadow.
+        if (localView) {
+            const float boot = 1.0 - smoothstep(0.18, 0.26, y);
+            const float cloth = clothWeight * (1.0 - smoothstep(0.70, 0.95, y));
+            const float3 dye = lerp(float3(0.22,0.24,0.27), float3(0.29,0.19,0.105), boot);
+            albedo += dye * sqrt(max(0.0, albedo)) * cloth;
+            rough = lerp(rough, 0.47, boot * 0.80);
+        }
 
         // Matte gouache/oil roughness (high matte, zero plastic shine).
         rough = lerp(rough, clamp(lerp(rough, 0.91, 0.82 * mattePaint), 0.35, 0.96), pStrength * (1.0 - metal));
@@ -306,17 +452,18 @@ Output PSMain(CharPixel input)
         const float nh = saturate(dot(n, hv));
         const float vh = saturate(dot(v, hv));
 
-        // Self & peer shadows (local 0-35m map) + city building/canopy shadows + ship shadow.
+        // A submillimetre crease must not shift a centimetre-scale shadow lookup.
+        const float3 shadowN = localView ? lerp(n, skinNormal, skinMask) : n;
         float shadow = 1.0;
         if (charShadowBox.w > 0.5)
-            shadow *= SampleShadowPcf(charShadowMap, charShadow, input.pos, n, 0.025, 0.00055, charScreen.z);
+            shadow *= SampleShadowPcf(charShadowMap, charShadow, input.pos, shadowN, 0.025, 0.00055, charScreen.z);
         if (cityLandGrid.w > 0.5)
-            shadow *= SampleShadowPcf(cityShadowMap, citySunShadow, input.pos, n, 0.045, 0.00004, 1.0 / 4096.0);
+            shadow *= SampleShadowPcf(cityShadowMap, citySunShadow, input.pos, shadowN, 0.045, 0.00004, 1.0 / 4096.0);
         if (shipSphere.w > 0.0)
-            shadow *= SampleShadowPcf(shipShadowMap, shipSunShadow, input.pos, n, 0.03, 0.0004, 1.0 / 2048.0);
+            shadow *= SampleShadowPcf(shipShadowMap, shipSunShadow, input.pos, shadowN, 0.03, 0.0004, 1.0 / 2048.0);
 
         // Suppress plastic/glossy specular on ALL non-corneal, non-metallic painted surfaces.
-        const float specKeep = lerp(1.0, 1.0 - 0.96 * mattePaint, nonCornea * (1.0 - metal));
+        const float specKeep = lerp(1.0, 1.0 - 0.96 * mattePaint, nonCornea * (1.0 - metal)) + 0.29 * nail;
 
         const float alphaR = rough * rough;
         const float a2 = alphaR * alphaR;
@@ -331,10 +478,16 @@ Output PSMain(CharPixel input)
 
         // Diffuse: warm SkinDiffuseWrap driven by painterly brushstroke light on cheeks, nose, forehead & lips.
         const float3 diffLambert = albedo * (1.0 - metal) / PI * nl;
-        const float3 wrapRaw = SkinDiffuseWrap(dot(n, sun), 0.52);
+        // Broad dermal colour response with a little light through the thin
+        // finger edges. Keep that energy in the direct, cloud-shaded channel.
+        const float3 wrapRaw = SkinDiffuseWrap(dot(n, sun), lerp(0.52,0.22,nail));
         const float3 wrapPainted = SkinDiffuseWrap(ndlBrush, 0.52);
         const float3 skinToneCurve = lerp(wrapPainted, lerp(wrapPainted * 0.34, float3(1.05, 1.00, 0.93), nlStepped), 0.72 * paintBands);
-        const float3 diffSkin = albedo / PI * lerp(wrapRaw, skinToneCurve, skinPaint * nonProt);
+        float3 diffSkin = albedo / PI * lerp(wrapRaw, skinToneCurve, skinPaint * nonProt);
+        if (localView) {
+            const float edgeLight = (1.0 - nv) * (1.0 - nv) * saturate(-dot(sun,v)) * (1.0 - nail);
+            diffSkin += albedo / PI * float3(0.17,0.052,0.028) * edgeLight;
+        }
         const float3 diffEye = albedo / PI * max(nlPhys, saturate((dot(n, sun) + 0.35) / 1.35) * 0.45);
         float3 diffTerm = lerp(diffLambert, diffSkin, skinMask);
         diffTerm = lerp(diffTerm, diffEye, corneaMask);
@@ -366,6 +519,20 @@ Output PSMain(CharPixel input)
         float3 ambient = albedo * (1.0 - metal) / PI * hemiLight * totalAo * shadowTint * shadowLift;
         ambient += albedo * float3(0.14, 0.045, 0.02) / PI * hemiLight * 0.52 * totalAo * skinMask;
         ambient *= lerp(1.0, 1.12, corneaMask);
+        // Broad instrument spill, in metres and dimmed with the ship displays.
+        if (localView && charPilotPanel.w > 0.5) {
+            const float3 panel = charPilotPanel.xyz - input.pos;
+            const float radius2 = max(dot(panel, panel), 0.001);
+            const float3 panelDir = panel * rsqrt(radius2);
+            const float incidence = dot(n, panelDir);
+            const float wrap = saturate(0.55 + 0.45 * incidence);
+            const float gain = NightInstrumentGain() * 0.22 / (0.18 + radius2);
+            const float3 spill = float3(0.13, 0.17, 0.22) * gain * (1.0 + 0.54 * skinMask);
+            const float3 panelH = normalize(panelDir + v);
+            const float gleam = pow(saturate(dot(n,panelH)), lerp(14.,45.,nail));
+            const float diffuse = lerp(lerp(0.32,1.0,wrap), 0.35 + 0.77*saturate((incidence+0.38)/1.38), skinMask);
+            ambient += spill * (albedo * diffuse + gleam * (0.018 + 0.044*skinMask + 0.053*nail)) * totalAo;
+        }
 
         const float3 refl = reflect(-v, n);
         const float ru = dot(refl, up);

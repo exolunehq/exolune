@@ -2,6 +2,7 @@
 
 **Status**
 
+- The [first-person prototype](recherche-corps-premiere-personne.md) reuses the crew skeleton and skin in a dedicated player slot. It has independent animation, separate owner indices and a full shadow.
 - Architectural and state-of-the-art study completed on 2026-11-21.
 - Engine direction is decided: Exolune remains the single runtime engine, extended with modular MIT/zlib C++ libraries and offline authoring tools.
 - Primary human-base authoring is decided: **MPFB2 inside Blender** (free, CC0, Python-scriptable) paired with upgraded calibrated PBR skin and eye maps, with no Unreal Engine 5.6 dependency.

@@ -17,11 +17,13 @@ import finish_exterior as fittings
 import hullgrid
 from flight_ports import add_ports
 from flight_controls import add_controls
+from flight_door import add_cabin_door
 from thrusters import DUCT_DIR
 
 SOURCE_SHA = '0cf43af7664acc6534002f6c66a991fa10ab32a8f441e99ad4394143ca2c1b31'
 CLIPS = ('Ailes', 'Train', 'Aerofrein', 'Trappe_Arriere')
 CONTROLS = {'Manche': (0, 0, 1), 'Manette_Gaz': (1, 0, 0)}
+ARMREST = 95  # V9Armrest.h, after the two sliding door leaves.
 ROLES = {'NAV_Ecran_Nav': 1, 'NAV_Ecran_Vol': 2, 'NAV_Ecran_Systemes': 3, 'NAV_Tuyere_Coeur': 7}
 AXES = np.array(((1,0,0,0),(0,0,-1,0),(0,1,0,0),(0,0,0,1)), dtype=float)
 FPS = 24
@@ -156,7 +158,12 @@ def hull_vertices(points):
 def supports(vertex):
     hulls = []
     for slot in np.unique(vertex[:,14]):
-        pts = vertex[vertex[:,14]==slot,:3]
+        selected = vertex[:,14] == slot
+        # Keep the original static chunk boundaries. The internal armrest
+        # contributes no outer support and has its own articulated hull.
+        if slot == 0:
+            selected |= vertex[:,14] == ARMREST
+        pts = vertex[selected,:3]
         # Hulls of chunks have the same union support as their source points.
         pieces = [hull_vertices(block) for block in np.array_split(pts, max(1,(len(pts)+11999)//12000))]
         hull = hull_vertices(np.concatenate(pieces)).astype('<f4')
@@ -165,18 +172,48 @@ def supports(vertex):
     return struct.pack('<4sI',b'SUP2',len(hulls))+b''.join(hulls)
 
 
+def bind_armrest(vertex, indices):
+    """Keep the original port beam, pad, throttle pod and slot on their common hinge."""
+    faces = indices.reshape(-1, 3)
+    seat = vertex[:, 14] == ARMREST
+    ids, local = np.unique(faces[seat[faces[:, 0]]], return_inverse=True)
+    # The reviewed seat is a single node. Trace whole parts through UV and
+    # material seams without welding any render vertices. The outboard strip
+    # above the bearing intersects the four moving parts and no seat shell.
+    points, group = np.unique(vertex[ids, :3], axis=0, return_inverse=True)
+    triangles = group.ravel()[local.ravel()].reshape(-1, 3)
+    moving = (points[:, 0] > .27) & (points[:, 2] > -.80)
+    while True:
+        picked = moving[triangles]
+        boundary = picked.any(axis=1) & ~picked.all(axis=1)
+        if not boundary.any():
+            break
+        moving[triangles[boundary]] = True
+    arm = ids[moving[group.ravel()]]
+    if len(arm) != 847 or picked[:, 0].sum() != 1344:
+        raise ValueError('Unexpected V9 armrest topology')
+    vertex[seat, 14] = 0
+    vertex[arm, 14] = ARMREST
+
+
 def cook(source, destination):
     if hashlib.sha256(source.read_bytes()).hexdigest() != SOURCE_SHA:
         raise ValueError('Expected the reviewed v9 GLB')
     gltf, data = vsx.lire_glb(source)
     slots, clips = animation(gltf,data)
+    if max(slots.values()) + 2 >= ARMREST:  # Both elevons follow the rigid clips.
+        raise ValueError('V9 armrest pose slot is already occupied')
     # Write atomically. A failed cook must leave the installed transport playable.
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         scratch = Path(tmp)
         core = scratch/'base.vsx'
+        # Leave the index and middle fingers on the continuous rubber grip.
+        # The approved GLB has a separate decorative tab on the stick.
         vertex, indices = vsx.cuire(source,core,roles=ROLES,pivot_names=tuple(CONTROLS),
-                                     control_axes=CONTROLS,rigid_poses=slots)
+                                     control_axes=CONTROLS,rigid_poses={**slots, 'Siege_Pilote': ARMREST},
+                                     omit_primitives={('Manche', 'NAV_Metal_Sombre')})
         assert np.isfinite(vertex).all() and set(slots.values()) <= set(np.unique(vertex[:,14]))
+        bind_armrest(vertex, indices)
         raw = core.read_bytes()
         _,nv,ni,nd,nm,nimg = struct.unpack_from('<6I',raw,4)
         start = 28+nv*60+ni*4
@@ -208,6 +245,7 @@ def cook(source, destination):
         names = [m['name'] for m in gltf['materials']]
         vertex, indices, ports = add_ports(grid, vertex, indices, merged, names)
         vertex, indices, helm = add_controls(grid, vertex, indices, merged, names, slots)
+        vertex, indices = add_cabin_door(vertex, indices, merged, names)
         nv, ni = len(vertex), len(indices)
         canopy = fittings.cook_glass(vertex,indices,merged,material,transport=True)
         assert len(images)<=16
