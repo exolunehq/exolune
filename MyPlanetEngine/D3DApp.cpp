@@ -80,7 +80,8 @@ namespace
                              GalaxyCubeUav = GalaxyCubeSrv + 1,
                              SlopeLutSrv = GalaxyCubeUav + 1,
                              GardenSrv = SlopeLutSrv + 1,
-                             DescriptorCount = GardenSrv + 1 };
+                             WeaponSrv = GardenSrv + 1,
+                             DescriptorCount = WeaponSrv + Weapon::DescriptorCount };
     // Render target views: the back buffers, then the HDR image, the composite image, the two histories and the terrain's
     // sunlit part, for the clouds' shade.
     // Then the cloud temporal pass's fresh light and data, its two histories, light, data and offset each, and the light
@@ -588,6 +589,10 @@ void D3DApp::PlaceCamera(double latitude, double longitude, double pitchDown, do
     mStorm = {};
     mVisorWater = 0;
     mVisorRainReset = true;
+    HolsterWeapon(true);
+    mEmBallistics.Reset();
+    mEmVfx.Reset();
+    mPendingWeaponImpacts.clear();
     mAudio.ResetWorld();
 }
 
@@ -638,6 +643,19 @@ D3DApp::~D3DApp() {
 }
 
 bool D3DApp::Initialize() {
+    {
+        wchar_t spec[128] = {};
+        if (GetEnvironmentVariableW(L"MYPLANETENGINE_WEAPON_TEST", spec, _countof(spec)) > 0) {
+            std::wstring s(spec);
+            if (s.find(L"ads") != std::wstring::npos) mWeaponTestMode = 2;
+            else if (s.find(L"hip") != std::wstring::npos || s.find(L"fire") != std::wstring::npos || s.find(L"reload") != std::wstring::npos)
+                mWeaponTestMode = 1;
+            const size_t fp = s.find(L"fire=");
+            if (fp != std::wstring::npos) mWeaponTestFireLead = std::max(0, _wtoi(s.c_str() + fp + 5));
+            const size_t rp = s.find(L"reload=");
+            if (rp != std::wstring::npos) mWeaponTestReloadLead = std::max(0, _wtoi(s.c_str() + rp + 7));
+        }
+    }
     if (!mSettings.flightPipe.empty()) mFlightTake.Connect(mSettings.flightPipe);
     if (!InitWindow()) return false;
     if (!InitDirect3D()) return false;
@@ -2310,16 +2328,6 @@ bool D3DApp::InitDirect3D() {
     mDome.Initialize(md3dDevice.Get(), HdrFormat, SunFormat, Ship::OverlayFormat, DXGI_FORMAT_D32_FLOAT);
     mTrail.Initialize(md3dDevice.Get(), Ship::OverlayFormat, DXGI_FORMAT_D32_FLOAT);
     LoadShuttleTraffic();
-    {
-        char spec[512] = {};
-        if (GetEnvironmentVariableA("MYPLANETENGINE_DOME", spec, sizeof(spec)) > 0)
-            for (const char* at = spec; at && mDomes.size() < Dome::Count; at = strchr(at, ';') ? strchr(at, ';') + 1 : nullptr) {
-                PadDome dome;
-                if (sscanf_s(at, "%lf %lf %lf %lf %lf %lf", &dome.spec[0], &dome.spec[1], &dome.spec[2], &dome.spec[3], &dome.spec[4], &dome.spec[5]) < 5) break;
-                dome.open = dome.spec[5] > 0.5 ? 1.0 : 0.0;
-                mDomes.push_back(dome);
-            }
-    }
     auto resolveOptionalBank = [&](const std::wstring& explicitPath, const wchar_t* repoMarker, const wchar_t* sharedMarker, size_t suffixLen) {
         if (!explicitPath.empty()) return explicitPath;
         std::wstring found = FindAbove(repoMarker);
@@ -2418,14 +2426,23 @@ bool D3DApp::InitDirect3D() {
     mCharacters.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CharactersSrv, charFolder, HdrFormat, SunFormat, VelocityFormat, mCity);
     flushStartupUploads();
     mCharacters.ReleaseUploads();
+    mWeapon.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), WeaponSrv,
+                       FindAbove(L"assets\\weapons\\pistol_em.wpn"), HdrFormat, SunFormat, VelocityFormat);
+    if (mWeapon.Ready()) mWeapon.ApplyAnchors(mWeaponState.anchors);
+    flushStartupUploads();
+    mWeapon.ReleaseUploads();
+    mEmBallistics.Initialize(md3dDevice.Get());
+    mEmVfx.Initialize(md3dDevice.Get(), HdrFormat, Ship::OverlayFormat, DXGI_FORMAT_D32_FLOAT);
     // The bank on moon 1: its scene carries that moon's seed and its anchor in the moon's frame.
     const auto& moonBody=Celestial::Moons[MoonCityBody];
+    const std::wstring moonBankFolder = resolveOptionalBank(mSettings.cityMoonAssets,L"assets\\banks\\spatioport\\scene.bin",L"ville-lune\\scene.bin",wcslen(L"\\scene.bin"));
     mMoonCity.Initialize(md3dDevice.Get(),mCommandList.Get(),mSrvHeap.Get(),MoonCitySrv,
-                         resolveOptionalBank(mSettings.cityMoonAssets,L"assets\\banks\\spatioport\\scene.bin",L"ville-lune\\scene.bin",wcslen(L"\\scene.bin")),moonBody.seed,
+                         moonBankFolder,moonBody.seed,
                          HdrFormat,SunFormat,float(moonBody.radius),mSettings.cityMoonAssets.empty(),flushCb,&flushStartupUploads);
     flushStartupUploads();
     mMoonCity.ReleaseUploads();
     GradeMoonSurface();
+    LoadMoonDomes(moonBankFolder);
     if (!mShip.Ready()) mView = View::Free;
     const auto opticsCpu=CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(),CanopyOpticsSrv,
         md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
@@ -3572,6 +3589,8 @@ void D3DApp::Draw() {
         const double follow = mSettings.Automated() ? 1.0 : -std::expm1(-dt / (target > mFlightFovOffset ? 0.55 : 0.85));
         mFlightFovOffset += (target - mFlightFovOffset) * follow;
     } else mFlightFovOffset = 0;
+    const float weaponStepDt = !mCine.empty() ? float(1.0 / mCineFps) : (mSettings.Automated() ? float(1.0 / 60.0) : dt);
+    UpdateWeaponState(weaponStepDt);
     const double pixelAngle=2*std::tan(ViewFov()*XM_PI/360)/mClientHeight;
     const double reliefPixels=kMaxElevation/(Length(mCamPos)*pixelAngle);
     const double proxyRise=mDiagnosticView!=0?0:std::min(std::max((.5-reliefPixels)/.25,0.0),1.0);
@@ -3751,7 +3770,7 @@ void D3DApp::Draw() {
         | (mView == View::Free ? unsigned(mCameraMode) << 4 : 0u) | (RadioAvailable()?64u:0u)
         | ((TransportInView() && !mTransport.CanWalk()) || (OnShuttle() && !mCabin.pilot && !mTransfer.active) ? 128u : 0u)
         | (mClock<mMissionFarUntil ? 256u : 0u)
-        | (mView==View::Walk && ((mDoorCity && mDoorState!=UINT(-1)) || mCabin.door) ? 512u : 0u)
+        | (mView==View::Walk && ((mDoorCity && mDoorState!=UINT(-1)) || mCabin.door || mDomeConsoleIndex >= 0) ? 512u : 0u)
         | (mDoorTargetOpen ? 1024u : 0u) | (mDoorSliding ? 2048u : 0u)
         | (mHelmetWorn ? 4096u : 0u)
         | (mSeatAvailable || mSeated ? 8192u : 0u) | (mSeated ? 16384u : 0u)
@@ -4175,29 +4194,7 @@ void D3DApp::Draw() {
     mConstants->forest=mForestCache.Update(up,bodyRadius,
         earthDetailed && mPlanetFoliage.Enabled() && !mSettings.noPlants && clearance<1800.0);
     UpdateShuttleTwin(dt, faceX, faceY, faceZ);
-    // The lunar pads' domes (Dome.h). A dome holds its air once the player's shuttle, parked under it, has opened its
-    // hatch; it comes down when that hatch is sealed again and stays down behind the shuttle. For the second shuttle it
-    // stands open while that one flies in, and closes over it once it is parked.
-    for (size_t i = 0; i < mDomes.size(); ++i) {
-        PadDome& pad = mDomes[i];
-        Vec3d deck, east, north, up;
-        pad.drawn = CityPoint(int(MoonCityBody), pad.spec[0], pad.spec[1], pad.spec[2], deck, east, north, up) && Length(deck - mCamPos) < 6000.0;
-        if (!pad.drawn) continue;
-        const double step = double(dt) / Dome::OpenSeconds;
-        const bool under = mShip.Ready() && mShip.HasTransportRig() && Length(mShipPos - deck) < pad.spec[3];
-        const double hatch = mTransport.position[TransportEquipment::Hatch];
-        if (under && mTransport.phase == TransportEquipment::Phase::Parked && hatch > 0.5) pad.held = true;
-        else if (pad.held && (!under || hatch <= 0.0)) pad.open = std::min(1.0, pad.open + step);
-        else if (!pad.held && mTwinDrawn && Length(mTwinPos - deck) < pad.spec[3])
-            pad.open = mTwinFlying ? std::min(1.0, pad.open + step) : std::max(0.0, pad.open - step);
-        const double turn = pad.spec[4] * XM_PI / 180.0, eased = pad.open * pad.open * (3.0 - 2.0 * pad.open);
-        Dome::Constants& dome = mDome.Frame(UINT(i));
-        dome.viewProj = mConstants->viewProj;
-        XMStoreFloat4(&dome.centre, toLocal(deck + up * DomeFootAboveDeck - mCamPos)); dome.centre.w = float(pad.spec[3]);
-        XMStoreFloat4(&dome.up, toLocal(up)); dome.up.w = float(eased);
-        XMStoreFloat4(&dome.axis, toLocal(east * cos(turn) + north * sin(turn))); dome.axis.w = float(std::fmod(mClock, 3600.0));
-        dome.sun = mConstants->lightDir; dome.sun.w = float(DomeFootAboveDeck);
-    }
+    UpdateMoonDomes(dt, faceX, faceY, faceZ);
     {
         const double charDt = !mCine.empty() ? 1.0 / mCineFps : mSettings.Automated() ? 1.0 / 60.0 : dt;
         XMFLOAT3 sunFace;
@@ -4238,6 +4235,45 @@ void D3DApp::Draw() {
             XMStoreFloat4x4(&mConstants->charSunShadow, XMMatrixIdentity());
             mConstants->charShadowInfo = { 0.0f, 1.0f / float(Characters::ShadowSize), 0.0f, 0.0f };
         }
+        // Synchronized same-frame weapon transform, ballistic slug launch, impact VFX, and dynamic flash lights.
+        const Vec3d camFwdW = Normalize(mCamForward);
+        const Vec3d camRightW = Normalize(Cross(viewUp, camFwdW));
+        const Vec3d camUpW = Cross(camFwdW, camRightW);
+        const EmPistol::Mat4f weaponFaceMat = mCharacters.PlayerWeaponActive()
+            ? mCharacters.PlayerWeaponWorld()
+            : EmPistol::EmPistolState::CameraPoseToFaceMatrix(mWeaponPose, camRightW, camUpW, camFwdW, faceX, faceY, faceZ);
+        mWeaponState.BuildRenderState(mWeaponPose, weaponFaceMat, mHistoryValid, mCamPos, faceX, faceY, faceZ, mWeaponRender);
+        if (mWeapon.Ready()) {
+            mWeapon.Update(mWeaponRender, mHistoryValid, view * proj, mClientWidth, mClientHeight,
+                           Characters::ShadowSize, mCharacters.HasWeaponBody() && mCharacters.PlayerWeaponActive());
+        }
+        const Vec3d shotCentre = airless ? mMoonCentre : Vec3d{};
+        const double bodyGravity = airless ? Celestial::Moons[mActiveMoon].gravity : 9.81;
+        mEmVfx.Update(charDt, localWind, bodyGravity, airless);
+        if (mWeaponEvents.fired) {
+            const auto fireCtx = MakeWeaponFireContext(mWeaponRender.muzzleWorldPos, camFwdW);
+            const Vec3d launchDir = mEmBallistics.Fire(fireCtx);
+            mEmVfx.OnShotFired(mWeaponRender.muzzleWorldPos, launchDir, shotCentre, airless);
+            if (mAudioReady && (!mSettings.Automated() || mFlightAudio)) {
+                const double muzzleAt[3] = { mWeaponRender.muzzleWorldPos.x, mWeaponRender.muzzleWorldPos.y, mWeaponRender.muzzleWorldPos.z };
+                mAudio.FireWeapon(muzzleAt, mCityShelter.x, mCityShelter.y);
+            }
+        }
+        std::vector<EmImpactEvent> impacts;
+        if (!mPendingWeaponImpacts.empty()) impacts.swap(mPendingWeaponImpacts);
+        mEmBallistics.Update(charDt, impacts);
+        for (const auto& ev : impacts) {
+            mEmVfx.OnImpact(ev, shotCentre);
+            if (mAudioReady && (!mSettings.Automated() || mFlightAudio)) {
+                const double hitAt[3] = { ev.posWorld.x, ev.posWorld.y, ev.posWorld.z };
+                mAudio.WeaponImpact(hitAt, ev.material, ev.ricochet);
+            }
+        }
+        const float emSunElev = float(Dot(up, Normalize(mSunDir)));
+        mEmVfx.FillDynamicLights(mCamPos, faceX, faceY, faceZ, emSunElev, airless,
+                                 mConstants->emLightPos, mConstants->emLightColor);
+        mEmBallistics.CollectTracers(mWeaponTracers);
+        mEmVfx.PrepareUpload(mCamPos, faceX, faceY, faceZ, Normalize(mSunDir), emSunElev, airless, mWeaponTracers);
     }
     // 2-cascade planet-locked texel-snapped shadow map for local foliage & boulders (Komorebi dappled sunlight).
     const double sunElevCam = Dot(up, Normalize(mSunDir));
@@ -5173,7 +5209,9 @@ void D3DApp::Draw() {
         mFaceVertexBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(CompositeSrv),
         GpuDescriptor(CloudSrv) };
     mCharacters.Skin(mCommandList.Get());
-    mCharacters.DrawShadows(mCommandList.Get());
+    mCharacters.DrawShadows(mCommandList.Get(), [&](ID3D12GraphicsCommandList* cmd, DirectX::FXMMATRIX shadowViewProj) {
+        if (mWeapon.Visible()) mWeapon.DrawShadow(cmd, shadowViewProj);
+    });
     if (shipDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables);
     if (mTwinDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables, true);
     mCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
@@ -5398,7 +5436,8 @@ void D3DApp::Draw() {
     // The terrain's colour, on the pixels its depth still holds: those neither the plants, the objects nor the terrain
     // itself hide.
     if (terrainDepthFirst) {
-        const bool terrainTemporalActive = terrainTemporalRecord && terrainTemporalAllowed;
+        const bool emLightsActive = (mConstants->emLightPos[0].w > 0.0f) || (mConstants->emLightPos[1].w > 0.0f);
+        const bool terrainTemporalActive = terrainTemporalRecord && terrainTemporalAllowed && !emLightsActive;
         const UINT dsvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
         const CD3DX12_CPU_DESCRIPTOR_HANDLE terrainShadeDsv(mDsvHeap->GetCPUDescriptorHandleForHeapStart(), 2, dsvStep);
         if (terrainTemporalRecord) {
@@ -5627,16 +5666,24 @@ void D3DApp::Draw() {
     }
     endQuery(21);
 
-    // Skinned characters render after ship, city, terrain, objects and foliage fill the depth buffer so only
-    // truly visible character pixels write radiance, sunPart and screen-space TAA velocity.
-    if (mCharacters.Visible() && mDiagnosticView == 0.0f) {
+    // Skinned characters & held weapon render after ship, city, terrain, objects and foliage fill the depth buffer so only
+    // truly visible pixels write radiance, sunPart and screen-space TAA velocity.
+    if ((mCharacters.Visible() || mWeapon.Visible()) && mDiagnosticView == 0.0f) {
         mCommandList->OMSetRenderTargets(3, charRtvs, FALSE, &dsvHandle);
         mCommandList->RSSetViewports(1, &viewport);
         mCommandList->RSSetScissorRects(1, &scissor);
         mCommandList->SetDescriptorHeaps(1, shipHeaps);
-        mCharacters.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
-                         GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv),
-                         mCity.Ready() ? mCity.ShadowSrv() : mShip.SunMapSrv(), mShip.SunMapSrv());
+        const D3D12_GPU_DESCRIPTOR_HANDLE activeCityShadow = shadowCity.Ready() ? shadowCity.ShadowSrv() : mShip.SunMapSrv();
+        if (mCharacters.Visible()) {
+            mCharacters.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+                             GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv),
+                             activeCityShadow, mShip.SunMapSrv());
+        }
+        if (mWeapon.Visible()) {
+            mWeapon.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+                         mCharacters.OwnerFrameCbv(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv),
+                         mCharacters.ShadowSrv(), activeCityShadow, mShip.SunMapSrv());
+        }
     }
     // Stateless GPU soaring birds: drawn into HDR + SunPart with depth so clouds & atmosphere integrate over them.
     if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 500.0 && sunElevCam > 0.02) {
@@ -5806,51 +5853,67 @@ void D3DApp::Draw() {
     }
     endQuery(19);
     // Soft-depth wind transport (blowing snow, sand streamers, soil dust, surf mist),
-    // world-space Lagrangian thruster downwash (C3), convective dust/snow devils (B5) & woodland micro-life.
-    // Exact per-pass CPU culling + 4-vertex triangle-strip quads eliminate idle vertices & barriers completely.
-    if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f) {
+    // world-space Lagrangian thruster downwash (C3), convective dust/snow devils (B5), woodland micro-life,
+    // async EM ballistic GPU raycasts (SceneDepthSrv), and EM composite puffs/cores (not gated by earthDetailed so Moons work).
+    {
         const float windSpd = float(Length(localWind));
         const float rainNow = mWeatherVisuals.airborne.x;
-        const bool drawA = (windSpd >= 2.8f && clearance < 130.0);
-        const bool drawB = (windSpd >= 2.6f && clearance < 36.0);
-        const bool drawC = (clearance < 45.0 && rainNow <= 0.25f);
-        const bool drawD = (mDownwashUploaded > 0);
-        const bool drawE = (clearance < 330.0 && rainNow <= 0.05f);
-        if (drawA || drawB || drawC || drawD || drawE) {
-            const float cloudSunT = mCloudsOn ? mSmoothCloudSunT : 1.0f;
-            const float ambConstants[4] = {
-                rainNow, mWeatherVisuals.snowState.x, float(clearance), cloudSunT
-            };
+        const bool drawA = earthDetailed && (windSpd >= 2.8f && clearance < 130.0);
+        const bool drawB = earthDetailed && (windSpd >= 2.6f && clearance < 36.0);
+        const bool drawC = earthDetailed && (clearance < 45.0 && rainNow <= 0.25f);
+        const bool drawD = earthDetailed && (mDownwashUploaded > 0);
+        const bool drawE = earthDetailed && (clearance < 330.0 && rainNow <= 0.05f);
+        const bool drawAmbient = !mWireframe && mDiagnosticView == 0.0f && (drawA || drawB || drawC || drawD || drawE);
+        const bool runBallisticRays = mEmBallistics.HasPendingGpuRays();
+        const bool drawEmComposite = !mWireframe && mDiagnosticView == 0.0f && mEmVfx.HasCompositeWork();
+        if (drawAmbient || runBallisticRays || drawEmComposite) {
+            constexpr auto depthRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
             const auto depthToRead = CD3DX12_RESOURCE_BARRIER::Transition(
-                mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, depthRead);
             mCommandList->ResourceBarrier(1, &depthToRead);
-            mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, nullptr);
-            mCommandList->RSSetViewports(1, &viewport);
-            mCommandList->RSSetScissorRects(1, &scissor);
             mCommandList->SetDescriptorHeaps(1, shipHeaps);
-            mCommandList->SetGraphicsRootSignature(mAmbientRoot.Get());
-            mCommandList->SetPipelineState(mAmbientParticlesPSO.Get());
-            mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
-            mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
-            mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(LutSrv));
-            mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(PlanetMapSrv));
-            mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(TectonicSrv + 2));
-            mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(FoliageShadowSrv));
-            mCommandList->SetGraphicsRoot32BitConstants(6, 4, ambConstants, 0);
-            mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(SceneDepthSrv));
-            mCommandList->SetGraphicsRootShaderResourceView(8, mDownwashBuffer->GetGPUVirtualAddress());
-            mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            auto drawSlice = [&](UINT baseId, UINT count) {
-                mCommandList->SetGraphicsRoot32BitConstant(6, baseId, 4);
-                mCommandList->DrawInstanced(4, count, 0, 0);
-            };
-            if (drawA) drawSlice(0u, 6400u);
-            if (drawB) drawSlice(6456u, 8192u);
-            if (drawC) drawSlice(14648u, 1728u);
-            if (drawD) drawSlice(16376u, mDownwashUploaded);
-            if (drawE) drawSlice(18424u, 1024u);
+            if (runBallisticRays) {
+                mEmBallistics.QueueGpuRays(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
+                    GpuDescriptor(TectonicSrv), GpuDescriptor(SceneDepthSrv), mClientWidth, mClientHeight);
+            }
+            if (drawAmbient) {
+                const float cloudSunT = mCloudsOn ? mSmoothCloudSunT : 1.0f;
+                const float ambConstants[4] = {
+                    rainNow, mWeatherVisuals.snowState.x, float(clearance), cloudSunT
+                };
+                mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, nullptr);
+                mCommandList->RSSetViewports(1, &viewport);
+                mCommandList->RSSetScissorRects(1, &scissor);
+                mCommandList->SetGraphicsRootSignature(mAmbientRoot.Get());
+                mCommandList->SetPipelineState(mAmbientParticlesPSO.Get());
+                mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
+                mCommandList->SetGraphicsRootShaderResourceView(1, mFaceVertexBuffer->GetGPUVirtualAddress());
+                mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(LutSrv));
+                mCommandList->SetGraphicsRootDescriptorTable(3, GpuDescriptor(PlanetMapSrv));
+                mCommandList->SetGraphicsRootDescriptorTable(4, GpuDescriptor(TectonicSrv + 2));
+                mCommandList->SetGraphicsRootDescriptorTable(5, GpuDescriptor(FoliageShadowSrv));
+                mCommandList->SetGraphicsRoot32BitConstants(6, 4, ambConstants, 0);
+                mCommandList->SetGraphicsRootDescriptorTable(7, GpuDescriptor(SceneDepthSrv));
+                mCommandList->SetGraphicsRootShaderResourceView(8, mDownwashBuffer->GetGPUVirtualAddress());
+                mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                auto drawSlice = [&](UINT baseId, UINT count) {
+                    mCommandList->SetGraphicsRoot32BitConstant(6, baseId, 4);
+                    mCommandList->DrawInstanced(4, count, 0, 0);
+                };
+                if (drawA) drawSlice(0u, 6400u);
+                if (drawB) drawSlice(6456u, 8192u);
+                if (drawC) drawSlice(14648u, 1728u);
+                if (drawD) drawSlice(16376u, mDownwashUploaded);
+                if (drawE) drawSlice(18424u, 1024u);
+            }
+            if (drawEmComposite) {
+                mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, nullptr);
+                mCommandList->RSSetViewports(1, &viewport);
+                mCommandList->RSSetScissorRects(1, &scissor);
+                mEmVfx.DrawComposite(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(SceneDepthSrv));
+            }
             const auto depthToWrite = CD3DX12_RESOURCE_BARRIER::Transition(
-                mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                mDepthStencilBuffer.Get(), depthRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
             mCommandList->ResourceBarrier(1, &depthToWrite);
         }
     }
@@ -5913,6 +5976,13 @@ void D3DApp::Draw() {
         for (size_t i = 0; i < mDomes.size(); ++i) if (mDomes[i].drawn) mDome.DrawGlass(mCommandList.Get(), UINT(i));
     }
     DrawLocalWeather(dsvHandle, shipTables);
+    if (mEmVfx.HasOverlayWork() && !mWireframe && mDiagnosticView == 0.0f) {
+        const D3D12_CPU_DESCRIPTOR_HANDLE overlay = mShip.OverlayTarget();
+        mCommandList->OMSetRenderTargets(1, &overlay, FALSE, &dsvHandle);
+        mCommandList->RSSetViewports(1, &viewport);
+        mCommandList->RSSetScissorRects(1, &scissor);
+        mEmVfx.DrawOverlay(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress());
+    }
     if (shipDrawn) {
         CloudFrame sc = mCpuCloudConstants;
         sc.cameraKm[0] = mShipPos.x * 0.001;
@@ -6335,9 +6405,17 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
     if (mFaceted) wcscat_s(title, L" | facettes (R)");
     if (!TemporalAA()) wcscat_s(title, L" | sans lissage (T)");
     if (mView == View::Walk) {
-        wchar_t walk[128];
-        swprintf_s(walk,L" | marche %.2f m/s | J : vaisseau | Maj : courir | Ctrl : accroupir | H : balancement | 0 : %s le casque",
-                   Length(mWalkVelocity),mHelmetWorn?L"retirer":L"mettre");
+        wchar_t walk[256];
+        if (mWeapon.Ready() && mWeaponState.IsEquipped()) {
+            swprintf_s(walk,L" | marche %.2f m/s | pistolet EM %d/%d (clic G : tir, clic D : vis\u00e9e, R : recharger, molette/2/X : ranger) | J : vaisseau | 0 : %s le casque",
+                       Length(mWalkVelocity), mWeaponState.ammo, EmPistol::MaxAmmo, mHelmetWorn?L"retirer":L"mettre");
+        } else if (mWeapon.Ready()) {
+            swprintf_s(walk,L" | marche %.2f m/s | molette/2 : pistolet EM | J : vaisseau | Maj : courir | Ctrl : accroupir | H : balancement | 0 : %s le casque",
+                       Length(mWalkVelocity),mHelmetWorn?L"retirer":L"mettre");
+        } else {
+            swprintf_s(walk,L" | marche %.2f m/s | J : vaisseau | Maj : courir | Ctrl : accroupir | H : balancement | 0 : %s le casque",
+                       Length(mWalkVelocity),mHelmetWorn?L"retirer":L"mettre");
+        }
         wcscat_s(title,walk);
     } else if (mView != View::Free) {
         wchar_t lever[64] = L"neutre";
@@ -6497,6 +6575,9 @@ void D3DApp::SelectFrameSlot(UINT slot) {
     mCity.SetFrameSlot(slot);
     mMoonCity.SetFrameSlot(slot);
     mCharacters.SetFrameSlot(slot);
+    mWeapon.SetFrameSlot(slot);
+    mEmBallistics.SetFrameSlot(slot);
+    mEmVfx.SetFrameSlot(slot);
     mDome.SetFrameSlot(slot);
     mTrail.SetFrameSlot(slot);
 }
@@ -6532,6 +6613,7 @@ void D3DApp::RetireSlot(UINT slot) {
     }
     if (meta.ranOcean && mOcean) mOcean->RetireSlot(slot);
     if (meta.worldPending) ReadWorldSound(slot);
+    mEmBallistics.ReadGpuRays(slot, mPendingWeaponImpacts);
     ReadGpuTimes(slot);
     if (meta.plantSeq > mRetiredPlantSeq) mRetiredPlantSeq = meta.plantSeq;
     if (meta.ranFoliage) mPlanetFoliage.ReadStats(slot);
@@ -6598,8 +6680,18 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if ((msg>=WM_MOUSEFIRST && msg<=WM_MOUSELAST) ||
             (msg==WM_KEYDOWN && (wParam<VK_F1 || wParam>VK_F12))) return 0;
     }
+    const bool walkWeaponInput = (mView == View::Walk) && mMouseHeld && !mSeated && mSeatBlend == 0.0
+        && !mTransfer.active && !mTransportMenu && !mComputerOpen && mCine.empty() && !mSettings.Automated();
     switch (msg) {
+    case WM_LBUTTONDOWN:
+        if (walkWeaponInput && mWeapon.Ready() && (GetTickCount64() - mMouseHoldTick >= 60)) {
+            mWeaponFireHeld = true;
+            mWeaponFireQueued = true;
+            return 0;
+        }
+        break;
     case WM_LBUTTONUP: {
+        mWeaponFireHeld = false;
         // The same pixel rectangles as ActionOverlay. Alt or M releases the raw FPS mouse to click them.
         if (!mSettings.Automated() && !mMouseHeld) {
             if (TransportPanelClick(GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam))) return 0;
@@ -6642,12 +6734,20 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if ((wParam & 0xfff0u)==SC_KEYMENU) return 0; // Alt releases the mouse; F10 belongs to the route, not a modal menu
         break;
     case WM_RBUTTONDOWN:
+        if (mView == View::Walk) {
+            if (walkWeaponInput && mWeaponState.IsEquipped()) mWeaponAdsHeld = true;
+            return 0;
+        }
         mLooking = true;
         mHeadFree = false;
         mLastMouse = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         if (mView == View::Free) SetCapture(hwnd);
         return 0;
     case WM_RBUTTONUP:
+        if (mView == View::Walk) {
+            mWeaponAdsHeld = false;
+            return 0;
+        }
         mLooking = false;
         mHeadKept = true; // released, the head stays where it looks and the mouse flies again; R brings it back
         if (mView == View::Free) ReleaseCapture();
@@ -6661,7 +6761,11 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     case WM_MOUSEWHEEL:
-        if (mView == View::Walk) return 0;
+        if (mView == View::Walk) {
+            if (walkWeaponInput && mWeapon.Ready() && GET_WHEEL_DELTA_WPARAM(wParam) != 0)
+                mWeaponToggleQueued = true;
+            return 0;
+        }
         if (mView != View::Free) { // the ship's gas, notch by notch; it stays where it is left
             CancelComputer("manual_throttle");
             MoveShipThrottle(GET_WHEEL_DELTA_WPARAM(wParam) / double(WHEEL_DELTA));
@@ -6733,6 +6837,10 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             else TransportLandingCommand();
             return 0;
         }
+        if ((wParam == '2' || wParam == VK_NUMPAD2 || wParam == 'X') && walkWeaponInput && mWeapon.Ready()) {
+            mWeaponToggleQueued = true;
+            return 0;
+        }
         if (mShip.HasTransportRig() && mView!=View::Free && mView!=View::Walk && equipmentKey>='2' && equipmentKey<='6') {
             if (equipmentKey=='6') {
                 mTransport.Automatic();
@@ -6765,6 +6873,10 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (wParam == 'R' && mView == View::Free) mFaceted = !mFaceted; // compare with the faceted shading
         if (wParam == 'R' && mView != View::Free) {
             if(mTransfer.active){mTransfer.targetYaw=mTransfer.targetPitch=0; return 0;}
+            if (mView == View::Walk) {
+                if (walkWeaponInput && mWeaponState.IsEquipped()) mWeaponReloadQueued = true;
+                return 0;
+            }
             mPilotGrip.glance=false;
             mHeadFree = mHeadKept = false;
             if (mComputerPilot.mode != FlightComputer::Mode::Manual) {
@@ -6802,6 +6914,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             mHistoryValid = false;
         }
         if (wParam == 'C') mCloudsReference = !mCloudsReference;
+        if (wParam == 'K' && !mComputerOpen && ToggleNearestPadDome()) return 0;
         if (wParam == 'K' || wParam == VK_SUBTRACT) mFaceFactor = std::max(mFaceFactor / 2.0, 0.25);
         if (wParam == 'L' || wParam == VK_ADD) mFaceFactor = std::min(mFaceFactor * 2.0, 64.0);
         if (wParam >= VK_F1 && wParam <= VK_F12 && size_t(wParam - VK_F1) < mTests.size()) GoToTest(wParam - VK_F1);
@@ -6905,4 +7018,480 @@ void D3DApp::ParkTransport(Vec3d ground, Vec3d localUp, Vec3d flatFwd, bool rese
     mPrevShipForward = mShipForward;
     mPrevShipUp = mShipUp;
     mHistoryValid = false;
+}
+
+namespace {
+    double Clamp01(double v) { return std::min(std::max(v, 0.0), 1.0); }
+    double SmoothstepD(double e0, double e1, double x) {
+        const double t = Clamp01((x - e0) / std::max(e1 - e0, 1e-9));
+        return t * t * (3.0 - 2.0 * t);
+    }
+    std::string ReadSmallUtf8File(const std::wstring& path) {
+        std::ifstream f(path.c_str(), std::ios::binary);
+        if (!f) return {};
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    }
+    // Extract every leaf JSON object `{ ... }` (containing no nested `{`) while respecting string literals.
+    std::vector<std::string> ExtractLeafJsonObjects(const std::string& json) {
+        std::vector<std::string> out;
+        std::vector<size_t> openPos;
+        std::vector<bool> hasChild;
+        bool inStr = false, esc = false;
+        for (size_t i = 0; i < json.size(); ++i) {
+            const char c = json[i];
+            if (inStr) {
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') inStr = false;
+                continue;
+            }
+            if (c == '"') { inStr = true; continue; }
+            if (c == '{') {
+                if (!hasChild.empty()) hasChild.back() = true;
+                openPos.push_back(i);
+                hasChild.push_back(false);
+            } else if (c == '}' && !openPos.empty()) {
+                const size_t start = openPos.back();
+                const bool child = hasChild.back();
+                openPos.pop_back();
+                hasChild.pop_back();
+                if (!child) out.push_back(json.substr(start, i - start + 1));
+            }
+        }
+        return out;
+    }
+    size_t FindJsonKey(const std::string& obj, const char* key) {
+        const std::string quoted = std::string("\"") + key + "\"";
+        size_t pos = 0;
+        while ((pos = obj.find(quoted, pos)) != std::string::npos) {
+            size_t after = pos + quoted.size();
+            while (after < obj.size() && (obj[after] == ' ' || obj[after] == '\t' || obj[after] == '\r' || obj[after] == '\n')) ++after;
+            if (after < obj.size() && obj[after] == ':') {
+                ++after;
+                while (after < obj.size() && (obj[after] == ' ' || obj[after] == '\t' || obj[after] == '\r' || obj[after] == '\n')) ++after;
+                return after;
+            }
+            pos += quoted.size();
+        }
+        return std::string::npos;
+    }
+    bool ParseJsonDouble(const std::string& obj, const char* key, double& out) {
+        const size_t at = FindJsonKey(obj, key);
+        if (at == std::string::npos) return false;
+        char* end = nullptr;
+        const double val = std::strtod(obj.c_str() + at, &end);
+        if (end == obj.c_str() + at || !std::isfinite(val)) return false;
+        out = val;
+        return true;
+    }
+    bool ParseJsonString(const std::string& obj, const char* key, std::string& out) {
+        const size_t at = FindJsonKey(obj, key);
+        if (at == std::string::npos || at >= obj.size() || obj[at] != '"') return false;
+        std::string s;
+        for (size_t i = at + 1; i < obj.size(); ++i) {
+            const char c = obj[i];
+            if (c == '\\' && i + 1 < obj.size()) { s.push_back(obj[++i]); continue; }
+            if (c == '"') { out = s; return true; }
+            s.push_back(c);
+        }
+        return false;
+    }
+    bool ParseJsonVec3(const std::string& obj, const char* key, double out[3]) {
+        const size_t at = FindJsonKey(obj, key);
+        if (at == std::string::npos || at >= obj.size() || obj[at] != '[') return false;
+        const char* p = obj.c_str() + at + 1;
+        for (int i = 0; i < 3; ++i) {
+            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',') ++p;
+            char* end = nullptr;
+            const double val = std::strtod(p, &end);
+            if (end == p || !std::isfinite(val)) return false;
+            out[i] = val;
+            p = end;
+        }
+        return true;
+    }
+    void ComputePadDefaultConsole(double x, double y, double deckZ, double padYawDeg, double out[3]) {
+        // Synced with lunar_landing_pad v2 exterior EVA Pad-Ops console: local (+16.60, -4.20, +1.45 above base).
+        const double rad = padYawDeg * XM_PI / 180.0;
+        const double c = std::cos(rad), s = std::sin(rad);
+        const double lx = 16.60, ly = -4.20;
+        out[0] = x + lx * c - ly * s;
+        out[1] = y + lx * s + ly * c;
+        out[2] = deckZ - 2.4823 + 1.45;
+    }
+    std::wstring Utf8ToWideSmall(const std::string& s) {
+        if (s.empty()) return {};
+        wchar_t buf[128] = {};
+        const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), buf, 127);
+        return n > 0 ? std::wstring(buf, size_t(n)) : std::wstring{};
+    }
+}
+
+void D3DApp::LoadMoonDomes(const std::wstring& moonBankFolder) {
+    mDomes.clear();
+    mDomeEnvOverride = -1.0;
+    for (UINT i = 0; i < Dome::Count; ++i) mDomeEnvValues[i] = -1.0;
+
+    // Optional deterministic capture override: MYPLANETENGINE_DOME_OPEN=<0..1> (or ;-separated per dome).
+    {
+        char openEnv[128] = {};
+        if (GetEnvironmentVariableA("MYPLANETENGINE_DOME_OPEN", openEnv, sizeof(openEnv)) > 0) {
+            if (std::strchr(openEnv, ';')) {
+                UINT idx = 0;
+                for (const char* at = openEnv; at && idx < Dome::Count; at = std::strchr(at, ';') ? std::strchr(at, ';') + 1 : nullptr, ++idx) {
+                    char* end = nullptr;
+                    const double v = std::strtod(at, &end);
+                    if (end != at && std::isfinite(v)) mDomeEnvValues[idx] = Clamp01(v);
+                }
+            } else {
+                char* end = nullptr;
+                const double v = std::strtod(openEnv, &end);
+                if (end != openEnv && std::isfinite(v)) mDomeEnvOverride = Clamp01(v);
+            }
+        }
+    }
+
+    auto finalizeDome = [&](PadDome& dome, size_t index) {
+        if (dome.name.empty()) dome.name = L"Pad " + std::to_wstring(index);
+        if (!dome.hasConsole) {
+            ComputePadDefaultConsole(dome.spec[0], dome.spec[1], dome.spec[2], dome.padYawDeg, dome.console);
+            dome.hasConsole = true;
+        }
+        double initOpen = dome.spec[5] > 0.5 ? 1.0 : 0.0;
+        if (dome.spec[5] > 0.0 && dome.spec[5] < 1.0) initOpen = Clamp01(dome.spec[5]);
+        if (mDomeEnvOverride >= 0.0) initOpen = mDomeEnvOverride;
+        else if (index < Dome::Count && mDomeEnvValues[index] >= 0.0) initOpen = mDomeEnvValues[index];
+        dome.open = dome.target = initOpen;
+        dome.soundVented = initOpen > 0.02;
+    };
+
+    // Priority 1: explicit MYPLANETENGINE_DOME override ("x y deck_z radius axis_deg initial_open;...").
+    char spec[512] = {};
+    if (GetEnvironmentVariableA("MYPLANETENGINE_DOME", spec, sizeof(spec)) > 0) {
+        for (const char* at = spec; at && mDomes.size() < Dome::Count; at = std::strchr(at, ';') ? std::strchr(at, ';') + 1 : nullptr) {
+            PadDome dome;
+            if (sscanf_s(at, "%lf %lf %lf %lf %lf %lf", &dome.spec[0], &dome.spec[1], &dome.spec[2],
+                         &dome.spec[3], &dome.spec[4], &dome.spec[5]) < 5) break;
+            dome.footAboveDeck = DomeFootAboveDeck;
+            dome.padYawDeg = dome.spec[4] + 90.0;
+            finalizeDome(dome, mDomes.size());
+            mDomes.push_back(dome);
+        }
+        return;
+    }
+
+    if (moonBankFolder.empty()) return;
+
+    // Priority 2: native <moonBankDir>/domes.json emitted by the lunar base cooker.
+    const std::wstring domesPath = moonBankFolder + L"\\domes.json";
+    if (GetFileAttributesW(domesPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const std::string text = ReadSmallUtf8File(domesPath);
+        const std::vector<std::string> objs = ExtractLeafJsonObjects(text);
+        for (size_t i = 0; i < objs.size() && mDomes.size() < Dome::Count; ++i) {
+            const std::string& obj = objs[i];
+            PadDome dome;
+            if (!ParseJsonDouble(obj, "x", dome.spec[0]) ||
+                !ParseJsonDouble(obj, "y", dome.spec[1]) ||
+                !ParseJsonDouble(obj, "deck_z", dome.spec[2])) continue;
+            dome.spec[3] = 14.35;
+            dome.spec[4] = 0.0;
+            dome.spec[5] = 0.0;
+            ParseJsonDouble(obj, "radius", dome.spec[3]);
+            ParseJsonDouble(obj, "axis_deg", dome.spec[4]);
+            ParseJsonDouble(obj, "initial_open", dome.spec[5]);
+            dome.footAboveDeck = DomeFootAboveDeck;
+            ParseJsonDouble(obj, "foot_above_deck", dome.footAboveDeck);
+            dome.padYawDeg = dome.spec[4] + 90.0;
+            ParseJsonDouble(obj, "pad_yaw_deg", dome.padYawDeg);
+            std::string nameUtf8;
+            if (ParseJsonString(obj, "name", nameUtf8)) dome.name = Utf8ToWideSmall(nameUtf8);
+            double cx = 0.0, cy = 0.0, cz = 0.0;
+            if (ParseJsonVec3(obj, "console", dome.console)) {
+                dome.hasConsole = true;
+            } else if (ParseJsonDouble(obj, "console_x", cx) && ParseJsonDouble(obj, "console_y", cy)) {
+                cz = dome.spec[2] - 2.4823 + 1.45;
+                ParseJsonDouble(obj, "console_z", cz);
+                dome.console[0] = cx; dome.console[1] = cy; dome.console[2] = cz;
+                dome.hasConsole = true;
+            }
+            finalizeDome(dome, mDomes.size());
+            mDomes.push_back(dome);
+        }
+        if (!mDomes.empty()) return;
+    }
+
+    // Priority 3: clean fallback reading lunar_landing_pad instances from <moonBankDir>/layout.json (works on shipped bank too).
+    const std::wstring layoutPath = moonBankFolder + L"\\layout.json";
+    if (GetFileAttributesW(layoutPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const std::string text = ReadSmallUtf8File(layoutPath);
+        const std::vector<std::string> objs = ExtractLeafJsonObjects(text);
+        for (size_t i = 0; i < objs.size() && mDomes.size() < Dome::Count; ++i) {
+            const std::string& obj = objs[i];
+            std::string id;
+            if (!ParseJsonString(obj, "id", id) || id != "lunar_landing_pad") continue;
+            double pos[3] = {};
+            if (!ParseJsonVec3(obj, "position", pos)) continue;
+            double yawRad = XM_PI * 0.5;
+            ParseJsonDouble(obj, "yaw", yawRad);
+            PadDome dome;
+            dome.spec[0] = pos[0];
+            dome.spec[1] = pos[1];
+            dome.spec[2] = pos[2] + 4.563 * 0.544; // exact DECK_FRACTION = 0.544 (2.4823 m above pad base)
+            dome.spec[3] = 14.35;
+            dome.padYawDeg = yawRad * 180.0 / XM_PI;
+            dome.spec[4] = dome.padYawDeg - 90.0; // bearing drums on pad +-Y flanks (world +-X for yaw=90 deg)
+            dome.spec[5] = mDomes.empty() ? 0.0 : 1.0; // Pad 0/1 closed & pressurised, second pad open for variety
+            dome.footAboveDeck = DomeFootAboveDeck;
+            finalizeDome(dome, mDomes.size());
+            mDomes.push_back(dome);
+        }
+    }
+}
+
+void D3DApp::ShowDomeNotice(const wchar_t* notice) {
+    if (!notice) return;
+    mDomeNotice = notice;
+    mDomeNoticeUntil = mClock + 5.0;
+    if (TransportInView()) TransportNotice(notice);
+    else mTransportPanelRefresh = -1;
+}
+
+bool D3DApp::TogglePadDome(size_t index) {
+    if (index >= mDomes.size() || !mDomes[index].drawn) return false;
+    PadDome& pad = mDomes[index];
+    const bool opening = pad.target < 0.5;
+    pad.target = opening ? 1.0 : 0.0;
+    pad.manualOverride = true;
+    pad.held = !opening && pad.held;
+    mDomeTestOverride = -1.0;
+    ShowDomeNotice(opening
+        ? L"Verri\u00e8re du pad \u00b7 Ouverture\u2026"
+        : L"Verri\u00e8re du pad \u00b7 Fermeture et pressurisation\u2026");
+    if (mAudioReady && (!mSettings.Automated() || mFlightAudio)) {
+        const double at[] = { pad.worldCentre.x, pad.worldCentre.y, pad.worldCentre.z };
+        const double dist = Length(mCamPos - pad.worldCentre);
+        const float airC = (mView == View::Cockpit && dist < 45.0) ? 0.85f
+            : (dist < pad.spec[3] + 1.5 ? float(Clamp01(1.0 - pad.open / 0.35)) : 0.0f);
+        const float structC = std::max(0.55f, float(Clamp01(1.0 - dist / 60.0)));
+        mAudio.DomeCue(DomeCueKind::Warning, at, airC, structC, 0.95f);
+        pad.soundMoving = true;
+    }
+    return true;
+}
+
+bool D3DApp::ToggleNearestPadDome() {
+    if (mDomes.empty()) return false;
+    size_t best = mDomes.size();
+    double bestScore = 1e9;
+    const Vec3d fwd = Normalize(mCamForward);
+    for (size_t i = 0; i < mDomes.size(); ++i) {
+        if (!mDomes[i].drawn) continue;
+        const Vec3d delta = mDomes[i].worldCentre - mCamPos;
+        const double dist = Length(delta);
+        if (dist > 650.0) continue;
+        // Prefer the dome closest to the player's gaze when looking out from the 28 m control tower.
+        const double align = dist > 1.0 ? Clamp01(Dot(delta * (1.0 / dist), fwd)) : 1.0;
+        const double score = dist * (1.25 - 0.55 * align);
+        if (score < bestScore) { bestScore = score; best = i; }
+    }
+    if (best >= mDomes.size()) return false;
+    return TogglePadDome(best);
+}
+
+bool D3DApp::TriggerDomeForTakeoff() {
+    if (mDomes.empty() || !mShip.Ready() || !mShip.HasTransportRig()) return false;
+    for (size_t i = 0; i < mDomes.size(); ++i) {
+        PadDome& pad = mDomes[i];
+        Vec3d deck, east, north, up;
+        if (!CityPoint(int(MoonCityBody), pad.spec[0], pad.spec[1], pad.spec[2], deck, east, north, up)) continue;
+        if (Length(mShipPos - deck) < pad.spec[3] + 2.0) {
+            if (pad.open < 0.99) {
+                pad.target = 1.0;
+                pad.manualOverride = false;
+                pad.held = false;
+            }
+            if (pad.open < 0.85) {
+                ShowDomeNotice(L"Verri\u00e8re du pad \u00b7 D\u00e9pressurisation et ouverture avant d\u00e9collage\u2026");
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool D3DApp::DomeBlockingTakeoff() {
+    if (mDomes.empty() || !mShip.Ready() || !mShip.HasTransportRig()) return false;
+    for (size_t i = 0; i < mDomes.size(); ++i) {
+        PadDome& pad = mDomes[i];
+        Vec3d deck, east, north, up;
+        if (!CityPoint(int(MoonCityBody), pad.spec[0], pad.spec[1], pad.spec[2], deck, east, north, up)) continue;
+        if (Length(mShipPos - deck) < pad.spec[3] + 2.0) {
+            if (pad.open < 0.88) {
+                pad.target = 1.0;
+                pad.manualOverride = false;
+                pad.held = false;
+                if (mClock + 1.0 > mTransportNoticeUntil)
+                    ShowDomeNotice(L"Verri\u00e8re du pad \u00b7 D\u00e9pressurisation et ouverture avant d\u00e9collage\u2026");
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void D3DApp::UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ) {
+    auto toLocal = [&](const Vec3d& p) { return XMVectorSet(float(Dot(p, faceX)), float(Dot(p, faceY)), float(Dot(p, faceZ)), 0.0f); };
+    mWeaponDomeTargets.clear();
+    const bool audioLive = mAudioReady && (!mSettings.Automated() || mFlightAudio);
+
+    for (size_t i = 0; i < mDomes.size() && i < Dome::Count; ++i) {
+        PadDome& pad = mDomes[i];
+        Vec3d deck, east, north, up;
+        pad.drawn = CityPoint(int(MoonCityBody), pad.spec[0], pad.spec[1], pad.spec[2], deck, east, north, up)
+            && Length(deck - mCamPos) < 6000.0;
+        if (!pad.drawn) { pad.velocity = 0.0; continue; }
+
+        pad.worldCentre = deck + up * pad.footAboveDeck;
+        Vec3d conPt, ce, cn, cu;
+        if (CityPoint(int(MoonCityBody), pad.console[0], pad.console[1], pad.console[2], conPt, ce, cn, cu))
+            pad.worldConsole = conPt;
+        else
+            pad.worldConsole = deck;
+
+        // Check deterministic test/env capture override first.
+        double forced = -1.0;
+        if (mDomeTestOverride >= 0.0) forced = mDomeTestOverride;
+        else if (mDomeEnvOverride >= 0.0) forced = mDomeEnvOverride;
+        else if (mDomeEnvValues[i] >= 0.0) forced = mDomeEnvValues[i];
+
+        const double prevOpen = pad.open;
+        double motionDir = 0.0;
+        if (forced >= 0.0) {
+            pad.open = pad.target = forced;
+            pad.velocity = 0.0;
+            // For intermediate deterministic capture frames (e.g. 0.35 / 0.70), display active opening VFX/LEDs.
+            motionDir = (forced > 0.005 && forced < 0.995) ? 1.0 : 0.0;
+        } else {
+            const bool shipReady = mShip.Ready() && mShip.HasTransportRig();
+            const double shipDist = shipReady ? Length(mShipPos - deck) : 1e9;
+            const bool under = shipReady && shipDist < pad.spec[3] + 2.0;
+            const double hatch = mTransport.position[TransportEquipment::Hatch];
+
+            // 1. Auto-open on shuttle approach (< 260 m, airborne & slow/gear down/approaching).
+            if (shipReady && !mTransport.GroundLocked() && shipDist < 260.0
+                && (mTransport.phase == TransportEquipment::Phase::Approach
+                    || mTransport.position[TransportEquipment::Gear] > 0.25
+                    || Length(mShipVelocity) < 45.0)) {
+                if (!pad.manualOverride) {
+                    pad.target = 1.0;
+                    pad.approachOpened = true;
+                    pad.held = false;
+                }
+            }
+            // 2. Parked under dome: auto-close & pressurise when hatch opens; auto-open when hatch seals or liftoff commanded!
+            if (under && mTransport.phase == TransportEquipment::Phase::Parked) {
+                if (hatch > 0.5) {
+                    pad.held = true;
+                    pad.approachOpened = false;
+                    if (!pad.manualOverride) pad.target = 0.0;
+                } else if (pad.held && hatch <= 0.02) {
+                    pad.manualOverride = false;
+                    pad.target = 1.0;
+                }
+            } else if (under && (mTransport.phase == TransportEquipment::Phase::Closing || mTransport.phase == TransportEquipment::Phase::Takeoff)) {
+                pad.manualOverride = false;
+                pad.held = false;
+                pad.target = 1.0;
+            } else if (pad.held && !under) {
+                pad.target = 1.0;
+                if (shipDist > 40.0) pad.held = false;
+            }
+            if (!under && shipDist > 300.0) {
+                pad.approachOpened = false;
+                pad.manualOverride = false;
+            }
+            // 3. Twin AI traffic shuttle compatibility.
+            if (!under && !pad.held && !pad.manualOverride && mTwinDrawn && Length(mTwinPos - deck) < pad.spec[3] + 2.0) {
+                pad.target = mTwinFlying ? 1.0 : 0.0;
+            }
+
+            // Smooth 7.0 s hydraulic travel toward target.
+            const double step = double(dt) / Dome::OpenSeconds;
+            if (pad.open < pad.target)      pad.open = std::min(pad.target, pad.open + step);
+            else if (pad.open > pad.target) pad.open = std::max(pad.target, pad.open - step);
+
+            const double delta = pad.open - prevOpen;
+            pad.velocity = dt > 1e-6f ? delta / double(dt) : 0.0;
+            motionDir = delta > 1e-6 ? 1.0 : delta < -1e-6 ? -1.0 : 0.0;
+
+            // Spatialized mechanical & pneumatic audio cues (pressurised air vs vacuum structure-borne coupling).
+            const bool nowMoving = std::abs(motionDir) > 0.5;
+            if (audioLive) {
+                const double dist = Length(mCamPos - pad.worldCentre);
+                const bool inside = dist < pad.spec[3] + 1.5 && Dot(mCamPos - deck, up) > -1.2;
+                const float domePressure = float(Clamp01(1.0 - pad.open / 0.34));
+                const float airC = (mView == View::Cockpit && dist < 45.0) ? 0.85f
+                    : (inside ? domePressure : 0.0f);
+                const float structC = float(Clamp01(1.0 - dist / 46.0));
+                const double at[] = { pad.worldCentre.x, pad.worldCentre.y, pad.worldCentre.z };
+
+                if (nowMoving && !pad.soundMoving && dist < 240.0) {
+                    mAudio.DomeCue(DomeCueKind::Warning, at, airC, std::max(structC, inside ? 0.45f : 0.0f));
+                }
+                if (motionDir > 0.5 && pad.open >= 0.008 && pad.open < 0.25 && !pad.soundVented && dist < 160.0) {
+                    mAudio.DomeCue(DomeCueKind::Vent, at, std::max(airC, inside ? 0.92f : 0.18f), structC);
+                    pad.soundVented = true;
+                }
+                if (!nowMoving && pad.soundMoving && dist < 180.0) {
+                    const bool sealedClosed = pad.open <= 0.002;
+                    mAudio.DomeCue(DomeCueKind::Seal, at, sealedClosed ? std::max(airC, inside ? 0.9f : 0.0f) : airC,
+                                   structC, sealedClosed ? 1.0f : 0.72f);
+                }
+            }
+            if (pad.open <= 0.001) pad.soundVented = false;
+            pad.soundMoving = nowMoving;
+        }
+
+        // Exact sphere target for EM pistol ballistics (pivot raised by DOME_PIVOT_Z = 0.52 m).
+        mWeaponDomeTargets.push_back({ pad.worldCentre + up * 0.52, pad.spec[3], pad.open });
+
+        // Eased hydraulic travel curve + pressurisation + depressurisation vapor plume intensity.
+        const double turn = pad.spec[4] * XM_PI / 180.0;
+        const double eased = pad.open * pad.open * (3.0 - 2.0 * pad.open);
+        const double pressure = Clamp01(1.0 - pad.open / 0.32);
+        // Vapor plume vents strongly across 0.01..0.28 while opening (with a clean feather tail to 0.38 for 35% capture).
+        const double ventPlume = (motionDir >= 0.0)
+            ? SmoothstepD(0.008, 0.055, pad.open) * (1.0 - SmoothstepD(0.22, 0.38, pad.open))
+            : 0.0;
+
+        Dome::Constants& dome = mDome.Frame(UINT(i));
+        dome.viewProj = mConstants->viewProj;
+        XMStoreFloat4(&dome.centre, toLocal(pad.worldCentre - mCamPos)); dome.centre.w = float(pad.spec[3]);
+        XMStoreFloat4(&dome.up, toLocal(up)); dome.up.w = float(eased);
+        XMStoreFloat4(&dome.axis, toLocal(east * std::cos(turn) + north * std::sin(turn))); dome.axis.w = float(std::fmod(mClock, 3600.0));
+        dome.sun = mConstants->lightDir; dome.sun.w = float(pad.footAboveDeck);
+        dome.state = { float(motionDir), float(pressure), float(pad.open), float(ventPlume) };
+    }
+}
+
+void D3DApp::FillDomeAudio(WorldSound& sound) const {
+    double bestDist = 180.0;
+    const PadDome* best = nullptr;
+    for (size_t i = 0; i < mDomes.size(); ++i) {
+        const PadDome& pad = mDomes[i];
+        if (!pad.drawn || std::abs(pad.velocity) < 0.01) continue;
+        const double d = Length(mCamPos - pad.worldCentre);
+        if (d < bestDist) { bestDist = d; best = &pad; }
+    }
+    if (!best) return;
+    const double speedNorm = Clamp01(std::abs(best->velocity) * Dome::OpenSeconds);
+    const double profile = 0.65 + 0.35 * std::sin(Clamp01(best->open) * XM_PI);
+    const bool inside = bestDist < best->spec[3] + 1.5;
+    const float domePressure = float(Clamp01(1.0 - best->open / 0.34));
+    sound.domeDrive = float(speedNorm * profile);
+    sound.domeAir = (mView == View::Cockpit && bestDist < 45.0) ? 0.85f : (inside ? domePressure : 0.0f);
+    sound.domeStructure = float(Clamp01(1.0 - bestDist / 48.0));
+    sound.domePosition[0] = best->worldCentre.x;
+    sound.domePosition[1] = best->worldCentre.y;
+    sound.domePosition[2] = best->worldCentre.z;
 }

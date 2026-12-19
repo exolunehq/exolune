@@ -160,13 +160,18 @@ void WorldAudio::Initialize(const std::wstring& directory) {
         thunder[i]=(low*7+high)*envelope*0.6f;
     }
     // Crisp architectural latch click + gentle wood/track glide for interactive city doors.
+    uint32_t initSeed = 0x61b2c3d4u;
+    auto initNoise = [&]() {
+        initSeed ^= initSeed << 13; initSeed ^= initSeed >> 17; initSeed ^= initSeed << 5;
+        return float(int32_t(initSeed)) * (1.0f / 2147483648.0f);
+    };
     auto synthDoor=[&](std::vector<float>& buf,bool closing){
         const float dur=closing?0.62f:0.48f;
         buf.resize(unsigned(Rate*dur));
         float gLow=0, gAir=0;
         const float kGL=Coefficient(380), kGA=Coefficient(2600);
         for(unsigned i=0;i<buf.size();++i){
-            const float t=float(i)/Rate, n=Noise();
+            const float t=float(i)/Rate, n=initNoise();
             gLow+=(n-gLow)*kGL; gAir+=(n-gAir)*kGA;
             const float glideEnv=std::sin(Pi*Clamp(t/(closing?0.52f:0.46f)))*0.16f;
             float s=(gLow*1.4f+(gAir-gLow)*0.45f)*glideEnv;
@@ -185,6 +190,88 @@ void WorldAudio::Initialize(const std::wstring& directory) {
     };
     synthDoor(mClips[DoorOpen].samples,false);
     synthDoor(mClips[DoorClose].samples,true);
+
+    // Grounded EM sidearm bank (assets/audio/weapon/*.wav). Missing files fall back to minimal procedural transients.
+    const std::wstring weaponDir = directory + L"\\weapon\\";
+    auto loadOrFallback = [&](unsigned slot, const wchar_t* name, float fallbackSec, float f0, float f1) {
+        const std::wstring path = weaponDir + name;
+        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            mClips[slot].samples = LoadWave(path);
+            return;
+        }
+        auto& buf = mClips[slot].samples;
+        buf.resize(unsigned(Rate * fallbackSec));
+        float lp = 0.0f;
+        const float k = Coefficient(3200.0f);
+        double ph = 0.0;
+        for (unsigned i = 0; i < buf.size(); ++i) {
+            const float t = float(i) / Rate;
+            const float n = initNoise();
+            lp += (n - lp) * k;
+            const float f = f1 + (f0 - f1) * std::exp(-t * 28.0f);
+            ph += 2.0 * Pi * f / Rate;
+            buf[i] = (0.45f * float(std::sin(ph)) + 0.55f * (n - lp)) * std::exp(-t / (fallbackSec * 0.28f)) * 0.5f;
+        }
+    };
+    for (unsigned i = 0; i < ShotVariants; ++i) {
+        loadOrFallback(ShotAir0 + i, (L"em_shot_air_" + std::to_wstring(i) + L".wav").c_str(), 0.35f, 180.0f, 60.0f);
+        loadOrFallback(ShotMech0 + i, (L"em_shot_mech_" + std::to_wstring(i) + L".wav").c_str(), 0.25f, 1600.0f, 3200.0f);
+    }
+    const wchar_t* foleyNames[] = { L"em_equip.wav", L"em_stow.wav", L"em_dryfire.wav", L"em_reload.wav", L"em_ads.wav" };
+    static_assert(sizeof(foleyNames) / sizeof(foleyNames[0]) == unsigned(WeaponFoleyKind::Count), "Missing weapon foley name.");
+    for (unsigned i = 0; i < unsigned(WeaponFoleyKind::Count); ++i)
+        loadOrFallback(Foley0 + i, foleyNames[i], 0.20f, 1800.0f, 1100.0f);
+    loadOrFallback(HitMetal0, L"em_hit_metal_0.wav", 0.28f, 2400.0f, 1600.0f);
+    loadOrFallback(HitMetal0 + 1, L"em_hit_metal_1.wav", 0.28f, 2800.0f, 1850.0f);
+    loadOrFallback(HitStone0, L"em_hit_stone_0.wav", 0.24f, 1200.0f, 400.0f);
+    loadOrFallback(HitStone0 + 1, L"em_hit_stone_1.wav", 0.24f, 1400.0f, 480.0f);
+    loadOrFallback(HitDirt, L"em_hit_dirt.wav", 0.20f, 160.0f, 55.0f);
+    loadOrFallback(HitWood, L"em_hit_wood.wav", 0.20f, 580.0f, 240.0f);
+    loadOrFallback(HitWater, L"em_hit_water.wav", 0.34f, 320.0f, 620.0f);
+    loadOrFallback(HitRicochet, L"em_ricochet.wav", 0.28f, 4100.0f, 1200.0f);
+
+    // Automated lunar pad clamshell dome spatialized mechanical & pneumatic cues (assets/audio/dome/*.wav).
+    const std::wstring domeDir = directory + L"\\dome\\";
+    auto loadDomeClip = [&](unsigned slot, const wchar_t* name, float fallbackSec, float f0, float f1) {
+        const std::wstring path = domeDir + name;
+        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            mClips[slot].samples = LoadWave(path);
+            return;
+        }
+        auto& buf = mClips[slot].samples;
+        buf.resize(unsigned(Rate * fallbackSec));
+        float lp = 0.0f;
+        const float k = Coefficient(1600.0f);
+        double ph = 0.0;
+        for (unsigned i = 0; i < buf.size(); ++i) {
+            const float t = float(i) / Rate, n = initNoise();
+            lp += (n - lp) * k;
+            const float f = f1 + (f0 - f1) * std::exp(-t * 4.0f);
+            ph += 2.0 * Pi * f / Rate;
+            buf[i] = (0.45f * float(std::sin(ph)) + 0.45f * lp) * std::exp(-t / (fallbackSec * 0.45f)) * 0.45f;
+        }
+    };
+    loadDomeClip(Dome0 + unsigned(DomeCueKind::Warning), L"dome_warning.wav", 1.05f, 1175.0f, 784.0f);
+    loadDomeClip(Dome0 + unsigned(DomeCueKind::Vent),    L"dome_vent.wav",    1.20f, 2200.0f, 650.0f);
+    loadDomeClip(Dome0 + unsigned(DomeCueKind::Seal),    L"dome_seal.wav",    0.65f, 160.0f,  58.0f);
+
+    mDomeDrive.channels = 1;
+    mDomeDrive.nominal = 0.62f;
+    const std::wstring drivePath = domeDir + L"dome_drive_loop.wav";
+    if (GetFileAttributesW(drivePath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        mDomeDrive.pcm = LoadWave(drivePath, 1);
+    } else {
+        const unsigned frames = unsigned(Rate * 1.6f);
+        mDomeDrive.pcm.resize(frames);
+        float lp = 0.0f;
+        const float k = Coefficient(140.0f);
+        for (unsigned i = 0; i < frames; ++i) {
+            const float t = float(i) / Rate, n = initNoise();
+            lp += (n - lp) * k;
+            mDomeDrive.pcm[i] = 0.35f * lp + 0.14f * float(std::sin(2.0 * Pi * 45.0 * t)) + 0.08f * float(std::sin(2.0 * Pi * 90.0 * t));
+        }
+    }
+    mDomeDrive.frames = unsigned(mDomeDrive.pcm.size());
 }
 
 bool WorldAudio::Push(const Event& e) {
@@ -215,6 +302,128 @@ void WorldAudio::Door(bool opening,bool sliding,const double position[3]) {
     e.gain=sliding?0.42f:0.55f; e.pitch=sliding?1.22f:0.96f+0.08f*Random();
     e.cutoff=sliding?11000.0f:8500.0f; e.reach=12.0f;
     for(int j=0;j<3;++j) e.position[j]=position[j];
+    Push(e);
+}
+void WorldAudio::FireWeapon(const double position[3], float overhead, float enclosure, float gain) {
+    unsigned take = unsigned(Random() * (mLastShot < ShotVariants ? ShotVariants - 1 : ShotVariants));
+    if (mLastShot < ShotVariants && take >= mLastShot) ++take;
+    mLastShot = take;
+    const float clampedGain = std::min(std::max(gain, 0.0f), 1.6f);
+    const unsigned ep = mEpoch.load();
+    // 1. Structure-borne rail kick + titanium slide cycle + subtle capacitor recharge (direct, audible in vacuum).
+    Event mech;
+    mech.clip = ShotMech0 + take;
+    mech.epoch = ep;
+    mech.weapon = true;
+    mech.directOnly = true;
+    mech.gain = 0.68f * clampedGain;
+    mech.pitch = 0.985f + 0.03f * Random();
+    mech.pan = 0.08f;
+    mech.cutoff = 16000.0f;
+    Push(mech);
+    // 2. Exterior coil-discharge snap + Mach 2.8 supersonic crack (air-coupled, silent in vacuum, feeds shelter room).
+    Event air;
+    air.clip = ShotAir0 + take;
+    air.epoch = ep;
+    air.weapon = true;
+    air.weaponAir = true;
+    air.gain = 0.92f * clampedGain;
+    air.pitch = 0.98f + 0.04f * Random();
+    air.cutoff = 17500.0f;
+    air.reach = 20.0f;
+    air.shelterSend = Clamp(0.18f * Clamp(overhead) + 0.82f * Clamp(enclosure));
+    for (int j = 0; j < 3; ++j) air.position[j] = position[j];
+    Push(air);
+}
+void WorldAudio::WeaponFoley(WeaponFoleyKind kind, float gain) {
+    const unsigned idx = unsigned(kind);
+    if (idx >= unsigned(WeaponFoleyKind::Count)) return;
+    Event e;
+    e.clip = Foley0 + idx;
+    e.epoch = mEpoch.load();
+    e.weapon = true;
+    e.directOnly = true;
+    e.gain = (kind == WeaponFoleyKind::Ads ? 0.34f : 0.62f) * std::min(std::max(gain, 0.0f), 1.5f);
+    e.pitch = 0.985f + 0.03f * Random();
+    e.pan = 0.10f;
+    e.cutoff = 15500.0f;
+    Push(e);
+}
+void WorldAudio::WeaponImpact(const double position[3], EmImpactMaterial material, bool ricochet, float gain) {
+    const float clampedGain = std::min(std::max(gain, 0.0f), 1.6f);
+    const unsigned ep = mEpoch.load();
+    mLastHit = (mLastHit + 1u) & 1u;
+    Event e;
+    e.epoch = ep;
+    e.weapon = true;
+    e.weaponAir = true;
+    e.reach = 22.0f;
+    e.gain = 0.78f * clampedGain;
+    e.pitch = 0.95f + 0.10f * Random();
+    e.cutoff = 16000.0f;
+    switch (material) {
+    case EmImpactMaterial::Metal:
+        e.clip = HitMetal0 + mLastHit;
+        e.gain = 0.84f * clampedGain;
+        break;
+    case EmImpactMaterial::Glass:
+        e.clip = HitStone0 + mLastHit;
+        e.pitch *= 1.24f;
+        e.gain = 0.74f * clampedGain;
+        break;
+    case EmImpactMaterial::Wood:
+        e.clip = HitWood;
+        break;
+    case EmImpactMaterial::Water:
+        e.clip = HitWater;
+        e.gain = 0.80f * clampedGain;
+        break;
+    case EmImpactMaterial::Dirt:
+    case EmImpactMaterial::Grass:
+        e.clip = HitDirt;
+        break;
+    case EmImpactMaterial::Sand:
+    case EmImpactMaterial::Snow:
+        e.clip = HitDirt;
+        e.pitch *= 1.12f;
+        e.gain = 0.66f * clampedGain;
+        break;
+    case EmImpactMaterial::Regolith:
+    case EmImpactMaterial::Stone:
+    default:
+        e.clip = HitStone0 + mLastHit;
+        break;
+    }
+    for (int j = 0; j < 3; ++j) e.position[j] = position[j];
+    Push(e);
+    if (ricochet) {
+        Event r;
+        r.clip = HitRicochet;
+        r.epoch = ep;
+        r.weapon = true;
+        r.weaponAir = true;
+        r.reach = 26.0f;
+        r.gain = 0.68f * clampedGain;
+        r.pitch = 0.94f + 0.14f * Random();
+        r.cutoff = 16500.0f;
+        for (int j = 0; j < 3; ++j) r.position[j] = position[j];
+        Push(r);
+    }
+}
+void WorldAudio::DomeCue(DomeCueKind kind, const double position[3], float airCoupling, float structureCoupling, float gain) {
+    const unsigned idx = unsigned(kind);
+    if (idx >= unsigned(DomeCueKind::Count)) return;
+    Event e;
+    e.clip = Dome0 + idx;
+    e.epoch = mEpoch.load();
+    e.dome = true;
+    e.domeAir = Clamp(airCoupling);
+    e.domeStruct = Clamp(structureCoupling);
+    e.gain = std::min(std::max(gain, 0.0f), 1.6f) * (kind == DomeCueKind::Warning ? 0.62f : kind == DomeCueKind::Vent ? 0.78f : 0.85f);
+    e.pitch = 0.985f + 0.03f * Random();
+    e.cutoff = kind == DomeCueKind::Vent ? 15000.0f : 12000.0f;
+    e.reach = kind == DomeCueKind::Warning ? 42.0f : 32.0f;
+    for (int j = 0; j < 3; ++j) e.position[j] = position[j];
     Push(e);
 }
 void WorldAudio::RequestRadio() { mRadioRequest.store(mEpoch.load()+1); }
@@ -288,6 +497,10 @@ void WorldAudio::UpdateImmersion(const WorldSound& s) {
     drive(Foliage,Clamp(s.leaves)*Clamp(s.presence)*(cabin?.23f:helmet?.70f:1.0f)*(1-.86f*room),1.0f,
         1100.f+((cabin?1800.0f:helmet?5900.0f:14500.0f)-1100.f)*(1-room));
     drive(Breath,helmet?.48f+.52f*exertion:0.0f,1.0f+.32f*exertion,9000.0f);
+    mDomeDriveTarget.store(Clamp(s.domeDrive),std::memory_order_relaxed);
+    mDomeAirTarget.store(Clamp(s.domeAir),std::memory_order_relaxed);
+    mDomeStructTarget.store(Clamp(s.domeStructure),std::memory_order_relaxed);
+    for (int j=0;j<3;++j) mDomePos[j].store(s.domePosition[j],std::memory_order_relaxed);
     mListener.store(s.listener);
 }
 
@@ -297,6 +510,7 @@ void WorldAudio::RenderImmersion(float* stereo,unsigned frames,bool alive,unsign
         mRadioPlaying=false;
         mRadioDuck=0;
         for(auto& stem:mStem) { stem.level=0; stem.low[0]=stem.low[1]=0; stem.cursor=0; }
+        mDomeDrive.level=0; mDomeDrive.low[0]=mDomeDrive.low[1]=0; mDomeDrive.cursor=0;
     }
     const float ship=mShipMix.load(), ambience=mAmbienceMix.load();
     const float fade=1.0f-std::exp(-1.0f/(Rate*.085f));
@@ -433,39 +647,68 @@ void WorldAudio::StepRoom::Add(float send,float* out) {
     if(!--tail){low=0;delay.fill(0);}
 }
 
+// 85 ms 4-tap early-reflection & damped slapback tank for indoor / overhang EM weapon shots.
+void WorldAudio::WeaponRoom::Add(float send, float closure, float* out) {
+    if (std::abs(send) > 1.e-6f) tail = unsigned(Rate * 0.72f);
+    if (!tail) return;
+    const unsigned mask = unsigned(delay.size()) - 1;
+    auto tap = [&](unsigned lag) { return delay[(cursor - lag) & mask]; };
+    const float c = Clamp(closure);
+    const float fbA = tap(2909), fbB = tap(3797);
+    const float feedback = 0.28f + 0.48f * c; // unconditional stability: max RMS loop gain ~0.55 < 1
+    const float input = send + feedback * (0.60f * fbA - 0.44f * fbB);
+    low += 0.55f * (input - low);
+    damp += 0.24f * (low - damp);
+    delay[cursor] = 0.72f * low + 0.28f * damp;
+    const float gain = 0.38f + 0.54f * c;
+    out[0] += gain * (0.42f * tap(431) + 0.36f * tap(919) - 0.30f * tap(1777) + 0.26f * fbA);
+    out[1] += gain * (0.40f * tap(563) - 0.34f * tap(1123) + 0.31f * tap(2113) - 0.26f * fbB);
+    cursor = (cursor + 1) & mask;
+    if (!--tail) { low = 0; damp = 0; delay.fill(0); }
+}
+
 void WorldAudio::Render(float* stereo,unsigned frames) {
     const bool alive=GetTickCount64()-mLastUpdate.load()<250;
     float target[TargetCount];
     for (unsigned i=0;i<TargetCount;++i) target[i]=alive?mTarget[i].load():0.0f;
     const float stepMix=mFootMix.load(), ambienceMix=mAmbienceMix.load();
+    const float shipMix=mShipMix.load();
+    const float weaponMix=std::max(stepMix,shipMix);
     const unsigned epoch=mEpoch.load();
     if(mStepRoom.tail && (!alive || epoch!=mMixEpoch || stepMix==0))mStepRoom={};
+    if(mWeaponRoom.tail && (!alive || epoch!=mMixEpoch || weaponMix==0))mWeaponRoom={};
     for (auto& v:mVoices) if (v.active && (v.event.epoch!=epoch || !alive)) v.active=false;
     unsigned read=mRead.load(std::memory_order_relaxed);
     while (read!=mWrite.load(std::memory_order_acquire)) {
         const Event e=mQueue[read]; read=(read+1)%Queue;
         if (!alive || e.epoch!=epoch) continue;
-        // Keep foot contacts audible under fauna; never steal another footstep to add an ambient call.
+        // Keep foot contacts and weapon audio audible under fauna; never steal a footstep or ship cue for ambient calls.
         Voice* slot=nullptr;
         for (auto& v:mVoices) if (!v.active) { slot=&v; break; }
-        if (!slot && (e.foot || e.ship)) for (auto& v:mVoices) if (!v.event.foot && !v.event.ship) { slot=&v; break; }
+        if (!slot && (e.foot || e.ship || e.weapon || e.dome))
+            for (auto& v:mVoices) if (!v.event.foot && !v.event.ship && !v.event.weapon && !v.event.dome) { slot=&v; break; }
+        if (!slot && e.weapon)
+            for (auto& v:mVoices) if (v.event.weapon && !v.event.directOnly) { slot=&v; break; }
         if (slot) { *slot={}; slot->event=e; slot->active=true; }
     }
     mRead.store(read,std::memory_order_release);
     double pos[3]; float right[3],forward[3];
     for (int j=0;j<3;++j) { pos[j]=mPosition[j].load(); right[j]=mRight[j].load(); forward[j]=mForward[j].load(); }
-    const bool cockpit=mListener.load()==SoundListener::Cockpit;
-    const float shipMix=mShipMix.load();
+    const SoundListener listener=mListener.load();
+    const bool cockpit=listener==SoundListener::Cockpit, helmet=listener==SoundListener::Helmet;
     for (auto& v:mVoices) if (v.active) {
         float pan=v.event.pan, distance=1, front=1;
-        if (!v.event.foot) {
+        if (!v.event.foot && !v.event.directOnly) {
             double d2=0; float side=0,ahead=0;
             for (int j=0;j<3;++j) { const double d=v.event.position[j]-pos[j]; d2+=d*d; side+=float(d)*right[j]; ahead+=float(d)*forward[j]; }
             distance=float(std::sqrt(d2)); pan=std::min(std::max(side/std::max(distance,1.0f),-0.92f),0.92f);
             front=ahead/std::max(distance,1.0f);
         }
         // Sound reaches the listener after its flight time; a new voice waits for its first wavefront.
-        if (!v.placed) { v.placed=true; v.cursor=v.event.ship ? -double(distance)/343.0*Rate : 0; }
+        if (!v.placed) {
+            v.placed=true;
+            v.cursor=(v.event.ship || v.event.weaponAir) ? -double(distance)/343.0*Rate : 0;
+        }
         const bool thunder=v.event.clip==Thunder;
         const float reference=thunder?1500.0f:12.0f;
         const float absorption=thunder?0.0015f:0.015f;
@@ -479,8 +722,34 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
                 gain=v.event.gain*shipMix*v.event.reach/std::max(distance,v.event.reach)*mLevel[Presence];
                 cutoff=16000.0f/(1+distance*0.0025f)*(front<0?0.7f:1.0f);
             }
+        } else if (v.event.directOnly) {
+            // Structure-borne mechanical kick, slide cycle, recharge whine & foley travel through hands/suit even in vacuum.
+            v.direct=true;
+            v.cursor=std::max(v.cursor,0.0);
+            gain=v.event.gain*weaponMix;
+            cutoff=helmet ? std::min(v.event.cutoff, 8400.0f) : v.event.cutoff;
+        } else if (v.event.weaponAir) {
+            // Exterior EM discharge snap, supersonic crack & distant impacts travel in air and vanish in vacuum.
+            if (distance < 3.0f) pan *= 0.30f;
+            gain=v.event.gain*weaponMix*v.event.reach/std::max(distance,v.event.reach)*mLevel[Presence];
+            cutoff=std::min(v.event.cutoff, 17500.0f/(1+distance*0.0045f))*(front<0?0.72f:1.0f);
+        } else if (v.event.dome) {
+            // Spatialized lunar pad dome cues: crisp air-borne transmission inside pressurised dome/cockpit,
+            // deep muffled structure-borne rumble/chime through pad steel & boots in lunar vacuum.
+            const float bus = std::max(ambienceMix, shipMix);
+            const float airGain = v.event.domeAir * v.event.reach / std::max(distance, v.event.reach);
+            const float structGain = v.event.domeStruct * 0.48f * 26.0f / std::max(distance, 26.0f);
+            const bool isWarning = v.event.clip == Dome0 + unsigned(DomeCueKind::Warning);
+            const float airCut = std::min(v.event.cutoff, 14500.0f / (1.0f + distance * 0.0045f)) * (front < 0 ? 0.72f : 1.0f);
+            const float structCut = isWarning ? 2100.0f : 380.0f;
+            const float total = std::max(airGain, structGain);
+            const float airShare = total > 1e-5f ? Clamp(airGain / total) : 0.0f;
+            gain = v.event.gain * bus * total;
+            cutoff = structCut + (airCut - structCut) * airShare;
+            v.direct = (cockpit && distance < 40.0f) || (v.event.domeAir > 0.05f || v.event.domeStruct > 0.02f);
+            if (distance < 10.0f) pan *= 0.35f;
         }
-        if (!v.direct && !v.event.foot && v.event.clip!=DoorOpen && v.event.clip!=DoorClose) {
+        if (!v.direct && !v.event.foot && !v.event.weapon && !v.event.dome && v.event.clip!=DoorOpen && v.event.clip!=DoorClose) {
             const float room=mLevel[Enclosure];
             gain*=1-(thunder?.50f:.82f)*room;
             cutoff*=1-.76f*room;
@@ -513,7 +782,7 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         mInsectPulse=std::fmod(mInsectPulse+Tau*27.3/Rate,Tau);
         mWashPhase=std::fmod(mWashPhase+Tau*6.4/Rate,Tau);
         const float insects=float(std::sin(mInsectPhase))*std::max(0.0f,float(std::sin(mInsectPulse)))*0.007f*mLevel[Insects];
-        float out[2]={}, direct[2]={},foot=0;
+        float out[2]={}, direct[2]={}, foot=0, weaponSend=0;
         for (int c=0;c<2;++c) {
             const float n=Noise(); mLow[c]+=(n-mLow[c])*kl; mAir[c]+=(n-mAir[c])*ka;
             mWater[c]+=(n-mWater[c])*kwater;
@@ -560,13 +829,57 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
             float* bus=v.direct?direct:out;
             bus[0]+=v.filter*v.gain[0]; bus[1]+=v.filter*v.gain[1];
             if(v.event.foot)foot+=v.filter*(v.gain[0]+v.gain[1])*.5f;
+            if(v.event.weaponAir && v.event.shelterSend>0.001f)
+                weaponSend+=v.filter*(v.gain[0]+v.gain[1])*0.5f*v.event.shelterSend;
             v.cursor+=v.event.pitch;
         }
         mStepRoom.Add(room*foot,out);
+        mWeaponRoom.Add(weaponSend,std::max(room,roof*0.35f),out);
         for (int c=0;c<2;++c) {
             mHull[c]+=(out[c]-mHull[c])*hull;
             stereo[2*i+c]+=mHull[c]*(1.0f-0.75f*mLevel[Insulation])+direct[c];
         }
     }
     RenderImmersion(stereo,frames,alive,epoch);
+    // Spatialized continuous hydraulic trunnion drive loop for the nearest moving lunar pad dome.
+    if (mDomeDrive.frames) {
+        const float driveIn = alive ? mDomeDriveTarget.load(std::memory_order_relaxed) : 0.0f;
+        const float airC = mDomeAirTarget.load(std::memory_order_relaxed);
+        const float structC = mDomeStructTarget.load(std::memory_order_relaxed);
+        double d2 = 0.0; float side = 0.0f, ahead = 0.0f;
+        for (int j = 0; j < 3; ++j) {
+            const double d = mDomePos[j].load(std::memory_order_relaxed) - pos[j];
+            d2 += d * d; side += float(d) * right[j]; ahead += float(d) * forward[j];
+        }
+        const float dist = float(std::sqrt(d2));
+        float pan = std::min(std::max(side / std::max(dist, 1.0f), -0.88f), 0.88f);
+        if (dist < 12.0f) pan *= 0.35f;
+        const float front = ahead / std::max(dist, 1.0f);
+        const float airGain = airC * 28.0f / std::max(dist, 28.0f);
+        const float structGain = structC * 0.45f * 24.0f / std::max(dist, 24.0f);
+        const float coupling = std::max(airGain, structGain);
+        const float airShare = coupling > 1e-5f ? Clamp(airGain / coupling) : 0.0f;
+        const float targetGain = driveIn * mDomeDrive.nominal * std::max(ambienceMix, shipMix) * coupling;
+        const float targetCutHz = (240.0f + (5200.0f / (1.0f + dist * 0.005f) - 240.0f) * airShare) * (front < 0 ? 0.78f : 1.0f);
+        const float targetCut = Coefficient(std::max(targetCutHz, 120.0f));
+        const float targetPanL = std::sqrt(0.5f * (1.0f - pan)), targetPanR = std::sqrt(0.5f * (1.0f + pan));
+        if (targetGain > 1e-6f || mDomeDrive.level > 1e-6f) {
+            const float fade = 1.0f - std::exp(-1.0f / (Rate * 0.14f));
+            for (unsigned i = 0; i < frames; ++i) {
+                mDomeDrive.level += (targetGain - mDomeDrive.level) * fade;
+                mDomeDrive.cutoff += (targetCut - mDomeDrive.cutoff) * fade;
+                mDomePanL += (targetPanL - mDomePanL) * fade;
+                mDomePanR += (targetPanR - mDomePanR) * fade;
+                const unsigned frame = unsigned(mDomeDrive.cursor), next = frame + 1u == mDomeDrive.frames ? 0u : frame + 1u;
+                const float frac = float(mDomeDrive.cursor - frame);
+                const float s = mDomeDrive.pcm[frame] + (mDomeDrive.pcm[next] - mDomeDrive.pcm[frame]) * frac;
+                mDomeDrive.low[0] += (s - mDomeDrive.low[0]) * mDomeDrive.cutoff;
+                const float filtered = mDomeDrive.low[0] * mDomeDrive.level;
+                stereo[2 * i] += filtered * mDomePanL;
+                stereo[2 * i + 1] += filtered * mDomePanR;
+                mDomeDrive.cursor += 1.0;
+                if (mDomeDrive.cursor >= mDomeDrive.frames) mDomeDrive.cursor -= mDomeDrive.frames;
+            }
+        }
+    }
 }

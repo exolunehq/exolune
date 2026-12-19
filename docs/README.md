@@ -89,6 +89,7 @@
 - **`recherche-rivieres.md`:** streams, rivers and mountain lakes; audit of complexplanet's valleys, state of the art and plan; step 1, the planet map, done; October 26 and 27 spikes archived in the log; research continues on branch `erosion-niveaux`.
 - **`recherche-geometrie-proximite.md`** covers near-terrain LOD and the native review of folded beds with shared flight and walking contact.
 - [First-person body](recherche-corps-premiere-personne.md) compares representations, measures the character sources and describes the walking and seated prototype with dedicated hands.
+- [First-person electromagnetic pistol](recherche-pistolet-em.md) audits true-first-person input, `crew_lead` arm reach and forearm-twist constraints, scene-space rendering, and the grounded near-future EM sidearm architecture.
 - [Pilot stations](recherche-poste-pilote.md) maps four cockpits and describes the playable V9, the reversible walk around its chair, finger contacts and gaze under load.
 - **`recherche-personnages-foules.md`:** rigged, textured, animated characters and 100-300 NPC open-world crowds (`ozz-animation` + DX12 compute skinning + painterly shading + 6-clip furniture animations).
 

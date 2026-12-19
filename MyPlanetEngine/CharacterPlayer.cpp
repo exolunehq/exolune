@@ -88,64 +88,12 @@ void Characters::PreparePlayer(const std::vector<RestVertex>& vertices,std::vect
         mImpl->pilotSpine[i]=m.meshToOzz[j-mJointNames.begin()];
     }
     mPilotFit=FitPilot(m);
-}
-
-namespace {
-XMFLOAT3 JointPoint(const ozz::math::Float4x4& m) {
-    float v[4]; ozz::math::StorePtrU(m.cols[3],v);
-    return {v[0],v[1],v[2]};
-}
-
-// Correct the reach while retaining the authored world orientation of the boot or palm.
-struct BodyChain {
-    int start,mid,end;
-    XMFLOAT3 target{};
-    ozz::math::SimdQuaternion original{};
-    bool changed=false;
-
-    // Blend in model space before solving, so the endpoint orientation is
-    // independent of the two joints carrying it through the transfer.
-    void BlendOrientation(const ozz::math::Float4x4& prior,float weight) {
-        using namespace ozz::math;
-        SimdFloat4 translation,scale,rotation;
-        if(weight<1.f && ToAffine(prior,&translation,&rotation,&scale))
-            original.xyzw=XMQuaternionSlerp(rotation,original.xyzw,weight);
-    }
-
-    void Solve(ozz::vector<ozz::math::SoaTransform>& locals,
-               const ozz::vector<ozz::math::Float4x4>& models,const XMFLOAT3& pole,float weight=1.f,bool fixedOrientation=false) {
-        using namespace ozz::math;
-        ozz::animation::IKTwoBoneJob job;
-        job.start_joint=&models[start]; job.mid_joint=&models[mid]; job.end_joint=&models[end];
-        const auto upper=XMVectorSubtract(job.mid_joint->cols[3],job.start_joint->cols[3]);
-        const auto lower=XMVectorSubtract(job.end_joint->cols[3],job.mid_joint->cols[3]);
-        const auto normal=TransformVector(Invert(*job.mid_joint),Cross3(lower,upper));
-        job.mid_axis=NormalizeSafe3(normal,simd_float4::x_axis());
-        job.pole_vector=simd_float4::Load(pole.x,pole.y,pole.z,0);
-        job.weight=weight;
-        job.target=simd_float4::Load(target.x,target.y,target.z,0);
-        job.soften=.985f;
-        ozz::math::SimdQuaternion first,second;
-        job.start_joint_correction=&first; job.mid_joint_correction=&second;
-        SimdFloat4 translation,scale;
-        if((!fixedOrientation&&!ToAffine(models[end],&translation,&original.xyzw,&scale))||!job.Run())return;
-        MultiplySoaQuaternion(locals,start,first);
-        MultiplySoaQuaternion(locals,mid,second);
-        changed=true;
-    }
-
-    void Orient(ozz::vector<ozz::math::SoaTransform>& locals,const ozz::math::Float4x4& extremity) const {
-        using namespace ozz::math;
-        SimdFloat4 translation,scale;
-        SimdQuaternion rotated;
-        if(changed&&ToAffine(extremity,&translation,&rotated.xyzw,&scale))
-            MultiplySoaQuaternion(locals,end,Conjugate(rotated)*original);
-    }
-};
+    mWeaponFit=FitWeapon(m);
 }
 
 bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid,const Vec3d& camera,
                             const Vec3d& faceX,const Vec3d& faceY,const Vec3d& faceZ,FXMMATRIX viewProj) {
+    mPlayerWeaponValid=false;
     if(!f.active||!mLocalCount){
         mPlayer.hasPrev=mMotion.valid=false;
         return false;
@@ -213,6 +161,8 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     if(!forwardKinematics())return false;
     const auto& rig=m.seatedLegs;
     const auto hip=JointPoint(p.models[rig.pelvis]);
+    const Vec3d ahead=state.heading, left=Normalize(Cross(ahead,f.up));
+    const bool armed=!pilot && f.seat==0. && f.weapon.active && mWeaponFit;
     if(pilot){
         // Express the camera's bend in each local joint frame. All three
         // rotations share one axis, so upstream bends preserve that axis.
@@ -239,12 +189,18 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
                 MultiplySoaQuaternion(p.locals,joint,SimdQuaternion::FromAxisAngle(local,share));
             }
         }
+    } else if(armed) {
+        ApplyWeaponUpperBody(f,ahead,left);
     }
-    const Vec3d ahead=state.heading, left=Normalize(Cross(ahead,f.up));
     auto mix=[](double a,double b,double t){return a+(b-a)*t;};
     const double crouch=PlayerBodyFrame::Ease((Walker::Eye-f.eye)/(Walker::Eye-Walker::CrouchEye));
     const double walking=state.walking*(1-f.seat);
-    const Vec3d stance=f.foot-ahead*(.135+.045*crouch+f.stanceBack);
+    const double sinLook=ClampD(Dot(f.look,f.up),-1.,1.);
+    const double armDown=EmPistol::SmoothRange(-sinLook,.20,.96);
+    const double armDeepDown=EmPistol::SmoothRange(-sinLook,.80,.992);
+    const double armUp=EmPistol::SmoothRange(sinLook,.08,.94);
+    const double weaponAdvance=armed ? (.055-.030*armDown-.015*armDeepDown+.030*armUp)*double(f.weapon.equipWeight) : 0.;
+    const Vec3d stance=f.foot-ahead*(.135+.045*crouch+f.stanceBack-weaponAdvance);
     // Transfer the weight between the last standing footfall and the
     // seat. The raised armrest now lets the hips descend in a single arc.
     const auto across=Cross(f.seatForward,f.up);
@@ -420,7 +376,12 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     // Clear the armrests during the load transfer. In a cockpit the grip
     // frames own the wrists at every deflection, including during free look.
     const float contact=pilot?std::max(hands[0],hands[1]):float(PlayerBodyFrame::Ease((f.seat-.12)/.50));
-    if(contact>0){
+    const Vec3d origin=base+f.up*height+left*(sway-hip.x)-ahead*hip.z;
+    XMFLOAT4X4 weaponActor{};
+    if(armed){
+        if(!forwardKinematics())return false;
+        ApplyWeaponArmsAndFingers(f,camera,origin,ahead,left,hip,weaponActor);
+    }else if(contact>0){
         BodyChain arms[2]={};
         for(int i=0;i<2;++i){
             const auto& ids=p.playerArms[i];
@@ -482,11 +443,16 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     }
     if(!forwardKinematics())return false;
 
-    const Vec3d origin=base+f.up*height+left*(sway-hip.x)-ahead*hip.z;
     auto toFace=[&](const Vec3d& v){
         return XMVectorSet(float(Dot(v,faceX)),float(Dot(v,faceY)),float(Dot(v,faceZ)),0.f);
     };
     const XMMATRIX model(toFace(left),toFace(f.up),toFace(ahead),XMVectorSetW(toFace(origin-camera),1.f));
+    if(armed){
+        XMFLOAT4X4 faceWpn;
+        XMStoreFloat4x4(&faceWpn,XMLoadFloat4x4(&weaponActor)*model);
+        std::memcpy(mPlayerWeaponWorld.m,&faceWpn,sizeof(faceWpn));
+        mPlayerWeaponValid=true;
+    }
     UploadPose(mPlayer,mActors.size(),historyValid,model,viewProj);
     return true;
 }

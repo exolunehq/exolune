@@ -224,6 +224,7 @@ void D3DApp::UpdateCityDoors(float dt) {
     mDoorState = UINT(-1);
     mDoorTargetOpen = false;
     mDoorSliding = false;
+    mDomeConsoleIndex = -1;
     if (UpdateCabin(dt)) return;
     if (mView != View::Walk) return;
     Vec3d centre;
@@ -239,6 +240,22 @@ void D3DApp::UpdateCityDoors(float dt) {
     if(mSeated||mSeatBlend>0)return;
     const City::DoorQuery q = city->FindDoor(camera, forward);
     if (!q.found) {
+        if (city == &mMoonCity && !mDomes.empty()) {
+            double bestDist = 3.5;
+            for (size_t i = 0; i < mDomes.size(); ++i) {
+                if (!mDomes[i].drawn) continue;
+                const double d = Length(mCamPos - mDomes[i].worldConsole);
+                if (d < bestDist) {
+                    bestDist = d;
+                    mDomeConsoleIndex = int(i);
+                }
+            }
+            if (mDomeConsoleIndex >= 0) {
+                mDoorTargetOpen = mDomes[size_t(mDomeConsoleIndex)].target > 0.5;
+                mDoorSliding = true;
+                return;
+            }
+        }
         if(city!=&mCity || !mWalker.grounded || !mWalkPatchValid || mWalker.eye<Walker::Eye-.05)return;
         const Vec3d base=(Normalize(mWalkFoot-centre)-k.up)*radius;
         const Vec3d start={Dot(base,k.east),Dot(base,k.north),0};
@@ -288,6 +305,10 @@ bool D3DApp::ToggleSeat() {
     mSeatPitch=SeatMotion::Pitch(mCamForward,up);
     mSeatYaw=std::atan2(Dot(Cross(mCamForward,mSeatForward),up),
                         Dot(mCamForward,mSeatForward)-Dot(mCamForward,up)*Dot(mSeatForward,up));
+    if (mWeaponState.IsEquipped()) {
+        if (mAudioReady && (!mSettings.Automated() || mFlightAudio)) mAudio.WeaponFoley(WeaponFoleyKind::Stow);
+        HolsterWeapon(true);
+    }
     mSeated=true;mSeatAvailable=mWalkJump=false;
     mWalker.vx=mWalker.vy=mWalker.vertical=0;
     mWalkVelocity={};
@@ -295,7 +316,11 @@ bool D3DApp::ToggleSeat() {
 }
 
 bool D3DApp::ToggleNearbyDoor() {
-    if (mView != View::Walk || !mDoorCity || mDoorState == UINT(-1)) return false;
+    if (mView != View::Walk) return false;
+    if ((!mDoorCity || mDoorState == UINT(-1)) && mDomeConsoleIndex >= 0 && size_t(mDomeConsoleIndex) < mDomes.size()) {
+        return TogglePadDome(size_t(mDomeConsoleIndex));
+    }
+    if (!mDoorCity || mDoorState == UINT(-1)) return false;
     const bool nowOpen = mDoorCity->ToggleDoor(mDoorState);
     mDoorTargetOpen = nowOpen;
     if (mAudioReady && !mSettings.Automated()) {

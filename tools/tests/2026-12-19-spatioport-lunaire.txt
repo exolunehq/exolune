@@ -1,0 +1,14 @@
+# 100% AAA Lunar Colony v2 (Moon 1, site D, Direction B): Animated Clamshell Pad Domes (press K), 2-Door EVA SAS, Real 2K Flora & Verticality.
+# Launch: powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours tools\tests\2026-12-19-spatioport-lunaire.txt -DepartTest 1 -Camera libre -Resolution fenetre
+Colonie lunaire AAA v2 · Skyline verticale (jour) | 79.169 -50.2721660 -69.1504296 10.728 0.754 lune1 | -59.7664 51.5299
+Colonie lunaire AAA v2 · Terminateur rasant & balises | 35.614 -50.2654816 -69.1621326 5.677 52.125 lune1 | 11.4422 -3.3753
+Verriere Pad 0 · 0% fermee & pressurisee | 15.830 -50.2611672 -69.1518155 9.030 39.472 lune1 | -59.7664 51.5299
+Sous la verriere Pad 0 · Pont pressurise & navette AAA | 4.292 -50.2604286 -69.1509094 -8.177 47.426 lune1 | -59.7664 51.5299
+Tour de controle Niveau 4 (Z=18 m) · Vue 360 sur Pad 0 & hangar | 19.730 -50.2573001 -69.1427115 4.362 -120.565 lune1 | -59.7664 51.5299
+Grand Biodome 17 m · Coupole geodesique, sas -Y & rover | 8.505 -50.2584470 -69.1601668 5.936 -27.897 lune1 | -59.7664 51.5299
+Biodome Niveau 1 · Foret multi-strates, bassin & flore 2K | 2.420 -50.2575175 -69.1606547 -3.314 -55.697 lune1 | -59.7664 51.5299
+Serre lunaire v2 · Bacs hydroponiques vraie flore CC0 2K | 2.320 -50.2573743 -69.1587647 1.073 87.138 lune1 | -59.7664 51.5299
+Tour d'habitation 19.5 m · 3 niveaux & colliers de rue | 11.442 -50.2583192 -69.1470235 1.708 -26.565 lune1 | -59.7664 51.5299
+Hangar · Baie propre & salle de controle SAS 2 portes | 2.920 -50.2610648 -69.1439127 -1.710 -61.289 lune1 | 11.4422 -3.3753
+Quartier energie · Reacteur 15 m, radiateurs & 8 tours solaires | 13.400 -50.2553266 -69.1428151 6.547 47.862 lune1 | -59.7664 51.5299
+Marche · Sas EVA 2 portes Terminal -> Jetee -> Verriere Pad 0 | 0.000 -50.2567795 -69.1504220 0.000 180.000 lune1 marche | -59.7664 51.5299

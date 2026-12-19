@@ -114,6 +114,18 @@
     <ClCompile Include="CharacterSequences.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
+    <ClCompile Include="CharacterWeapon.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
+    <ClCompile Include="Weapon.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
+    <ClCompile Include="EmBallistics.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
+    <ClCompile Include="EmVfx.cpp">
+      <Filter>Fichiers sources</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="CharacterHands.inl">
@@ -192,6 +204,21 @@
       <Filter>Fichiers d%27en-tête</Filter>
     </ClInclude>
     <ClInclude Include="Settings.h">
+      <Filter>Fichiers d%27en-tête</Filter>
+    </ClInclude>
+    <ClInclude Include="EmPistolState.h">
+      <Filter>Fichiers d%27en-tête</Filter>
+    </ClInclude>
+    <ClInclude Include="EmImpactMaterial.h">
+      <Filter>Fichiers d%27en-tête</Filter>
+    </ClInclude>
+    <ClInclude Include="Weapon.h">
+      <Filter>Fichiers d%27en-tête</Filter>
+    </ClInclude>
+    <ClInclude Include="EmBallistics.h">
+      <Filter>Fichiers d%27en-tête</Filter>
+    </ClInclude>
+    <ClInclude Include="EmVfx.h">
       <Filter>Fichiers d%27en-tête</Filter>
     </ClInclude>
   </ItemGroup>
@@ -342,5 +369,15 @@
     <FxCompile Include="AirlessObjectCandidates.hlsl" />
     <FxCompile Include="AirlessObjectPlacement.hlsl" />
     <FxCompile Include="AirlessObjectPixel.hlsl" />
+    <None Include="EmLight.hlsli" />
+    <None Include="Weapon.hlsli" />
+    <None Include="EmVfx.hlsli" />
+    <FxCompile Include="WeaponVertex.hlsl" />
+    <FxCompile Include="WeaponShadow.hlsl" />
+    <FxCompile Include="WeaponPixel.hlsl" />
+    <FxCompile Include="EmBallisticRay.hlsl" />
+    <FxCompile Include="EmVfxVS.hlsl" />
+    <FxCompile Include="EmVfxPS.hlsl" />
+    <FxCompile Include="EmVfxCompositePS.hlsl" />
   </ItemGroup>
 </Project>

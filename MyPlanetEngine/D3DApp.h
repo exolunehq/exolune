@@ -18,6 +18,9 @@
 #include "Trail.h"
 #include "City.h"
 #include "Characters.h"
+#include "Weapon.h"
+#include "EmBallistics.h"
+#include "EmVfx.h"
 #include "Gameplay.h"
 #include "Mission.h"
 #include "Audio.h"
@@ -116,6 +119,7 @@ protected:
         MeadowPalette grassPalette = MeadowPalette::Off;
         bool fixedLocation=false; // sol-fixe pins a terrain landmark to its longitude as weather advances
         bool shower=false; // averse exercises local precipitation at this test stop
+        double domeOpen = -1.0; // dome=<0..1> pins lunar pad domes deterministically for review captures
         // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
         // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
         const Mission::Definition* mission=nullptr; bool airborne=false; int missionPadValues[2]={0,0}; double missionPad[2][4]={}; };
@@ -228,6 +232,8 @@ protected:
         ForestTiles::Frame forest;
         XMFLOAT4 tuftProjection[2];
         XMFLOAT4 planetSeason; // northern temperature and rain-response phases, seasonal trees enabled, ground season (zero off, otherwise 2 + northern late-spring wave)
+        XMFLOAT4 emLightPos[2];
+        XMFLOAT4 emLightColor[2];
     };
     static_assert(sizeof(FrameConstants) <= 65536, "The frame constants must fit one constant buffer view.");
 
@@ -817,7 +823,8 @@ protected:
     std::vector<CineFrame> mCine;
     double mCineFps = 60.0, mCineFov = 60.0, mCineShipGround = 0.0;
     double mFlightFovOffset = 0.0;
-    double ViewFov() const { return mCineFov + mFlightFovOffset; }
+    double mWeaponFovOffset = 0.0;
+    double ViewFov() const { return mCineFov + mFlightFovOffset + mWeaponFovOffset; }
     UINT mCineIndex = 0, mCineEnd = 0, mCineLead = 0;
     bool mCineClamped = false;
     double mCineGpuMs = 0, mCineWallMs = 0; UINT mCineTimed = 0; LARGE_INTEGER mCineMark = {}; // ms per frame, in cine.log
@@ -906,13 +913,58 @@ protected:
     ShuttleTrail mTrail;
     void LoadShuttleTraffic();
     void UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);
-    // MYPLANETENGINE_DOME: per dome, separated by semicolons: the deck's centre (x, y, z), the dome's radius (m), its
-    // axis (degrees from east) and its first state (0 closed, 1 open), in the moon bank's frame.
-    struct PadDome { double spec[6] = {}; double open = 0.0; bool held = false, drawn = false; };
+    // MYPLANETENGINE_DOME: optional explicit override; otherwise auto-loaded from <moonBankDir>/domes.json
+    // with fallback to lunar_landing_pad instances in <moonBankDir>/layout.json.
+    struct PadDome {
+        double spec[6] = {}; // x, y, deck_z, radius, axis_deg, initial_open
+        double footAboveDeck = DomeFootAboveDeck;
+        double padYawDeg = 90.0;
+        double console[3] = {};
+        bool hasConsole = false;
+        std::wstring name;
+        double open = 0.0, target = 0.0, velocity = 0.0;
+        bool held = false, manualOverride = false, approachOpened = false, drawn = false;
+        bool soundMoving = false, soundVented = false;
+        Vec3d worldCentre = {}, worldConsole = {};
+    };
     std::vector<PadDome> mDomes;
+    double mDomeEnvOverride = -1.0;
+    double mDomeEnvValues[Dome::Count] = { -1.0, -1.0, -1.0, -1.0 };
+    double mDomeTestOverride = -1.0;
+    int mDomeConsoleIndex = -1;
+    std::wstring mDomeNotice;
+    double mDomeNoticeUntil = 0.0;
     static constexpr double DomeFootAboveDeck = 2.08; // the lunar pad's blast wall over its deck (m)
+    void LoadMoonDomes(const std::wstring& moonBankFolder);
+    void UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);
+    void FillDomeAudio(WorldSound& sound) const;
+    void ShowDomeNotice(const wchar_t* notice);
+    bool TogglePadDome(size_t index);
+    bool ToggleNearestPadDome();
+    bool TriggerDomeForTakeoff();
+    bool DomeBlockingTakeoff();
     City mCity;
     Characters mCharacters;
+    Weapon mWeapon;
+    EmPistol::EmPistolState mWeaponState;
+    EmPistol::WeaponPose mWeaponPose;
+    EmPistol::WeaponRenderState mWeaponRender;
+    EmPistol::WeaponShotEvent mWeaponEvents;
+    EmBallistics mEmBallistics;
+    EmVfx mEmVfx;
+    std::vector<EmImpactEvent> mPendingWeaponImpacts;
+    std::vector<EmSlugTracer> mWeaponTracers;
+    std::vector<EmBallistics::DomeTarget> mWeaponDomeTargets;
+    bool mWeaponAdsHeld = false, mWeaponFireHeld = false;
+    bool mWeaponFireQueued = false, mWeaponToggleQueued = false, mWeaponHolsterQueued = false;
+    bool mWeaponReloadQueued = false, mWeaponForceHolster = false;
+    double mWeaponMouseDx = 0.0, mWeaponMouseDy = 0.0, mWeaponClock = 0.0;
+    ULONGLONG mMouseHoldTick = 0;
+    int mWeaponTestMode = 0, mWeaponTestFireLead = -1, mWeaponTestReloadLead = -1;
+    bool mWeaponTestFired = false, mWeaponTestReloaded = false, mWeaponTestPreShot = false;
+    void HolsterWeapon(bool immediate = false);
+    EmBallistics::FireContext MakeWeaponFireContext(const Vec3d& muzzleWorld, const Vec3d& aimDir) const;
+    void UpdateWeaponState(float dt);
     // A second bank standing on moon 1 (the lunar spaceport, MYPLANETENGINE_CITY_MOON_ASSETS), drawn in that moon's frame;
     // near moon 1 it owns the grading, land mask and shadows that Exolune's bank owns elsewhere (D3DAppCity.cpp).
     City mMoonCity;

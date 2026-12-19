@@ -24,11 +24,11 @@
                     {
                         "nom":  "spatioport",
                         "dest":  "assets/banks/spatioport",
-                        "fichier":  "spatioport-8330340fda59.tar",
-                        "sha256":  "8330340fda59df5f05303312e451e8f4e46af17efd25960d0009ed95789537b9",
-                        "octets":  242639360,
-                        "source":  "G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-04/bank",
-                        "parts":  1
+                        "fichier":  "spatioport-f5a4378d9436.tar",
+                        "sha256":  "f5a4378d94362612d0703ee1885b95228a0390deb7ebe3c101323a4eae2b2b66",
+                        "octets":  1006318592,
+                        "source":  "G:/ExoluneAssets/lune-aaa-2026-12-19/livraison/bank",
+                        "parts":  4
                     },
                     {
                         "nom":  "personnages",

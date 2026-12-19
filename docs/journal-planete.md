@@ -2,6 +2,11 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-19 · First-person EM pistol & AAA lunar colony v2 · `main`**
+
+- Add the true-first-person electromagnetic sidearm (`assets/weapons/pistol_em.wpn`, 21 XAudio2 WAVs in `assets/audio/weapon/`, GPU/CPU ballistics, VFX, and `crew_lead` two-handed full-sphere pitch IK in [CharacterWeapon.cpp](../MyPlanetEngine/CharacterWeapon.cpp)). Seat the right palm snugly into the tang (`wrist = [-11.8, -7.9, -108.5] mm`, `+4.7 mm` clear below the `-26 mm` recoiling slide) and align the right thumb straight forward (`CMC 25.5°`, `MCP 26.6°`, `ax3.z = 0.98`, `+2.0 mm` over left thumb). Verify with [weapon_state_checks.cpp](../tools/tests/weapon_state_checks.cpp), [check_pistol_fit.py](../tools/weapons/check_pistol_fit.py) and [the EM pistol route](../tools/tests/2026-12-19-pistolet-em.txt).
+- Publish the Moon 1 AAA lunar colony and spaceport v2 bank to Cloudflare R2 (`spatioport-f5a4378d9436.tar`, `960 MiB`, 4 parts in [assets/banques.json](../assets/banques.json)): 19 models × 5 LODs, 84 instances, 30 interactive `CITYDOR1` doors with 2-door pressurized EVA airlocks, airtight T-network pressurized corridors, 28 m control tower, 17 m 2-level botanical biodome, 19.5 m hab towers, and automated clamshell glass pad domes (`domes.json`, [Dome.h](../MyPlanetEngine/Dome.h), 4 spatialized WAVs in `assets/audio/dome/`). Review with [the Moon 1 spaceport route](../tools/tests/2026-12-19-spatioport-lunaire.txt).
+
 **2026-12-16 · Closed V9 grips · local tag `jalon/prise-pouce-v9-2026-12-16`**
 
 - Local tag `piste/prise-pouce-v9-2026-12-16-base` marks `a4ea8a3`. Reduce the [thumb radius](../MyPlanetEngine/CharacterHands.inl) from 14.4 to 12.35 mm. Retain up to 1.6 mm at the web and fade it out over 19 mm.

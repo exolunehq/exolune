@@ -11,6 +11,7 @@
 #include <wrl.h>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -68,6 +69,12 @@ public:
     bool Visible() const { return mReady && mVisible; }
     bool HasPlayerBody() const { return mReady && mLocalCount!=0; }
     bool HasPilotBody() const { return HasPlayerBody() && mPilotFit; }
+    bool HasWeaponBody() const { return HasPlayerBody() && mWeaponFit; }
+    bool PlayerWeaponActive() const { return mPlayerVisible && mPlayerWeaponValid; }
+    const EmPistol::Mat4f& PlayerWeaponWorld() const { return mPlayerWeaponWorld; }
+    D3D12_GPU_VIRTUAL_ADDRESS OwnerFrameCbv() const {
+        return mConstants ? mConstants->GetGPUVirtualAddress() + UINT64(mFrameSlot) * FrameSlotBytes : 0;
+    }
     void CarryWalker(Vec3d translation) { mMotion.Carry(translation); }
     UINT ActorCount() const { return UINT(mActors.size()); }
     bool HasSequence(Gameplay::SequenceId id) const;
@@ -87,7 +94,8 @@ public:
                 const Vec3d& faceZ, DirectX::FXMMATRIX viewProj, const DirectX::XMFLOAT3& sunFace,
                 UINT screenWidth, UINT screenHeight, const City& city, const SequenceFrame& sequence, const PlayerBodyFrame& player);
     void Skin(ID3D12GraphicsCommandList* cmd);
-    void DrawShadows(ID3D12GraphicsCommandList* cmd);
+    void DrawShadows(ID3D12GraphicsCommandList* cmd,
+                     const std::function<void(ID3D12GraphicsCommandList*, DirectX::FXMMATRIX)>& extra = {});
     void Draw(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS frameCbv,
               D3D12_GPU_DESCRIPTOR_HANDLE luts, D3D12_GPU_DESCRIPTOR_HANDLE planetMap,
               D3D12_GPU_DESCRIPTOR_HANDLE cityShadow, D3D12_GPU_DESCRIPTOR_HANDLE shipShadow);
@@ -199,7 +207,8 @@ private:
     // sequence indices and NPC visibility bounds. Only the eye pass hides the head.
     Actor mPlayer;
     PlayerMotion mMotion;
-    bool mCrowdVisible=false, mPlayerVisible=false, mPilotFit=false;
+    bool mCrowdVisible=false, mPlayerVisible=false, mPilotFit=false, mWeaponFit=false, mPlayerWeaponValid=false;
+    EmPistol::Mat4f mPlayerWeaponWorld = EmPistol::Mat4f::Identity();
     uint32_t mLocalFirst=0, mLocalCount=0, mLocalShadowCount=0;
     uint32_t mLocalVertex=0, mLocalVertices=0;
     void TailorPlayer(std::vector<RestVertex>& vertices, std::vector<uint32_t>& indices);
@@ -208,6 +217,11 @@ private:
     const Actor& RenderActor(uint32_t i) const { return i==mActors.size()?mPlayer:mActors[i]; }
     void PreparePlayer(const std::vector<RestVertex>& vertices,std::vector<uint32_t>& indices);
     bool FitPilot(const Model& model);
+    bool FitWeapon(const Model& model);
+    void ApplyWeaponUpperBody(const PlayerBodyFrame& f,const Vec3d& ahead,const Vec3d& left);
+    void ApplyWeaponArmsAndFingers(const PlayerBodyFrame& f,const Vec3d& camera,const Vec3d& origin,
+                                   const Vec3d& ahead,const Vec3d& left,const DirectX::XMFLOAT3& hip,
+                                   DirectX::XMFLOAT4X4& weaponActorOut);
     bool PosePlayer(const PlayerBodyFrame&,double dt,bool historyValid,const Vec3d& camera,
                     const Vec3d& faceX,const Vec3d& faceY,const Vec3d& faceZ,DirectX::FXMMATRIX viewProj);
     void UploadPose(Actor&,size_t slot,bool historyValid,DirectX::FXMMATRIX model,DirectX::CXMMATRIX viewProj);

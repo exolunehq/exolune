@@ -112,6 +112,13 @@ void D3DApp::TransportLandingCommand() {
     case Phase::Parked:
         if (!MissionMayTakeOff()) return; // a mission's departure checklist comes first
         mTransport.SetPhase(Phase::Closing);
+        if (TriggerDomeForTakeoff()) {
+            mThrottle=mStickX=mStickY=0; mShipRate={};
+            mFlightPilot.holding=false;
+            mFlightPilot.heldNotch=0;
+            mTransportPanelRefresh=-1;
+            return;
+        }
         break;
     case Phase::Closing: mTransport.SetPhase(Phase::Parked); break;
     case Phase::Takeoff: return;
@@ -256,8 +263,10 @@ void D3DApp::UpdateShip(float dt) {
         mTransport.Advance(dt,TransportClearance(),0,0,mFlightCues.density,mFlightCues.equivalentAirspeed,
             mFlightCues.dynamicPressurePa,mFlightCues.heat,0,false);
         if (mTransport.phase==Phase::Closing && mTransport.position[TransportEquipment::Hatch]==0) {
-            mTransport.SetPhase(Phase::Takeoff);
-            if (!MissionEnginesRunning()) ShipSound(ShipCue::Ignition); // a mission's checklist has already lit them
+            if (!DomeBlockingTakeoff()) {
+                mTransport.SetPhase(Phase::Takeoff);
+                if (!MissionEnginesRunning()) ShipSound(ShipCue::Ignition); // a mission's checklist has already lit them
+            }
         }
         UpdateShipCamera(dt);
         return;
@@ -537,12 +546,16 @@ void D3DApp::HoldMouse(bool hold) {
     if (hold == mMouseHeld) return;
     mMouseHeld = hold;
     if (hold) {
+        mMouseHoldTick = GetTickCount64();
         RECT r;
         GetClientRect(mhMainWnd, &r);
         MapWindowPoints(mhMainWnd, nullptr, reinterpret_cast<POINT*>(&r), 2);
         ClipCursor(&r);
         while (ShowCursor(FALSE) >= 0) {}
     } else {
+        mWeaponAdsHeld = false;
+        mWeaponFireHeld = false;
+        mWeaponFireQueued = false;
         ClipCursor(nullptr);
         while (ShowCursor(TRUE) < 0) {}
     }
@@ -557,6 +570,13 @@ void D3DApp::SetView(View view,bool continuous) {
     if (view == View::Cockpit && !mShip.Profile().cockpit) view = View::Chase;
     mSeatAvailable=mSeated=false; mSeatBlend=mSeatYaw=0;
     mCabin.door=mCabin.pilot=false; mCabin.seat=-1;
+    if (mView == View::Walk || view != View::Walk) HolsterWeapon(true);
+    if (!continuous) {
+        mEmBallistics.Reset();
+        mEmVfx.Reset();
+        mPendingWeaponImpacts.clear();
+    }
+    mLooking = false;
     if (mView == View::Walk) {
         mWalkProbePending=mWalkPatchValid=false; mWalkJump=false;
         mVisorWater = mVisorCondensation = 0;

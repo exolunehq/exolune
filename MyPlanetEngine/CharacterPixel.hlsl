@@ -8,6 +8,7 @@
 #include "PlanetMap.hlsli"
 #include "FoliageSequence.hlsli"
 #include "Characters.hlsli"
+#include "EmLight.hlsli"
 
 StructuredBuffer<CharMaterial> charMaterials : register(t32);
 Texture2D<float> charShadowMap : register(t33);
@@ -108,13 +109,7 @@ float3 HandGradient(float3 dx, float3 dy, float3 n, float2 dh)
 // The major radius vanishes behind the surface and outside the hand.
 float FingerOcclusion(float3 p, float3 n, float4 a, float4 b)
 {
-    const float3 axis = b.xyz - a.xyz;
-    const float t = saturate(dot(p-a.xyz,axis) / max(1e-8,dot(axis,axis)));
-    const float3 d = a.xyz + t*axis - p;
-    const float r = lerp(a.w,b.w,t);
-    const float d2 = max(1.e-6, dot(d,d));
-    const float horizon = saturate((dot(d,n) + 0.30*r) * rsqrt(d2));
-    return horizon * saturate(r*r/d2) * saturate(1.0 - d2*260.);
+    return CharCapsuleOcclusion(p, n, a, b);
 }
 
 float HandOcclusion(float3 p, float3 n, uint side)
@@ -130,6 +125,12 @@ float HandOcclusion(float3 p, float3 n, uint side)
     }
     if (charPilotPanel.w > 0.5)
         blocked += 1.15*FingerOcclusion(p,n,charGrips[2*side],charGrips[2*side+1]);
+    else {
+        if (charGrips[0].w > 0.0)
+            blocked += 1.10*FingerOcclusion(p,n,charGrips[0],charGrips[1]);
+        if (charGrips[2].w > 0.0)
+            blocked += 0.90*FingerOcclusion(p,n,charGrips[2],charGrips[3]);
+    }
     return max(0.35, rcp(1.0 + 1.28*blocked));
 }
 
@@ -537,6 +538,7 @@ Output PSMain(CharPixel input)
         const float3 envFresnel = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - nv, 5.0);
         const float specAo = saturate(totalAo + 0.25);
         ambient += env * envFresnel * (1.0 - 0.5 * rough) * lerp(0.85, 1.45, corneaMask) * specAo * specKeep;
+        ambient += EmDynamicLight(input.pos, n, v, albedo, rough, metal) * totalAo;
 
         float2 vel = float2(-4.0, -4.0);
         if (input.prevClip.w > 1e-4)
@@ -682,6 +684,7 @@ Output PSMain(CharPixel input)
     {
         ambient += env * envFresnel * (1.0 - 0.5 * rough) * (role == 3 ? 2.25 : 0.85) * specAo;
     }
+    ambient += EmDynamicLight(input.pos, n, v, albedo, rough, metal) * totalAo;
 
     // Exact screen-space TAA velocity: delta (prevUv - currUv), or -4 sentinel when disoccluded.
     float2 vel = float2(-4.0, -4.0);

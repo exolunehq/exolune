@@ -1015,6 +1015,7 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
     mCrowdVisible = minDist2 < 600.0 * 600.0;
     mPlayerVisible = PosePlayer(player,dt,historyValid,camPos,faceX,faceY,faceZ,viewProj);
     mFramePtr->pilotPanel = {};
+    for(int i=0;i<2;++i)for(int j=0;j<2;++j)mFramePtr->grips[i][j]={};
     if (mPlayerVisible && player.pilot.active) {
         const auto display = player.seatBase - camPos + player.seatForward * .56 + player.up * .36;
         XMStoreFloat4(&mFramePtr->pilotPanel, XMVectorSetW(toFace(display), 1.f));
@@ -1028,6 +1029,15 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
                 XMStoreFloat4(&mFramePtr->grips[i][j],XMVectorSetW(toFace(at),.015f));
             }
         }
+    } else if (mPlayerVisible && mPlayerWeaponValid) {
+        const auto emitCap = [&](int slot, const EmPistol::EmCapsule& cap) {
+            const Vec3d a = mPlayerWeaponWorld.TransformPoint(cap.a);
+            const Vec3d b = mPlayerWeaponWorld.TransformPoint(cap.b);
+            mFramePtr->grips[slot][0] = { float(a.x), float(a.y), float(a.z), cap.radius };
+            mFramePtr->grips[slot][1] = { float(b.x), float(b.y), float(b.z), cap.radius };
+        };
+        emitCap(0, player.weapon.anchors.gripCapsule);
+        emitCap(1, player.weapon.anchors.slideCapsule);
     }
     mVisible = mCrowdVisible || mPlayerVisible;
     mFramePtr->screen = { float(screenWidth), float(screenHeight), 1.0f / float(ShadowSize), float(DrawEnd()) };
@@ -1097,7 +1107,8 @@ void Characters::Skin(ID3D12GraphicsCommandList* cmd) {
     mSkinnedReadable = true;
 }
 
-void Characters::DrawShadows(ID3D12GraphicsCommandList* cmd) {
+void Characters::DrawShadows(ID3D12GraphicsCommandList* cmd,
+                             const std::function<void(ID3D12GraphicsCommandList*, DirectX::FXMMATRIX)>& extra) {
     if (!mReady || !mVisible || mFramePtr->shadowBox.w < 0.5f) return;
     if (mShadowReadable) {
         auto b = CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),
@@ -1127,6 +1138,7 @@ void Characters::DrawShadows(ID3D12GraphicsCommandList* cmd) {
         if (i == mActors.size()) cmd->DrawIndexedInstanced(mLocalShadowCount, 1, mLocalFirst, 0, 0);
         else cmd->DrawIndexedInstanced(m.indexCount, 1, m.firstIndex, 0, 0);
     }
+    if (extra) extra(cmd, Shadow());
     auto b = CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     cmd->ResourceBarrier(1, &b);
