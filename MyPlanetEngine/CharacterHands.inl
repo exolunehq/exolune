@@ -25,12 +25,12 @@ constexpr Fit fit[2][5]={
      {.68,12.4,27.9,{1.3, .1,-.3},{-.4,-.7,-1.8}},
      {.68,11.6,26.2,{-1.3,.3,1.},{-.4,.2,-.8}},
      {.72,10.2,19.8,{-4.4,.1,1.9},{6.5,0.,-3.1}},
-     {.80,14.4,30.2,{-7.5,-5.,-4.5},{.3,-6.1,-10.3}}},
+     {.80,12.35,30.2,{-7.5,-5.,-4.5},{.3,-6.1,-10.3}}},
     {{.72,11.9,25.2,{0.,.4,.9},{-.2,-1.2,-2.7}},
      {.68,12.4,29.,{.4,-.3,-.8},{.5,-1.9,-3.7}},
      {.76,11.6,27.,{.6,-.2,0.},{1.1,-.8,-2.9}},
      {.68,10.2,21.9,{-.4,-.2,.1},{4.,1.3,.1}},
-     {.82,14.4,26.1,{.7,3.4,4.1},{-1.5,-4.,-4.8}}}
+     {.82,12.35,26.1,{.7,3.4,4.1},{-1.5,-4.,-4.8}}}
 };
 
 struct Finger {
@@ -55,7 +55,9 @@ struct Finger {
     // Sweep an asymmetric section with a broad fingertip pad, narrower
     // shaft, extensor hood, compression crease and a curved nail plate.
     Vec3d surface(double x,double angle,double& nail,double& flush,double& edge) const {
-        const double s=std::sin(angle),c=std::cos(angle),r=shape.radius;
+        const double s=std::sin(angle),c=std::cos(angle);
+        // Keep the breadth of the web only at the root of the thumb.
+        const double r=shape.radius+(thumb?1.6*(1.-fade((x-pip+6.)/19.)):0.);
         const double t=(x-dip)/shape.tipLength;
         const double pad=fade(t/.51);
         const double outer=fade(s),inner=fade(-s);
@@ -68,7 +70,8 @@ struct Finger {
         const double thickness=.973-.109*shaft+.073*ridge-.061*pad;
         const double arch=outer*(.83*ridge-.38*crease-.24*fold);
         const double underside=inner*(.74*bell((first-1.17)/.7)+.65*pad-.91*crease);
-        const double round=std::max(0.,(t-.61)/.39);
+        const double taper=thumb?.51:.61;
+        const double round=std::max(0.,(t-taper)/(1.-taper));
         const double cap=std::sqrt(std::max(0.,1.-round*round));
         double y=r*breadth*c*cap;
         double z=(r*thickness+arch+underside)*s*cap;
@@ -77,6 +80,11 @@ struct Finger {
         // independently of the radius of the closing fingertip.
         double cuticle;
         if(thumb){
+            // Narrow the sides between the two knuckles. Keep the pad
+            // full as the back rises over the interphalangeal joint.
+            const double waist=bell((second+1.02)/.61);
+            y*=1.-.065*waist;
+            z+=outer*(.55*bell((second+.14)/.33)-.78*waist);
             const double half=std::min(7.9,.285*shape.tipLength)/shape.tipLength;
             const double ny=y/(.545*r);
             const double nx=1.+(t-.864+.024*ny*ny)/half;

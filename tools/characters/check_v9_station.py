@@ -536,6 +536,24 @@ class Surface:
         return ((start*end < 0) & (u >= 0) & (v >= 0) & (u+v <= dot(n, n))).any()
 
 
+def check_closed_thumb(side, along, points):
+    """Measure the posed profile and the inside of the interphalangeal bend."""
+    def section(x):
+        distance = np.abs(along-x)
+        return distance < distance.min()+.00005
+
+    # Measure across the whole pad, independent of nail coverage and roll.
+    pad = points[section(.5*along.max())]
+    width = length(pad[:, None]-pad).max()
+    require(.019 < width < .024, f"{side} thumb pad width {width*1000:.2f} mm")
+    # A fingertip can still touch its target while the inner fold collapses.
+    before, after = section(-.010), section(.010)
+    span = along[after].mean()-along[before].mean()
+    inside = length(points[before, None]-points[after]).min()
+    require(inside > .45*span, f"{side} thumb crease compressed to {inside/span:.0%}")
+    print(f"{side}: closed thumb width {width*1000:.2f} mm, inner span {inside*1000:.2f} mm")
+
+
 def check_grasp(side, jid, vertices, dominant, faces, bind, grip, held_skin, skin, basis):
     """Require contact beyond the distal joints on the final owner mesh."""
     rest = held_skin[0]
@@ -555,6 +573,9 @@ def check_grasp(side, jid, vertices, dominant, faces, bind, grip, held_skin, ski
         distal = dominant == bones[-1]
         require(distal.any() and len(digits[finger]), side+" missing "+finger)
         require(nail[distal].max() > 0, side+" missing nail on "+finger)
+        if finger == "Thumb":
+            thumb = np.isin(dominant, bones[1:])
+            check_closed_thumb(side, along[thumb], rest[thumb])
         pad = distal & (along > .25*along[distal].max()) & (nail == 0)
         pads |= pad
         # The nearest joint can sit on the control while the pad floats.

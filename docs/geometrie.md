@@ -4,7 +4,7 @@ Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it
 
 **First-person thumbs, 2026-12-16**
 
-- Dynamic character geometry. Refine both [thumb surfaces](../MyPlanetEngine/CharacterHands.inl) in the private player mesh. Preserve the load-bearing pad profile and the original bone weights along each digit. The crew bank, grip meshes, collision and terrain stay unchanged.
+- Dynamic character geometry. Taper both [thumb surfaces](../MyPlanetEngine/CharacterHands.inl) from the retained web to the pad. Scale the skinning span with the digit radius. Refit the two [closed grips](../MyPlanetEngine/CharacterPilot.cpp) independently. The crew bank, grip meshes, collision and terrain stay unchanged.
 - Shading only. Anchor the finger shadow volumes to the fitted sections in joint space.
 
 **V9 pilot transfer, 2026-12-16**
