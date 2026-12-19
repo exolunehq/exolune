@@ -135,8 +135,8 @@ bool Characters::FitPilot(const Model& m) {
         // the palm frame. The thumb opposes the other fingers independently.
         const char* names[]={"Index","Middle","Ring","Pinky","Thumb"};
         // Flexion in degrees, fitted to the regenerated pads in CharacterHands.inl.
-        const float lever[5][3]={{48,70,45},{44,60,36},{40,57,43},{57,63,38},{15,56,55}};
-        const float stick[5][3]={{37,49,37},{55,51,41},{59,45,36},{50,44,37},{-51,43,43}};
+        const float lever[5][3]={{48,70,45},{44,60,36},{40,57,43},{57,63,38},{15,52,37}};
+        const float stick[5][3]={{37,49,37},{55,51,41},{59,45,36},{50,44,37},{-43,41,35}};
         const auto& flexion=i?stick:lever;
         // A loose cascade in transit, opening to clear the grip before
         // contact. Preserve a little flexion even on the extended fingertip.
@@ -160,8 +160,8 @@ bool Characters::FitPilot(const Model& m) {
                 }
                 auto close=XMMatrixRotationAxis(closeAxis,XMConvertToRadians(flexion[finger][j]));
                 if(finger==4 && j==0){
-                    if(!i)close*=XMMatrixRotationAxis(inward,XMConvertToRadians(17.f));
-                    close*=XMMatrixRotationAxis(palm.r[2],XMConvertToRadians(i?-11.f:28.f));
+                    if(!i)close*=XMMatrixRotationAxis(inward,XMConvertToRadians(11.f));
+                    close*=XMMatrixRotationAxis(palm.r[2],XMConvertToRadians(i?-4.f:21.3f));
                 }
                 // Angle the little finger onto the tapered end of each grip.
                 if(finger==3 && j==0)

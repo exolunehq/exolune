@@ -12,6 +12,7 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Check the moving sole for clearance and the loaded sole for slip on the rendered skin. Review the full movement in both directions at normal speed and frame by frame.
 - Carry the knee bend axis with the pelvis through a turn. Transfer a moving hand between controllers with continuous position and speed. Check the skinned limbs against equipment throughout its travel.
 - Place short-range finger shadows inside the fitted skin. A joint pivot can run close to the nail. Measure the free edge in the frame of its own digit.
+- Review a closed grip from the seated eye and in profile. Check pad width and compression at the joint alongside contact and slip. Verify release with the same skin.
 - Share the pose, depth and motion between the local view and the full shadow. Hide the head only in the owner's colour draw.
 - Check the approach and return with the furniture still solid. Align before taking weight. Limit seated gaze around the seat heading and keep the eye clear of the collar.
 - Read control contacts from the final rendered rigid transforms. Preserve reach and occupancy through head and camera changes. Validate each hull independently. [Pilot stations](recherche-poste-pilote.md)

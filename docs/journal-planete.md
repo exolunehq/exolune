@@ -2,7 +2,14 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
-**2026-12-16 · First-person thumbnails · working tree**
+**2026-12-16 · Closed V9 grips · local tag `jalon/prise-pouce-v9-2026-12-16`**
+
+- Local tag `piste/prise-pouce-v9-2026-12-16-base` marks `a4ea8a3`. Reduce the [thumb radius](../MyPlanetEngine/CharacterHands.inl) from 14.4 to 12.35 mm. Retain up to 1.6 mm at the web and fade it out over 19 mm.
+- Narrow the shaft by up to 6.5%. Lower its back by up to 0.78 mm and raise the joint by up to 0.55 mm. Start rounding the tip at 51% of the last segment.
+- Fit the [lever and stick](../MyPlanetEngine/CharacterPilot.cpp) at 15°/52°/37° and −43°/41°/35°. Set lever opposition to 11°. Set palm rotations to 21.3° and −4°. Keep the reach, finger timing and controls unchanged.
+- The [closed grip check](../tools/characters/check_v9_station.py) measures a 19–24 mm pad and requires over 45% of the axial span inside the bend. Inspect the [seated views](../tools/tests/2026-12-16-prise-v9.txt) with the fingers fully closed.
+
+**2026-12-16 · First-person thumbnails · `a4ea8a3`**
 
 - Local tag `piste/pouces-v9-2026-12-16-base` marks `1611e19`. The [thumb profiles](../MyPlanetEngine/CharacterHands.inl) use 64 samples per section and 48 tip rows. Keep 32 and 24 for the other fingers.
 - Measure the plate across the skin. Shape a low crown, rounded cuticle and broad free edge. Anchor finger occlusion at the fitted section centres. Carry edge coverage in the tendon channel on generated nails.
