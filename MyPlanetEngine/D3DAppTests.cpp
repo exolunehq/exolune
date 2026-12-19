@@ -119,6 +119,12 @@ void D3DApp::ReadTests() {
             else if(view.compare(0,8,L"mission=")==0)t.mission=Mission::Find(view.substr(8));
             else if(view.compare(0,7,L"depart=")==0)t.missionPadValues[0]=ReadList(view.substr(7),t.missionPad[0]);
             else if(view.compare(0,5,L"vers=")==0)t.missionPadValues[1]=ReadList(view.substr(5),t.missionPad[1]);
+            else if(view.compare(0,5,L"dome=")==0) {
+                std::wistringstream val(view.substr(5));
+                double frac = -1.0;
+                if (val >> frac && val.eof() && std::isfinite(frac))
+                    t.domeOpen = std::min(std::max(frac, 0.0), 1.0);
+            }
             else if(view.compare(0,2,L"v=")==0) {
                 std::wistringstream value(view.substr(2));
                 double speed;
@@ -259,6 +265,15 @@ void D3DApp::GoToTest(size_t index) {
     mPlanetPlantPlacement.Reset();
     mTestShower=t.shower && t.moon<0;
     mTestShowerOrigin=mCamPos;
+    mDomeTestOverride = t.domeOpen;
+    if (mDomeTestOverride >= 0.0) {
+        for (PadDome& pad : mDomes) {
+            pad.open = pad.target = mDomeTestOverride;
+            pad.velocity = 0.0;
+            pad.soundMoving = false;
+            pad.soundVented = mDomeTestOverride > 0.02;
+        }
+    }
     mTestLabel = t.label;
     if(!mSettings.Automated() && !mFlightTake.Connected())SetForegroundWindow(mhMainWnd);
 }

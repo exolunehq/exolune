@@ -120,6 +120,10 @@
     <ClCompile Include="CharacterSequences.cpp" />
     <ClCompile Include="CharacterPilot.cpp" />
     <ClCompile Include="CharacterPlayer.cpp" />
+    <ClCompile Include="CharacterWeapon.cpp" />
+    <ClCompile Include="Weapon.cpp" />
+    <ClCompile Include="EmBallistics.cpp" />
+    <ClCompile Include="EmVfx.cpp" />
     <ClCompile Include="..\third_party\ozz-animation\src\base\log.cc" />
     <ClCompile Include="..\third_party\ozz-animation\src\base\platform.cc" />
     <ClCompile Include="..\third_party\ozz-animation\src\base\containers\string_archive.cc" />
@@ -226,6 +230,11 @@
     <ClInclude Include="CharactersInternal.h" />
     <ClInclude Include="CharacterHands.inl" />
     <ClInclude Include="CharacterTailor.inl" />
+    <ClInclude Include="EmPistolState.h" />
+    <ClInclude Include="EmImpactMaterial.h" />
+    <ClInclude Include="Weapon.h" />
+    <ClInclude Include="EmBallistics.h" />
+    <ClInclude Include="EmVfx.h" />
     <ClInclude Include="Gameplay.h" />
     <ClInclude Include="Mission.h" />
     <ClInclude Include="FlightComputer.h" />
@@ -346,6 +355,9 @@
     <None Include="PlanetFoliageShadow.hlsli" />
     <None Include="AmbientBirds.hlsli" />
     <None Include="AmbientParticles.hlsli" />
+    <None Include="EmLight.hlsli" />
+    <None Include="Weapon.hlsli" />
+    <None Include="EmVfx.hlsli" />
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="FoliageHiZCopy.hlsl">
@@ -578,7 +590,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PixelShader.hlsl">
-      <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>EmLight.hlsli;ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;FilteredVegetation.hlsli;Meadow.hlsli;Objects.hlsli;TreeSeasonKernels.hlsli;Vegetation.hlsli;TreeLeafSeason.hlsli;TreeCanopySeason.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandTerrainHandoff.hlsli;WoodlandLayout.hlsli;BeachSediment.hlsli;HabitatReview.hlsli;RiverBank.hlsli;TerrainFoldSettings.h;Planet.hlsli;CityLand.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -1001,7 +1013,7 @@
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>OpticalSurface.hlsli;ShipEntry.hlsli;SceneExposure.hlsli;Celestial.hlsli;ShipNavigatorFixtures.hlsli;ShipNavigator.hlsli;ShipScreens.hlsli;ShipShuttleScreens.hlsli;ShipShuttleGuide.hlsli;ShipHeat.hlsli;Ship.hlsli;ShipProfiles.h;ShipClassique.hlsli;ShipChasseur.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>EmLight.hlsli;OpticalSurface.hlsli;ShipEntry.hlsli;SceneExposure.hlsli;Celestial.hlsli;ShipNavigatorFixtures.hlsli;ShipNavigator.hlsli;ShipScreens.hlsli;ShipShuttleScreens.hlsli;ShipShuttleGuide.hlsli;ShipHeat.hlsli;Ship.hlsli;ShipProfiles.h;ShipClassique.hlsli;ShipChasseur.hlsli;Planet.hlsli;Atmosphere.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="ShipGlass.hlsl">
       <ShaderType>Pixel</ShaderType>
@@ -1015,7 +1027,7 @@
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>OpticalSurface.hlsli;ShipEntry.hlsli;SceneExposure.hlsli;Celestial.hlsli;ShipNavigatorFixtures.hlsli;ShipNavigator.hlsli;ShipPixel.hlsl;ShipReflections.hlsli;ShipScreens.hlsli;ShipShuttleScreens.hlsli;ShipShuttleGuide.hlsli;ShipHeat.hlsli;Ship.hlsli;ShipProfiles.h;ShipClassique.hlsli;ShipChasseur.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;BiomePalette.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>EmLight.hlsli;OpticalSurface.hlsli;ShipEntry.hlsli;SceneExposure.hlsli;Celestial.hlsli;ShipNavigatorFixtures.hlsli;ShipNavigator.hlsli;ShipPixel.hlsl;ShipReflections.hlsli;ShipScreens.hlsli;ShipShuttleScreens.hlsli;ShipShuttleGuide.hlsli;ShipHeat.hlsli;Ship.hlsli;ShipProfiles.h;ShipClassique.hlsli;ShipChasseur.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;BiomePalette.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="ShipWeather.hlsl">
       <ShaderType>Compute</ShaderType>
@@ -1205,7 +1217,7 @@
     <FxCompile Include="AirlessPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>TerrainFoldSettings.h;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>EmLight.hlsli;TerrainFoldSettings.h;AirlessField.hlsli;AirlessRelief.hlsli;AirlessMaterial.hlsli;AirlessPhotometry.hlsli;SurfaceStack.hlsli;TerrainNormals.hlsli;TerrainRay.hlsli;TerrainShipShadow.hlsli;Celestial.hlsli;Planet.hlsli;PlanetSettings.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CelestialGalaxyBake.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>CSMain</EntryPointName>
@@ -1333,7 +1345,7 @@
     </FxCompile>
     <FxCompile Include="CityPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
-      <AdditionalInputs>City.hlsli;CityInteriors.hlsli;CityGenerated.hlsli;SceneExposure.hlsli;Planet.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;FoliageLighting.hlsli;SurfaceLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>EmLight.hlsli;City.hlsli;CityInteriors.hlsli;CityGenerated.hlsli;SceneExposure.hlsli;Planet.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;FoliageLighting.hlsli;SurfaceLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CityGlass.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
@@ -1366,7 +1378,60 @@
       <ShaderModel>6.0</ShaderModel>
       <EntryPointName>PSMain</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
-      <AdditionalInputs>Characters.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;SceneExposure.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>EmLight.hlsli;Characters.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;SceneExposure.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WeaponVertex.hlsl">
+      <ShaderType>Vertex</ShaderType>
+      <ShaderModel>5.1</ShaderModel>
+      <EntryPointName>VSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>Weapon.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WeaponShadow.hlsl">
+      <ShaderType>Vertex</ShaderType>
+      <ShaderModel>5.1</ShaderModel>
+      <EntryPointName>VSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>Weapon.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="WeaponPixel.hlsl">
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>5.1</ShaderModel>
+      <EntryPointName>PSMain</EntryPointName>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>Weapon.hlsli;Characters.hlsli;EmLight.hlsli;Planet.hlsli;PlanetSettings.hlsli;Atmosphere.hlsli;SceneExposure.hlsli;PlanetMap.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="EmBallisticRay.hlsl">
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>Planet.hlsli;PlanetSettings.hlsli;Relief.hlsli;SurfaceProbe.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="EmVfxVS.hlsl">
+      <ShaderType>Vertex</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>VSMain</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>EmVfx.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="EmVfxPS.hlsl">
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>PSMain</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>EmVfx.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="EmVfxCompositePS.hlsl">
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>6.0</ShaderModel>
+      <EntryPointName>PSMain</EntryPointName>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>EmVfx.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -1,7 +1,9 @@
 #pragma once
-// The lunar pad's pressurised dome: passengers board in air, the shells come down once the shuttle is sealed, then it
-// lifts. A clamshell on the pad's blast wall, generated in its vertex shader (Dome.hlsli): the steel is drawn into the
-// scene with the city, the panes and the frame's shadow on the deck over the ship's optical overlay.
+// The lunar pad's pressurised clamshell dome: passengers board in air from the covered pier, the shells
+// depressurise and telescope down once the shuttle is sealed, then it lifts. Generated procedurally in the
+// vertex shader (Dome.hlsli): Direction B dark brushed titanium arches, bolted foot ring seated flush on the
+// pad's parapet, multi-stage armored hydraulic trunnion drums with dual warning strobes, sapphire-coated
+// geodesic glazing with diagrid deck shadows, and an animated apex depressurisation vapor plume.
 #include <d3d12.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -12,10 +14,11 @@ class Dome {
 public:
     struct Constants {
         DirectX::XMFLOAT4X4 viewProj;
-        DirectX::XMFLOAT4 centre; // xyz face-local from the camera, w radius (m)
-        DirectX::XMFLOAT4 up;     // xyz the pad's vertical, w the opening
-        DirectX::XMFLOAT4 axis;   // xyz the shells' axis, w a clock (s)
-        DirectX::XMFLOAT4 sun;    // xyz to the Sun, w the deck under the foot plane (m)
+        DirectX::XMFLOAT4 centre; // xyz foot-plane centre face-local from camera (m), w radius (m)
+        DirectX::XMFLOAT4 up;     // xyz pad vertical face-local, w eased opening [0..1]
+        DirectX::XMFLOAT4 axis;   // xyz shells' axis face-local, w clock (s)
+        DirectX::XMFLOAT4 sun;    // xyz to the Sun face-local, w deck depth under foot plane (m)
+        DirectX::XMFLOAT4 state;  // x motion dir (-1..+1), y pressurisation [0..1], z raw open [0..1], w vent plume [0..1]
     };
     static constexpr double OpenSeconds = 7.0;
 
@@ -62,27 +65,29 @@ public:
         Check(mBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mConstants)), "Dome constants map failed.");
     }
 
-    static constexpr UINT Count = 2;
+    static constexpr UINT Count = 4;
     void SetFrameSlot(UINT slot) { mFrameSlot = slot & 1u; }
     Constants& Frame(UINT dome) { return *reinterpret_cast<Constants*>(reinterpret_cast<char*>(mConstants) + 256 * (mFrameSlot * Count + dome)); }
 
     // Into the scene's two targets and its depth, bound by the caller.
     void DrawSteel(ID3D12GraphicsCommandList* list, UINT dome) const {
         Bind(list, mSteelPSO.Get(), dome);
-        Part(list, 1, Shells * 2 * Along * 18);            // edge beams
-        Part(list, 2, Shells * (Along / 2 + 1) * Across * 18); // cross ribs
-        Part(list, 3, 96 * 18);                            // foot ring
-        Part(list, 4, 2 * 288);                            // bearing drums
+        Part(list, 1, Shells * 2 * Along * 24);                // 4-sided titanium edge beams
+        Part(list, 2, Shells * (Along / 2 + 1) * Across * 24); // 4-sided titanium cross ribs
+        Part(list, 3, 96 * 42);                                // 7-profile armored foot ring
+        Part(list, 4, 2 * DrumVertices);                       // multi-stage armored hydraulic bearing drums + strobes
     }
     // Into the overlay against the scene's depth, bound by the caller, before the ship's own glass.
     void DrawGlass(ID3D12GraphicsCommandList* list, UINT dome) const {
         Bind(list, mGlassPSO.Get(), dome);
-        Part(list, 5, 48 * 3);                             // the frame's shadow on the deck
-        Part(list, 0, Shells * Along * Across * 6);        // panes
+        Part(list, 5, 48 * 3);                                 // the frame's shadow on the deck
+        Part(list, 0, Shells * Along * Across * 6);            // sapphire-coated geodesic panes
+        Part(list, 6, 4 * Along * 6);                          // animated depressurisation apex vapor plume
     }
 
 private:
-    static constexpr UINT Shells = 8, Along = 28, Across = 4; // DOME_SHELLS a side, DOME_ALONG, DOME_ACROSS (Dome.hlsli)
+    static constexpr UINT Shells = 8, Along = 28, Across = 4; // 2 * DOME_SHELLS, DOME_ALONG, DOME_ACROSS (Dome.hlsli)
+    static constexpr UINT DrumVertices = 2112;                // per drum in DomeVertex.hlsl
     void Bind(ID3D12GraphicsCommandList* list, ID3D12PipelineState* pso, UINT dome) const {
         list->SetGraphicsRootSignature(mSignature.Get());
         list->SetPipelineState(pso);

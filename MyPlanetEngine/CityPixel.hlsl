@@ -6,6 +6,7 @@
 #include "FoliageLighting.hlsli"
 #include "SurfaceLighting.hlsli"
 #include "SceneExposure.hlsli"
+#include "EmLight.hlsli"
 
 float CityCharShadowVisibility(float3 pos,float3 normal){
     if(charShadowInfo.x<.5)return 1;
@@ -399,6 +400,7 @@ Output PSMain(CityPixel input){
             *smoothstep(.18-fw.y,.18+fw.y,q.y)*(1-smoothstep(.57-fw.y,.57+fw.y,q.y));
         emission=float3(.18,.75,.66)*.065*screen;
     }
-    Output o;o.radiance=float4(direct+ambient+emission,length(input.pos)/1000);
+    const float3 emLight=EmDynamicLight(input.pos,n,v,albedo,rough,metal);
+    Output o;o.radiance=float4(direct+ambient+emission+emLight,length(input.pos)/1000);
     o.sunPart=float4(direct,0);return o;
 }

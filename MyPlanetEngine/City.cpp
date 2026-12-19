@@ -99,7 +99,23 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         default: return FootContact{};
         }
     };
-    for(UINT i=0;i<materials;++i)mFootMaterials.push_back(materialContact(materialData[3*i+1]));
+    auto materialImpact=[](const XMFLOAT4& properties) {
+        const float metal=properties.y;
+        switch(UINT(properties.w+.5f)){
+        case 8: return EmImpactMaterial::Grass;
+        case 9: case 12: case 27: return EmImpactMaterial::Dirt;
+        case 2: case 23: return EmImpactMaterial::Wood;
+        case 5: return metal>.25f ? EmImpactMaterial::Metal : EmImpactMaterial::Stone;
+        case 19: return EmImpactMaterial::Metal;
+        case 15: case 16: case 17: return EmImpactMaterial::Glass;
+        case 0: case 7: case 13: case 14: case 26: return EmImpactMaterial::Stone;
+        default: return metal>.45f ? EmImpactMaterial::Metal : EmImpactMaterial::Stone;
+        }
+    };
+    for(UINT i=0;i<materials;++i){
+        mFootMaterials.push_back(materialContact(materialData[3*i+1]));
+        mImpactMaterials.push_back(materialImpact(materialData[3*i+1]));
+    }
     // A single walk proxy may bridge multiple finishes. Index the upward LOD0
     // faces per model, including ramps, independently of the visible LOD.
     mFloorFinishes.resize(mModels.size());
@@ -418,13 +434,15 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     Check(device->CreateGraphicsPipelineState(&pso,IID_PPV_ARGS(&mShadowPso)),"City shadow PSO failed.");
     // Bounded 4 m bins index the exact cooked walkable triangles: paths, plazas, decks and steps.
     mRoadCells.resize(MaskSide*MaskSide);
+    mRoadWallCells.resize(MaskSide*MaskSide);
     mWalkPlacements.clear();
     for(const auto& p:mPlacements)if(!mModels[p.model].walkTris.empty())mWalkPlacements.push_back(p);
-    for(UINT t=0;t<mWalkIndices;t+=3){
+    for(UINT t=0;t<ri;t+=3){
         float lx=1e9f,ly=1e9f,hx=-1e9f,hy=-1e9f;
         for(UINT k=0;k<3;++k){const auto& v=mRoadVertices[mRoadIndices[t+k]];lx=std::min(lx,v.p[0]);ly=std::min(ly,v.p[1]);hx=std::max(hx,v.p[0]);hy=std::max(hy,v.p[1]);}
+        auto& grid=t<mWalkIndices?mRoadCells:mRoadWallCells;
         for(int y=std::max(0,int(floor((ly-mLandGrid.y)/mLandGrid.z)));y<=std::min(int(MaskSide)-1,int(floor((hy-mLandGrid.y)/mLandGrid.z)));++y)
-            for(int x=std::max(0,int(floor((lx-mLandGrid.x)/mLandGrid.z)));x<=std::min(int(MaskSide)-1,int(floor((hx-mLandGrid.x)/mLandGrid.z)));++x)mRoadCells[y*MaskSide+x].push_back(t);
+            for(int x=std::max(0,int(floor((lx-mLandGrid.x)/mLandGrid.z)));x<=std::min(int(MaskSide)-1,int(floor((hx-mLandGrid.x)/mLandGrid.z)));++x)grid[y*MaskSide+x].push_back(t);
     }
     // Optional interactive door definitions (doors.bin, CITYDOR1): hinged & sliding leaves animated per placement.
     mDoorStates.clear();
@@ -1198,4 +1216,330 @@ void City::SaveStats(const std::wstring& path) const {
     file<<"{\"functional_only\":true,\"placements\":"<<mPlacements.size()<<",\"visible_representations\":"<<mVisibleCount
         <<",\"draw_calls\":"<<mBatches.size()<<",\"triangles_one_pass\":"<<mTriangles<<",\"geometry_bytes\":"<<mBytes
         <<",\"shadow_draw_calls\":"<<mShadowBatches.size()<<",\"shadow_triangles\":"<<mShadowTriangles<<"}\n";
+}
+
+bool City::Raycast(const XMFLOAT3& origin, const XMFLOAT3& rawDir, float maxDist, RayHit& out) const {
+    out = {};
+    if (!mReady || maxDist <= 1e-4f) return false;
+    const double dLen = std::sqrt(double(rawDir.x)*rawDir.x + double(rawDir.y)*rawDir.y + double(rawDir.z)*rawDir.z);
+    if (dLen < 1e-7) return false;
+    const double dx = rawDir.x / dLen, dy = rawDir.y / dLen, dz = rawDir.z / dLen;
+    const double ox = origin.x, oy = origin.y, oz = origin.z;
+
+    auto slab = [](double rox, double roy, double roz, double rdx, double rdy, double rdz,
+                   double lx, double ly, double lz, double hx, double hy, double hz,
+                   double tLimit, double& t0, double& t1) {
+        t0 = 0.0; t1 = tLimit;
+        auto axis = [&](double o, double d, double lo, double hi) {
+            if (std::abs(d) < 1e-12) return o >= lo && o <= hi;
+            const double inv = 1.0 / d;
+            double a = (lo - o) * inv, b = (hi - o) * inv;
+            if (a > b) std::swap(a, b);
+            t0 = std::max(t0, a);
+            t1 = std::min(t1, b);
+            return t0 <= t1;
+        };
+        return axis(rox, rdx, lx, hx) && axis(roy, rdy, ly, hy) && axis(roz, rdz, lz, hz);
+    };
+
+    auto rayTri = [](double rox, double roy, double roz, double rdx, double rdy, double rdz,
+                     const XMFLOAT3& a, const XMFLOAT3& b, const XMFLOAT3& c,
+                     double bestT, double& hitT, XMFLOAT3& hitN) {
+        const double e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z;
+        const double e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+        const double px = rdy * e2z - rdz * e2y;
+        const double py = rdz * e2x - rdx * e2z;
+        const double pz = rdx * e2y - rdy * e2x;
+        const double det = e1x * px + e1y * py + e1z * pz;
+        if (std::abs(det) < 1e-10) return false;
+        const double invDet = 1.0 / det;
+        const double tx = rox - a.x, ty = roy - a.y, tz = roz - a.z;
+        const double u = (tx * px + ty * py + tz * pz) * invDet;
+        if (u < -1e-5 || u > 1.00001) return false;
+        const double qx = ty * e1z - tz * e1y;
+        const double qy = tz * e1x - tx * e1z;
+        const double qz = tx * e1y - ty * e1x;
+        const double v = (rdx * qx + rdy * qy + rdz * qz) * invDet;
+        if (v < -1e-5 || u + v > 1.00001) return false;
+        const double t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+        if (t <= 1e-4 || t >= bestT) return false;
+        double nx = e1y * e2z - e1z * e2y;
+        double ny = e1z * e2x - e1x * e2z;
+        double nz = e1x * e2y - e1y * e2x;
+        const double nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (nl < 1e-10) return false;
+        nx /= nl; ny /= nl; nz /= nl;
+        if (nx * rdx + ny * rdy + nz * rdz > 0.0) { nx = -nx; ny = -ny; nz = -nz; }
+        hitT = t;
+        hitN = { float(nx), float(ny), float(nz) };
+        return true;
+    };
+
+    double b0 = 0, b1 = 0;
+    if (!slab(ox, oy, oz, dx, dy, dz,
+              mBoundsLo.x - 48.0, mBoundsLo.y - 48.0, mBoundsLo.z - 48.0,
+              mBoundsHi.x + 48.0, mBoundsHi.y + 48.0, mBoundsHi.z + 48.0,
+              double(maxDist), b0, b1))
+        return false;
+
+    double bestT = double(maxDist);
+    XMFLOAT3 bestN = { 0, 0, 1 };
+    EmImpactMaterial bestMat = EmImpactMaterial::Stone;
+    bool hitAny = false;
+
+    // 1. 2D Amanatides-Woo DDA across the 256x256 land grid for streets, curbs/rails, and furniture solids.
+    if (mLandGrid.z > 0.0f) {
+        const double cell = mLandGrid.z;
+        const double gLoX = mLandGrid.x, gLoY = mLandGrid.y;
+        const double gHiX = gLoX + MaskSide * cell, gHiY = gLoY + MaskSide * cell;
+        double g0 = 0, g1 = 0;
+        if (slab(ox, oy, oz, dx, dy, dz, gLoX, gLoY, mBoundsLo.z - 64.0, gHiX, gHiY, mBoundsHi.z + 64.0, bestT, g0, g1)) {
+            const double sx = ox + dx * g0, sy = oy + dy * g0;
+            int ix = std::max(0, std::min(int(MaskSide) - 1, int(std::floor((sx - gLoX) / cell))));
+            int iy = std::max(0, std::min(int(MaskSide) - 1, int(std::floor((sy - gLoY) / cell))));
+            const int stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+            const int stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+            const double tDeltaX = std::abs(dx) > 1e-12 ? cell / std::abs(dx) : 1e30;
+            const double tDeltaY = std::abs(dy) > 1e-12 ? cell / std::abs(dy) : 1e30;
+            double tMaxX = std::abs(dx) > 1e-12
+                ? g0 + ((gLoX + (ix + (stepX > 0 ? 1 : 0)) * cell) - sx) / dx : 1e30;
+            double tMaxY = std::abs(dy) > 1e-12
+                ? g0 + ((gLoY + (iy + (stepY > 0 ? 1 : 0)) * cell) - sy) / dy : 1e30;
+
+            std::array<UINT, 32> testedSolids{};
+            UINT testedCount = 0;
+
+            auto testRoadList = [&](const std::vector<UINT>& list) {
+                for (UINT t : list) {
+                    const auto& va = mRoadVertices[mRoadIndices[t]];
+                    const auto& vb = mRoadVertices[mRoadIndices[t + 1]];
+                    const auto& vc = mRoadVertices[mRoadIndices[t + 2]];
+                    double ht = 0; XMFLOAT3 hn;
+                    if (rayTri(ox, oy, oz, dx, dy, dz,
+                               XMFLOAT3(va.p), XMFLOAT3(vb.p), XMFLOAT3(vc.p), bestT, ht, hn)) {
+                        bestT = ht; bestN = hn; hitAny = true;
+                        const UINT mat = UINT(va.material);
+                        bestMat = mat < mImpactMaterials.size() ? mImpactMaterials[mat] : EmImpactMaterial::Stone;
+                    }
+                }
+            };
+
+            auto testSolid = [&](UINT sIdx) {
+                for (UINT k = 0; k < testedCount; ++k) if (testedSolids[k] == sIdx) return;
+                if (testedCount < testedSolids.size()) testedSolids[testedCount++] = sIdx;
+                const auto& item = mSolids[sIdx];
+                const auto& m = mModels[item.model];
+                const auto& shape = mContactShapes[item.model];
+                if (!shape.width || !shape.height) return;
+                const double invS = 1.0 / std::max(double(item.scale), 1e-4);
+                const double rx0 = ((ox - item.x) * item.c + (oy - item.y) * item.s) * invS;
+                const double ry0 = ((oy - item.y) * item.c - (ox - item.x) * item.s) * invS;
+                const double rz0 = (oz - item.z) * invS;
+                const double rdx = (dx * item.c + dy * item.s) * invS;
+                const double rdy = (dy * item.c - dx * item.s) * invS;
+                const double rdz = dz * invS;
+                double s0 = 0, s1 = 0;
+                if (!slab(rx0, ry0, rz0, rdx, rdy, rdz,
+                          m.lo.x, m.lo.y, m.lo.z, m.hi.x, m.hi.y, m.hi.z, bestT, s0, s1))
+                    return;
+                const double step = std::max(0.03, double(ContactShape::Cell) * 0.55 * item.scale);
+                const int steps = std::min(160, std::max(1, int(std::ceil((s1 - s0) / step))));
+                const double dt = (s1 - s0) / steps;
+                const double cSize = ContactShape::Cell;
+                for (int k = 0; k <= steps; ++k) {
+                    const double t = s0 + k * dt;
+                    if (t >= bestT) break;
+                    const double lx = rx0 + rdx * t, ly = ry0 + rdy * t, lz = rz0 + rdz * t;
+                    const int u = int((lx - m.lo.x) / cSize), v = int((ly - m.lo.y) / cSize);
+                    if (u < 0 || u >= shape.width || v < 0 || v >= shape.height) continue;
+                    const auto& span = shape.spans[v * shape.width + u];
+                    if (span.y < span.x || lz < span.x - 0.03 || lz > span.y + 0.03) continue;
+                    XMFLOAT3 ln = { float(-rdx), float(-rdy), float(-rdz) };
+                    if (std::abs(lz - span.y) < 0.06 && rdz < 0) ln = { 0, 0, 1 };
+                    else if (std::abs(lz - span.x) < 0.06 && rdz > 0) ln = { 0, 0, -1 };
+                    else {
+                        const float lLen = std::sqrt(ln.x*ln.x + ln.y*ln.y + ln.z*ln.z);
+                        if (lLen > 1e-5f) { ln.x /= lLen; ln.y /= lLen; ln.z /= lLen; }
+                    }
+                    bestT = t;
+                    bestN = { float(item.c * ln.x - item.s * ln.y), float(item.s * ln.x + item.c * ln.y), ln.z };
+                    bestMat = (m.name.find("metal") != std::string::npos || m.name.find("lamp") != std::string::npos)
+                              ? EmImpactMaterial::Metal
+                              : (m.name.find("bench") != std::string::npos || m.name.find("chair") != std::string::npos ||
+                                 m.name.find("table") != std::string::npos || m.name.find("wood") != std::string::npos ||
+                                 m.name.find("sofa") != std::string::npos)
+                              ? EmImpactMaterial::Wood : EmImpactMaterial::Stone;
+                    hitAny = true;
+                    break;
+                }
+            };
+
+            double curT = g0;
+            for (int iter = 0; iter < int(MaskSide) * 2 && curT < bestT && curT <= g1 + 1e-4; ++iter) {
+                if (ix < 0 || iy < 0 || ix >= int(MaskSide) || iy >= int(MaskSide)) break;
+                const size_t cIdx = size_t(iy) * MaskSide + size_t(ix);
+                if (cIdx < mRoadCells.size()) testRoadList(mRoadCells[cIdx]);
+                if (cIdx < mRoadWallCells.size()) testRoadList(mRoadWallCells[cIdx]);
+                if (cIdx < mSolidCells.size()) {
+                    for (UINT sIdx : mSolidCells[cIdx]) testSolid(sIdx);
+                }
+                if (tMaxX < tMaxY) { curT = tMaxX; tMaxX += tDeltaX; ix += stepX; }
+                else { curT = tMaxY; tMaxY += tDeltaY; iy += stepY; }
+            }
+        }
+    }
+
+    // 2. Building walkTris, wallTris, live animated doors, and unproxied exterior hulls.
+    auto modelWallMaterial = [](const std::string& name) {
+        if (name.find("metal") != std::string::npos || name.find("shuttle") != std::string::npos ||
+            name.find("pad") != std::string::npos || name.find("station") != std::string::npos ||
+            name.find("rail") != std::string::npos || name.find("tower") != std::string::npos ||
+            name.find("frame") != std::string::npos || name.find("dock") != std::string::npos)
+            return EmImpactMaterial::Metal;
+        return EmImpactMaterial::Stone;
+    };
+
+    for (const auto& p : mPlacements) {
+        const auto& m = mModels[p.model];
+        if (Ground(m.name)) continue;
+        const auto& q = p.instance.originYaw;
+        const double maxR = std::hypot(std::max(std::abs(double(m.lo.x)), std::abs(double(m.hi.x))),
+                                       std::max(std::abs(double(m.lo.y)), std::abs(double(m.hi.y)))) + 0.5;
+        const double midZ = double(q.z) + 0.5 * (double(m.lo.z) + double(m.hi.z));
+        const double halfZ = 0.5 * (double(m.hi.z) - double(m.lo.z)) + 0.5;
+        const double relX = q.x - ox, relY = q.y - oy, relZ = midZ - oz;
+        const double proj = relX * dx + relY * dy + relZ * dz;
+        const double boundR = std::hypot(maxR, halfZ);
+        if (proj < -boundR || proj - boundR >= bestT) continue;
+        const double perp2 = relX*relX + relY*relY + relZ*relZ - proj*proj;
+        if (perp2 > boundR * boundR) continue;
+
+        const double c = std::cos(double(q.w)), s = std::sin(double(q.w));
+        const double rox = c * (ox - q.x) + s * (oy - q.y);
+        const double roy = -s * (ox - q.x) + c * (oy - q.y);
+        const double roz = oz - q.z;
+        const double rdx = c * dx + s * dy;
+        const double rdy = -s * dx + c * dy;
+        const double rdz = dz;
+
+        double tEnter = 0, tExit = 0;
+        if (!slab(rox, roy, roz, rdx, rdy, rdz,
+                  m.lo.x - 0.15, m.lo.y - 0.15, m.lo.z - 0.15,
+                  m.hi.x + 0.15, m.hi.y + 0.15, m.hi.z + 0.15, bestT, tEnter, tExit))
+            continue;
+
+        const EmImpactMaterial defaultWallMat = modelWallMaterial(m.name);
+
+        auto resolveFloorMat = [&](double hx, double hy, double hz) -> EmImpactMaterial {
+            if (p.model >= mFloorFinishes.size()) return defaultWallMat;
+            const auto& grid = mFloorFinishes[p.model];
+            if (grid.faces.empty()) return defaultWallMat;
+            const int col = FinishGrid::Cell(hx, m.lo.x, m.hi.x), row = FinishGrid::Cell(hy, m.lo.y, m.hi.y);
+            double bestDz = 0.25;
+            EmImpactMaterial mat = defaultWallMat;
+            for (UINT fIdx : grid.cells[row * FinishGrid::Side + col]) {
+                const auto& f = grid.faces[fIdx];
+                const double cz = (f.face.a.z + f.face.b.z + f.face.c.z) / 3.0;
+                const double dzAbs = std::abs(cz - hz);
+                if (dzAbs < bestDz && f.material < mImpactMaterials.size()) {
+                    bestDz = dzAbs;
+                    mat = mImpactMaterials[f.material];
+                }
+            }
+            return mat;
+        };
+
+        auto testMesh = [&](const std::vector<Tri>& tris, const std::vector<UINT>* indices, bool isWalk) {
+            const size_t count = indices ? indices->size() : tris.size();
+            for (size_t i = 0; i < count; ++i) {
+                const auto& tri = tris[indices ? (*indices)[i] : i];
+                double ht = 0; XMFLOAT3 ln;
+                if (rayTri(rox, roy, roz, rdx, rdy, rdz, tri.a, tri.b, tri.c, bestT, ht, ln)) {
+                    bestT = ht;
+                    bestN = { float(c * ln.x - s * ln.y), float(s * ln.x + c * ln.y), ln.z };
+                    bestMat = isWalk ? resolveFloorMat(rox + rdx * ht, roy + rdy * ht, roz + rdz * ht) : defaultWallMat;
+                    hitAny = true;
+                }
+            }
+        };
+
+        if (!m.walkTris.empty() || !m.wallTris.empty()) {
+            if (!m.contacts.empty()) {
+                const double x0 = rox + rdx * tEnter, y0 = roy + rdy * tEnter;
+                const double x1 = rox + rdx * tExit,  y1 = roy + rdy * tExit;
+                const int cx0 = std::min(FinishGrid::Cell(x0, m.lo.x, m.hi.x), FinishGrid::Cell(x1, m.lo.x, m.hi.x));
+                const int cx1 = std::max(FinishGrid::Cell(x0, m.lo.x, m.hi.x), FinishGrid::Cell(x1, m.lo.x, m.hi.x));
+                const int cy0 = std::min(FinishGrid::Cell(y0, m.lo.y, m.hi.y), FinishGrid::Cell(y1, m.lo.y, m.hi.y));
+                const int cy1 = std::max(FinishGrid::Cell(y0, m.lo.y, m.hi.y), FinishGrid::Cell(y1, m.lo.y, m.hi.y));
+                for (int gy = cy0; gy <= cy1; ++gy) {
+                    for (int gx = cx0; gx <= cx1; ++gx) {
+                        const auto& cell = m.contacts[gy * FinishGrid::Side + gx];
+                        if (!cell.walk.empty()) testMesh(m.walkTris, &cell.walk, true);
+                        if (!cell.wall.empty()) testMesh(m.wallTris, &cell.wall, false);
+                    }
+                }
+            } else {
+                if (!m.walkTris.empty()) testMesh(m.walkTris, nullptr, true);
+                if (!m.wallTris.empty()) testMesh(m.wallTris, nullptr, false);
+            }
+        } else if (!m.FurnitureSize()) {
+            // Unproxied exterior building shell: intersect its OBB so shots never pass through.
+            double ob0 = 0, ob1 = 0;
+            if (slab(rox, roy, roz, rdx, rdy, rdz, m.lo.x, m.lo.y, m.lo.z, m.hi.x, m.hi.y, m.hi.z, bestT, ob0, ob1)
+                && ob0 > 1e-4 && ob0 < bestT) {
+                const double hx = rox + rdx * ob0, hy = roy + rdy * ob0, hz = roz + rdz * ob0;
+                const double ex = std::min(std::abs(hx - m.lo.x), std::abs(hx - m.hi.x));
+                const double ey = std::min(std::abs(hy - m.lo.y), std::abs(hy - m.hi.y));
+                const double ez = std::min(std::abs(hz - m.lo.z), std::abs(hz - m.hi.z));
+                XMFLOAT3 ln = { 0, 0, 1 };
+                if (ex <= ey && ex <= ez) ln = { hx < 0.5f*(m.lo.x + m.hi.x) ? -1.f : 1.f, 0, 0 };
+                else if (ey <= ez)        ln = { 0, hy < 0.5f*(m.lo.y + m.hi.y) ? -1.f : 1.f, 0 };
+                else                      ln = { 0, 0, hz < 0.5f*(m.lo.z + m.hi.z) ? -1.f : 1.f };
+                bestT = ob0;
+                bestN = { float(c * ln.x - s * ln.y), float(s * ln.x + c * ln.y), ln.z };
+                bestMat = defaultWallMat;
+                hitAny = true;
+            }
+        }
+
+        // Live animated doors (hinged & sliding leaves match City::ResolveMovement).
+        for (UINT di = 0; di < p.doorCount; ++di) {
+            const auto& d = m.doors[di];
+            const float u = SmoothDoor(mDoorStates[p.firstDoor + di].open);
+            double ax = d.ax, ay = d.ay, bx = d.bx, by = d.by;
+            const bool sliding = (d.flags & 1u) != 0u;
+            if (sliding) {
+                ax += double(d.slide.x) * u; ay += double(d.slide.y) * u;
+                bx += double(d.slide.x) * u; by += double(d.slide.y) * u;
+            } else {
+                const double cs = std::cos(double(d.swingRad) * u), sn = std::sin(double(d.swingRad) * u);
+                auto turn = [&](double& px, double& py) {
+                    const double lx = px - d.pivot.x, ly = py - d.pivot.y;
+                    px = d.pivot.x + cs * lx - sn * ly;
+                    py = d.pivot.y + sn * lx + cs * ly;
+                };
+                turn(ax, ay); turn(bx, by);
+            }
+            const XMFLOAT3 p00 = { float(ax), float(ay), d.zMin };
+            const XMFLOAT3 p10 = { float(bx), float(by), d.zMin };
+            const XMFLOAT3 p11 = { float(bx), float(by), d.zMax };
+            const XMFLOAT3 p01 = { float(ax), float(ay), d.zMax };
+            double ht = 0; XMFLOAT3 ln;
+            if (rayTri(rox, roy, roz, rdx, rdy, rdz, p00, p10, p11, bestT, ht, ln) ||
+                rayTri(rox, roy, roz, rdx, rdy, rdz, p00, p11, p01, bestT, ht, ln)) {
+                bestT = ht;
+                bestN = { float(c * ln.x - s * ln.y), float(s * ln.x + c * ln.y), ln.z };
+                bestMat = sliding ? EmImpactMaterial::Glass : EmImpactMaterial::Wood;
+                hitAny = true;
+            }
+        }
+    }
+
+    if (!hitAny) return false;
+    out.hit = true;
+    out.distance = float(bestT);
+    out.point = { float(ox + dx * bestT), float(oy + dy * bestT), float(oz + dz * bestT) };
+    out.normal = bestN;
+    out.material = bestMat;
+    return true;
 }

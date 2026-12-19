@@ -22,7 +22,7 @@ struct Characters::Impl {
     std::vector<std::unique_ptr<ozz::animation::SamplingJob::Context>> idleContexts;
     std::unique_ptr<ozz::animation::SamplingJob::Context> playerIdle,playerWalk,playerSit;
     ozz::vector<ozz::math::SoaTransform> playerSeated;
-    struct Arm { int upper=-1, forearm=-1, hand=-1; } playerArms[2];
+    struct Arm { int upper=-1, forearm=-1, hand=-1, shoulder=-1, twist=-1; } playerArms[2];
     int pilotSpine[3]={-1,-1,-1};
     std::vector<RestVertex> playerSoles[2];
     struct ContactFit {
@@ -32,13 +32,21 @@ struct Characters::Impl {
         void Reach(const PilotContact&,const DirectX::XMFLOAT3&,int,double,
                    DirectX::XMFLOAT3&,ozz::math::SimdQuaternion&) const;
         void Transfer(const DirectX::XMFLOAT3&,int,double,DirectX::XMFLOAT3&,ozz::math::SimdQuaternion&) const;
-    } grips[2],pedals[2];
+    } grips[2],pedals[2],weaponGrips[2];
     struct FingerPose {
         int joint,hand,finger,segment;
         DirectX::XMFLOAT4 relaxed,open,closed;
         ozz::math::SimdQuaternion Sample(double grasp) const;
     };
     std::vector<FingerPose> pilotFingers;
+    struct WeaponFingerPose {
+        int joint,hand,finger,segment;
+        DirectX::XMFLOAT4 relaxed,ready,closed;
+    };
+    std::vector<WeaponFingerPose> weaponFingers;
+    DirectX::XMFLOAT3 weaponForearmAxis[2]{};
+    DirectX::XMFLOAT4 weaponHandBindLocal[2]{};
+    DirectX::XMFLOAT4 weaponTwistBindLocal[2]{};
     // Centres of the swept finger sections in the owning bone's local frame.
     DirectX::XMFLOAT3 fingerCentres[2][5][4]{};
     bool fittedFingers=false;
@@ -92,5 +100,72 @@ inline void MultiplySoaQuaternion(ozz::vector<ozz::math::SoaTransform>& locals, 
     r.z = ozz::math::simd_float4::LoadPtrU(qz);
     r.w = ozz::math::simd_float4::LoadPtrU(qw);
 }
+
+inline ozz::math::SimdQuaternion ReadSoaQuaternion(const ozz::vector<ozz::math::SoaTransform>& locals, int joint) {
+    ozz::math::SimdQuaternion out;
+    out.xyzw = ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 1.f);
+    if (joint < 0) return out;
+    const ozz::math::SoaQuaternion& r = locals[size_t(joint / 4)].rotation;
+    const int lane = joint & 3;
+    float qx[4], qy[4], qz[4], qw[4];
+    ozz::math::StorePtrU(r.x, qx);
+    ozz::math::StorePtrU(r.y, qy);
+    ozz::math::StorePtrU(r.z, qz);
+    ozz::math::StorePtrU(r.w, qw);
+    out.xyzw = ozz::math::simd_float4::Load(qx[lane], qy[lane], qz[lane], qw[lane]);
+    return out;
+}
+
+inline DirectX::XMFLOAT3 JointPoint(const ozz::math::Float4x4& m) {
+    float v[4];
+    ozz::math::StorePtrU(m.cols[3], v);
+    return { v[0], v[1], v[2] };
+}
+
+// Correct limb reach while retaining the authored world/model orientation of the boot or palm.
+struct BodyChain {
+    int start = -1, mid = -1, end = -1;
+    DirectX::XMFLOAT3 target{};
+    ozz::math::SimdQuaternion original{};
+    bool changed = false;
+
+    void BlendOrientation(const ozz::math::Float4x4& prior, float weight) {
+        using namespace ozz::math;
+        SimdFloat4 translation, scale, rotation;
+        if (weight < 1.f && ToAffine(prior, &translation, &rotation, &scale))
+            original.xyzw = DirectX::XMQuaternionSlerp(rotation, original.xyzw, weight);
+    }
+
+    void Solve(ozz::vector<ozz::math::SoaTransform>& locals,
+               const ozz::vector<ozz::math::Float4x4>& models, const DirectX::XMFLOAT3& pole,
+               float weight = 1.f, bool fixedOrientation = false) {
+        using namespace ozz::math;
+        ozz::animation::IKTwoBoneJob job;
+        job.start_joint = &models[start]; job.mid_joint = &models[mid]; job.end_joint = &models[end];
+        const auto upper = DirectX::XMVectorSubtract(job.mid_joint->cols[3], job.start_joint->cols[3]);
+        const auto lower = DirectX::XMVectorSubtract(job.end_joint->cols[3], job.mid_joint->cols[3]);
+        const auto normal = TransformVector(Invert(*job.mid_joint), Cross3(lower, upper));
+        job.mid_axis = NormalizeSafe3(normal, simd_float4::x_axis());
+        job.pole_vector = simd_float4::Load(pole.x, pole.y, pole.z, 0);
+        job.weight = weight;
+        job.target = simd_float4::Load(target.x, target.y, target.z, 0);
+        job.soften = .985f;
+        ozz::math::SimdQuaternion first, second;
+        job.start_joint_correction = &first; job.mid_joint_correction = &second;
+        SimdFloat4 translation, scale;
+        if ((!fixedOrientation && !ToAffine(models[end], &translation, &original.xyzw, &scale)) || !job.Run()) return;
+        MultiplySoaQuaternion(locals, start, first);
+        MultiplySoaQuaternion(locals, mid, second);
+        changed = true;
+    }
+
+    void Orient(ozz::vector<ozz::math::SoaTransform>& locals, const ozz::math::Float4x4& extremity) const {
+        using namespace ozz::math;
+        SimdFloat4 translation, scale;
+        SimdQuaternion rotated;
+        if (changed && ToAffine(extremity, &translation, &rotated.xyzw, &scale))
+            MultiplySoaQuaternion(locals, end, Conjugate(rotated) * original);
+    }
+};
 
 } // namespace CharactersDetail

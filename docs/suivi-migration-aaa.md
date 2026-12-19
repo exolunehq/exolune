@@ -33,7 +33,7 @@ Authoritative ledger of Exolune's procedural city AAA migration (`seed 11072026`
 | **Lot D3** | Civic buildings (2) & cantilevered water tower (1) | `3.5 U` | 88% | 8.0% | **DONE** (`main` `a13fd91`) | 3 / 3 models | 16 |
 | **Lot C2b** | Ribbon habitats — 8 remaining (modular interiors) | `9.5 U` | 238% | 21.6% | **DONE** (`main`) | 8 / 8 models | 54 |
 | **Optional** | Interactive doors retrofit on `shell_house` | `0.25 U` | 6% | — | **PENDING** | 1 model update | 42 |
-| **Off-planet** | Lunar spaceport (`assets/city/lunar-spaceport.json`) | `~3.5 U` | 88% | — | **PENDING** | 0 / 5 models | `moon-1` |
+| **Off-planet** | Lunar colony & spaceport v2 (`moon-1`, Direction B + domes + SAS + verticality) | `~14.0 U` | 350% | — | **DONE** (`main`, R2 `spatioport-f5a4378d9436.tar`) | 18 / 18 lunar + `civil_shuttle` (19 / 19) | 84 (`moon-1`) |
 
 ---
 
@@ -176,8 +176,41 @@ Authoritative ledger of Exolune's procedural city AAA migration (`seed 11072026`
 
 ---
 
-## Remaining Optional / Off-Planet Backlog (`0.0 U` Remaining on Exolune)
+### Off-Planet — Moon 1 Lunar Colony & Spaceport AAA v2 (`moon-1`, Direction B "steel and armour", DONE & published to R2)
+
+- **Published lunar AAA v2 bank:** `assets/banques.json` (`spatioport-f5a4378d9436.tar`, `960 MiB`, 4 parts on Cloudflare R2 `exolune-assets`, extracted to `assets/banks/spatioport`; source `G:\ExoluneAssets\lune-aaa-2026-12-19\livraison\bank`; `46` deduplicated 2K PBR `CITYATL1` layers + `26` `CITYTEX1` lightmap/base layers, `384` material slots, `0` missing textures) + `domes.json` (native zero-env-var auto-spawn of automated clamshell glass pad domes on Pads 0, 1 & 2 via `Dome.h` / `Dome*.hlsl` + spatialized 3D XAudio2 WAVs in `assets/audio/dome/`).
+- **Quick-launch review command:** `G:\ExoluneAssets\lune-aaa-2026-12-19\Visiter-lune-aaa.cmd`
+- **F1–F12 Moon 1 flight/walk route:** `tools/tests/2026-12-19-spatioport-lunaire.txt` (12 stops, F12 walk spawn at Terminal North 2-door EVA SAS -> South Covered Pier -> Domed Pad 0; press `K` or `E` at Pad-Ops kiosk to open/close the clamshell dome).
+- **Tools:** `build/assemble/check_lunar_{terminal,habitat,hangar,tube,greenhouse,biodome,hab_tower,control_tower}.py`, `build/check_lunar_{landing_pad,power_comms,ops_pack,colony_infra}.py`, `deliver_lunar_aaa.py`, `review_lunar_native.py` (`G:\ExoluneAssets\lune-aaa-2026-12-19\`).
+- **Verification (`revue_v2/audit-lunar.json` + `walk-lunar.json`: ALL PASS, `0` errors):**
+  - **19/19 models × 5 LODs**, **84 instances** on **53 graded pads** (`moon-1`, `lat=-50.2545, lon=-69.1579`, `seed=9173`), `max_ground_error_m = 0.0179 m`, **8/8 airtight T-network collar seams PASS** (`388 m` E-W pressurized spine `lunar_biodome -> lunar_greenhouse -> lunar_hab_tower -> lunar_habitat -> lunar_terminal -> lunar_hab_tower -> lunar_habitat -> lunar_control_tower` + `65 m` South covered boarding pier `lunar_terminal -> 5× lunar_tube -> Domed Pad 0`), **3/3 `civil_shuttle` pad seatings PASS** (`xy_offset = 0.000 m, z_error = 0.000 m` on `Z = 2.4823 m`), **3/3 automated clamshell domes (`R = 14.35 m`, `foot_above_deck = 2.08 m`) PASS**.
+  - Production C++ CPU walk & interactive doors (`g = 1.62 m/s²`): **30/30 `CITYDOR1` interactive airlock & collar blast doors PASS** (true 2-door pressurized EVA SAS chambers on every pressurized building), **9/9 walkable models PASS** (4-level `28 m` Control Tower, 3-level `19.5 m` Hab Tower, 2-level `17 m` Botanical Biodome with 6-stratum 100%-opaque 3D organic trees & real 2K flora, Pad 0/1/2 boarding SAS), plus continuous cross-building traversals `pressurized_street_end_to_end` (`111/111`, `air=0, hits=0`) and `terminal_pier_to_pad0_dome_deck` (`82/82`, `air=0, hits=0`).
+  - Live DX12 Moon 1 Visual QA: **26/26 views PASS** across 5 contact sheets (`G:\ExoluneAssets\lune-aaa-2026-12-19\revue_v2\`), including 4-frame automated dome opening (`0% / 35% venting plume / 70% / 100% open`), 2-door EVA SAS chambers, 3D Biodome forest & 2K Greenhouse flora, and vertical landmarks.
+
+| Model | Role | Instances | Size (`m`) | LOD0–LOD4 Tris | Props | Doors | Master SHA-256 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `lunar_terminal` | Flagship 3-collar concourse hub (`-X/+X/-Y` pier + `+Y` 2-door EVA SAS) | 1 | `35.79 × 22.93 × 10.80` | `48534 / 29115 / 14566 / 6672 / 4915` | 62 | 5 | `b4f7d7d6fd80` |
+| `lunar_control_tower` | 28 m 4-level vertical ATC tower (`360°` cab, `-X` collar, 2-door EVA SAS) | 1 | `16.00 × 16.00 × 28.00` | `33992 / 22032 / 13281 / 9165 / 9004` | 43 | 4 | `b4f2bf46d04b` |
+| `lunar_biodome` | 17 m 2-level botanical biodome (3D trees, pond, skywalk, `+X` collar, 2-door SAS) | 1 | `28.00 × 28.00 × 17.00` | `34886 / 21021 / 21021 / 5667 / 4743` | 154 | 3 | `8477ee74c36e` |
+| `lunar_hab_tower` | 19.5 m 3-level vertical hab & science tower (`±X` collars, 2-door EVA SAS) | 2 | `23.00 × 18.00 × 19.50` | `25274 / 15113 / 7580 / 3957 / 3805` | 78 | 4 | `4ae1f5488c2a` |
+| `lunar_habitat` | Pressurized 3-dome crew habitat (2K flora grow wall, `±X` collars, 2-door SAS) | 2 | `30.59 × 14.49 × 8.60` | `41832 / 25271 / 13019 / 5975 / 3935` | 87 | 4 | `d43d7ccbcce6` |
+| `lunar_greenhouse` | Pressurized hydroponic greenhouse (`316` 2K flora, `±X` collars, 2-door SAS) | 1 | `30.00 × 14.00 × 7.60` | `50570 / 30316 / 15336 / 7517 / 5299` | 324 | 4 | `2025a1ae26d8` |
+| `lunar_hangar` | Ultra-clean aerospace launch hangar (`17 × 8.4 m` bay + 2-door control SAS) | 1 | `27.14 × 24.70 × 11.75` | `30353 / 18263 / 9218 / 4230 / 2979` | 23 | 4 | `dbaf640e4d07` |
+| `lunar_landing_pad` | Pressurized domed pad (`Z=4.563 m` parapet, `+X` pier collar & 2-door SAS) | 3 | `40.00 × 37.82 × 4.56` | `29224 / 18361 / 10769 / 6214 / 5065` | 0 | 2 | `d6263f5e57df` |
+| `lunar_tube` | Telescoping pressurized docking corridor (`14` E-W spine + `5` South pier) | 19 | `14.00 × 3.98 × 4.56` | `32248 / 19344 / 9668 / 3864 / 1702` | 0 | 0 | `2e0b58432ee7` |
+| `civil_shuttle` | Wave 1 AAA shuttle (reused flush on Pads 0, 1 & 2) | 3 | `16.00 × 7.42 × 6.68` | `33948 / 20356 / 10173 / 4052 / 1010` | 0 | 0 | `7a867984b3dd` |
+| `lunar_reactor` | 15 m armored kilopower nuclear reactor & transformer substation | 1 | `14.50 × 14.50 × 15.00` | `19664 / 12134 / 6486 / 3002 / 1792` | 0 | 0 | `7f5f23b13258` |
+| `lunar_cargo_gantry` | 15.5 m straddle bridge crane & pressurized cargo staging bay | 2 | `18.00 × 12.00 × 15.50` | `15016 / 9560 / 5468 / 2976 / 2048` | 0 | 0 | `351cbf52e321` |
+| `lunar_rover` | 6-wheel pressurized lunar exploration rover (glazed cockpit & rear EVA hatch) | 4 | `6.82 × 3.19 × 3.00` | `14710 / 11648 / 9354 / 7978 / 7480` | 0 | 0 | `7b5ea9bd4360` |
+| `solar_tower` | Polar 8° vertical PV power tower | 8 | `5.39 × 5.39 × 18.00` | `7460 / 4562 / 2390 / 824 / 428` | 0 | 0 | `70f209d94416` |
+| `radiator_array` | 6-fin anodized titanium thermal bank | 6 | `12.00 × 3.16 × 6.50` | `9576 / 5826 / 3022 / 1306 / 924` | 0 | 0 | `a7ca23e0f25f` |
+| `comm_mast` | 24 m dual-dish Exolune deep-space relay mast | 1 | `8.46 × 8.66 × 24.00` | `11292 / 6786 / 3408 / 1318 / 552` | 0 | 0 | `8c9bd96560a8` |
+| `propellant_depot` | Twin armored LOX/CH4 cryo spheres | 1 | `17.99 × 14.02 × 9.50` | `18728 / 11664 / 6370 / 3266 / 1748` | 0 | 0 | `01b0dda1d417` |
+| `regolith_plant` | ISRU regolith rotary kiln & sintering plant | 1 | `20.06 × 12.02 × 8.48` | `11692 / 7160 / 3762 / 1726 / 900` | 0 | 0 | `81d0839581fa` |
+| `lunar_beacon` | Rover-track & apron approach beacon | 26 | `1.12 × 1.10 × 2.80` | `2220 / 1328 / 1328 / 220 / 100` | 0 | 0 | `3c68a95e825b` |
+
+---
+
+## Remaining Optional Backlog (`0.0 U` Remaining on Exolune & Moon 1)
 
 - **Optional:** `shell_house` interactive doors retrofit (`0.25 U`, 42 inst.).
-- **Off-planet:** Lunar spaceport (`~3.5 U`, 5 models in `assets/city/lunar-spaceport.json` for `moon-1`).
-- **Production publish:** Publish final promoted bank to R2 via `tools/banques.ps1` and commit its manifest line (`docs/lancement.md#game-banks`).

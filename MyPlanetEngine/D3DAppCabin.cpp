@@ -160,6 +160,10 @@ void D3DApp::BeginTransfer(bool entering) {
         mWalkPatchValid=mWalkProbePending=false;
         SetView(View::Walk,true);
     }
+    if (mWeaponState.IsEquipped()) {
+        if (mAudioReady && (!mSettings.Automated() || mFlightAudio)) mAudio.WeaponFoley(WeaponFoleyKind::Stow);
+        HolsterWeapon(true);
+    }
     mWalkJump=false;
     mCabin.pilot=mSeatAvailable=false;
     mTransfer.Start(entering,standing,sitting);

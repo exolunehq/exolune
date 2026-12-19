@@ -81,7 +81,8 @@ bool D3DApp::TransportPanelClick(int x,int y) {
 }
 
 void D3DApp::DrawTransportPanel() {
-    const bool visible=(TransportInView() || mComputerOpen) && mCine.empty() && !mSettings.Automated() &&
+    const bool domeBanner = !TransportInView() && !mComputerOpen && mClock < mDomeNoticeUntil && !mDomeNotice.empty();
+    const bool visible=(TransportInView() || mComputerOpen || domeBanner) && mCine.empty() && !mSettings.Automated() &&
         (!mFlightTake.Connected() || mTransportMenu);
     if (!mTransportPanelBuffer) {
         mTransportPanelBuffer=CreateBuffer(md3dDevice.Get(),32+4*MenuW*MenuH,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -89,7 +90,7 @@ void D3DApp::DrawTransportPanel() {
     }
     mCommandList->SetGraphicsRootShaderResourceView(10,mTransportPanelBuffer->GetGPUVirtualAddress());
     const bool expanded=mTransportMenu || mComputerOpen;
-    const int w=expanded ? MenuW : StripW, h=expanded ? MenuH : StripH;
+    const int w=expanded ? MenuW : StripW, h=expanded ? MenuH : (domeBanner ? 44 : StripH);
     const double scale=std::min({std::max(1.0,mClientWidth/1440.0),(mClientWidth-12.0)/w,(mClientHeight-12.0)/h,1.55});
     const int dw=std::max(1,int(w*scale)), dh=std::max(1,int(h*scale));
     const int x=expanded ? (int(mClientWidth)-dw)/2 : int(mClientWidth)-dw-8;
@@ -127,6 +128,11 @@ void D3DApp::DrawTransportPanel() {
             c.line(28,489,w-56,(draft.size()>75?L"…"+draft.substr(draft.size()-75):draft)+L"│",2);
             c.line(24,539,w-48,L"Entrée  Envoyer     ·     Fin  Parler / interrompre     ·     Ctrl+K  Services IA",1);
             c.line(24,572,w-48,L"Suppr  Reprendre les commandes     ·     Inser  Afficher ou masquer la console",0,Muted);
+            GdiFlush();
+            std::memcpy(out+8,c.pixels,size_t(w)*h*4); bytes+=size_t(w)*h*4;
+        } else if (c.pixels && domeBanner) {
+            c.fill(0,0,3,h,Warm);
+            c.line(14,10,w-28,mDomeNotice,1,Warm);
             GdiFlush();
             std::memcpy(out+8,c.pixels,size_t(w)*h*4); bytes+=size_t(w)*h*4;
         } else if (c.pixels) {

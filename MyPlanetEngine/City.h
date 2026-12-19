@@ -11,6 +11,7 @@
 #include <vector>
 #include <array>
 #include "FootContact.h"
+#include "EmImpactMaterial.h"
 
 class City {
 private:
@@ -63,6 +64,16 @@ public:
     bool BuildingSurface(double x,double y,double ceiling,double& height,const Placement** source=nullptr) const;
     bool Surface(double x,double y,double current,double& height,double maxRise=1.15) const;
     bool ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation,UINT seat=UINT(-1)) const;
+    struct RayHit {
+        bool hit = false;
+        float distance = 0.0f;
+        DirectX::XMFLOAT3 point{};
+        DirectX::XMFLOAT3 normal{};
+        EmImpactMaterial material = EmImpactMaterial::Stone;
+    };
+    // Exact CPU raycast in unbent city metres (+X east, +Y north, +Z elevation) against streets,
+    // building walk/wall meshes, live animated doors, furniture solids, and unproxied hulls.
+    bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& dir, float maxDist, RayHit& out) const;
     struct SeatQuery {
         bool found=false;
         DirectX::XMFLOAT3 eye{},forward{},contact{};
@@ -174,6 +185,7 @@ private:
     };
     std::vector<FinishGrid> mFloorFinishes;
     std::vector<FootContact> mFootMaterials;
+    std::vector<EmImpactMaterial> mImpactMaterials;
     std::vector<UINT> mRoadIndices;
     UINT mWalkIndices=0; // the walkable prefix of mRoadIndices
     std::vector<DirectX::XMFLOAT4> mPads; // two per pad: centre xy, yaw, bank slope; half extents, radius, height
@@ -184,7 +196,7 @@ private:
     std::vector<DirectX::XMFLOAT4> mCorridorBoxes,mCorridor;
     std::vector<std::vector<UINT>> mByModel; // placement indices per model
     float mKnee=0,mRound=0,mRadius=PlanetRadiusM;
-    std::vector<std::vector<UINT>> mRoadCells;
+    std::vector<std::vector<UINT>> mRoadCells, mRoadWallCells;
     std::array<DirectX::XMUINT4,512> mLandBits={};
     DirectX::XMFLOAT4 mLandGrid={};
     DirectX::XMFLOAT3 mBoundsLo={},mBoundsHi={};

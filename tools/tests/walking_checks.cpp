@@ -48,6 +48,121 @@ static void WriteAudition(const std::wstring& path,const std::vector<float>& pcm
     for(float sample:pcm) { const int16_t value=int16_t(std::lround(std::min(std::max(sample,-1.0f),1.0f)*32767)); fwrite(&value,2,1,file); }
     fclose(file);
 }
+static void WeaponAudioChecks(const std::wstring& directory, const wchar_t* output) {
+    WorldAudio outdoor, indoor, vacuum, impact;
+    outdoor.Initialize(directory);
+    indoor.Initialize(directory);
+    vacuum.Initialize(directory);
+    impact.Initialize(directory);
+
+    auto measureShot = [](WorldAudio& wa, float presence, float overhead, float enclosure, SoundListener listener,
+                          double& headRms, double& tailRms, std::vector<float>* record) {
+        WorldSound s;
+        s.listener = listener;
+        s.presence = presence;
+        s.overhead = overhead;
+        s.enclosure = enclosure;
+        s.position[0] = 0; s.position[1] = 0; s.position[2] = 0;
+        const double muzzle[3] = { 0.12, 0.0, 0.55 };
+        float buf[960] = {}; // 10 ms stereo
+        for (int w = 0; w < 45; ++w) { wa.Update(s, 0.01f); wa.Render(buf, 480); }
+        wa.FireWeapon(muzzle, overhead, enclosure, 1.0f);
+        double headE = 0.0, tailE = 0.0;
+        for (int b = 0; b < 55; ++b) {
+            std::fill(std::begin(buf), std::end(buf), 0.0f);
+            wa.Update(s, 0.01f);
+            wa.Render(buf, 480);
+            for (float v : buf) {
+                Require(std::isfinite(v) && std::abs(v) <= 2.0f, "weapon audio stays finite and bounded");
+                if (b < 6) headE += v * v;
+                if (b >= 8 && b < 32) tailE += v * v;
+            }
+            if (record) record->insert(record->end(), std::begin(buf), std::end(buf));
+        }
+        headRms = std::sqrt(headE / (6.0 * 960.0));
+        tailRms = std::sqrt(tailE / (24.0 * 960.0));
+    };
+
+    double outHead = 0, outTail = 0, inHead = 0, inTail = 0, vacHead = 0, vacTail = 0;
+    measureShot(outdoor, 1.0f, 0.0f, 0.0f, SoundListener::Observer, outHead, outTail, nullptr);
+    measureShot(indoor,  1.0f, 1.0f, 0.90f, SoundListener::Observer, inHead,  inTail,  nullptr);
+    measureShot(vacuum,  0.0f, 0.0f, 0.0f, SoundListener::Helmet,   vacHead, vacTail, nullptr);
+    std::printf("EM Pistol Audio levels: outdoor(%.4f/%.4f), indoor(%.4f/%.4f), vacuum(%.4f/%.4f)\n",
+                outHead, outTail, inHead, inTail, vacHead, vacTail);
+
+    Require(outHead > 0.10, "outdoor EM shot has strong transient punch");
+    Require(inTail > outTail * 1.18, "indoor shelter adds audible early-reflection tail via mWeaponRoom");
+    Require(vacHead > 0.035 && vacHead < outHead * 0.85,
+            "lunar vacuum silences exterior supersonic crack while preserving structure-borne mech kick");
+
+    // Verify 343 m/s speed-of-sound delay on a distant 171.5 m metal impact (arrives at ~0.50 s).
+    {
+        WorldSound s;
+        s.listener = SoundListener::Observer;
+        s.presence = 1.0f;
+        float buf[960] = {};
+        for (int w = 0; w < 45; ++w) { impact.Update(s, 0.01f); impact.Render(buf, 480); }
+        const double farHit[3] = { 0.0, 0.0, 171.5 };
+        impact.WeaponImpact(farHit, EmImpactMaterial::Metal, true, 1.0f);
+        double earlyE = 0.0, lateE = 0.0;
+        for (int b = 0; b < 80; ++b) {
+            std::fill(std::begin(buf), std::end(buf), 0.0f);
+            impact.Update(s, 0.01f);
+            impact.Render(buf, 480);
+            for (float v : buf) {
+                Require(std::isfinite(v), "distant impact audio stays finite");
+                if (b < 45) earlyE += v * v;
+                if (b >= 50 && b < 70) lateE += v * v;
+            }
+        }
+        Require(earlyE < 1e-8, "distant 171.5 m impact waits for speed-of-sound wavefront");
+        Require(std::sqrt(lateE / (20.0 * 960.0)) > 0.005, "distant 171.5 m metal+ricochet impact arrives on time");
+    }
+
+    // Offline audition reel: equip -> 3 outdoor shots -> indoor shot -> vacuum shot -> dryfire -> reload -> impacts -> stow.
+    if (output) {
+        auto engine = std::make_unique<Audio>();
+        Require(engine->Initialize(false), "weapon audition opens device-free Audio mixer");
+        engine->SetMix(1.0f, 1.0f, 0.25f, 1.0f);
+        std::vector<float> reel;
+        float buf[960] = {};
+        WorldSound s;
+        s.listener = SoundListener::Observer;
+        s.presence = 1.0f;
+        const double muzzle[3] = { 0.12, 0.0, 0.55 };
+        const double nearHit[3] = { 4.0, 0.0, 14.0 };
+        auto step = [&](int blocks) {
+            for (int b = 0; b < blocks; ++b) {
+                engine->Update(s, 0.01f);
+                engine->Render(buf, 480);
+                for (float v : buf) Require(std::isfinite(v) && std::abs(v) <= 1.0f, "audition bounded");
+                reel.insert(reel.end(), std::begin(buf), std::end(buf));
+            }
+        };
+        engine->WeaponFoley(WeaponFoleyKind::Equip); step(55);
+        for (int k = 0; k < 3; ++k) {
+            engine->FireWeapon(muzzle, 0.0f, 0.0f);
+            step(30);
+        }
+        step(25);
+        s.overhead = 1.0f; s.enclosure = 0.90f; step(15);
+        engine->FireWeapon(muzzle, 1.0f, 0.90f); step(65);
+        s.overhead = 0.0f; s.enclosure = 0.0f; s.presence = 0.0f; s.listener = SoundListener::Helmet; step(20);
+        engine->FireWeapon(muzzle, 0.0f, 0.0f); step(55);
+        s.presence = 1.0f; s.listener = SoundListener::Observer; step(15);
+        engine->WeaponFoley(WeaponFoleyKind::DryFire); step(30);
+        engine->WeaponFoley(WeaponFoleyKind::Reload); step(135);
+        engine->WeaponImpact(nearHit, EmImpactMaterial::Metal, true); step(45);
+        engine->WeaponImpact(nearHit, EmImpactMaterial::Stone, false); step(40);
+        engine->WeaponImpact(nearHit, EmImpactMaterial::Water, false); step(50);
+        engine->WeaponImpact(nearHit, EmImpactMaterial::Dirt, false); step(35);
+        engine->WeaponFoley(WeaponFoleyKind::Stow); step(45);
+        WriteAudition(std::wstring(output) + L"\\pistolet-em.wav", reel);
+    }
+    std::printf("EM Pistol Audio: outdoor(%.3f/%.4f), indoor(%.3f/%.4f), vacuum(%.3f), 343 m/s impact delay pass.\n",
+                outHead, outTail, inHead, inTail, vacHead);
+}
+
 static void ImmersionChecks(const std::wstring& directory,const wchar_t* output) {
     WorldAudio baseline, repeated;
     baseline.Initialize(directory); repeated.Initialize(directory);
@@ -536,6 +651,7 @@ int wmain(int argc,wchar_t** argv) {
                         aftHit.mouthWorld.z - 17.3, earlyAlive, fullAlive, lingerAlive, xAfterDrift - xAtCut);
         }
         ImmersionChecks(argv[1],argc>2?argv[2]:nullptr);
+        WeaponAudioChecks(argv[1],argc>2?argv[2]:nullptr);
     }
     std::printf("Walking: idle, pace, diagonals, frame rates, steps, crouch, gravity, slopes, wall and water checks pass.\n");
 }

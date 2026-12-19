@@ -22,6 +22,16 @@ public:
     void Footstep(const FootContact& c, float strength = 1.0f) { mWorld.Step(c, strength); }
     void Cue(ShipCue c, const double position[3], float gain = 1.0f, float pitch = 1.0f) { mWorld.Cue(c, position, gain, pitch); }
     void Door(bool opening, bool sliding, const double position[3]) { mWorld.Door(opening, sliding, position); }
+    void FireWeapon(const double position[3], float overhead, float enclosure, float gain = 1.0f) {
+        mWorld.FireWeapon(position, overhead, enclosure, gain);
+    }
+    void WeaponFoley(WeaponFoleyKind kind, float gain = 1.0f) { mWorld.WeaponFoley(kind, gain); }
+    void WeaponImpact(const double position[3], EmImpactMaterial material, bool ricochet = false, float gain = 1.0f) {
+        mWorld.WeaponImpact(position, material, ricochet, gain);
+    }
+    void DomeCue(DomeCueKind kind, const double position[3], float airCoupling, float structureCoupling, float gain = 1.0f) {
+        mWorld.DomeCue(kind, position, airCoupling, structureCoupling, gain);
+    }
     void ResetWorld() { mLastUpdate=0; mWorld.Reset(); }
     void SetMix(float master, float footsteps, float ambience, float ship);
     void Render(float* stereo, UINT frames); // XAudio2 callback, or offline after Initialize(false)

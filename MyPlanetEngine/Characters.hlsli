@@ -193,4 +193,34 @@ float3 CharSkinDir(CharBone b, float3 d)
     return b.c0.xyz * d.x + b.c1.xyz * d.y + b.c2.xyz * d.z;
 }
 
+// Analytical capsule horizon occlusion shared between hand skin (CharacterPixel.hlsl)
+// and held first-person weapons (WeaponPixel.hlsl) using live charFingers[40].
+float CharCapsuleOcclusion(float3 p, float3 n, float4 a, float4 b)
+{
+    const float3 axis = b.xyz - a.xyz;
+    const float t = saturate(dot(p - a.xyz, axis) / max(1e-8, dot(axis, axis)));
+    const float3 d = a.xyz + t * axis - p;
+    const float r = lerp(a.w, b.w, t);
+    const float d2 = max(1.e-6, dot(d, d));
+    const float horizon = saturate((dot(d, n) + 0.30 * r) * rsqrt(d2));
+    return horizon * saturate(r * r / d2) * saturate(1.0 - d2 * 260.0);
+}
+
+// Soft contact AO cast by all 10 articulated player fingers onto a held weapon surface.
+float CharWeaponFingerOcclusion(float3 p, float3 n)
+{
+    float blocked = 0.0;
+    [loop] for (uint side = 0; side < 2; ++side) {
+        [loop] for (uint i = 0; i < 5; ++i) {
+            const uint b = 20 * side + 4 * i;
+            if (charFingers[b].w <= 0.0) continue;
+            float shade = 0.0;
+            [unroll] for (uint k = 0; k < 3; ++k)
+                shade = max(shade, CharCapsuleOcclusion(p, n, charFingers[b + k], charFingers[b + k + 1]));
+            blocked += shade;
+        }
+    }
+    return max(0.32, rcp(1.0 + 1.35 * blocked));
+}
+
 #endif

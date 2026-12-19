@@ -72,6 +72,8 @@ cbuffer Frame : register(b0)
     int4 forestBuildPages[2];      // ForestTiles::Frame, two packed page origins per vector
     float4 tuftProjection[2];       // mean overhead/side blade area for open, reed, tussock and woodland tufts
     float4 planetSeason;          // x,y: northern temperature and rain-response phases; w: zero for annual ground flora, otherwise 2 + northern late-spring wave
+    float4 emLightPos[2];         // xyz: face-local camera-relative pos (m), w: 1/(range*range) (0 = disabled)
+    float4 emLightColor[2];       // rgb: linear HDR intensity (exposure-scaled on CPU), w: soft core radius^2 (m^2)
 };
 
 struct FaceVertex

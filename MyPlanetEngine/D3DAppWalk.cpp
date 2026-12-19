@@ -319,6 +319,8 @@ void D3DApp::ToggleWalking(bool immediate) {
                 return;
             }
         }
+        HolsterWeapon(true);
+        mEmBallistics.Reset(); mEmVfx.Reset(); mPendingWeaponImpacts.clear();
         SetView(mWalkReturnView);
         if (mView==View::Free) { mCamPos=mWalkReturnPos; mCamForward=mWalkReturnForward; mCamUp=mWalkReturnUp; }
         else UpdateShip(0);
@@ -443,6 +445,7 @@ PlayerBodyFrame D3DApp::PlayerFrame() const {
         f.gait=std::fmod(f.gait+p.travel/f.stride,2.);
         if(p.load>0)f.look=mSeatForward;
     }
+    f.weapon=mWeaponPose;
     if(mWalkPatchValid)f.patch=&mWalkTerrain;
     return f;
 }
@@ -472,6 +475,7 @@ void D3DApp::UpdateWalking(float dt) {
     if(mSeated&&(mWalkJump||(mSeatBlend>=1 && (forward!=0||strafe!=0))))mSeated=false;
     const bool usingSeat=mSeatBlend>0||mSeated;
     const double dx=mRawDx*.002,dy=mRawDy*.002;
+    mWeaponMouseDx=mRawDx; mWeaponMouseDy=mRawDy;
     mRawDx=mRawDy=0;
     SeatMotion::Pose pose;
     bool limited=false;
@@ -693,5 +697,152 @@ void D3DApp::UpdateWorldSound(float dt) {
         sound.thunder = true;
         sound.strike[0] = mStorm.source.x; sound.strike[1] = mStorm.source.y; sound.strike[2] = mStorm.source.z;
     }
+    if (focused) FillDomeAudio(sound);
     mAudio.Update(sound,dt);
+}
+
+void D3DApp::HolsterWeapon(bool immediate) {
+    mWeaponAdsHeld = false;
+    mWeaponFireHeld = false;
+    mWeaponFireQueued = false;
+    mWeaponToggleQueued = false;
+    mWeaponReloadQueued = false;
+    if (immediate) {
+        mWeaponForceHolster = true;
+        mWeaponHolsterQueued = false;
+        mWeaponState.ResetToHolstered();
+        mWeaponPose = {};
+        mWeaponPose.anchors = mWeaponState.anchors;
+        mWeaponPose.ammo = mWeaponState.ammo;
+        mWeaponRender.visible = false;
+        mWeaponEvents = {};
+        mWeaponFovOffset = 0.0;
+    } else if (mWeaponState.IsEquipped()) {
+        mWeaponHolsterQueued = true;
+    }
+}
+
+EmBallistics::FireContext D3DApp::MakeWeaponFireContext(const Vec3d& muzzleWorld, const Vec3d& aimDir) const {
+    EmBallistics::FireContext ctx = {};
+    ctx.muzzleWorld = muzzleWorld;
+    ctx.aimOriginWorld = mCamPos;
+    ctx.aimDirWorld = Normalize(aimDir);
+    const bool airless = NearMoon(mCamPos);
+    ctx.activeMoon = airless ? MoonAt(mCamPos) : -1;
+    ctx.bodyCentre = SurfaceCentre(mCamPos);
+    ctx.bodyRadius = SurfaceRadius(mCamPos);
+    ctx.gravity = airless ? Celestial::Moons[ctx.activeMoon].gravity : 9.81;
+    ctx.airDensity = airless ? 0.0 : FlightDynamics::DensityAtAltitude(Length(mCamPos) - PlanetRadius);
+    ctx.city = ctx.activeMoon < 0 ? (mCity.Ready() ? &mCity : nullptr)
+             : (ctx.activeMoon == int(MoonCityBody) && mMoonCity.Ready() ? &mMoonCity : nullptr);
+    ctx.cityCentre = ctx.bodyCentre;
+    ctx.walkTerrain = &mWalkTerrain;
+    ctx.walkPatchCentre = mWalkPatchCentre;
+    ctx.walkPatchX = mWalkPatchX;
+    ctx.walkPatchY = mWalkPatchY;
+    ctx.walkPatchValid = mWalkPatchValid;
+    ctx.shipValid = mShip.Ready() && Length(mShipPos - mCamPos) < 500.0;
+    ctx.shipHasTransportRig = mShip.HasTransportRig();
+    ctx.shipStairsOpen = mTransport.CanWalk();
+    ctx.shipEnvelopeRadius = mShip.EnvelopeRadius();
+    ctx.shipCabinDoorOpen = mCabin.Open();
+    ctx.shipPos = mShipPos;
+    ctx.shipForward = mShipForward;
+    ctx.shipUp = mShipUp;
+    ctx.twinValid = mTwinDrawn;
+    ctx.twinPos = mTwinPos;
+    ctx.twinRadius = mShip.Ready() ? mShip.EnvelopeRadius() : 7.3;
+    ctx.domes = mWeaponDomeTargets.empty() ? nullptr : mWeaponDomeTargets.data();
+    ctx.domeCount = uint32_t(mWeaponDomeTargets.size());
+    return ctx;
+}
+
+void D3DApp::UpdateWeaponState(float dt) {
+    mWeaponClock += double(dt);
+    // Optional automated capture harness (MYPLANETENGINE_WEAPON_TEST); inactive in normal gameplay.
+    if (mWeaponTestMode > 0 && mView == View::Walk && mWeapon.Ready() && !mSeated && mSeatBlend == 0.0 && !mTransfer.active) {
+        if (!mWeaponState.IsEquipped()) mWeaponToggleQueued = true;
+        mWeaponAdsHeld = (mWeaponTestMode == 2);
+        if (mWeaponTestReloadLead >= 0 && mSettings.captureFrame > UINT(mWeaponTestReloadLead + 20)) {
+            const UINT reloadFrame = mSettings.captureFrame - UINT(mWeaponTestReloadLead);
+            const UINT preShotFrame = reloadFrame - 18u;
+            if (!mWeaponTestPreShot && mFrameNumber >= preShotFrame && mWeaponState.CanFire()) {
+                mWeaponFireQueued = true;
+                mWeaponTestPreShot = true;
+            }
+            if (!mWeaponTestReloaded && mFrameNumber >= reloadFrame && mWeaponState.ammo < EmPistol::MaxAmmo) {
+                mWeaponReloadQueued = true;
+                mWeaponTestReloaded = true;
+            }
+        }
+        if (mWeaponTestFireLead >= 0 && mSettings.captureFrame > UINT(mWeaponTestFireLead)) {
+            const UINT fireFrame = mSettings.captureFrame - UINT(mWeaponTestFireLead);
+            if (!mWeaponTestFired && mFrameNumber >= fireFrame && mWeaponState.CanFire()) {
+                mWeaponFireQueued = true;
+                mWeaponFireHeld = true;
+                mWeaponTestFired = true;
+            } else if (mWeaponTestFired) {
+                mWeaponFireHeld = false;
+            }
+        }
+    }
+
+    EmPistol::EmPistolInput in = {};
+    in.clock = mWeaponClock;
+    const bool walkAllowed = (mView == View::Walk) && mWeapon.Ready() && !mSeated && mSeatBlend == 0.0
+        && !mTransfer.active && mCine.empty();
+    if (!walkAllowed) {
+        in.forceHolsterNow = true;
+    } else if (mTransportMenu || mComputerOpen) {
+        if (mWeaponState.IsEquipped()) in.requestHolster = true;
+    } else {
+        in.toggleEquip = mWeaponToggleQueued;
+        in.requestHolster = mWeaponHolsterQueued;
+        in.forceHolsterNow = mWeaponForceHolster;
+        in.firePressed = mWeaponFireQueued;
+        in.fireHeld = mWeaponFireHeld;
+        in.adsHeld = mWeaponAdsHeld;
+        in.reloadPressed = mWeaponReloadQueued;
+        in.grounded = mWalker.grounded;
+        in.crouching = mWalker.eye < Walker::Eye - 0.12;
+        in.walkSpeed = Length(mWalkVelocity);
+        in.sprinting = mWalker.grounded && in.walkSpeed > 2.25;
+        in.gaitPhase = mWalker.Gait();
+        in.mouseDx = mWeaponMouseDx;
+        in.mouseDy = mWeaponMouseDy;
+        if (mWeaponState.IsEquipped() || in.toggleEquip) {
+            const auto probeCtx = MakeWeaponFireContext(mCamPos, mCamForward);
+            in.wallObstruction = mEmBallistics.WallObstruction(probeCtx, 0.62);
+        }
+    }
+
+    mWeaponToggleQueued = false;
+    mWeaponHolsterQueued = false;
+    mWeaponForceHolster = false;
+    mWeaponFireQueued = false;
+    mWeaponReloadQueued = false;
+    mWeaponMouseDx = mWeaponMouseDy = 0.0;
+
+    mWeaponPose = mWeaponState.Advance(dt, in, mWeaponEvents);
+    mWeaponFovOffset = mWeaponPose.active ? double(mWeaponPose.fovOffsetDeg) : 0.0;
+
+    // Apply bounded camera micro-recoil impulse/recovery to sightline without moving collision or horizon up.
+    if (walkAllowed && (std::abs(mWeaponPose.cameraPitchDeltaRad) > 1e-9 || std::abs(mWeaponPose.cameraYawDeltaRad) > 1e-9)) {
+        const Vec3d wUp = SurfaceUp(mWalkFoot);
+        if (std::abs(mWeaponPose.cameraYawDeltaRad) > 1e-9)
+            mCamForward = Normalize(Rotate(mCamForward, wUp, mWeaponPose.cameraYawDeltaRad));
+        if (std::abs(mWeaponPose.cameraPitchDeltaRad) > 1e-9) {
+            const double pitch = SeatMotion::Pitch(mCamForward, wUp);
+            const double wanted = SeatMotion::Clamp(pitch + mWeaponPose.cameraPitchDeltaRad, -1.45, 1.45);
+            mCamForward = Normalize(Rotate(mCamForward, Normalize(Cross(wUp, mCamForward)), pitch - wanted));
+        }
+    }
+
+    if (mAudioReady && (!mSettings.Automated() || mFlightAudio)) {
+        if (mWeaponEvents.equipped) mAudio.WeaponFoley(WeaponFoleyKind::Equip);
+        if (mWeaponEvents.stowed) mAudio.WeaponFoley(WeaponFoleyKind::Stow);
+        if (mWeaponEvents.dryFired) mAudio.WeaponFoley(WeaponFoleyKind::DryFire);
+        if (mWeaponEvents.reloadStarted) mAudio.WeaponFoley(WeaponFoleyKind::Reload);
+        if (mWeaponEvents.adsEntered) mAudio.WeaponFoley(WeaponFoleyKind::Ads, 0.72f);
+    }
 }

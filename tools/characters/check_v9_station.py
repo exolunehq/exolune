@@ -68,6 +68,7 @@ PROBE = r"""
 #undef private
 #include "CharacterPlayer.cpp"
 #include "CharacterPilot.cpp"
+#include "CharacterWeapon.cpp"
 #include "CharacterTailor.inl"
 #include "V9Transfer.h"
 #include "V9Armrest.h"

@@ -6,6 +6,7 @@
 #include "PlanetSettings.hlsli"
 #include "Atmosphere.hlsli"
 #include "SceneExposure.hlsli"
+#include "EmLight.hlsli"
 #include "Ship.hlsli"
 #include "ShipEntry.hlsli"
 #include "ShipHeat.hlsli"
@@ -167,6 +168,7 @@ Output PSMain(ShipPixel input)
         const float3 localV = float3(dot(v, shipModel[0].xyz), dot(v, shipModel[1].xyz), dot(v, shipModel[2].xyz));
         o.radiance.rgb += panelGain*NavigatorCabinLights(input.local, localN, localV, albedo, metallic, roughness);
     }
+    o.radiance.rgb += EmDynamicLight(input.pos, n, v, albedo, roughness, metallic);
 #ifdef SHIP_SCENE_REFLECTIONS
     o.radiance.rgb = ReflectionAerial(o.radiance.rgb, input.pos);
     o.radiance.a = -max(o.radiance.a, 1e-6); // opaque overlay, included in the ship's temporal reprojection

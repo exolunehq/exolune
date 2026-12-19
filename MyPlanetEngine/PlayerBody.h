@@ -4,10 +4,12 @@
 #include "FlightFrame.h"
 #include "WalkController.h"
 #include "PilotStation.h"
+#include "EmPistolState.h"
 
 struct PlayerBodyFrame {
     bool active=false, grounded=false;
     PilotControls pilot;
+    EmPistol::WeaponPose weapon;
     Vec3d up{}, foot{}, look{};
     Vec3d seatBase{}, seatForward{};
     Vec3d transferForward{}; // Guided heading on the walk around the pilot chair.
@@ -124,9 +126,9 @@ struct PlayerMotion {
         if(!mounting && f.seat>0)goal=Rotate(goal,f.up,angle(goal,f.seatForward)*PlayerBodyFrame::Ease(f.seat*1.6));
         if(std::abs(Dot(heading,f.up))>.999)heading=ahead;
         const double yaw=angle(heading,goal);
-        const double dead=(mounting||f.sideStep)?0.:.42*(1-walking)*(1-PlayerBodyFrame::Ease(f.seat*4));
+        const double dead=(mounting||f.sideStep)?0.:.42*(1-walking)*(1-PlayerBodyFrame::Ease(f.seat*4))*(1.-.85*double(f.weapon.equipWeight));
         const double turn=yaw-std::max(-dead,std::min(yaw,dead));
-        const double limit=dt*(f.seat>0?13.:7.);
+        const double limit=dt*(f.seat>0?13.:(f.weapon.active?11.:7.));
         heading=Normalize(Rotate(heading-f.up*Dot(heading,f.up),f.up,std::max(-limit,std::min(turn,limit))));
     }
 };

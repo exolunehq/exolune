@@ -3,6 +3,7 @@
 #define EROSION_WAVE_LIST
 #define TERRAIN_BELOW_ATMOSPHERE
 #include "Planet.hlsli"
+#include "EmLight.hlsli"
 #include "PlanetSettings.hlsli"
 #include "Atmosphere.hlsli"
 #include "SurfaceLighting.hlsli"
@@ -1376,6 +1377,9 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         const float3 floorSkyRad = floorSkyDiff + floorSkySpec;
         groundSunRadiance = lerp(floorSunRad, canopySunRad, canopy);
         groundRadiance    = lerp(floorSunRad + floorSkyRad, canopySunRad + canopySkyRad, canopy);
+#if !defined(PIXEL_FAR_TERRAIN) && !defined(PIXEL_MID_TERRAIN) && !defined(PIXEL_DIAGNOSTIC)
+        groundRadiance   += EmDynamicLight(input.pos, normal, view, albedo, roughness, 0.0);
+#endif
     }
 
     // Pack water SSR reflectivity, roughness and 2D wave facet slope into exact normal negative FP16 in sunOut.a.
@@ -1394,6 +1398,10 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     }
     sunOut = float4(lerp(groundSunRadiance, water.sunRadiance, sea), waterMeta);
 
-    const float3 radiance = lerp(groundRadiance, water.radiance, sea);
+    float3 radiance = lerp(groundRadiance, water.radiance, sea);
+#if !defined(PIXEL_FAR_TERRAIN) && !defined(PIXEL_MID_TERRAIN) && !defined(PIXEL_DIAGNOSTIC)
+    [branch] if (sea > 0.0)
+        radiance += sea * EmDynamicLight(input.pos, up, -ray, float3(0.03, 0.06, 0.08), 0.15, 0.0);
+#endif
     return float4(radiance, (sea > 0.5 && water.moving > 0.02 ? -1.0 : 1.0) * (length(input.pos) - nearer) / 1000.0);
 }

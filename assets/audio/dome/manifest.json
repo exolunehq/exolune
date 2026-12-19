@@ -1,0 +1,44 @@
+{
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "clips": [
+    {
+      "file": "dome_warning.wav",
+      "bytes": 100844,
+      "frames": 50400,
+      "duration_s": 1.05,
+      "rms": 0.2608,
+      "peak": 0.86,
+      "sha256": "39e0d1ca4179861b28310076f1bc27881ba0f1f625367d0a569b1cc1725ed7a0"
+    },
+    {
+      "file": "dome_drive_loop.wav",
+      "bytes": 153644,
+      "frames": 76800,
+      "duration_s": 1.6,
+      "rms": 0.3482,
+      "peak": 0.82,
+      "sha256": "b8b3699e1c8535a500a908bac0fcf87338e6f1fad2d77686ef410d250f62cf1b"
+    },
+    {
+      "file": "dome_vent.wav",
+      "bytes": 115244,
+      "frames": 57600,
+      "duration_s": 1.2,
+      "rms": 0.1356,
+      "peak": 0.88,
+      "sha256": "19122166e0a4646b37266e854677d6178d5a2d63ea2e946ec1e24583677ea0c8"
+    },
+    {
+      "file": "dome_seal.wav",
+      "bytes": 62444,
+      "frames": 31200,
+      "duration_s": 0.65,
+      "rms": 0.1639,
+      "peak": 0.9,
+      "sha256": "e736f85c4a7d4f1ce9c399185dc6de5cb51b3a1cb43f5ac3256a5b1613388ddb"
+    }
+  ],
+  "total_bytes": 432176
+}
