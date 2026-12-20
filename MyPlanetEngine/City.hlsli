@@ -1,6 +1,7 @@
 #ifndef CITY_HLSLI
 #define CITY_HLSLI
 #include "PlanetSettings.hlsli"
+#include "RoverSlots.h"
 cbuffer CityFrame : register(b2) {
     float4x4 cityModel;
     float4x4 cityShadow;
@@ -9,6 +10,7 @@ cbuffer CityFrame : register(b2) {
     float4 cityCamera;
     float4 cityShadowInfo; // x: nearActive, y: nearHalfSpan, z: 1/NearShadowSize, w: wet glass
     float4 cityRoofGrid; // lower corner in city metres, sample density, side
+    float4x4 roverParts[CITY_ROVER_COUNT*CITY_ROVER_PARTS]; // City::Frame. Shared by primary, glass and both shadow passes.
 };
 struct CityVertex { float3 pos;float3 normal;float2 uv;float material;float ambient;float2 uv2; };
 struct CityInstance { float4 originYaw;float4 detail;float4 propLight; };
@@ -47,6 +49,13 @@ float3 CityRotate(float3 p,float a){float s,c;sincos(a,s,c);return float3(c*p.x-
 float3 CityBend(float3 p){
     const float R=cityCamera.w,u=dot(p.xy,p.xy)/(R*R);
     return float3(p.xy*(1.0+p.z/R-0.5*u),p.z-0.5*u*(R+p.z));
+}
+void CityArticulate(inout CityVertex v,CityInstance instance){
+    [branch] if(instance.detail.w>0){
+        const uint part=((uint)instance.detail.w-1)*CITY_ROVER_PARTS+(uint)v.uv2.x;
+        v.pos=mul(float4(v.pos,1),roverParts[part]).xyz;
+        v.normal=mul(float4(v.normal,0),roverParts[part]).xyz;
+    }
 }
 float3 CityPoint(CityVertex v,CityInstance instance){
     const float sc=instance.propLight.w>0.0?instance.propLight.w:1.0;

@@ -12,7 +12,10 @@
 #include <array>
 #include "FootContact.h"
 #include "EmImpactMaterial.h"
+#include "RoverTrail.h"
+#include "RoverSlots.h"
 
+struct ParkedV9;
 class City {
 private:
     struct Placement;
@@ -41,7 +44,8 @@ public:
     double Grade(double x,double y,double height) const;
     DirectX::XMMATRIX Shadow() const;
     void Initialize(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12DescriptorHeap*,UINT,const std::wstring&,UINT worldSeed,DXGI_FORMAT,DXGI_FORMAT,
-                    float radius=PlanetRadiusM,bool optionalForOtherSeeds=false,void (*flushUploads)(void*)=nullptr,void* flushCtx=nullptr);
+                    float radius=PlanetRadiusM,bool optionalForOtherSeeds=false,void (*flushUploads)(void*)=nullptr,void* flushCtx=nullptr,
+                    const ParkedV9* fleet=nullptr);
     void ReleaseUploads() { mUploads.clear(); }
     void SetFrameSlot(UINT slot) {
         mFrameSlot = slot & 1u;
@@ -53,7 +57,24 @@ public:
         }
     }
     void Update(DirectX::FXMMATRIX model,DirectX::FXMMATRIX viewProj,const DirectX::XMFLOAT3& camera,
-                const DirectX::XMFLOAT3& sun,UINT screenHeight);
+                const DirectX::XMFLOAT3& sun,UINT screenHeight,UINT moon=0);
+    D3D12_GPU_DESCRIPTOR_HANDLE NearShadowSrv() const { return mNearShadowTable; }
+    D3D12_GPU_VIRTUAL_ADDRESS FrameAddress() const {
+        return mConstants->GetGPUVirtualAddress()+UINT64(mFrameSlot)*SlotBytes;
+    }
+    bool Visible() const { return mVisible; }
+    // Bank-local deck centres in metres. The fourth component is yaw in radians.
+    const std::vector<DirectX::XMFLOAT4>& ShuttleBerths() const { return mShuttleBerths; }
+    bool ShuttleVisible(size_t i) const { return !mPlacements[mShuttlePlacements.at(i)].replaced; }
+    void UpdateShuttleBerths(const DirectX::XMFLOAT3& camera,const DirectX::XMFLOAT3* ship,
+                             const DirectX::XMFLOAT3* traffic);
+    size_t RoverCount() const { return mRovers.size(); }
+    const RoverDynamics& Rover(size_t i) const { return mRovers.at(i).pose; }
+    DirectX::XMFLOAT4 RoverParking(size_t i) const { return mRovers.at(i).parking; }
+    void SetRover(size_t index,const RoverDynamics& state);
+    void SetRoverDoor(size_t index, double opening){mRovers.at(index).door=opening;}
+    void RestoreParking();
+    RoverDynamics::Contact RoverBlocked(size_t index,const RoverDynamics& pose) const;
     void DrawShadows(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS);
     void Draw(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE);
     void DrawGlass(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE);
@@ -125,13 +146,18 @@ private:
         std::vector<PropRef> props;
         std::vector<DoorDef> doors;
         std::vector<ContactCell> contacts;
-        bool FurnitureSize() const { return hi.x-lo.x<=16 && hi.y-lo.y<=16 && hi.z<=6; }
+        bool vehicle=false,parkedShuttle=false;
+        bool FurnitureSize() const { return !vehicle && hi.x-lo.x<=16 && hi.y-lo.y<=16 && hi.z<=6; }
         const ContactCell* ContactsAt(double x,double y) const {
             if(contacts.empty())return nullptr;
             return &contacts[FinishGrid::Cell(y,lo.y,hi.y)*FinishGrid::Side+FinishGrid::Cell(x,lo.x,hi.x)];
         }
     };
-    struct Placement { UINT model;Instance instance;UINT firstDoor=0,doorCount=0; };
+    struct Placement {
+        UINT model; Instance instance;
+        UINT firstDoor=0,doorCount=0,walkEntry=UINT(-1);
+        bool replaced=false;
+    };
     struct Cushion { float x,y,z=0,frontX=0,frontY=-1; };
     struct ContactShape {
         static constexpr float Cell=.07f;
@@ -149,7 +175,20 @@ private:
     const std::vector<UINT>& FurnitureAt(double x,double y) const;
     double FurnitureDistance(const Solid&,double x,double y,double elevation) const;
     struct Batch { UINT model,level,first,count; };
-    struct Frame { DirectX::XMFLOAT4X4 model,shadow,nearShadow;DirectX::XMFLOAT4 sun,camera,shadowInfo,roofGrid; };
+    struct RoverPlacement { UINT placement; RoverDynamics pose; DirectX::XMFLOAT4 parking; RoverTrail::Last contact{}; double door=0; };
+    std::vector<RoverPlacement> mRovers;
+    RoverTrail mTrail;
+    static constexpr unsigned MaxRovers=CITY_ROVER_COUNT, RoverParts=CITY_ROVER_PARTS;
+    void BuildRovers(std::vector<Vertex>&,std::vector<UINT>&,std::vector<DirectX::XMFLOAT4>&);
+    void BuildParkedShuttle(const ParkedV9*,std::vector<Vertex>&,std::vector<UINT>&,std::vector<DirectX::XMFLOAT4>&);
+    void ConnectOpenCollars(const std::vector<Vertex>&,const std::vector<UINT>&);
+    void UpdateRoverParts();
+    struct Frame {
+        DirectX::XMFLOAT4X4 model,shadow,nearShadow;
+        DirectX::XMFLOAT4 sun,camera,shadowInfo,roofGrid;
+        DirectX::XMFLOAT4X4 roverParts[MaxRovers][RoverParts];
+        RoverTrail::Grid tracks;
+    };
     // Fixed world samples in a sliding patch, uploaded only as the viewer crosses a patch boundary.
     static constexpr int RoofSide=320, RoofCount=RoofSide*RoofSide;
     static constexpr float RoofCell=.25f;
@@ -169,6 +208,8 @@ private:
     static constexpr UINT SlotBytes = 2*FrameStride;
     std::vector<Model> mModels;
     std::vector<Placement> mPlacements, mWalkPlacements;
+    std::vector<DirectX::XMFLOAT4> mShuttleBerths;
+    std::vector<UINT> mShuttlePlacements;
     std::vector<DoorState> mDoorStates;
     std::vector<Batch> mBatches;
     std::vector<Batch> mShadowBatches;
@@ -200,6 +241,7 @@ private:
     std::array<DirectX::XMUINT4,512> mLandBits={};
     DirectX::XMFLOAT4 mLandGrid={};
     DirectX::XMFLOAT3 mBoundsLo={},mBoundsHi={};
+    DirectX::XMFLOAT3 mSiteShadow={}; // static footprint centre (xy) and full span (z)
     double mLatitude=0,mLongitude=0;
     bool mReady=false,mVisible=false,mShadowReadable=false,mNearShadowReadable=false,mHasGlass=false;
     UINT mCapacity=0,mVisibleCount=0,mDsvStride=0;UINT64 mTriangles=0,mShadowTriangles=0,mBytes=0;

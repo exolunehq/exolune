@@ -1,6 +1,7 @@
 #include "D3DApp.h"
 #include "GpuHelpers.h"
 #include "SeatMotion.h"
+#include "RoverMeshLayout.h"
 #include <fstream>
 #include <cstring>
 
@@ -57,10 +58,15 @@ void D3DApp::UpdateCityFrame(const Vec3d& faceX,const Vec3d& faceY,const Vec3d& 
         if(!city.Ready())return;
         const Anchor k=AnchorOf(city);const Vec3d origin=centre+k.up*double(city.Radius());
         const XMMATRIX model(local(k.east),local(k.north),local(k.up),XMVectorSetW(local(origin-mCamPos),1));
-        const Vec3d offset=mCamPos-origin;
-        const XMFLOAT3 camera={float(Dot(offset,k.east)),float(Dot(offset,k.north)),float(Dot(offset,k.up))};
+        auto site=[&](const Vec3d& point){
+            const auto v=point-origin;
+            return XMFLOAT3(float(Dot(v,k.east)),float(Dot(v,k.north)),float(Dot(v,k.up)));
+        };
+        const auto camera=site(mCamPos),ship=site(mShipPos),traffic=site(mTwinPos);
+        const bool present=mShip.Ready() && mView!=View::Bare && (mView!=View::Free || mTransport.GroundLocked());
+        city.UpdateShuttleBerths(camera,present?&ship:nullptr,mTwinDrawn?&traffic:nullptr);
         const XMFLOAT3 sun={float(Dot(mSunDir,k.east)),float(Dot(mSunDir,k.north)),float(Dot(mSunDir,k.up))};
-        city.Update(model,viewProj,camera,sun,mClientHeight);
+        city.Update(model,viewProj,camera,sun,mClientHeight,&city==&mMoonCity?MoonCityBody+1:0);
         if(owns){owner=&city;here=k;ownerModel=model;}
     };
     frame(mCity,{},!NearMoon(mCamPos));
@@ -74,6 +80,7 @@ void D3DApp::UpdateCityFrame(const Vec3d& faceX,const Vec3d& faceY,const Vec3d& 
     XMStoreFloat4x4(&mConstants->cityFromFace,XMMatrixTranspose(inverse));
     XMStoreFloat4x4(&mConstants->citySunShadow,XMMatrixTranspose(inverse*city.Shadow()));
     mConstants->cityLandGrid=city.LandGrid();
+    if(!city.Visible())mConstants->cityLandGrid.w=0;
     if(owner==&mCity && mCityGardens) mConstants->cityLandGrid.w=2.0f;
     memcpy(mConstants->cityLandBits,city.LandBits().data(),sizeof(mConstants->cityLandBits));
     mConstants->cityCorridorInfo=city.CorridorInfo();
@@ -225,6 +232,8 @@ void D3DApp::UpdateCityDoors(float dt) {
     mDoorTargetOpen = false;
     mDoorSliding = false;
     mDomeConsoleIndex = -1;
+    mDriver.nearby=NearbyRover();
+    if(Driving() || mDriver.nearby>=0)return;
     if (UpdateCabin(dt)) return;
     if (mView != View::Walk) return;
     Vec3d centre;
@@ -329,3 +338,5 @@ bool D3DApp::ToggleNearbyDoor() {
     }
     return true;
 }
+
+#include "RoverDriver.inl"

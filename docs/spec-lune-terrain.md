@@ -39,6 +39,17 @@
 - Unresolved flux integrates that same surface law; the existing incident meter and lack of temporal exposure smoothing are preserved.
 - This is a fictional surface, not a reconstruction of the real Moon.
 
+**Regolith at walking height**
+
+- [AirlessMaterial](../MyPlanetEngine/AirlessMaterial.hlsli) keeps the 3.125–50 cm material bands down to the ground. The impact sampler has a 25 cm footprint floor even when the rendering grid gets finer.
+- The [fine scree recipe](../MyPlanetEngine/MaterialGenerator.hlsl) supplies mineral specks and two sizes of angular fragments. The shared stochastic projection scales each 2 m donor by 0.70–1.55 in body coordinates. The existing mip chain filters its height, colour and slope together.
+- The moon seed drives metre-scale patches of dust. Filtered fragment height controls emergence. Fresh ejecta expose more chips. Loose cover falls away between slope tangents 0.45 and 0.85. The fragment layer fades between 7.8 and 15.6 mm per pixel.
+- Use the terrain normal for Smith masking at grazing incidence and the perturbed normal for particulate scattering. These material details affect shading only. The physical atlas, contact field and stone placement retain the same source.
+- [Stone placement](../MyPlanetEngine/ObjectPlacement.hlsl) preserves every cell reserved for lunar structures and access. On the natural side, thin the existing candidates by distance to the nearest occupied cell. Gravel returns before boulders. The transition spans one to two cells (4–8 m at the port), with its width varying over body-fixed 4–16 m patches. Surviving stones keep their position and size.
+- Boulders at least 25 cm across cast into the first shared 42 m shadow cascade. Snap its texels in the selected body's frame. Soil only receives this map, so four comparison taps need no normal offset. A quarter-texel depth bias keeps contact under low sun.
+- Ground and stones export direct sunlight separately. [Local contacts](../MyPlanetEngine/LocalContacts.hlsli) trace short shadows against that light. Planet shine and local flashes stay outside the solar channel.
+- [Cascade coverage](../MyPlanetEngine/AirlessRockShadow.hlsli) fades near the map edge and at 30–43 m. The same weight shortens the six screen probes to 2.5–20 cm where the map already covers boulders. Smaller stones need a visible caster.
+
 **Reference review**
 - Full disc: [Galileo PIA00113](https://science.nasa.gov/photojournal/moon-color-composite/) supplies basin, ejecta and crater-scale relationships.
 - Its violet/red/near-infrared composite is a morphology reference, not a colour calibration.
@@ -115,3 +126,13 @@
 - Existing terrestrial rows retain their sea-level altitude.
 - Functional stills: `tools/tests/capture_airless.ps1`; no benchmark comparisons are included.
 - Use background native captures for agent visual checks, as requested on 2026-11-08; leave interactive flight review to the user.
+
+## Surface transport
+
+- The [LVR-04 and LVR-06](../MyPlanetEngine/RoverDynamics.h) sample the graded height field under the four or six active wheels. Each contact drives one spring and damper. Sum vertical forces and pitch and roll moments on a single body. This follows the sprung mass approach in [PhysX Vehicles](https://nvidia-omniverse.github.io/PhysX/physx/5.4.2/docs/Vehicles.html).
+- Resolve lateral slip and longitudinal force at the steered hubs. An unloaded tyre supplies no traction. Free wheels retain spin in flight.
+- Use assisted longitudinal grip for a quick launch and short braking distances. Share an elliptical traction budget with lateral slip. Build extra drive above quarter pedal and taper it towards full steering lock and rated speed. Keep reverse geared for parking. Limit pitch transfer and compensate for unequal drive torque as the rack centres.
+- Reduce lock with speed through a smooth heading-rate limit. Steer front and rear hubs towards the same turn centre. A load-weighted yaw moment and course correction assist fast turns. Rotate the velocity vector without supplying power. Leave residual slip to the tyres and bound roll transfer. Both assists vanish in flight.
+- Use oriented footprints for buildings and parked rovers. Use circles for large boulders. Reject the crossing and apply a normal impulse with a yaw moment. For glancing contacts, retry motion once with the outgoing velocity. Recheck support and all blockers before advancing the hubs. Hold the supported upright range. Roof contacts, damage and deformation are outside this model.
+- The wheel samples the ground at one point. [Project Chrono](https://api.chrono.projectchrono.org/wheeled_tire.html) describes wider contact envelopes for obstacles. The prints here remain optical. Compaction, soil displacement and sinkage require a separate wheel and soil model such as the [NASA LTV study](https://ntrs.nasa.gov/citations/20220010732).
+- [Checks](../tools/tests/check_rover_dynamics.cpp) cover uphill support, load transfer, one-sided obstacles, frontal and glancing impacts, reverse, flight, landing and rough travel on all three moons. [Drive in the engine](lancement.md#launch-the-app).

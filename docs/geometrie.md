@@ -2,6 +2,19 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Lunar port and surface transport, 2026-12-20**
+
+- **Parked craft.** Fit a [closed transport](../MyPlanetEngine/ParkedV9.h) to each existing shuttle berth. Use the approved VSX4 packet, gear pose, support plane and five city LODs. Release the static hull and all draw passes together when a live ship occupies the berth.
+- **Walkable deck.** Bridge a free docking collar to its graded apron at the collar width. Two unconnected entrances add 28 walkable triangles and four side faces. Preserve the existing tunnel and bank hashes.
+
+- **Manufactured overlay.** Four bays alternate the [LVR fleet](../assets/rover/README.md). Two section grids share the port sill and control anchors across four LODs. Thirty-two slots bind wheel pairs, rods, barrels, door, steps and yoke in colour, glass and shadows. Preserve the graded surface and tyre overlay.
+- **Access.** [Entry motion](../MyPlanetEngine/RoverBoarding.h) uses chassis-local tread, handrail, seat and pedal anchors. Validate the port landing in the graded chart before dismount.
+- **Cabin mechanism.** Rotate the two shafts by 21° towards vertical at fixed grip centres. Sweep the spoke sections to the new sockets. Keep the steering column, pedal anchors and wheelbase unchanged.
+- **Character overlay.** [Pressure garment](../MyPlanetEngine/CharacterSuit.inl) trim, sleeves, knees, gaiters and helmet follow the owner skeleton. Preserve sole and finger contact vertices. Draw the helmet externally and in the owner's shadow.
+- **Dynamic support.** Four or six contact heights sample the graded lunar chart and reachable deck. The chassis and seated player follow that frame. Collision proxies follow the vehicle and accepted rocks.
+- **Scatter.** Thin the existing rock distribution on the free side of the protected bank. Retain the position, scale and support of each surviving rock.
+- **Optical detail.** Fine chips, partial burial, compacted tyre prints, deposited dust and contact shadows leave the terrain height field unchanged.
+
 **First-person thumbs, 2026-12-16**
 
 - Dynamic character geometry. Taper both [thumb surfaces](../MyPlanetEngine/CharacterHands.inl) from the retained web to the pad. Scale the skinning span with the digit radius. Refit the two [closed grips](../MyPlanetEngine/CharacterPilot.cpp) independently. The crew bank, grip meshes, collision and terrain stay unchanged.

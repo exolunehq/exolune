@@ -9,6 +9,7 @@ float3 ContactRay(float2 pixel,float2 dimensions) {
 }
 
 #ifndef CONTACT_RESOLVE
+#include "AirlessRockShadow.hlsli"
 Texture2D<float4> contactScene:register(t0);
 RWTexture2D<float2> contactOutput:register(u2);
 
@@ -65,8 +66,12 @@ void CSMain(uint2 id:SV_DispatchThreadID) {
     }
     float ao=saturate(1.0-0.85*obscurance/8.0),sunVisibility=1.0;
     const float bias=max(0.015,depth*taa.w*0.5);
+    // Inside the lunar rock map, long, isolated probes duplicate the cast
+    // shadow as detached dark spots. Spend the same six probes on pebble feet.
+    float4 rockClip;
+    const float rockWeight=AirlessRockWeight(p,depth,rockClip);
     [unroll] for (uint step=0;step<6;++step) {
-        const float distance=0.04*pow(2.18,float(step));
+        const float distance=lerp(0.04*pow(2.18,float(step)),.025+.035*step,rockWeight);
         const float3 probe=p+normal*bias+lightDir.xyz*distance;
         const float4 clip=mul(float4(probe,1),viewProj);
         const float2 uv=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;

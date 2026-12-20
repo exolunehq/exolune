@@ -7,6 +7,8 @@
 #include "SurfaceLighting.hlsli"
 #include "SceneExposure.hlsli"
 #include "EmLight.hlsli"
+#include "PortLighting.hlsli"
+#include "RoverPanel.hlsli"
 
 float CityCharShadowVisibility(float3 pos,float3 normal){
     if(charShadowInfo.x<.5)return 1;
@@ -111,9 +113,11 @@ Output PSMain(CityPixel input){
     else if(atlas&&role==27)uv=input.uv*(2./2.5);
     const float3 texcoord=float3(uv,m.texture.x);
     const float4 colour=atlas?cityAtlasColor.Sample(citySampler,texcoord):cityColor.Sample(citySampler,texcoord);
-    const float3 atlasCol=atlas?lerp(1.0,colour.rgb,saturate(m.color.a)):colour.rgb;
+    const bool rover=role>=40 && role<=46;
+    const float3 atlasCol=rover?1:atlas?lerp(1.0,colour.rgb,saturate(m.color.a)):colour.rgb;
     float3 albedo=m.color.rgb*input.detail.x*atlasCol;
     float3 orm=atlas?cityAtlasOrm.Sample(citySampler,texcoord).rgb:cityOrm.Sample(citySampler,texcoord).rgb;
+    if(rover)orm=1;
     float rough=max(.14,m.properties.x*orm.g),metal=m.properties.y*orm.b;
     float3 n=normalize(input.normal),v=normalize(-input.pos),up=camVertical.xyz;
     const bool back=dot(n,v)<0;
@@ -297,7 +301,17 @@ Output PSMain(CityPixel input){
         }
     }
     // Subtle ground-contact moisture & earth-splash weathering on exterior bases/plinths below z=0.38 m (never on indoor/instanced props).
-    if(!generated&&input.propLight.w<=0.0&&role!=6&&role!=12&&role!=13&&role!=14&&role!=20&&role!=22&&role!=26&&role!=27){
+    if(citySun.w>.5 && !prop && role!=6 && m.properties.z==0){
+        // Dry deposited fines collect along feet and wheel shoulders. The
+        // projection is in model metres so translating the rover cannot swim.
+        const float3 q=input.model;
+        const float grain=.5+.5*sin(dot(q,float3(31,17,7)))*sin(dot(q,float3(13,-23,41)));
+        const float layer=role==45?.24:.42*(1-smoothstep(.04,.48,q.z+.075*grain));
+        float dust=layer*(.65+.35*grain)*(1-smoothstep(.03,.16,max(length(modelDx),length(modelDy))));
+        albedo=lerp(albedo,celestialSurface[(uint)citySun.w-1].rgb,dust);
+        rough=lerp(rough,.94,dust);
+        metal*=1-dust;
+    }else if(citySun.w<.5&&!generated&&input.propLight.w<=0.0&&role!=6&&role!=12&&role!=13&&role!=14&&role!=20&&role!=22&&role!=26&&role!=27){
         float wNoise=sin(input.model.x*3.7+input.model.y*2.9)*0.5+sin(input.model.x*9.1-input.model.y*7.3)*0.25;
         float splash=smoothstep(-0.18,0.38,input.model.z+wNoise*0.09);
         albedo*=lerp(float3(0.76,0.74,0.69),1.0,splash);
@@ -308,7 +322,12 @@ Output PSMain(CityPixel input){
     // moon's vertical, which the camera's vertical over Exolune is not. Over Exolune the two agree.
     const float3 vertical=normalize(mul(float4(0,0,1,0),cityModel).xyz);
     const float muGround=dot(vertical,lightDir.xyz);
-    const float3 beam=SUN_ILLUMINANCE*SunTransmittance(altitude,mu,haze),sky=SkyIrradiance(altitude,mu,haze);
+    float3 beam=0,sky=0,ground;
+    if(citySun.w<.5){
+        beam=SUN_ILLUMINANCE*SunTransmittance(altitude,mu,haze);
+        sky=SkyIrradiance(altitude,mu,haze);
+    }
+    PortLighting((uint)citySun.w,vertical,n,beam,sky,ground);
     const float nl=saturate(dot(n,lightDir.xyz)),nv=clamp(dot(n,v),.001,1);
     float3 halfv=normalize(lightDir.xyz+v);float nh=saturate(dot(n,halfv)),vh=saturate(dot(v,halfv));
     float alpha=rough*rough,a2=alpha*alpha,d=a2/(PI*pow(nh*nh*(a2-1)+1,2));
@@ -323,7 +342,7 @@ Output PSMain(CityPixel input){
     const bool plant=prop&&(role==8||role==10);
     const float3 receiver=plant&&dot(pane,lightDir.xyz)<0?-pane:furnished?pane:n;
     float3 normalLocal=mul(float4(receiver,0),transpose(cityModel)).xyz;
-    float shadow=CitySunVisibility(input.local,normalLocal,furnished)*CityCharShadowVisibility(input.pos,receiver);
+    float shadow=CitySunVisibility(input.local,normalLocal,furnished||rover)*CityCharShadowVisibility(input.pos,receiver);
     const bool roomGlass=role==15||role==16||role==17;
     const float3 diffuseColor=albedo*(1-(generated?shell.glass:roomGlass?1.:0.));
     const float lv=dot(lightDir.xyz,v);
@@ -338,9 +357,14 @@ Output PSMain(CityPixel input){
                            +FoliageSpecular(n,v,lightDir.xyz,rough));
     }
     const float hemisphere=.5+.5*dot(n,vertical);
-    const float3 ground=(sky+beam*max(muGround,0))*.16;
     float3 r=reflect(-v,n);float ru=dot(r,vertical);
     float3 env=lerp(ground/PI,sky/PI*(1.3-.65*saturate(ru)),smoothstep(-.08,.08,ru));
+    if(citySun.w>.5){
+        // A broad lower-hemisphere lobe gives brushed metal a terrain
+        // reflection even where the perfect reflection points above the rim.
+        const float spread=.035+.65*rough*rough;
+        env=ground/PI*(1-smoothstep(-spread,spread,ru));
+    }
     float3 sheen=f0+(max(1-rough,f0)-f0)*pow(1-nv,5);
     if(groundPbr)sheen*=role==27?0.:role==12?.15:.30;
     float3 ambient=0;float lampDrive=0;
@@ -383,7 +407,7 @@ Output PSMain(CityPixel input){
     // Emissive seams remain part of the asset, with the scene's physical exposure.
     // Exterior lighting dims in daylight. A thin luminous strip must not
     // dominate the entire distant building under the shared solar exposure.
-    float trimRadiance=lerp(.30,.055,smoothstep(-.08,.18,mu));
+    float trimRadiance=lerp(.30,.055,smoothstep(-.08,.18,citySun.w>.5?muGround:mu));
     float emitGain=m.properties.z>1.0?clamp(m.properties.z*0.24,1.0,2.8):1.0;
     // A generated light line is a lit diffuser: it still reads as lit in the shade of its own shell.
     float3 emission=role==6?lerp(float3(1,.43,.10),m.color.rgb,m.properties.z>1.0?0.65:0.0)*trimRadiance*emitGain:shell.emission*max(trimRadiance,.22);
@@ -400,6 +424,28 @@ Output PSMain(CityPixel input){
             *smoothstep(.18-fw.y,.18+fw.y,q.y)*(1-smoothstep(.57-fw.y,.57+fw.y,q.y));
         emission=float3(.18,.75,.66)*.065*screen;
     }
+    if(rover){
+        emission=m.color.rgb*m.properties.z;
+        if(role>=42 && role<=44)
+            emission=RoverPanel(role,uv,input.propLight.xyz,input.eye.w,input.local.xy);
+        // The dashboard and roof lights give the turned collars and
+        // radiused lips distinct highlights even in the roof's umbra.
+        const float3 panelDelta=input.model-float3(2.38,-.028,1.69);
+        const float3 q=input.model-float3(1.9,0,1.69);
+        const float room=1-smoothstep(.88,1,max(max(abs(q.x)/.83,abs(q.y)/1.01),abs(q.z)/.76));
+        const float3 task=normalize(float3(-.25,.04,1.04)-q);
+        const float3 eye=normalize(input.eye.xyz-input.model);
+        const float3 localNormal=normalize(input.modelNormal);
+        const float facing=dot(localNormal,task);
+        const float glint=pow(saturate(dot(reflect(-eye,localNormal),task)),lerp(36,5,rough));
+        const float3 spill=float3(.049,.112,.13)*saturate(.25+.75*localNormal.x)/(1+5*dot(panelDelta,panelDelta));
+        const float3 white=float3(.129,.142,.149);
+        const float gain=PracticalGain(Exposure());
+        ambient+=gain*room*(albedo*(spill+white*(.21+.79*saturate(facing)))+white*f0*glint*(1-rough));
+        emission*=gain;
+    }
+    if(citySun.w>.5 && (role==20 || role==22 || (role==6 && !furnished)))
+        emission*=PracticalGain(Exposure());
     const float3 emLight=EmDynamicLight(input.pos,n,v,albedo,rough,metal);
     Output o;o.radiance=float4(direct+ambient+emission+emLight,length(input.pos)/1000);
     o.sunPart=float4(direct,0);return o;

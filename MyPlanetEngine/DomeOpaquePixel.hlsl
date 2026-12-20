@@ -411,16 +411,16 @@ Output PSMain(DomePoint input)
     const float3 specCol = f0 + (1.0 - f0) * fres;
     const float specLobe = gloss * (0.75 * pow(nh, specPower) + 0.22 * pow(nh, 14.0));
     const float3 diffuseAlbedo = albedo * (1.0 - 0.52 * metal);
-    const float3 direct = (diffuseAlbedo + specCol * specLobe) * nl;
+    const float3 direct = (diffuseAlbedo + specCol * specLobe) * nl * irradiance.x;
 
     // Subtle regolith bounce on downward/side faces + warm interior pad floodlight bounce on inward faces.
-    const float3 regBounce = DOME_REGOLITH * (0.55 + 0.85 * muS) * (0.48 - 0.44 * nu);
+    const float3 regBounce = DOME_REGOLITH * (irradiance.x * 1.40 * muS) * (0.48 - 0.44 * nu);
     const float3 bayFill = LED_WARM * 0.060 * saturate(0.65 - 0.35 * nu) * (0.65 + 0.35 * state.y);
     const float3 rimAmbient = float3(0.012, 0.014, 0.018) * (0.5 + 0.5 * fres);
-    const float3 fill = albedo * (regBounce + bayFill) + specCol * (regBounce * 0.35 + rimAmbient);
+    const float3 fill = (albedo + specCol * .35) * regBounce + (albedo * bayFill + specCol * rimAmbient) * PadGain();
 
     Output o;
-    o.radiance = float4(direct + fill + emission, length(input.pos) / 1000.0);
+    o.radiance = float4(direct + fill + emission * PadGain(), length(input.pos) / 1000.0);
     o.sunPart = float4(direct, 0.0);
     return o;
 }

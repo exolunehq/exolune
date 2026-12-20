@@ -1,9 +1,10 @@
-# AI flight computer
+# Exolune companion and flight computer
 
 **Use the console**
 
-- In the cockpit, press **Insert** to open the computer. Press **Enter** to send text.
-- After opening the console once, hold **End** to speak with the panel open or closed. Press it during a reply to cut the audio and start speaking immediately. Release it to send the new turn. Sending text with **Enter** can also interrupt a reply.
+- Press **Insert** in free view, on foot, in a cabin, in either rover or at the helm. Alternatively, release the pointer with **Alt** or **M** and click **INSER IA** on the HUD. Press **Enter** to send text.
+- Hold **End** to speak with the panel open or closed. Press it during a reply to cut the audio. Release it to send the new turn. Releasing it during setup cancels the pending capture. Losing focus discards a recording. Sending text with **Enter** can also interrupt a reply.
+- Entering the cabin or taking the wheel displays a local greeting. This never starts a voice session or a paid request.
 - **Escape** or **Insert** closes the panel while the ship continues flying.
 - During automatic flight, move the mouse to look around the cockpit or orbit the chase camera. **R** centres the view. **Delete**, the throttle wheel and manual flight keys return control to the pilot.
 - Interrupting a conversation expires pending flight commands from the previous turn. An accepted manoeuvre continues while the pilot speaks. LiveKit keeps the interrupted conversation in the same room and returns the spoken part for the local memory.
@@ -17,6 +18,20 @@
 - **Passerelle personnalisée** accepts a cloud gateway such as a hosted LiteLLM Proxy. Enter its HTTPS base URL including the API prefix, the three model names or gateway aliases, and a voice. The same gateway key authenticates all three stages. [LiteLLM gateway clients](https://docs.litellm.ai/docs/proxy/user_keys)
 - For the HTTP profiles, expand **Adresse, modèles et voix** to change models individually. In the LiveKit profile this panel configures the connection to the hosted agent. For a compatible HTTP gateway, select `chat` for tool-capable Chat Completions or `responses` for Responses. Voice requires multipart WAV transcription and speech output in WAV or signed 16-bit mono PCM. Raw PCM defaults to 24 kHz. A text order uses only the dialogue endpoint.
 - Windows Credential Manager binds each key to its exact base address. A blank key field reuses that endpoint's credential. Public preferences live in `cloud.json` in the cockpit data directory. The settings window uses the Tcl/Tk component of the standard Windows Python distribution.
+
+**Surface and vehicle controls**
+
+- Try [Moon 1 pickups](../tools/tests/2026-12-20-appels.txt) on foot with the V9 loaded. Ask “Appelle un rover pour venir me chercher ici” and wait for it to stop. Then ask “Appelle la navette spatiale”. The ramp opens on the selected pad.
+- Run `tools/tests/check_flight_computer_replay.py --url <endpoint> --pickup` with the cockpit Python environment. The test uses an isolated pilot, Windows French speech, the native game and a deployed room. It checks both transcripts, received audio, tool calls, closing range, parked state, ramp and unchanged walker position. Hosted inference is metered.
+
+- **Position et conditions** runs in the game without a cloud connection. It reports the observer’s coordinates and altitude. Exolune adds calendar season and available annual climate data. Airless moons report local gravity.
+- “Où suis-je et quel temps fait-il ?” reads the active observer. The hemisphere shifts the calendar seasons by half a year. Local weather and the annual climate use separate fields. A remote ship has its own position.
+- Stand outdoors to use the vehicle buttons. A rover call selects the nearest available LVR-04 or LVR-06 in the 16 km moon 1 base area. The rover travels towards the original point of call. It brakes before contact with the walker.
+- The V9 call parks the loaded shuttle immediately on an eligible spaceport or lunar pad within 5 km. The ramp opens and the player remains on foot. Active missions and ongoing manoeuvres lock this action.
+- At the wheel, “Emmène-moi au Belvédère à 15 km/h” requires a saved lunar waypoint in range. The rover also accepts coordinates, return to its starting bay and brake commands. Automatic speed settings span 3.6 to 21.6 km/h.
+- The wheel controller steers directly towards one target with the manual driving physics. It stops on obstruction. Fine rock contacts depend on the nearby observer cache. It does not plan detours.
+- Steering, acceleration or braking takes over from rover guidance. **Delete** interrupts a pickup or a manoeuvre. Boarding and leaving lock vehicle controls and expire pending orders. Flight tools require the pilot seat.
+- After a tool change, restart the game for HTTP profiles. A hosted LiveKit agent needs a fresh deployment of the tool contract and flight skills.
 
 **Hosted LiveKit agent**
 
@@ -92,7 +107,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -ModeleVaiss
 - F1 starts on the planetary apron. F2 starts in lunar approach. F3 starts above the hill city. F4 starts a seated mission with its departure checklist. F5 and F6 approach a surveyed tropical beach and a mountain range on seed 0.
 - The interactive regression uses a scripted provider in a temporary profile. It runs the SDK, window, ship and landing journal through their normal interfaces. Run `py -3 tools/tests/check_flight_computer.py` after the Release build.
 - Add `--ship chasseur` to check lunar hull contact and takeoff. The default shuttle test flies a round trip, interrupts a delayed throttle command and runs the mission departure checklist.
-- Run `check_flight_computer_voice.py` in the cockpit Python environment to exercise all three profiles, key isolation, WAV and PCM playback, and conversation continuity across providers. The native `check_flight_frame.ps1` suite also checks antipodal guidance and both directions of a lunar transfer.
+- Run `tools/tests/check_companion.py` with the cockpit Python environment for offline observer, weather, dispatch and steering tool checks. Compile and run `tools/tests/companion_guidance_checks.cpp` with C++14 for flat-ground steering, pickup clearance, impact and braking checks at 30, 60 and 120 Hz.
+- Run `check_flight_computer_voice.py` in the cockpit Python environment to exercise the four profiles, key isolation, WAV and PCM playback, and conversation continuity across providers. The native `check_flight_frame.ps1` suite also checks antipodal guidance and both directions of a lunar transfer.
 - Run `tools/tests/check_flight_computer_livekit.py --url <endpoint> --wav <path>` with the cockpit dependencies to check a deployed agent. Use a mono 16-bit French recording requesting 27 percent throttle. The test checks a typed instrument query, a spoken order, the returned audio and the shared conversation.
 - Use `--native` in place of `--wav` to send a bookmark and takeoff order through the running game. Adding `--development-worker` registers a temporary worker with its own dispatch name. This mode requires the server dependencies and a linked project's WSS address. Both modes use Cloud rooms and cloud inference.
 - Run `tools/tests/check_flight_computer_replay.py --url <endpoint>` in the cockpit Python environment for a multi-turn flight. It uses a temporary pilot profile and a Windows French voice as microphone input. It checks a lunar touchdown, spoken takeoff, manual takeover, return to that visit, measured motion, a rejected destination and a delegated trip through the game and deployed agent.

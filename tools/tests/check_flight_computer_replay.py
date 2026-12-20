@@ -36,6 +36,7 @@ class RecordedMic:
             while data := wav.readframes(self.rate // 50):
                 on_samples(data)
         self.started, self.stream = time.monotonic(), True
+        (data_dir() / "capture.started").touch()
 
     def stop(self, discard=False):
         self.stream = None
@@ -84,6 +85,7 @@ async def replay_worker(window, ticket):
             book.log("test_audio", {"turn": last_audio_turn, "at": now})
 
     async def sample():
+        state = {}
         while True:
             result = Bridge.call(bridge, "instruments")
             if result.startswith("ok\t"):
@@ -108,8 +110,9 @@ async def replay_worker(window, ticket):
                     "look_pitch_deg",
                     "leg",
                 )
-                book.log("test_sample", {key: state[key] for key in fields})
-            await asyncio.sleep(1)
+                fields += ("mode", "remote_ship", "nearby_rover", "surface_guidance", "airless")
+                book.log("test_sample", {key: state[key] for key in fields if key in state})
+            await asyncio.sleep(.2 if state.get("mode") == "walk" else 1)
 
     console.hosted.audio_sink = speaker
     await asyncio.gather(console.poll(), sample())
@@ -177,13 +180,25 @@ def sample(book):
         return json.loads(row[0]) if row else {}
 
 
+def speak(game):
+    # Release End only after the worker took the microphone. A tap during startup
+    # is intentionally discarded by the game to prevent delayed recordings.
+    captured = game.path / "capture.started"
+    captured.unlink(missing_ok=True)
+    user32.PostMessageW(game.hwnd, 0x100, 0x23, 0)
+    try:
+        until(captured.exists, 10, "push-to-talk microphone")
+    finally:
+        user32.PostMessageW(game.hwnd, 0x101, 0x23, 0)
+
+
 def turn(game, book, text, voice):
     start = since(book)
     if voice:
         record_phrase(game.path / "microphone.wav", text)
 
     if voice:
-        game.key(0x23)  # End down/up delivers the recorded microphone through the normal game controls.
+        speak(game)
     else:
         game.type_order(text)
     answer = until(lambda: entries(book, "test_display", start), 150, text)[-1]
@@ -198,6 +213,46 @@ def turn(game, book, text, voice):
         entries(book, "test_read", start) if "read_instruments" in entries(book, "test_tool", start) else []
     )
     return answer, entries(book, "flight", start), readings
+
+
+def check_pickup(game):
+    game.agents()
+    book = Logbook(game.path)
+    until(lambda: sample(book).get("mode") == "walk", 25, "lunar walk")
+    origin = sample(book)
+    print("On foot:", origin, flush=True)
+    assert origin["airless"] and origin["body"] == 0
+
+    def request(vehicle, phrase):
+        start = since(book)
+        _, actions, _ = turn(game, book, phrase, True)
+        tools = entries(book, "test_tool", start)
+        print("Tools:", tools, "native:", actions, flush=True)
+        assert tools.count("summon_vehicle") == 1 and len(actions) == 1
+        command = actions[0]
+        assert command["command"] == "summon" and command["arguments"] == [vehicle]
+        return command["readback"], start
+
+    rover, start = request("rover", "Appelle un rover pour venir me chercher ici, s’il te plaît.")
+    assert rover["status"] == "en_route" and rover["distance_m"] > 11
+    until(lambda: not sample(book).get("surface_guidance"), 45, "end of pickup")
+    samples = entries(book, "test_sample", start)
+    ranges = [s["surface_guidance"]["range_m"] for s in samples if s.get("surface_guidance", {}).get("mode") == "pickup"]
+    print("Approach (m):", [round(d, 1) for d in ranges], flush=True)
+    assert ranges and min(ranges) < 11 and min(ranges) < rover["distance_m"] - 3
+    shuttle, _ = request("shuttle", "Maintenant, appelle la navette spatiale pour moi.")
+    assert shuttle["status"] == "parked_at_pad" and shuttle["ramp_open"] and 12 <= shuttle["distance_m"] <= 5000
+    final = sample(book)
+    print("After pickup:", final, flush=True)
+    assert final["remote_ship"]["body"] == 0 and final["mode"] == "walk"
+    parked = final["remote_ship"]
+    assert parked["phase"] == "parked" and parked["ramp_open"] and parked["stair_distance_m"] > 0
+    assert abs(parked["distance_m"] - shuttle["distance_m"]) < 1
+    arrival = final["nearby_rover"]
+    assert arrival["vehicle"] == rover["vehicle"] and arrival["distance_m"] < 11
+    assert not arrival["dispatched"] and arrival["speed_mps"] < .12
+    assert all(abs(final[k] - origin[k]) < 1e-5 for k in ("lat", "lon"))
+    print("PASS: two spoken pickups on Moon 1 with audio replies, motion and ramp.", flush=True)
 
 
 def replay(game):
@@ -610,7 +665,7 @@ def overlap(game, book, reply_by_voice):
     start = since(book)
     mic = game.path / "microphone.wav"
     shutil.copyfile(game.path / "radio.wav", mic)
-    game.key(0x23)
+    speak(game)
     audio = until(lambda: entries(book, "test_audio", start), 75, "agent speaking")[0]
     time.sleep(0.2)  # The pilot has heard the start of the radio check.
     finished = entries(book, "answer", start)
@@ -618,7 +673,7 @@ def overlap(game, book, reply_by_voice):
     if reply_by_voice:
         shutil.copyfile(game.path / "bookmark.wav", mic)
         cut = time.monotonic()
-        game.key(0x23)
+        speak(game)
     else:
         cut = time.monotonic()
         game.type_order("Lis sur tes instruments ma hauteur actuelle par rapport au terrain.")
@@ -708,6 +763,7 @@ if __name__ == "__main__":
         parser.add_argument("--url", required=True)
         parser.add_argument("--scans")
         scenario = parser.add_mutually_exclusive_group()
+        scenario.add_argument("--pickup", action="store_true", help="Summon a rover and the V9 by voice on Moon 1")
         scenario.add_argument(
             "--controls", action="store_true", help="Exercise interruptions and guided mouse look"
         )
@@ -740,6 +796,8 @@ if __name__ == "__main__":
                 if args.map
                 else "tools/tests/2026-12-05-ordinateur-bord.txt"
             )
+            if args.pickup:
+                parcours = "tools/tests/2026-12-20-appels.txt"
             if args.visits_from:
                 book = Logbook(Path(profile))
                 with (
@@ -757,11 +815,14 @@ if __name__ == "__main__":
                     )
                     print(f"Copied {len(prior)} previous touchdowns into the test flight.", flush=True)
             game = Flight(
-                None, Path(profile), args.scans, "navette", exe=stage_game(Path(stage)), parcours=parcours
+                None, Path(profile), args.scans, "navette", exe=stage_game(Path(stage)), parcours=parcours,
+                camera="libre" if args.pickup else "cockpit",
             )
             try:
                 run = (
-                    check_beach_flight
+                    check_pickup
+                    if args.pickup
+                    else check_beach_flight
                     if args.beach_flight
                     else check_map
                     if args.map

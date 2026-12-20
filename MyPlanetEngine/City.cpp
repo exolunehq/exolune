@@ -6,7 +6,6 @@
 #include <cstring>
 #include <fstream>
 #include <iomanip>
-#include <map>
 #include <memory>
 
 using namespace DirectX;
@@ -28,9 +27,86 @@ constexpr double WallRadius=.28;
 
 XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&mFrame->shadow)):XMMatrixIdentity(); }
 
+#include "CityRovers.inl"
+#include "CityShuttle.inl"
+#include "V9Cabin.h"
+
+// The +X docking collar on a pressurised pad is level with the tube floor.
+// Where the tube is absent, connect that exact floor to the pad's graded
+// apron. The street pass draws the same steel faces used for boot contact.
+void City::ConnectOpenCollars(const std::vector<Vertex>& vertices,const std::vector<UINT>& indices){
+    std::vector<UINT> walk,walls;
+    for(const auto& site:mPlacements){
+        const auto& pad=mModels[site.model];
+        if(pad.name!="lunar_landing_pad")continue;
+        const auto& q=site.instance.originYaw;
+        const float c=std::cos(q.w),s=std::sin(q.w);
+        float lip=pad.hi.x-.01f,sill=pad.lo.z,half=0;
+        for(const auto& tri:pad.walkTris)for(const auto v:{tri.a,tri.b,tri.c}){
+            if(v.x<lip)continue;
+            if(v.x>lip){lip=v.x;sill=v.z;half=0;}
+            half=std::max(half,std::abs(v.y));
+        }
+        const float rise=sill-pad.lo.z;
+        if(rise<=Walker::MaxStep || rise>1.f || half<.6f || half>2.f)continue;
+        const float run=3*rise,ground=pad.lo.z-.035f;
+        auto point=[&](float x,float y,float z){return XMFLOAT3(q.x+c*x-s*y,q.y+s*x+c*y,q.z+z);};
+        const auto outside=point(lip+.5f,0,sill);
+        bool connected=false;
+        for(const auto& other:mPlacements){
+            if(&other==&site)continue;
+            const auto& model=mModels[other.model];
+            const auto& p=other.instance.originYaw;
+            const float dx=outside.x-p.x,dy=outside.y-p.y;
+            const float u=dx*std::cos(p.w)+dy*std::sin(p.w),v=dy*std::cos(p.w)-dx*std::sin(p.w);
+            if(u>=model.lo.x && u<=model.hi.x && v>=model.lo.y && v<=model.hi.y &&
+               outside.z>=p.z+model.lo.z && outside.z<=p.z+model.hi.z){connected=true;break;}
+        }
+        if(connected)continue;
+        // Reuse the metal tread finish from the exterior EVA walkways.
+        const auto& lod=pad.levels.front();
+        float material=-1;
+        for(UINT i=lod.first;i<lod.first+lod.count;++i){
+            const auto& v=vertices[indices[i]];
+            if(v.n[2]>.85f && v.p[2]>pad.lo.z+.2f*rise && v.p[2]<pad.lo.z+.8f*rise &&
+               v.p[0]>.7f*lip && std::abs(v.p[1])>half &&
+               mFootMaterials[UINT(v.material)].deck==FootDeck::Metal){material=v.material;break;}
+        }
+        if(material<0)continue;
+        auto face=[&](std::vector<UINT>& group,XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 d,XMFLOAT3 e){
+            const auto u=XMVectorSubtract(XMLoadFloat3(&b),XMLoadFloat3(&a));
+            const auto v=XMVectorSubtract(XMLoadFloat3(&e),XMLoadFloat3(&a));
+            XMFLOAT3 n;
+            XMStoreFloat3(&n,XMVector3Normalize(XMVector3Cross(u,v)));
+            const UINT i=UINT(mRoadVertices.size());
+            for(const auto p:{a,b,d,e}){
+                Vertex vert={{p.x,p.y,p.z},{n.x,n.y,n.z},{(p.x-q.x)*.5f,(p.y-q.y)*.5f},material,1.f,{}};
+                mRoadVertices.push_back(vert);
+            }
+            group.insert(group.end(),{i,i+1,i+2,i,i+2,i+3});
+        };
+        // A rounded lip on each side tapers into the ground at the toe.
+        const float y[]={-half,-half+.035f,-half+.09f,-half+.13f,half-.13f,half-.09f,half-.035f,half};
+        const float z[]={-.014f,.025f,.025f,0,0,.025f,.025f,-.014f};
+        auto top=[&](int i){return point(lip-.02f,y[i],sill+z[i]);};
+        auto toe=[&](int i){return point(lip+run,y[i],ground);};
+        for(int i=0;i<7;++i)face(walk,top(i),toe(i),toe(i+1),top(i+1));
+        for(int edge:{0,7}){
+            const auto a=top(edge),b=toe(edge),d=point(lip-.02f,y[edge],ground);
+            const auto i=UINT(mRoadVertices.size());
+            const float side=edge?1.f:-1.f;
+            for(const auto p:{a,b,d})mRoadVertices.push_back({{p.x,p.y,p.z},{-s*side,c*side,0},{p.x,p.z},material,.72f,{}});
+            walls.insert(walls.end(),{i,i+(edge?1:2),i+(edge?2:1)});
+        }
+    }
+    mRoadIndices.insert(mRoadIndices.begin()+mWalkIndices,walk.begin(),walk.end());
+    mWalkIndices+=UINT(walk.size());
+    mRoadIndices.insert(mRoadIndices.end(),walls.begin(),walls.end());
+}
+
 void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12DescriptorHeap* heap,UINT base,
                       const std::wstring& folder,UINT worldSeed,DXGI_FORMAT hdr,DXGI_FORMAT sunFormat,float radius,bool optionalForOtherSeeds,
-                      void (*flushUploads)(void*),void* flushCtx) {
+                      void (*flushUploads)(void*),void* flushCtx,const ParkedV9* fleet) {
     if(folder.empty())return;
     Reader scene(folder+L"\\scene.bin");scene.magic("CITYSCN1");
     const UINT sceneVersion=scene.read<UINT>();
@@ -121,6 +197,43 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     mFloorFinishes.resize(mModels.size());
     for(size_t id=0;id<mModels.size();++id){
         auto& m=mModels[id];
+        // Keep only the berth of a legacy shuttle. The replacement V9
+        // uses its measured cabin envelope for parked collisions,
+        // in bank coordinates (forward, left, height above the deck).
+        if(m.name=="civil_shuttle"){
+            m.parkedShuttle=m.vehicle=true;
+            m.props.clear();m.walkTris.clear();m.wallTris.clear();
+            m.lo={0,0,0};m.hi={0,0,0};
+            auto quad=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,XMFLOAT3 d){
+                m.wallTris.push_back({a,b,c});
+                m.wallTris.push_back({a,c,d});
+            };
+            const auto& hull=V9Cabin::Detail::hull;
+            for(size_t j=1;j<sizeof(hull)/sizeof(*hull);++j){
+                const auto a=hull[j-1],b=hull[j];
+                auto section=[&](V9Cabin::Detail::Section h,float side){
+                    const float x=-float(h.y),u=float(h.low)*side,w=float(h.span)*side;
+                    const float top=float(V9Cabin::Detail::Roof(h.y)-V9Cabin::Ground);
+                    m.lo.x=std::min(m.lo.x,x);m.hi.x=std::max(m.hi.x,x);
+                    m.lo.y=std::min(m.lo.y,w);m.hi.y=std::max(m.hi.y,w);
+                    m.hi.z=std::max(m.hi.z,top);
+                    return std::array<XMFLOAT3,3>{{{x,u,0},{x,u,1.72f},{x,w,top}}};
+                };
+                const auto left=section(a,1),right=section(a,-1),nextLeft=section(b,1),nextRight=section(b,-1);
+                for(int k=0;k<2;++k){
+                    quad(left[k],nextLeft[k],nextLeft[k+1],left[k+1]);
+                    quad(right[k+1],nextRight[k+1],nextRight[k],right[k]);
+                }
+                // A jump onto the closed roof must find support at every LOD.
+                if(b.y>a.y){
+                    m.walkTris.push_back({left[2],nextLeft[2],nextRight[2]});
+                    if(a.span>0)m.walkTris.push_back({left[2],nextRight[2],right[2]});
+                }
+                if(j+1==sizeof(hull)/sizeof(*hull))
+                    quad(left[1],right[1],nextRight[2],nextLeft[2]);
+            }
+            continue;
+        }
         auto& grid=mFloorFinishes[id];
         const auto& l=m.levels.front();
         // Keep authored proxies intact. Large unproxied structures (decks,
@@ -171,7 +284,8 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     }
     mLatitude=scene.read<double>();mLongitude=scene.read<double>();
     if(!std::isfinite(mLatitude)||!std::isfinite(mLongitude)||std::abs(mLatitude)>89.9||std::abs(mLongitude)>180)throw std::runtime_error("Invalid city anchor.");
-    const UINT np=scene.read<UINT>(),rv=scene.read<UINT>(),ri=scene.read<UINT>();
+    const UINT np=scene.read<UINT>();
+    UINT rv=scene.read<UINT>(),ri=scene.read<UINT>();
     if(np>8192||rv>2000000||ri>6000000||ri%3)throw std::runtime_error("City scene capacity exceeded.");
     mLandGrid=scene.read<XMFLOAT4>();
     // Version 4: posts, beams, rails and walls follow the walkable triangles.
@@ -192,6 +306,13 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         const auto& q=p.instance.originYaw;
         if(!std::isfinite(q.x+q.y+q.z+q.w+p.instance.detail.x)||std::abs(q.x)>12000||std::abs(q.y)>12000)
             throw std::runtime_error("City placement invalid.");
+        if(mModels[p.model].parkedShuttle){
+            // A live renderer with no optional V9 pack leaves the berth empty.
+            // CPU walking probes still need the same parked hulls without a GPU.
+            if(device && (!fleet || fleet->levels.empty()))continue;
+            mShuttleBerths.push_back(q);
+            mShuttlePlacements.push_back(UINT(mPlacements.size()));
+        }
         mPlacements.push_back(p);
     }
     mRoadVertices.resize(rv);mRoadIndices.resize(ri);
@@ -199,6 +320,10 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     else for(auto& v:mRoadVertices){scene.bytes(&v,36);v.ambient=1;v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
     scene.bytes(mRoadIndices.data(),size_t(ri)*4);scene.end();
     for(UINT i:mRoadIndices)if(i>=rv)throw std::runtime_error("City street index invalid.");
+    ConnectOpenCollars(vertices,indices);
+    rv=UINT(mRoadVertices.size());ri=UINT(mRoadIndices.size());
+    BuildRovers(vertices,indices,materialData);
+    BuildParkedShuttle(fleet,vertices,indices,materialData);
     BuildFurniture(vertices,indices);
     if(rv&&ri){
         // Local ground chunks are culled separately; a street view no longer
@@ -262,8 +387,18 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     for(const auto& p:mPlacements){if(Ground(mModels[p.model].name))continue;const auto& m=mModels[p.model];
         mBoundsLo.z=std::min(mBoundsLo.z,p.instance.originYaw.z+m.lo.z);mBoundsHi.z=std::max(mBoundsHi.z,p.instance.originYaw.z+m.hi.z);}
     if(mBoundsLo.z>mBoundsHi.z){mBoundsLo.z=0;mBoundsHi.z=20;}
+    float x0=FLT_MAX,x1=-FLT_MAX,y0=FLT_MAX,y1=-FLT_MAX;
+    for(const auto& p:mPlacements){
+        if(mModels[p.model].vehicle)continue;
+        const auto& q=p.instance.originYaw;
+        x0=std::min(x0,q.x);x1=std::max(x1,q.x);y0=std::min(y0,q.y);y1=std::max(y1,q.y);
+    }
+    if(x0<=x1)mSiteShadow={.5f*(x0+x1),.5f*(y0+y1),std::min(1080.f,std::max(760.f,std::hypot(x1-x0,y1-y0)+180.f))};
     mByModel.assign(mModels.size(),{});
-    for(UINT i=0;i<mPlacements.size();++i)mByModel[mPlacements[i].model].push_back(i);
+    for(UINT i=0;i<mPlacements.size();++i){
+        const auto id=mPlacements[i].model;
+        mByModel[id].push_back(i);
+    }
     BuildCover(vertices,indices);
     mCapacity=UINT(mPlacements.size())*4+8192;mBatches.reserve(mModels.size()*7);
     auto upload=[&](const void* data,size_t bytes,D3D12_RESOURCE_STATES state){
@@ -436,7 +571,10 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     mRoadCells.resize(MaskSide*MaskSide);
     mRoadWallCells.resize(MaskSide*MaskSide);
     mWalkPlacements.clear();
-    for(const auto& p:mPlacements)if(!mModels[p.model].walkTris.empty())mWalkPlacements.push_back(p);
+    for(auto& p:mPlacements)if(!mModels[p.model].walkTris.empty()){
+        p.walkEntry=UINT(mWalkPlacements.size());
+        mWalkPlacements.push_back(p);
+    }
     for(UINT t=0;t<ri;t+=3){
         float lx=1e9f,ly=1e9f,hx=-1e9f,hy=-1e9f;
         for(UINT k=0;k<3;++k){const auto& v=mRoadVertices[mRoadIndices[t+k]];lx=std::min(lx,v.p[0]);ly=std::min(ly,v.p[1]);hx=std::max(hx,v.p[0]);hy=std::max(hy,v.p[1]);}
@@ -482,6 +620,37 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
             SetAllDoorsOpen(true,true);
     }
     mReady=true;
+}
+
+// The parked V9s in either bank represent stationary traffic. Make room for
+// an actual arriving craft, including its access stairs. Keep the berth clear
+// during liftoff, but release it when the live ship moves to another berth.
+void City::UpdateShuttleBerths(const XMFLOAT3& camera,const XMFLOAT3* ship,const XMFLOAT3* traffic){
+    for(UINT index:mShuttlePlacements){
+        auto& p=mPlacements[index];
+        const auto& q=p.instance.originYaw;
+        const auto& model=mModels[p.model];
+        const float reach=.5f*std::hypot(model.hi.x-model.lo.x,model.hi.y-model.lo.y)+6.5f;
+        const float deck=q.z-(q.x*q.x+q.y*q.y)/(2*mRadius);
+        const bool nearby=std::abs(camera.z-deck)<250.f && std::hypot(camera.x-q.x,camera.y-q.y)<250.f;
+        auto present=[&](const XMFLOAT3* craft){
+            if(!craft)return false;
+            const float altitude=craft->z-deck;
+            const float distance=std::hypot(craft->x-q.x,craft->y-q.y);
+            return (std::abs(altitude)<reach && distance<reach)
+                || (p.replaced && nearby && altitude>model.hi.z && altitude<250.f && distance<250.f);
+        };
+        const bool replaced=present(ship) || present(traffic);
+        if(replaced==p.replaced)continue;
+        p.replaced=replaced;
+        if(p.walkEntry!=UINT(-1))mWalkPlacements[p.walkEntry].replaced=replaced;
+        // All LOD, glass, attachment and shadow passes share this sorted list.
+        auto& group=mByModel[p.model];
+        const auto slot=std::lower_bound(group.begin(),group.end(),index);
+        if(replaced)group.erase(slot);
+        else group.insert(slot,index);
+        mRoofGrid={};
+    }
 }
 
 // Rain sees the first surface from the sky, including glass roofs and projecting upper floors.
@@ -533,6 +702,7 @@ void City::RecenterCover(float x,float y) {
     mRoof.assign(RoofCount,-1e6f);
     for(UINT index:mCoverPlacements) {
         const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+        if(p.replaced)continue;
         const auto& m=mModels[p.model];const auto& roof=mCover[p.model];
         const float radius=std::max(fabsf(m.lo.x),fabsf(m.hi.x))+std::max(fabsf(m.lo.y),fabsf(m.hi.y));
         if(q.x+radius<ox || q.y+radius<oy || q.x-radius>ox+RoofSide*RoofCell || q.y-radius>oy+RoofSide*RoofCell)continue;
@@ -577,6 +747,7 @@ XMFLOAT2 City::UpdateWeather(const XMFLOAT3& eye,float wetness) {
     float aperture=0;
     for(UINT index:mCoverPlacements) {
         const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+        if(p.replaced)continue;
         const auto& m=mModels[p.model];
         if(m.wallTris.empty() && !p.doorCount)continue;
         const float z=eye.z-q.z;
@@ -621,24 +792,44 @@ XMFLOAT2 City::UpdateWeather(const XMFLOAT3& eye,float wetness) {
     return {cover,room};
 }
 
-void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,const XMFLOAT3& sun,UINT screenHeight){
+void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,const XMFLOAT3& sun,UINT screenHeight,UINT moon){
     if(!mReady)return;
     // camera.w carries the body's radius to CityBend (City.hlsli).
-    XMStoreFloat4x4(&mFrame->model,XMMatrixTranspose(model));mFrame->sun={sun.x,sun.y,sun.z,0};mFrame->camera={camera.x,camera.y,camera.z,mRadius};
+    XMStoreFloat4x4(&mFrame->model,XMMatrixTranspose(model));mFrame->sun={sun.x,sun.y,sun.z,float(moon)};mFrame->camera={camera.x,camera.y,camera.z,mRadius};
+    UpdateRoverParts();
+    if(moon)mTrail.Upload(mFrame->tracks,camera.x,camera.y);
     // Centre the light volume on the viewer, clamped to the city: on a slope a fixed
     // mid-height centre would slide the shadowed area away along the sun's azimuth.
-    const float sx=std::min(std::max(camera.x,mBoundsLo.x),mBoundsHi.x),sy=std::min(std::max(camera.y,mBoundsLo.y),mBoundsHi.y);
-    const float sz=std::min(std::max(camera.z,mBoundsLo.z),mBoundsHi.z);
+    float sx=std::min(std::max(camera.x,mBoundsLo.x),mBoundsHi.x),sy=std::min(std::max(camera.y,mBoundsLo.y),mBoundsHi.y);
+    float sz=std::min(std::max(camera.z,mBoundsLo.z),mBoundsHi.z);
+    // The static footprint remains covered on approach. Near a rover,
+    // smoothly carry the map beyond the bank instead of clamping it there.
+    bool mobile=false;
+    for(const auto& vehicle:mRovers){
+        const auto& p=vehicle.pose;
+        if(std::hypot(p.x-camera.x,p.y-camera.y)<75 && std::abs(camera.z-p.z)<75){
+            sx=camera.x;sy=camera.y;sz=camera.z;
+            mobile=true;
+            break;
+        }
+    }
+    const bool nearActive=std::hypot(camera.x-sx,camera.y-sy)<220.0f&&std::abs(camera.z-sz)<160.0f;
+    float span=760;
+    if(moon && mSiteShadow.z>0){
+        span=mSiteShadow.z;
+        const float dx=mSiteShadow.x-camera.x,dy=mSiteShadow.y-camera.y;
+        const float focus=mobile?std::min(1.f,.405f*span/std::max(1.f,std::hypot(dx,dy))):1.f;
+        sx=camera.x+dx*focus;sy=camera.y+dy*focus;
+    }
     XMVECTOR centre=XMVectorSet(sx,sy,sz,1),s=XMLoadFloat3(&sun);
     XMVECTOR up=fabs(sun.z)<.95f?XMVectorSet(0,0,1,0):XMVectorSet(0,1,0,0);
-    XMMATRIX shadowMatrix=XMMatrixLookToLH(centre+s*900,-s,up)*XMMatrixOrthographicLH(760,760,.1f,1800);
+    XMMATRIX shadowMatrix=XMMatrixLookToLH(centre+s*900,-s,up)*XMMatrixOrthographicLH(span,span,.1f,1800);
     XMFLOAT4X4 stable;XMStoreFloat4x4(&stable,shadowMatrix);
     stable._41+=(roundf(stable._41*ShadowSize*.5f)-stable._41*ShadowSize*.5f)*2/ShadowSize;
     stable._42+=(roundf(stable._42*ShadowSize*.5f)-stable._42*ShadowSize*.5f)*2/ShadowSize;
     XMStoreFloat4x4(&mFrame->shadow,XMMatrixTranspose(XMLoadFloat4x4(&stable)));
     // High-resolution near shadow cascade (2048^2 over 56 m -> 2.7 cm/texel, cast from LOD0) for razor-sharp
     // architectural louvers, overhangs, glazing bars and interior sunbeams without affecting distant shadow reach.
-    const bool nearActive=std::hypot(camera.x-sx,camera.y-sy)<220.0f&&std::abs(camera.z-sz)<160.0f;
     const float nearSpan=56.0f;
     XMVECTOR nearCentre=XMVectorSet(camera.x,camera.y,sz,1);
     XMMATRIX nearMatrix=XMMatrixLookToLH(nearCentre+s*300,-s,up)*XMMatrixOrthographicLH(nearSpan,nearSpan,.1f,600);
@@ -648,7 +839,8 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     XMStoreFloat4x4(&mFrame->nearShadow,XMMatrixTranspose(XMLoadFloat4x4(&nearStable)));
     mFrame->shadowInfo={nearActive?1.0f:0.0f,nearSpan*.5f,1.0f/NearShadowSize,mWetGlass};
     mFrame->roofGrid=mRoofGrid;
-    *mNearFrame=*mFrame;mNearFrame->shadow=mFrame->nearShadow;
+    memcpy(mNearFrame,mFrame,offsetof(Frame,roverParts)+mRovers.size()*sizeof(mFrame->roverParts[0]));
+    mNearFrame->shadow=mFrame->nearShadow;
     mVisible=std::hypot(camera.x,camera.y)<18000&&std::abs(camera.z)<18000;
     mBatches.clear();mShadowBatches.clear();mNearShadowBatches.clear();mVisibleCount=0;mTriangles=0;mShadowTriangles=0;
     if(!mVisible)return;
@@ -669,7 +861,7 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
         Batch batch={i,UINT(std::min<size_t>(2,m.levels.size()-1)),at,0};
         for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
             const float c=cosf(q.w),sn=sinf(q.w),bx=q.x+c*mx-sn*my,by=q.y+sn*mx+c*my;
-            if(std::hypot(bx-sx,by-sy)>550+extent*.5f)continue;
+            if(std::hypot(bx-sx,by-sy)>(moon?span*.724f:550.f)+extent*.5f)continue;
             if(extent<5&&std::hypot(bx-camera.x,by-camera.y)>230)continue;
             if(at>=mCapacity)throw std::runtime_error("City shadow capacity exceeded.");
             mInstanceData[at++]=p.instance;++batch.count;}
@@ -954,6 +1146,7 @@ bool City::Footing(double x,double y,double elevation,FootContact& contact) cons
     }
     const auto& q=source->instance.originYaw;
     const auto& m=mModels[source->model];
+    if(m.parkedShuttle){contact=FootContact(FootDeck::Metal);return true;}
     const auto& grid=mFloorFinishes[source->model];
     const double dx=x-q.x,dy=y-q.y,c=cos(q.w),s=sin(q.w);
     const double u=c*dx+s*dy,v=-s*dx+c*dy,z=deckZ-q.z;
@@ -991,6 +1184,7 @@ bool City::BuildingSurface(double x,double y,double ceiling,double& height,const
     double best=-1e12;
     // Keep higher storeys out of the support query until the feet can reach them.
     for(const auto& p:mWalkPlacements){
+        if(p.replaced)continue;
         const auto& m=mModels[p.model];
         const auto& q=p.instance.originYaw;const double dx=x-q.x,dy=y-q.y;
         const double c=cos(q.w),s=sin(q.w),lx=c*dx+s*dy,ly=-s*dx+c*dy;
@@ -1029,11 +1223,12 @@ bool City::Surface(double x,double y,double current,double& height,double maxRis
 bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double elevation,UINT seat) const {
     if(!mReady)return false;
     const double minX=std::min(fromX,x),maxX=std::max(fromX,x),minY=std::min(fromY,y),maxY=std::max(fromY,y);
-    if(maxX<mLandGrid.x-250.0||minX>mLandGrid.x+MaskSide*mLandGrid.z+250.0||
-       maxY<mLandGrid.y-250.0||minY>mLandGrid.y+MaskSide*mLandGrid.z+250.0)return false;
+    if(mRovers.empty() && (maxX<mLandGrid.x-250.0||minX>mLandGrid.x+MaskSide*mLandGrid.z+250.0||
+       maxY<mLandGrid.y-250.0||minY>mLandGrid.y+MaskSide*mLandGrid.z+250.0))return false;
     struct Hull { double qx,qy,c,s,loX,hiX,loY,hiY,base;const Model* model;UINT firstDoor,doorCount; };
     std::vector<Hull> nearby;
     for(const auto& p:mPlacements){
+        if(p.replaced)continue;
         const auto& m=mModels[p.model];
         const auto& q=p.instance.originYaw;
         if(m.wallTris.empty() && m.doors.empty() && (Ground(m.name)||m.FurnitureSize()||!m.walkTris.empty()))continue;
@@ -1169,7 +1364,7 @@ City::DoorQuery City::FindDoor(const XMFLOAT3& camera,const XMFLOAT3& forward) c
     const float fLen=std::hypot(forward.x,forward.y);
     float bestScore=1e9f;
     for(const auto& p:mPlacements){
-        if(!p.doorCount)continue;
+        if(p.replaced || !p.doorCount)continue;
         const auto& m=mModels[p.model];
         const auto& q=p.instance.originYaw;
         const float reach=Size(m.lo,m.hi)+5.0f;
@@ -1276,7 +1471,7 @@ bool City::Raycast(const XMFLOAT3& origin, const XMFLOAT3& rawDir, float maxDist
     };
 
     double b0 = 0, b1 = 0;
-    if (!slab(ox, oy, oz, dx, dy, dz,
+    if (mRovers.empty() && !slab(ox, oy, oz, dx, dy, dz,
               mBoundsLo.x - 48.0, mBoundsLo.y - 48.0, mBoundsLo.z - 48.0,
               mBoundsHi.x + 48.0, mBoundsHi.y + 48.0, mBoundsHi.z + 48.0,
               double(maxDist), b0, b1))
@@ -1401,7 +1596,7 @@ bool City::Raycast(const XMFLOAT3& origin, const XMFLOAT3& rawDir, float maxDist
 
     for (const auto& p : mPlacements) {
         const auto& m = mModels[p.model];
-        if (Ground(m.name)) continue;
+        if (p.replaced || Ground(m.name)) continue;
         const auto& q = p.instance.originYaw;
         const double maxR = std::hypot(std::max(std::abs(double(m.lo.x)), std::abs(double(m.hi.x))),
                                        std::max(std::abs(double(m.lo.y)), std::abs(double(m.hi.y)))) + 0.5;

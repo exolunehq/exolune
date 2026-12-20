@@ -34,7 +34,16 @@ struct WorldSound {
     double position[3] = {};
     float right[3] = {1,0,0}, forward[3] = {0,0,1};
     float overhead = 0, enclosure = 0; // direct precipitation cover and acoustic closure, independently
-    // Spatialized lunar pad clamshell dome hydraulic drive loop & pressurized/structure-borne coupling.
+    // The local driver hears the frame through the seat.
+    // Signed effort distinguishes traction from regenerative braking.
+    void SetRover(const struct RoverDynamics&, float effort, bool chase);
+    float roverSpeed = 0, roverLoad = 0, roverShock = 0, roverSeat = 0;
+    bool roverScout = false;
+    float roverContact[2] = {}, roverScrub[2] = {};
+    std::array<float,6> roverTravel = {};
+    float roverDoor = 0, roverBoard = 0; // aperture and outside-to-seat travel, both 0..1
+    bool roverAccess = false;           // first-person boarding or dismount in progress
+    // Spatialized lunar pad drive with air and structure coupling.
     float domeDrive = 0, domeAir = 0, domeStructure = 0;
     double domePosition[3] = {};
 };
@@ -69,7 +78,8 @@ private:
         HitMetal0=Foley0+unsigned(WeaponFoleyKind::Count), HitStone0=HitMetal0+2,
         HitDirt=HitStone0+2, HitWood=HitDirt+1, HitWater=HitWood+1, HitRicochet=HitWater+1,
         Dome0=HitRicochet+1,
-        ClipCount=Dome0+unsigned(DomeCueKind::Count);
+        RoverUnlock=Dome0+unsigned(DomeCueKind::Count), RoverLock=RoverUnlock+1,
+        ClipCount=RoverLock+1;
     enum { Wind, Rain, Snow, SnowDry, SnowCover, Gust, SurfaceSand, SurfaceSnow, Downwash, Surf, Insects, Presence, Insulation, Overhead, Enclosure, TargetCount };
     struct Clip { std::vector<float> samples; };
     std::array<Clip,ClipCount> mClips;
@@ -129,6 +139,26 @@ private:
         std::atomic<float> gainTarget{0}, rateTarget{1}, filterTarget{1};
     };
     std::array<Stem,LayerCount> mStem;
+    struct AccessState { float door = 0, board = 0; bool active = false; } mAccess;
+    void UpdateRoverAccess(const WorldSound&, float dt);
+    std::array<float,6> mLastTravel = {};
+    bool mSeated = false;
+    std::atomic<float> mAxleSpeed{0}, mMotorLoad{0}, mImpact{0}, mSlideRate{0}, mSeat{0};
+    std::atomic<bool> mScout{false};
+    struct SideTarget {
+        std::atomic<float> contact{0}, scrub{0}, stroke{0};
+    } mSide[2];
+    struct DriveSound {
+        float speed = 0, load = 0, seat = 0, shock = 0, ring = 0;
+        float motor = 0, gear = 0, tread = 0;
+        float slide = 0, rotor = 0;
+        struct Side {
+            float contact = 0, scrub = 0, stroke = 0;
+            float frame = 0, tyre = 0, grit = 0, pebble = 0;
+        } side[2];
+        unsigned seed = 6353;
+    } mDrive;
+    void RenderRover(float* stereo,unsigned frames,bool alive,float ship);
     Stem mDomeDrive;
     std::atomic<float> mDomeDriveTarget{0}, mDomeAirTarget{0}, mDomeStructTarget{0};
     std::array<std::atomic<double>,3> mDomePos = {};

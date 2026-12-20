@@ -1,11 +1,58 @@
 // First-person character. Share the authored skeleton, skinning, lighting,
 // motion vectors and shadow with the crowd. The walker owns the camera.
 #include "CharactersInternal.h"
+#include "RoverMeshLayout.h"
 #include <algorithm>
 #include <cmath>
 
 using namespace DirectX;
 using namespace CharactersDetail;
+
+namespace {
+// Vehicle forward / left / up become the seated actor's left / up / forward.
+Vec3d RoverAxes(const float (&v)[3]) {
+    return {v[1],v[2],v[0]};
+}
+
+PilotContact RoverContact(int side, double steering, double pelvis, bool pedal) {
+    using namespace RoverMesh;
+    const Vec3d hip=RoverAxes(SeatBase)+Vec3d{0,pelvis,0};
+    const double sign=side?-1.:1.;
+    if(pedal){
+        const auto tread=RoverAxes(PedalCentre)+Vec3d{sign*PedalSpacing,0,0};
+        // Register the lowest skinned tread, including the asymmetric heel.
+        const auto normal=RoverAxes(PedalNormal);
+        return {tread-hip+normal*(side?.0024:0.),RoverAxes(PedalUp),normal};
+    }
+    const auto axis=Normalize(RoverAxes(SteeringAxis));
+    const auto port=Rotate({1,0,0},axis,steering*SteeringTurn);
+    const auto top=Cross(port,axis);
+    const auto handle=RoverAxes(SteeringCentre)+port*(sign*SteeringRadius)+top*GripOffset;
+    // The right thumb rests on the rounded rocker. The left opposes the index on the shaft.
+    const auto gripAxis=Rotate(axis,port,-GripPitch);
+    const auto gripUp=Cross(port,gripAxis);
+    const auto contact=handle + gripAxis*(side?.010:.0132)
+        + gripUp*(side?.0161:.012) + port*(side?.001:.0003);
+    return {contact-hip,gripAxis*(-1.),port*(-sign)};
+}
+
+// Keep roll from the grip fit while the open hand follows the solved
+// forearm. The middle and ring roots are children of the wrist. Measuring
+// their midpoint in wrist space is independent of finger curl or arm IK.
+void GuideWrist(BodyChain& arm,const ozz::vector<ozz::math::Float4x4>& models,
+                int middle,int ring,float freedom) {
+    using namespace ozz::math;
+    if(freedom<=0.f || middle<0 || ring<0)return;
+    const auto& wrist=models[arm.end];
+    const auto centre=XMVectorLerp(models[middle].cols[3],models[ring].cols[3],.5f);
+    const auto local=TransformVector(Invert(wrist),XMVectorSubtract(centre,wrist.cols[3]));
+    const auto desired=XMVector3Rotate(local,arm.original.xyzw);
+    const auto forearm=XMVectorSubtract(wrist.cols[3],models[arm.mid].cols[3]);
+    const auto swing=SimdQuaternion::FromVectors(desired,forearm);
+    arm.original.xyzw=XMQuaternionMultiply(arm.original.xyzw,
+        XMQuaternionSlerp(XMQuaternionIdentity(),swing.xyzw,freedom*.86f));
+}
+}
 
 void Characters::PreparePlayer(const std::vector<RestVertex>& vertices,std::vector<uint32_t>& indices) {
     // Measured three-clip profile. A legacy bank without this skeleton remains
@@ -128,6 +175,8 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     blend.output=ozz::span<ozz::math::SoaTransform>(p.locals.data(),n);
     if(!blend.Run())return false;
     const bool pilot=f.pilot.active,transfer=f.PilotTransfer();
+    const bool driving=f.rover && mPilotFit;
+    const bool board=driving && f.access.active;
     // Release the walk clip's toe roll as we duck. The sole and ankle
     // use this same weight, including when backing out of the seat.
     const double bootGuide=transfer?std::max(f.seat,PlayerBodyFrame::Ease((Walker::Eye-f.eye-.015)/.135)):f.seat;
@@ -140,10 +189,34 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
         return float(std::max(gather,PlayerBodyFrame::Ease(f.seat/.75)));
     };
     const float hands[]={engagement(0),engagement(1)};
-    if(pilot){
+    int middle[2]={-1,-1},ring[2]={-1,-1};
+    if(pilot || driving){
         for(const auto& bone:p.pilotFingers){
-            const float weight=bone.finger<0?float(bootGuide):hands[bone.hand];
-            auto pose=bone.Sample(f.pilot.grasp);
+            if(board && bone.segment==0){
+                if(bone.finger==1)middle[bone.hand]=bone.joint;
+                if(bone.finger==2)ring[bone.hand]=bone.joint;
+            }
+            const float weight=driving?(board?float(f.access.guide):1.f):bone.finger<0?float(bootGuide):hands[bone.hand];
+            auto pose=bone.Sample(driving?1.:f.pilot.grasp);
+            // The yoke's straight shafts are wider than the tapered V9 controls.
+            // Retain distal flexion and open the fingers mainly at the knuckles.
+            if(driving && bone.finger>=0){
+                // Thumb opposition continues around the cylindrical cap.
+                static constexpr float curl[2][5]={{.57f,.801f,.75f,.612f,1.05f},
+                                                    {.50f,.72f,.77f,.72f,1.25f}};
+                float amount=curl[bone.hand][bone.finger];
+                if(bone.hand==1 && bone.finger<4 && bone.segment!=0)amount=.96f;
+                if(board){
+                    const auto& a=f.access;
+                    const double rail=bone.hand?.32*a.rail:0.;
+                    double grasp=std::max(rail,a.grasp[bone.hand]);
+                    // Oppose the thumb before the other pads close so the
+                    // shaft passes between thumb and index on the way in.
+                    if(bone.finger==4)grasp+=.85*(1.-grasp)*RoverBoarding::Ease(a.reach[bone.hand],.41,.84);
+                    amount*=float(.08+.92*grasp);
+                }
+                pose.xyzw=XMQuaternionSlerp(XMLoadFloat4(&bone.relaxed),pose.xyzw,amount);
+            }
             if(transfer && bone.finger>=0 && bone.finger<4){
                 const float curl=float((bone.hand?.19:.36)*(1.-PlayerBodyFrame::Ease((f.seat-.41)/.59)));
                 pose.xyzw=XMQuaternionSlerp(pose.xyzw,XMLoadFloat4(&bone.closed),curl);
@@ -163,12 +236,13 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     const auto hip=JointPoint(p.models[rig.pelvis]);
     const Vec3d ahead=state.heading, left=Normalize(Cross(ahead,f.up));
     const bool armed=!pilot && f.seat==0. && f.weapon.active && mWeaponFit;
-    if(pilot){
+    if(pilot || board){
         // Express the camera's bend in each local joint frame. All three
         // rotations share one axis, so upstream bends preserve that axis.
         // The leg solve below refreshes the shoulders before arm IK.
         using namespace ozz::math;
         auto bend=f.pilot.posture.bend*f.seat;
+        if(board)bend={.43*f.access.lean,-.14*f.access.lean,.048*f.access.rail};
         if(transfer){
             bend.x+=f.stepLean;
             // Look towards the panel before the legs turn in. Shift
@@ -219,12 +293,12 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     const double seatLoad=transfer?V9Station::SitWeight(f.seat):f.seat;
     const double turnedOut=transfer?seatLoad*(1.-V9Station::Swivel(f.seat)):0.;
     const double lead=.104*passage*(1.-PlayerBodyFrame::Ease((f.seat-.16)/.21));
-    const Vec3d base=hips+(f.seatBase-hips)*seatLoad+f.seatForward*lead;
+    const Vec3d base=board?f.foot:hips+(f.seatBase-hips)*seatLoad+f.seatForward*lead;
     // The pilot anchor includes the hip height. Ordinary furniture gives
     // floor height plus the measured 10.5 cm hip-to-cushion offset.
     const double low=transfer?f.standingHip:mix(.979,.925,walking)-.565*crouch;
-    const double pelvis=pilot?low*(1.-seatLoad):mix(low,f.cushion+.105,f.seat);
-    const double sway=(hip.x-.011)*(.14+.58*walking)*(1.-seatLoad);
+    const double pelvis=board?0.:pilot?low*(1.-seatLoad):mix(low,f.cushion+.105,f.seat);
+    const double sway=board?0.:(hip.x-.011)*(.14+.58*walking)*(1.-seatLoad);
     double height=pelvis-hip.y;
     BodyChain legs[2]={{rig.thighL,rig.calfL,rig.footL},{rig.thighR,rig.calfR,rig.footR}};
     double drop=0;
@@ -245,11 +319,52 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
         }
         return sole;
     };
+    // Chassis coordinates into the pelvis heading, independent of gaze.
+    const auto actor=[&](Vec3d v){
+        const auto direction=f.seatForward*v.x+across*v.y;
+        return Vec3d{Dot(direction,left),v.z,Dot(direction,ahead)};
+    };
+    const auto fromSeat=[&](Vec3d v){return actor({v.z,v.x,v.y});};
     double deckWeight[2]={},soleHeight[2]={};
     for(int i=0;i<2;++i){
         auto& leg=legs[i];
-        if(pilot&&!transfer){
-            p.pedals[i].Place(f.pilot.feet[i],hip,leg.target,leg.original);
+        if(board){
+            const auto& a=f.access;
+            // Flat sole registered on each tread. The pedal frame rotates
+            // independently as the knees come round the side of the seat.
+            const Vec3d step=actor(a.sole[i]-a.hip);
+            auto pedal=RoverContact(i,f.roverSteer,f.cushion+.105,true);
+            const auto seat=Vec3d{RoverMesh::SeatBase[0],RoverMesh::SeatBase[1],RoverMesh::DriverSeat[2]+.105};
+            pedal.centre=fromSeat(pedal.centre)+actor(seat-a.hip);
+            pedal.reach=fromSeat(pedal.reach);
+            pedal.inward=fromSeat(pedal.inward);
+            XMFLOAT3 end,flat;
+            ozz::math::SimdQuaternion upright;
+            p.pedals[i].Place(pedal,hip,end,leg.original);
+            p.pedals[i].Place({step,{(i?-.09:.09),0.,1.},{0.,1.,0.}},hip,flat,upright);
+            const double k=a.pedal[i];
+            const double lift=4.*k*(1.-k);
+            const float guide=float(a.guide);
+            // Move past the bolster before rolling the ankle up. Lift the
+            // outer leg enough to clear the sill on the reverse path too.
+            const double turn=PlayerBodyFrame::Ease((k-.23)/.77);
+            const auto ankle=JointPoint(p.models[leg.end]);
+            leg.original.xyzw=XMQuaternionSlerp(upright.xyzw,leg.original.xyzw,float(turn));
+            leg.BlendOrientation(p.models[leg.end],guide);
+            // Tuck the outer boot inside the door post before swinging
+            // the toe forward over the wheel well and into the footwell.
+            const double advance=i?k:PlayerBodyFrame::Ease((k-.23)/.77);
+            const double acrossFoot=i?k:PlayerBodyFrame::Ease(k/.90);
+            leg.target={float(mix(ankle.x,mix(flat.x,end.x,acrossFoot),guide)),
+                        float(mix(ankle.y,mix(flat.y+.018,end.y,k)+lift*(i?.084:.11),guide)),
+                        float(mix(ankle.z,mix(flat.z,end.z,advance)+lift*(i?.128:.041),guide))};
+            deckWeight[i]=guide*(1.-k);
+            soleHeight[i]=step.y;
+            continue;
+        }
+        if(driving || (pilot&&!transfer)){
+            const auto target=driving?RoverContact(i,f.roverSteer,pelvis,true):f.pilot.feet[i];
+            p.pedals[i].Place(target,hip,leg.target,leg.original);
             continue;
         }
         const double side=i==0?1.:-1.;
@@ -346,17 +461,19 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
             const auto k=V9Station::KneePole;
             // Keep the pole in the pelvis frame while turning back to the
             // aisle. A cabin-space pole would twist the knee across the shin.
-            const double stancePole=transfer?mix(.15,.02,bootGuide):.15;
+            // The yoke sweeps over the centre of the footwell. Keep
+            // the knees outboard of the handles at both steering stops.
+            const double stancePole=driving?.417:transfer?mix(.15,.02,bootGuide):.15;
             const float side=float(mix(stancePole,k.x,pilot?f.seat:0.)+turnedOut*(i?.105:.08));
             const XMFLOAT3 pole={i?-side:side,float(k.y),float(k.z)};
-            legs[i].Solve(p.locals,p.models,pole,1.f,pilot);
+            legs[i].Solve(p.locals,p.models,pole,1.f,pilot||driving);
         }
         if(!forwardKinematics())return false;
         for(auto& leg:legs)leg.Orient(p.locals,p.models[leg.end]);
         return true;
     };
     if(!solveLegs())return false;
-    if(transfer){
+    if(transfer || board){
         // Fit the loaded sole to the deck with the actual skin. A second
         // two-bone solve preserves leg lengths while correcting heel roll.
         for(int pass=0;pass<2;++pass){
@@ -375,7 +492,7 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     }
     // Clear the armrests during the load transfer. In a cockpit the grip
     // frames own the wrists at every deflection, including during free look.
-    const float contact=pilot?std::max(hands[0],hands[1]):float(PlayerBodyFrame::Ease((f.seat-.12)/.50));
+    const float contact=board?float(f.access.guide):pilot?std::max(hands[0],hands[1]):float(PlayerBodyFrame::Ease((f.seat-.12)/.50));
     const Vec3d origin=base+f.up*height+left*(sway-hip.x)-ahead*hip.z;
     XMFLOAT4X4 weaponActor{};
     if(armed){
@@ -388,6 +505,72 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
             if(ids.upper<0||ids.forearm<0||ids.hand<0)continue;
             auto& arm=arms[i];
             arm.start=ids.upper;arm.mid=ids.forearm;arm.end=ids.hand;
+            if(driving){
+                // The wrist follows the wheel. The elbow hangs below the
+                // shoulder, slightly outboard of the ribs and behind the grip.
+                const float side=i?-1.f:1.f;
+                // Open the lower arm around the thigh as its grip drops.
+                const double low=std::max(0.,side*f.roverSteer);
+                const Vec3d drivingPole{side*(.42+.08*low*low),-1.,-.20};
+                auto solveDriver=[&](Vec3d pole,float weight){
+                    arm.Solve(p.locals,p.models,{float(pole.x),float(pole.y),float(pole.z)},weight,true);
+                };
+                if(board){
+                    const auto& a=f.access;
+                    auto end=RoverContact(i,f.roverSteer,f.cushion+.105,false);
+                    const Vec3d seat{RoverMesh::SeatBase[0],RoverMesh::SeatBase[1],RoverMesh::DriverSeat[2]+.105};
+                    end.centre=fromSeat(end.centre)+actor(seat-a.hip);
+                    end.reach=fromSeat(end.reach);
+                    end.inward=fromSeat(end.inward);
+                    p.grips[i].Place(end,hip,arm.target,arm.original);
+                    const auto& rail=RoverMesh::EntryGrip;
+                    // Lead with the gloved pads against the inboard rail. The
+                    // wrist stays outside the cylinder as the elbow opens.
+                    const auto brace=actor(Vec3d{rail[0]+.001,rail[1]+.1035,rail[2]+.019}-a.hip);
+                    // Keep the forearm in front of the elbow through the hip turn.
+                    const double extension=i?0.:.092*RoverBoarding::Ease(a.t,.535,.646)*(1.-RoverBoarding::Ease(a.t,.68,.783));
+                    const PilotContact rest{{side*.241,.186+.088*a.lean,.237+extension},{-.12*side,-.24,1.},{-side*.3,-1.,0.}};
+                    XMFLOAT3 ready;
+                    ozz::math::SimdQuaternion loose;
+                    p.grips[i].Place(rest,hip,ready,loose);
+                    auto blend=[&](XMFLOAT3 q,ozz::math::SimdQuaternion rotation,double k){
+                        arm.target={float(mix(arm.target.x,q.x,k)),float(mix(arm.target.y,q.y,k)),
+                                    float(mix(arm.target.z,q.z,k))};
+                        arm.original.xyzw=XMQuaternionSlerp(arm.original.xyzw,rotation.xyzw,float(k));
+                    };
+                    blend(ready,loose,1.-a.reach[i]);
+                    if(i){
+                        XMFLOAT3 hand;
+                        ozz::math::SimdQuaternion close;
+                        p.grips[i].Place({brace,actor({0.,-1.,0.}),actor({1.,0.,0.})},hip,hand,close);
+                        blend(hand,close,a.rail);
+                    }
+                    const float arc=float(4.*a.reach[i]*(1.-a.reach[i]));
+                    arm.target.y+=arc*.139f;
+                    arm.target.x+=side*arc*.105f;
+                    // Keep the open glove outside the shaft until the grip
+                    // closes. The thumb and index offsets differ per hand.
+                    const auto approach=(end.reach*(i?-.010:-.016)+end.inward*(i?-.011:-.007))
+                                        *a.reach[i]*(1.-a.grasp[i]);
+                    arm.target.x+=float(approach.x);
+                    arm.target.y+=float(approach.y);
+                    arm.target.z+=float(approach.z);
+                    arm.BlendOrientation(p.models[arm.end],contact);
+                    // Release the rail, then settle into the same low bend
+                    // used in driving, including when reversing the transfer.
+                    const double secure=RoverBoarding::Ease(a.t,i?.654:.700,i?.84:.89);
+                    const double guide=i?a.rail*a.rail:0.;
+                    const auto railPole=actor({-.8,.03,.18});
+                    const auto elbow=Vec3d{-.69*side,-1.,-.62}*(1.-secure-guide)+railPole*guide
+                                   +drivingPole*secure;
+                    solveDriver(elbow,contact);
+                    continue;
+                }
+                const auto control=RoverContact(i,f.roverSteer,pelvis,false);
+                p.grips[i].Place(control,hip,arm.target,arm.original);
+                solveDriver(drivingPole,1.f);
+                continue;
+            }
             if(pilot){
                 p.grips[i].Reach(f.pilot.hands[i],hip,i,f.pilot.grasp,arm.target,arm.original);
                 const auto e=V9Station::ElbowPole;
@@ -439,7 +622,17 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
             arm.Solve(p.locals,p.models,pole,contact);
         }
         if(!forwardKinematics())return false;
-        for(auto& arm:arms)if(arm.changed)arm.Orient(p.locals,p.models[arm.end]);
+        for(int i=0;i<2;++i){
+            auto& arm=arms[i];
+            if(!arm.changed)continue;
+            if(board){
+                const double rail=i?RoverBoarding::Ease(f.access.rail,.38,.97):0.;
+                const double grip=RoverBoarding::Ease(f.access.reach[i],.08,.97);
+                const double freedom=RoverBoarding::Ease(contact,0.,.18)*(1.-rail)*(1.-grip);
+                GuideWrist(arm,p.models,middle[i],ring[i],float(freedom));
+            }
+            arm.Orient(p.locals,p.models[arm.end]);
+        }
     }
     if(!forwardKinematics())return false;
 

@@ -97,8 +97,50 @@ class Cockpit:
 
 @flight_tool
 def read_instruments(ctx: RunContextWrapper[Cockpit]) -> dict:
-    """Read the ship's live position, flight dynamics, equipment, mission, guidance and most recent outcome."""
+    """Read the current station and its instruments. The observer is the player. A remote_ship is elsewhere. Only at_helm permits flight manoeuvres."""
     return ctx.context.instruments()
+
+
+@flight_tool
+def read_surroundings(ctx: RunContextWrapper[Cockpit]) -> dict:
+    """Read the player's live position, mode of transport, ground height, altitude, season, calendar, local climate and weather, nearby settlement and rover guidance. Bodies 0..2 are airless moons 1..3. An annual mean is not the temperature now."""
+    return ctx.context.request("observer")
+
+
+@flight_tool
+def summon_vehicle(ctx: RunContextWrapper[Cockpit], vehicle: Literal["rover", "shuttle"]) -> dict:
+    """Only on explicit request while standing outdoors. Call a lunar rover to the current rendezvous or station the selected V9 on its nearest verified berth. Report the returned status, bearing and distance. This does not board the player."""
+    return ctx.context.fly("summon", vehicle)
+
+
+@flight_tool
+def guide_rover(
+    ctx: RunContextWrapper[Cockpit],
+    action: Literal["home", "go", "stop"],
+    destination: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    speed_kmh: float = 14.4,
+) -> dict:
+    """Engage local steering from the driver seat of either lunar rover (LVR-04 or LVR-06). Home goes to the starting parking spot. Stop brakes. Go needs a named lunar waypoint or coordinates in degrees on moon 1 and 3.6..21.6 km/h. The rover stops when blocked. Never use flight controls for the rover."""
+    context = ctx.context
+    named = destination.strip()
+    if action in ("stop", "home"):
+        if named or latitude is not None or longitude is not None:
+            raise ValueError("Le retour et le freinage ne prennent pas de destination.")
+        return context.fly("rover", action)
+    if action != "go" or not 3.6 <= speed_kmh <= 21.6:
+        raise ValueError("Le guidage accepte une vitesse de 3,6 à 21,6 km/h.")
+    if named:
+        if latitude is not None or longitude is not None:
+            raise ValueError("Donnez un nom de lieu ou une paire de coordonnées.")
+        point = context.destination(context.instruments(), named)
+        if point["body"] != 0:
+            raise ValueError("Cette destination se trouve sur un autre astre.")
+        latitude, longitude = point["lat"], point["lon"]
+    if latitude is None or longitude is None or not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        raise ValueError("Indiquez le lieu ou les deux coordonnées de la destination sur la lune 1.")
+    return context.fly("rover", "go", latitude, longitude, speed_kmh / 3.6)
 
 
 @flight_tool
@@ -130,6 +172,14 @@ def read_weather_bulletin(
 ) -> str:
     """Deliver a finished French or English point weather report for a standalone question about present rain, clouds or wind. For here use null coordinates and an empty place. For comparisons, calculations or a compound flight order use the weather layer of read_planet_map."""
     centre = ctx.context.map_centre(latitude, longitude, place)
+    if centre == "here":
+        observer = ctx.context.instruments().get("observer", {})
+        if observer.get("airless"):
+            return (
+                "Ici, il n’y a pas d’atmosphère, donc pas de vent, de pluie ni de nuages."
+                if language == "fr"
+                else "There is no atmosphere here, so there is no wind, rain or cloud cover."
+            )
     reading = ctx.context.request(f"map weather {centre} 0")
     observation = reading["local_observation"]
     sky = reading["synoptic_weather"]
@@ -233,6 +283,8 @@ async def wait_for_phase(
     """Wait up to 25 seconds for a native flight phase when a subsequent order depends on completion."""
     for attempt in range(26):
         state = ctx.context.instruments()
+        if state.get("at_helm") is False:
+            raise ValueError("Reprenez place aux commandes pour suivre cette manœuvre.")
         reached = {
             "airborne": state["phase"] == "flight" and state["autopilot"] != "departure",
             "parked": state["phase"] == "parked",
@@ -401,6 +453,9 @@ class CockpitSession(SQLiteSession):
 
 TOOLS = [
     read_instruments,
+    read_surroundings,
+    summon_vehicle,
+    guide_rover,
     read_planet_map,
     read_weather_bulletin,
     manoeuvre,

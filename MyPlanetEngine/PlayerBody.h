@@ -4,11 +4,16 @@
 #include "FlightFrame.h"
 #include "WalkController.h"
 #include "PilotStation.h"
+#include "RoverBoarding.h"
 #include "EmPistolState.h"
 
 struct PlayerBodyFrame {
     bool active=false, grounded=false;
     PilotControls pilot;
+    bool rover=false, exteriorCamera=false;
+    bool eva=false, helmetWorn=false;
+    RoverBoarding::Pose access{};
+    double roverSteer=0; // filtered rack demand, positive left
     EmPistol::WeaponPose weapon;
     Vec3d up{}, foot{}, look{};
     Vec3d seatBase{}, seatForward{};
@@ -68,6 +73,14 @@ struct PlayerMotion {
     void Advance(const PlayerBodyFrame& f,double dt,bool continuous) {
         // The hull can travel kilometres between frames. The pilot has no
         // motion relative to this seat and keeps a continuous breathing clock.
+        if(f.access.active || f.rover){
+            clock=valid&&continuous?clock+std::max(0.,std::min(dt,.1)):0.;
+            heading=travel=f.access.active?f.transferForward:f.seatForward;
+            previousFoot=f.foot;
+            walking=0; feet[0]=feet[1]={};
+            valid=piloting=true;
+            return;
+        }
         const bool mounting=f.PilotTransfer();
         if(f.pilot.active && !mounting){
             clock=valid&&continuous ? clock+std::max(0.,std::min(dt,.1)) : 0.;

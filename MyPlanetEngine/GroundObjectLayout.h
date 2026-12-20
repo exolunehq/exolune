@@ -12,6 +12,12 @@ static const unsigned int PLANT_CLASSIFY_DISPATCH = OUTCROP_ARGUMENTS + 5;
 static const unsigned int MEADOW_GROUPS_DRAWN = PLANT_CLASSIFY_DISPATCH + 3;
 static const unsigned int TUFT_PREP_DISPATCH = MEADOW_GROUPS_DRAWN + 1;
 static const unsigned int PLANT_SCRATCH_COUNT = TUFT_PREP_DISPATCH + 3;
+// Driving on a moon appends a count and up to 256 camera-relative rocks
+// (xyz, size, seed) to the same asynchronous readback. Offsets in uints.
+static const unsigned int ROVER_ROCK_FLAG = 8, ROVER_ROCK_COUNT = PLANT_SCRATCH_COUNT + 1;
+static const unsigned int ROVER_ROCK_CAPACITY = 256, ROVER_ROCK_STRIDE = 5;
+static const unsigned int ROVER_ROCK_END = ROVER_ROCK_COUNT + 1 + ROVER_ROCK_STRIDE * ROVER_ROCK_CAPACITY;
+static const float AIRLESS_ROCK_BURIAL = .18f;
 static const unsigned int MEADOW_GROUP_BLADES = 4, MEADOW_GROUPS = TUFT_BLADES / MEADOW_GROUP_BLADES;
 static const unsigned int MEADOW_SHAPES = 4;
 static const unsigned int MEADOW_SUPPORT_BASE = 4 * CLASS_CAPACITY + DEADWOOD_CAPACITY + OUTCROP_CAPACITY;

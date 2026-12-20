@@ -57,8 +57,48 @@ static const int WINDOW = GROUND_OBJECT_WINDOW;
 // D3DApp::PlanetPlantWindow.
 static const int PLANET_PLANT_WINDOW = 512;
 
+// Keep the same nearby blocks in both passes when the driver looks away.
+// Allow for the chase camera arm, the full chassis and in-flight frames.
+bool RoverBoulder(float distanceM, float size)
+{
+#ifdef AIRLESS_SURFACE
+    return (flags & ROVER_ROCK_FLAG) != 0 && distanceM < 20.0 && size >= 0.70;
+#else
+    return false;
+#endif
+}
+
 #ifdef AIRLESS_SURFACE
 #define INV_R (1.0L / (double)faceParams.y)
+
+// Keep the full clearance mask. On its wild side, taper the existing stone
+// population by distance to the union of reserved cells, including corners.
+// Only already accepted stones near a lunar bank need this neighbourhood.
+float AirlessStoneShare(float3 pos,float3 q,float size)
+{
+    const float2 xy=mul(float4(pos,1),cityFromFace).xy;
+    const float2 uv=(xy-cityLandGrid.xy)/cityLandGrid.z;
+    if(any(uv < -2) || any(uv >= 258)) return 1;
+    const int2 base=(int2)floor(uv);
+    float dist2=4;
+    [loop] for(int y=max(base.y-2,0);y<=min(base.y+2,255);++y)
+    {
+        [loop] for(int x=max(base.x-2,0);x<=min(base.x+2,255);++x)
+        {
+            const uint bit=uint(y*256+x),word=bit/32;
+            if((cityLandBits[word/4][word%4] & (1u<<(bit%32)))==0u) continue;
+            const float2 delta=max(abs(uv-float2(x,y)-.5)-.5,0);
+            dist2=min(dist2,dot(delta,delta));
+        }
+    }
+    if(dist2>=4) return 1;
+    // Vary the width over 4–16 m patches in the body frame. Gravel returns
+    // first while the footprint of a boulder stays clear of the entire mask.
+    const float patch=Fbm1(q,4,2,-16,.6,uint(nadir.w)+0x7863u);
+    const float width=cityLandGrid.z*lerp(1,2,smoothstep(-.22,.22,patch));
+    const float radius=.15+.85*size;
+    return smoothstep(radius,max(radius+.5,width),cityLandGrid.z*sqrt(dist2));
+}
 #else
 static const double INV_R = 1.0L / 6378000.0L;
 #endif // 1 / D3DApp::PlanetRadius, folded by the compiler
@@ -720,7 +760,7 @@ void CullMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint t
         ? -lightDir.xyz * min(1.8 * k.size / max(dot(upFace, lightDir.xyz), 0.18), 28.0) : 0.0;
     const float cullPad = k.kind == OUTCROPS ? 1.8 * k.size : 2.0 * k.d;
     if ((dist > reach || !MaybeVisible(sea + low * upFace, sea + (high + cullPad) * upFace, shadowSweep, cullPad))
-        && !census)
+        && !census && !RoverBoulder(dist, k.size))
         return;
     if (!MakeCandidateNoise(k))
         return;
@@ -884,7 +924,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         : ((stone && k.d >= 0.25) || (deadwood && k.d >= 0.5)) && foliageShadowInfo.x > 0.5 && dist < 44.0
         ? -lightDir.xyz * min(1.8 * k.size / max(dot(upLocal, lightDir.xyz), 0.18), 28.0) : 0.0;
     const float visRadius = outcrop ? 1.8 * k.size : k.size;
-    if ((fade <= 0.0 || !MaybeVisible(pos, pos, shadowSweep, visRadius)) && !census)
+    if ((fade <= 0.0 || (!MaybeVisible(pos, pos, shadowSweep, visRadius) && !RoverBoulder(dist, k.size))) && !census)
     {
 #if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
         if (useObjCache)
@@ -1014,7 +1054,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     // Airless regolith has impact debris even where terrestrial soil would not be stony.
     const float presence=.35+.65*smoothstep(-.3,.3,k.stony+steepness);
     const float scree=saturate(.2+uphill),sand=1-scree,soil=0,grass=0;
-    const float share=presence*repose*(k.patches*GolombekShare(DEBRIS_ABUNDANCE.x*scree+DEBRIS_ABUNDANCE.y*.25,k.d)+k.clumps*PebbleShare(k.d));
+    float share=presence*repose*(k.patches*GolombekShare(DEBRIS_ABUNDANCE.x*scree+DEBRIS_ABUNDANCE.y*.25,k.d)+k.clumps*PebbleShare(k.d));
+    [branch] if(!census && cityLandGrid.w>.5 && k.accept<share*k.chance)
+        share*=AirlessStoneShare(pos,q,k.size);
 #else
     gHeightBlend = 0.0;
     gMaterialTextures = 0.0;
@@ -1312,7 +1354,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     float3 albedo;
     float burial;
 #ifdef AIRLESS_SURFACE
-    burial=max(.18,OBJECT_BURIAL.z/(.6*k.size));
+    burial=max(AIRLESS_ROCK_BURIAL,OBJECT_BURIAL.z/(.6*k.size));
     albedo=AirlessAlbedo(u,faceParams.y,uint(nadir.w))*(celestialSurface[erosionMode.w-1].rgb/.145)*(1+.15*LatticeRandom(k.looks).z);
 #else
     ApplyTropicalTreeLight(TropicalFormationClimate(m,v),v);
@@ -1485,4 +1527,19 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
                        : outcrop ? (4u * CLASS_CAPACITY + DEADWOOD_CAPACITY)
                                  : CLASS_CAPACITY;
     instances[baseOff + slot] = o;
+#ifdef AIRLESS_SURFACE
+    // Record only accepted, drawn stones. The CPU restores this frame's
+    // camera in double precision before projecting onto the city chart.
+    if (RoverBoulder(dist, o.size))
+    {
+        uint rock;
+        counters.InterlockedAdd(ROVER_ROCK_COUNT * 4u, 1u, rock);
+        if (rock < ROVER_ROCK_CAPACITY)
+        {
+            const uint address = 4u * (ROVER_ROCK_COUNT + 1u + rock * ROVER_ROCK_STRIDE);
+            counters.Store4(address, asuint(float4((float3)(footPoint - cam), o.size)));
+            counters.Store(address + 16u, o.seed);
+        }
+    }
+#endif
 }

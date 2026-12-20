@@ -82,7 +82,8 @@ bool D3DApp::TransportPanelClick(int x,int y) {
 
 void D3DApp::DrawTransportPanel() {
     const bool domeBanner = !TransportInView() && !mComputerOpen && mClock < mDomeNoticeUntil && !mDomeNotice.empty();
-    const bool visible=(TransportInView() || mComputerOpen || domeBanner) && mCine.empty() && !mSettings.Automated() &&
+    const bool companion=!mComputerOpen && (mComputerRecording || mClock<mComputerNoticeUntil || mSurfacePilot.Active());
+    const bool visible=(TransportInView() || mComputerOpen || domeBanner || companion) && mCine.empty() && !mSettings.Automated() &&
         (!mFlightTake.Connected() || mTransportMenu);
     if (!mTransportPanelBuffer) {
         mTransportPanelBuffer=CreateBuffer(md3dDevice.Get(),32+4*MenuW*MenuH,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -107,27 +108,45 @@ void D3DApp::DrawTransportPanel() {
         Canvas c(w,h);
         if (c.pixels && mComputerOpen) {
             c.fill(0,0,w,64,Band);
-            c.line(24,12,w-180,L"Ordinateur de bord",3);
+            c.line(24,12,w-180,Driving()?L"Exolune   /   "+FlightComputer::Wide(mMoonCity.Rover(mDriver.vehicle).Name()):mView==View::Walk?L"Exolune   /   Exploration":
+                mView==View::Free?L"Exolune   /   Carte":L"Exolune   /   Vol",3);
             c.line(w-155,22,145,L"Échap · Fermer",0,Accent);
             c.line(24,76,w-48,mComputerStatus,1,Accent);
+            auto shortcut=[&](int i,const wchar_t* label){
+                c.fill(24+256*i,109,248,34,Band);
+                c.line(36+256*i,116,226,label,1,Accent);
+            };
+            shortcut(0,L"Position et conditions");
+            if(mView==View::Walk){
+                shortcut(1,Driving()?L"Retour au stationnement":L"Appeler un rover");
+                shortcut(2,Driving()?L"Freiner le rover":L"Appeler la V9");
+            }
             int bottom=443;
             SelectObject(c.dc,c.fonts[1]);
-            for (auto it=mComputerLines.rbegin();it!=mComputerLines.rend() && bottom>135;++it) {
+            for (auto it=mComputerLines.rbegin();it!=mComputerLines.rend() && bottom>176;++it) {
                 RECT measure={0,0,w-48,0};
                 const std::wstring entry=it->first+L"   "+it->second;
                 DrawTextW(c.dc,entry.c_str(),-1,&measure,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
-                const int height=std::min(int(measure.bottom)+2,bottom-110);
+                const int height=std::min(int(measure.bottom)+2,bottom-153);
                 RECT area={24,bottom-height,w-24,bottom};
                 SetTextColor(c.dc,it->first==L"Pilote"?Muted:Ink);
                 DrawTextW(c.dc,entry.c_str(),-1,&area,DT_WORDBREAK|DT_NOPREFIX|DT_WORD_ELLIPSIS);
                 bottom-=height+13;
             }
             c.fill(16,458,w-32,68,Band);
-            c.line(28,462,w-56,L"Message au vaisseau",0,Accent);
+            c.line(28,462,w-56,L"Message à Exolune",0,Accent);
             const auto& draft=mComputerInput;
             c.line(28,489,w-56,(draft.size()>75?L"…"+draft.substr(draft.size()-75):draft)+L"│",2);
             c.line(24,539,w-48,L"Entrée  Envoyer     ·     Fin  Parler / interrompre     ·     Ctrl+K  Services IA",1);
             c.line(24,572,w-48,L"Suppr  Reprendre les commandes     ·     Inser  Afficher ou masquer la console",0,Muted);
+            GdiFlush();
+            std::memcpy(out+8,c.pixels,size_t(w)*h*4); bytes+=size_t(w)*h*4;
+        } else if(c.pixels && !TransportInView() && companion && !domeBanner) {
+            c.fill(0,0,3,h,Accent);
+            c.line(14,8,w-28,mComputerRecording?L"Micro ouvert · Relâchez Fin pour transmettre":
+                   mClock<mComputerNoticeUntil?mComputerNotice:
+                   mSurfacePilot.Uncrewed()?L"Rover en approche":L"Guidage du rover",1,Ink);
+            c.line(14,34,w-28,mSurfacePilot.Active()?L"Suppr   Annuler le guidage":L"Inser   Dialogue     ·     Fin   Parler",0,Accent);
             GdiFlush();
             std::memcpy(out+8,c.pixels,size_t(w)*h*4); bytes+=size_t(w)*h*4;
         } else if (c.pixels && domeBanner) {
@@ -205,7 +224,7 @@ void D3DApp::DrawTransportPanel() {
                 c.line(14,7,w-155,phase,2);
                 c.fill(w-131,7,122,25,Band);
                 c.line(w-122,9,114,L"P   Commandes",0,Accent);
-                c.line(14,35,w-28,notice ? mTransportNotice : action,0,notice ? Warm : Accent);
+                c.line(14,35,w-28,notice ? mTransportNotice : mClock<mComputerNoticeUntil?mComputerNotice:action,0,notice ? Warm : Accent);
                 c.line(14,56,w-28,mComputerRecording?L"Canal vocal · Relâcher Fin pour transmettre":
                     mComputerPilot.mode!=FlightComputer::Mode::Manual ? L"Pilotage IA · Souris  Vue   R  Recentrer   Suppr  Reprendre":
                     std::wstring(L"Inser · IA    Fin · Parler    ")+air,0,Muted);

@@ -1,0 +1,12 @@
+LVR-04 · terminal · E monter · flèches · Espace frein · Tab vue | 0 -50.25619977 -69.15113432 1 -156 lune1 sol-fixe marche | -12 -32
+LVR-06 · biodôme · léger virage à droite · voir la suspension avec Tab | 0 -50.25827581 -69.16050846 8 155 lune1 sol-fixe marche | -18 -55
+LVR-04 · hangar · choc oblique et reprise en marche arrière | 0 -50.26120371 -69.14614108 8 165 lune1 sol-fixe marche | -12 -32
+LVR-06 · extérieur · sortie hors de la base | 0 -50.26325852 -69.13888891 8 195 lune1 sol-fixe marche | -38 -99
+LVR-04 · train roulant et poste de conduite | 2.1 -50.25612338 -69.15083064 4 -122 lune1  | -12 -32
+Biodôme · raccord du tunnel et des appuis | 8.505 -50.2584470 -69.1601668 5.936 -27.897 lune1 | -12 -32
+V9 · navette stationnée sur l’aire 2 | 6.6 -50.26481227 -69.14201546 8 -123.69006752597979 lune1 | -12 -32
+Base · vue d'ensemble | 79.169 -50.2721660 -69.1504296 10.728 0.754 lune1 | -59.7664 51.5299
+Maintenir Fin · Appelle un rover · puis appelle la navette | 0 -50.25655134 -69.15032619 3 -65 lune1 sol-fixe marche | -12 -32
+Lune 1 · combinaison, ombre et régolithe · Inser pour le relevé | 0 20 15 53 -102 lune1 sol-fixe marche | -25 55
+Lune 2 · cratères et éclats | 1.68 20 40 35 -88 lune2 | -25 55
+Lune 3 · exploration à pied · Fin pour parler | 0 20 60 35 -92 lune3 sol-fixe marche | -25 55

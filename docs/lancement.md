@@ -1,6 +1,24 @@
 # Launch the app
 
-**AI flight computer.** Press Insert in the cockpit. Ctrl+K configures the LiveKit connection or an HTTP service. Keep the game open until the first local installation finishes. Enter sends text. Hold End to speak to the same agent. Delete takes back the helm. [Setup and test flight](spec-ordinateur-bord.md)
+**Lunar rover**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours tools\tests\2026-12-20.txt -DepartTest 1 -Camera libre -ModeleVaisseau navette
+```
+
+- F1/F3 start at the LVR-04 scout and F2/F4 at the LVR-06 transport on Moon 1. Inspect the [two-seat and six-seat shells](../assets/rover/README.md) and check the ground below the instrument cluster. Reload a fixed walking stop to restore the fleet and clear tracks.
+- Face the port step and press E. Follow the door, steps and grip sequence. Press E during the transfer to retrace it. The wheels remain locked until the latch closes.
+- Steer with the arrow keys or walking bindings. Down reverses. Hold Space to brake. Allow 42 m from 90 km/h in the scout and 32 m from 72 km/h in the transport on level Moon 1 ground. Enable sound with Y.
+- On a clear stretch, hold Up for a standing start. Check the first five speed segments at 50 km/h. Ease the steering back to centre for full acceleration. Allow extra braking room over crests.
+- Move the mouse to look around. R centres the camera. Tab switches between the driver's seat and the chase camera.
+- Check speed in km/h, the bearing to the bank anchor, steering and grade. Stop on clear ground and press E to step out.
+- Look down during a stationary left and right turn. The elbows should hang below the shoulders while the fingers stay on both grips. In open terrain at 20–36 km/h, turn, counter-steer and release. Check the front and rear axles with Tab.
+- At F1, tap Left for about half a second near 30 km/h. Straighten between the rocks and the terminal. Use Tab to watch the wheels, then brake before the next passage.
+- At F2, veer slightly right at the start. Switch to chase view and cross the shallow depression. Brake and watch the front axle load and settle.
+- At F3, approach the hangar obliquely to check the impact, the cabin sound and the recovery. Reverse away from the contact.
+- F5–F8 show the exterior, biodome, parked V9 and skyline. F9 starts a pickup on foot. F10–F12 show near terrain on three moons.
+
+**Companion.** Press Insert anywhere or click the AI control with a free cursor. Use the local position readout and vehicle actions without waiting for the dialogue service. Ctrl+K configures LiveKit or HTTP. Keep the game open until the first local installation finishes. Enter sends text. Hold End to speak. Delete restores manual control. [Setup and test flight](spec-ordinateur-bord.md)
 
 **Two-seed tundra flight.** Close the first flight to start the second seed. F12 switches the treatment at the current camera. Each seed has nine stops. Clear skies make ground cover visible on both flanks. N restores the clouds.
 

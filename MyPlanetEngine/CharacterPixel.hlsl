@@ -9,6 +9,23 @@
 #include "FoliageSequence.hlsli"
 #include "Characters.hlsli"
 #include "EmLight.hlsli"
+#include "PortLighting.hlsli"
+
+void CharacterLighting(float3 normal,out float3 up,out float3 beam,out float3 sky,out float3 ground){
+    if(erosionMode.w!=0){
+        up=-normalize(celestialPosition[erosionMode.w-1].xyz);
+        beam=sky=0;
+        PortLighting(erosionMode.w,up,normal,beam,sky,ground);
+    }else{
+        up=camVertical.xyz;
+        const float altitude=max(camVertical.w,0);
+        const float mu=dot(up,lightDir.xyz);
+        const float haze=RegionalGround(PlanetDirection(up));
+        beam=SUN_ILLUMINANCE*SunTransmittance(altitude,mu,haze);
+        sky=SkyIrradiance(altitude,mu,haze);
+        ground=(sky+beam*saturate(mu))*.17;
+    }
+}
 
 StructuredBuffer<CharMaterial> charMaterials : register(t32);
 Texture2D<float> charShadowMap : register(t33);
@@ -180,9 +197,14 @@ float HandMaterial(float3 p, float3 restN, float pixel, float4 masks,
     return skin * (lerp(relief, 0.00010, nail) - 0.000053*cuticle);
 }
 
+#include "CharacterSuit.hlsli"
+
 Output PSMain(CharPixel input)
 {
     const CharMaterial m = charMaterials[input.material];
+    const bool equipment=(charDrawPad1&2u)!=0u;
+    const bool eva=(charDrawPad1&1u)!=0u;
+    const bool suit=equipment || eva;
     const uint role = (uint)(m.pbr.w + 0.5);
     const bool isPainterlyTripo = (role == 5 && m.extra.w > 0.5);
     const float2 uvDdx = ddx(input.uv);
@@ -191,11 +213,11 @@ Output PSMain(CharPixel input)
     const float3 restDdy = ddy(input.restPos);
 
     float4 texColor = float4(1.0, 1.0, 1.0, 1.0);
-    if (m.textures.x >= 0)
+    if (!suit && m.textures.x >= 0)
         texColor = charTextures[NonUniformResourceIndex(m.textures.x)].Sample(charSampler, input.uv);
 
     // Dithered alpha for hair cards, eyebrows and eyelashes (matches FoliageSequence temporal pattern).
-    if (m.textures.w > 0)
+    if (!suit && m.textures.w > 0)
     {
         const uint2 pixel = uint2(input.position.xy);
         uint hash = pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u;
@@ -216,7 +238,7 @@ Output PSMain(CharPixel input)
     float rough = clamp(m.pbr.x, 0.04, 0.98);
     float detailMask = 1.0;
     float metal = saturate(m.pbr.y);
-    if (m.textures.z >= 0)
+    if (!suit && m.textures.z >= 0)
     {
         const float3 orm = charTextures[NonUniformResourceIndex(m.textures.z)].Sample(charSampler, input.uv).rgb;
         ao = lerp(1.0, orm.r, 0.88);
@@ -257,7 +279,7 @@ Output PSMain(CharPixel input)
         const float termBreak  = 0.48;
         const float paintSmear = 0.15;
         const bool localView = charLocalView != 0;
-        const float mattePaint = localView ? 0.52 : 0.94;
+        const float mattePaint = suit ? 0. : localView ? 0.52 : 0.94;
         const float skinPaint  = localView ? 0.0 : 0.54;
         const float coolShadow = 0.54;
 
@@ -276,7 +298,7 @@ Output PSMain(CharPixel input)
         const float edx = max(0.0, abs(ax - eyeX) - 0.36 * eyeX);
         const float edy = max(0.0, abs(y - eyeY) - 0.008 * hs);
         const float edz = max(0.0, (noseZ - 0.064 * hs) - z);
-        const float isEye = 1.0 - smoothstep(0.0, 0.007 * hs, sqrt(edx * edx + edy * edy + edz * edz));
+        const float isEye = suit ? 0. : 1.0 - smoothstep(0.0, 0.007 * hs, sqrt(edx * edx + edy * edy + edz * edz));
 
         const float ldx = max(0.0, ax - 0.032 * hs);
         const float ldy = max(0.0, abs(y - lipY) - 0.008 * hs);
@@ -294,7 +316,7 @@ Output PSMain(CharPixel input)
         const float armSkinTone = smoothstep(0.03, 0.18, albedo.r - albedo.b) * smoothstep(0.01, 0.12, albedo.r - albedo.g * 0.85);
         // Grip skin extends around the fingers and into the shaded palm.
         // Bone coverage survives very dark albedo and changes in skin tone.
-        const float skinMask = localView ? smoothstep(0.18, 0.80, input.handFinish.x)
+        const float skinMask = suit ? 0. : localView ? smoothstep(0.18, 0.80, input.handFinish.x)
             : saturate(max(faceBand, armZone * armSkinTone) * (1.0 - corneaMask));
         const float2 edgeD = float2(ddx(input.handFinish.y), ddy(input.handFinish.y));
         const float edgeAA = min(0.42, 0.5 * length(edgeD));
@@ -303,7 +325,7 @@ Output PSMain(CharPixel input)
         const float nonProt = 1.0 - protMask;
         const float nonCornea = 1.0 - corneaMask;
         const float clothWeight = saturate(nonCornea * (1.0 - skinMask));
-        const float pStrength = nonProt * (clothWeight + skinMask * skinPaint) * (localView ? 0.09 : 1.0);
+        const float pStrength = suit ? 0. : nonProt * (clothWeight + skinMask * skinPaint) * (localView ? 0.09 : 1.0);
 
         // Edge-preserving 5-tap directional brushstroke smoothing on ColorMap (zero cross-seam bleed).
         if (m.textures.x >= 0 && paintSmear > 0.01 && pStrength > 0.02)
@@ -332,7 +354,7 @@ Output PSMain(CharPixel input)
             }
         }
 
-        if (m.textures.y >= 0 && !(localView && skinMask >= 1.0))
+        if (!suit && m.textures.y >= 0 && !(localView && skinMask >= 1.0))
         {
             const float3 t = normalize(input.tangent.xyz - n * dot(n, input.tangent.xyz) + 1e-6);
             const float3 b = cross(n, t) * input.tangent.w * (back ? 1.0 : -1.0);
@@ -344,7 +366,12 @@ Output PSMain(CharPixel input)
         }
 
         const float3 skinNormal = n;
-        if (localView) {
+        [branch] if(suit){
+            float height;
+            SuitFinish(input,equipment,eva,n,restDdx,restDdy,albedo,rough,metal,ao,height);
+            const float3 slope=HandGradient(posDdx,posDdy,n,float2(ddx(height),ddy(height)));
+            n=normalize(n-slope*min(1.,.34/max(length(slope),.001)));
+        }else if (localView) {
             // A fine diagonal twill, anchored to the undeformed jacket and
             // trousers. Integrate across the footprint so it fades in motion.
             const float3 warp = float3(0.79, 0.50, -0.35);
@@ -359,11 +386,11 @@ Output PSMain(CharPixel input)
             albedo *= 1.0 + dot(resolve,cos(phase)) * (0.041 * cloth);
             rough = lerp(rough, 0.76, 0.56 * cloth);
 
-            float height = 0.0;
+            const float size = sqrt(max(dot(restDdx,restDdx), dot(restDdy,restDdy)));
+            float height=FieldUniform(input.restPos,input.restNormal,size,skinMask,albedo,rough);
             [branch] if (skinMask > 0.0) {
                 const float3 restN = normalize(input.restNormal);
-                const float size = sqrt(max(dot(restDdx,restDdx), dot(restDdy,restDdy)));
-                height = HandMaterial(input.restPos, restN, size, input.handFinish,
+                height += HandMaterial(input.restPos, restN, size, input.handFinish,
                                       skinMask, nail, albedo, rough, ao);
                 ao *= lerp(1.,HandOcclusion(input.pos,skinNormal,input.restPos.x<0 ? 1u : 0u),skinMask);
                 metal *= 1.0 - skinMask;
@@ -378,10 +405,12 @@ Output PSMain(CharPixel input)
             rough = saturate(sqrt(rough * rough + 0.25 * max(dot(ddx(n), ddx(n)), dot(ddy(n), ddy(n)))));
 
         // Rest-pose 3D triplanar flat-brush sampling (broad on cloth, readable 1.38x on face/skin).
-        float3 dNCharBroad, dNCharFine;
-        float bBroad, vBroad, bFine, vFine;
-        SampleOilTriplanar(oilTexIdx, input.restPos, normalize(input.restNormal), brushScale / hs, restDdx, restDdy, dNCharBroad, bBroad, vBroad);
-        SampleOilTriplanar(oilTexIdx, input.restPos, normalize(input.restNormal), (brushScale * 1.38) / hs, restDdx, restDdy, dNCharFine, bFine, vFine);
+        float3 dNCharBroad=0, dNCharFine=0;
+        float bBroad=.5, vBroad=.5, bFine=.5, vFine=.5;
+        [branch] if(!suit){
+            SampleOilTriplanar(oilTexIdx, input.restPos, normalize(input.restNormal), brushScale / hs, restDdx, restDdy, dNCharBroad, bBroad, vBroad);
+            SampleOilTriplanar(oilTexIdx, input.restPos, normalize(input.restNormal), (brushScale * 1.38) / hs, restDdx, restDdy, dNCharFine, bFine, vFine);
+        }
 
         const float3 dNChar = lerp(dNCharBroad, dNCharFine, skinMask);
         const float paintB = lerp(bBroad, bFine, skinMask);
@@ -397,7 +426,7 @@ Output PSMain(CharPixel input)
         // At arm's length preserve the normal map and separate dark fabric
         // from the smoother leather. Use bind height so the finish follows
         // the boots through a seated bend. Both keep scene light and shadow.
-        if (localView) {
+        if (localView && !suit) {
             const float boot = 1.0 - smoothstep(0.18, 0.26, y);
             const float cloth = clothWeight * (1.0 - smoothstep(0.70, 0.95, y));
             const float3 dye = lerp(float3(0.22,0.24,0.27), float3(0.29,0.19,0.105), boot);
@@ -418,12 +447,8 @@ Output PSMain(CharPixel input)
         albedo = max(albedo * (1.0 + strokeVal) + strokeHue * brushColor + float3(1.0, 0.98, 0.95) * dryBrushLift, float3(0.0, 0.0, 0.0));
 
         const float3 sun = lightDir.xyz;
-        const float3 up = camVertical.xyz;
-        const float altitude = max(camVertical.w, 0.0);
-        const float mu = dot(up, sun);
-        const float haze = RegionalGround(PlanetDirection(up));
-        const float3 beam = SUN_ILLUMINANCE * SunTransmittance(altitude, mu, haze);
-        const float3 sky = SkyIrradiance(altitude, mu, haze);
+        float3 up,beam,sky,ground;
+        CharacterLighting(n,up,beam,sky,ground);
 
         // 4-tier brush-stepped tonal planes & brush-broken shadow terminator.
         const float ndlRaw = dot(nDiff, sun);
@@ -451,10 +476,15 @@ Output PSMain(CharPixel input)
         const float vh = saturate(dot(v, hv));
 
         // A submillimetre crease must not shift a centimetre-scale shadow lookup.
-        const float3 shadowN = localView ? lerp(n, skinNormal, skinMask) : n;
+        const float3 shadowN = suit ? skinNormal : localView ? lerp(n, skinNormal, skinMask) : n;
         float shadow = 1.0;
-        if (charShadowBox.w > 0.5)
-            shadow *= SampleShadowPcf(charShadowMap, charShadow, input.pos, shadowN, 0.025, 0.00055, charScreen.z);
+        if (charShadowBox.w > 0.5){
+            // Orthographic texel footprint in metres. Scale both offsets
+            // with the active volume to retain small shadows on a glove.
+            const float basis=length(float3(charShadow[0][0],charShadow[1][0],charShadow[2][0]));
+            const float bias=clamp(2.*charScreen.z/max(basis,1.e-6),.0035,.025);
+            shadow*=SampleShadowPcf(charShadowMap,charShadow,input.pos,shadowN,bias,.0235*bias,charScreen.z);
+        }
         if (cityLandGrid.w > 0.5)
             shadow *= SampleShadowPcf(cityShadowMap, citySunShadow, input.pos, shadowN, 0.045, 0.00004, 1.0 / 4096.0);
         if (shipSphere.w > 0.0)
@@ -507,7 +537,7 @@ Output PSMain(CharPixel input)
         const float groundAo = lerp(0.68, 1.0, smoothstep(0.0, 0.22, input.localY));
         const float totalAo = ao * groundAo;
         const float hemisphere = 0.5 + 0.5 * lerp(dot(n, up), dot(nDiff, up), 0.6 * pStrength);
-        const float3 ground = (sky + beam * max(mu, 0.0)) * 0.17;
+        // Ground radiance follows the same body as the player.
         const float3 hemiLight = sky * hemisphere + ground * (1.0 - hemisphere);
 
         const float shadowZone = max(1.0 - smoothstep(-0.08, 0.34, ndlBrush), (1.0 - shadow) * 0.75);
@@ -573,12 +603,8 @@ Output PSMain(CharPixel input)
         rough = saturate(sqrt(rough * rough + 0.25 * max(dot(ddx(n), ddx(n)), dot(ddy(n), ddy(n)))));
 
     const float3 sun = lightDir.xyz;
-    const float3 up = camVertical.xyz;
-    const float altitude = max(camVertical.w, 0.0);
-    const float mu = dot(up, sun);
-    const float haze = RegionalGround(PlanetDirection(up));
-    const float3 beam = SUN_ILLUMINANCE * SunTransmittance(altitude, mu, haze);
-    const float3 sky = SkyIrradiance(altitude, mu, haze);
+    float3 up,beam,sky,ground;
+    CharacterLighting(n,up,beam,sky,ground);
 
     const float ndlRaw = dot(n, sun);
     const float nl = saturate(ndlRaw);
@@ -656,7 +682,7 @@ Output PSMain(CharPixel input)
     const float groundAo = lerp(0.68, 1.0, smoothstep(0.0, 0.22, input.localY));
     const float totalAo = ao * groundAo;
     const float hemisphere = 0.5 + 0.5 * dot(n, up);
-    const float3 ground = (sky + beam * max(mu, 0.0)) * 0.17;
+    // Ground radiance follows the same body as the player.
     const float3 hemiLight = sky * hemisphere + ground * (1.0 - hemisphere);
     float3 ambient = albedo * (1.0 - metal) / PI * hemiLight * totalAo;
     if (role == 1)

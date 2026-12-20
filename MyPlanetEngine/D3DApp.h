@@ -31,6 +31,8 @@
 #include "CineVideo.h"
 #include "FlightTake.h"
 #include "FlightComputer.h"
+#include "ComputerSurface.h"
+#include <iosfwd>
 #include "Climate.h"
 #include "WalkController.h"
 #include "V9Transfer.h"
@@ -777,6 +779,8 @@ protected:
         bool batchSample = false;
         UINT teleportGen = 0;
         UINT64 plantSeq = 0;
+        bool readBoulders = false;
+        Vec3d boulderCamera = {}; // moon-centred origin for this slot's contacts
         Vec3d worldProbePos = {};
         double worldProbeWeatherTime = 0.0;
         LARGE_INTEGER cpuMarks[5] = {};
@@ -806,6 +810,20 @@ protected:
     double mComputerContactTime = 0, mComputerRetry = 0, mComputerApproachTime = 0;
     Vec3d mComputerVelocity = {}, mComputerGroundOrigin = {};
     std::wstring mComputerInput, mComputerStatus;
+    ComputerSurface::Station mComputerStation=ComputerSurface::Station::Outside;
+    bool mComputerInShip=false;
+    void FinishRecording(bool submit);
+    ComputerSurface::Guidance mSurfacePilot;
+    double mComputerNoticeUntil=0;
+    std::wstring mComputerNotice;
+    void NotifyComputer(const std::wstring& line);
+    std::string ComputerObserver() const;
+    std::string ComputerVehicle(std::istringstream& args,const std::string& verb);
+    void ComputerQuickAction(int button);
+    void AdvanceCompanion(double dt);
+    bool SurfaceTarget(Vec3d position,double& x,double& y) const;
+    void AdvanceSurfaceRover(size_t i,RoverDynamics& pose,double dt,RoverDynamics::Input input);
+    RoverDynamics::Input ComputerRoverInput(double dt,RoverDynamics::Input controls);
     std::deque<std::pair<std::wstring,std::wstring>> mComputerLines;
     std::deque<std::string> mComputerInbox;
     std::deque<FlightComputer::Touchdown> mComputerLandings;
@@ -936,7 +954,7 @@ protected:
     double mDomeNoticeUntil = 0.0;
     static constexpr double DomeFootAboveDeck = 2.08; // the lunar pad's blast wall over its deck (m)
     void LoadMoonDomes(const std::wstring& moonBankFolder);
-    void UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);
+    void UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ, const Vec3d& sun, double flux);
     void FillDomeAudio(WorldSound& sound) const;
     void ShowDomeNotice(const wchar_t* notice);
     bool TogglePadDome(size_t index);
@@ -968,6 +986,32 @@ protected:
     // A second bank standing on moon 1 (the lunar spaceport, MYPLANETENGINE_CITY_MOON_ASSETS), drawn in that moon's frame;
     // near moon 1 it owns the grading, land mask and shadows that Exolune's bank owns elsewhere (D3DAppCity.cpp).
     City mMoonCity;
+    struct RoverDriver {
+        int vehicle=-1,nearby=-1;
+        int direction=0; // +1 boarding, -1 dismounting
+        double progress=0, lookX=0, lookY=0;
+        RoverBoarding::Stop outside{};
+        RoverBoarding::Pose access{};
+        Vec3d chaseEye{},chaseLook{};
+        double yaw=0,pitch=-.255;
+        bool chase=false;
+        double exitWarning=0,effort=0;
+        Vec3d floor{},forward{},up{};
+        std::vector<RoverDynamics::Boulder> boulders;
+    } mDriver;
+    float mRockHeight[RockVariants] = {};
+    void ReadRoverBoulders(const UINT* counters,Vec3d camera);
+    bool Driving() const { return mDriver.vehicle>=0; }
+    double RoverGround(double x,double y) const;
+    void GroundRovers();
+    bool RoverLanding(const RoverDynamics&,RoverBoarding::Stop&) const;
+    void UpdateRoverAccess(double dt);
+    int NearbyRover() const;
+    bool ToggleRover();
+    void ParkRover();
+    void ToggleRoverCamera();
+    void DriveRover(double dt,double throttle,double steer,bool brake);
+    void RoverCamera(const RoverDynamics& state);
     static constexpr unsigned MoonCityBody = 0;
     // The bank that stands on the body holding `position`, with its body's centre; nullptr where none does.
     City* CityAt(const Vec3d& position, Vec3d& centre);

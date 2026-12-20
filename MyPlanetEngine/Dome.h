@@ -18,6 +18,7 @@ public:
         DirectX::XMFLOAT4 up;     // xyz pad vertical face-local, w eased opening [0..1]
         DirectX::XMFLOAT4 axis;   // xyz shells' axis face-local, w clock (s)
         DirectX::XMFLOAT4 sun;    // xyz to the Sun face-local, w deck depth under foot plane (m)
+        DirectX::XMFLOAT4 irradiance; // x visible solar flux, y planetshine
         DirectX::XMFLOAT4 state;  // x motion dir (-1..+1), y pressurisation [0..1], z raw open [0..1], w vent plume [0..1]
     };
     static constexpr double OpenSeconds = 7.0;

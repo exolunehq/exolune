@@ -109,6 +109,7 @@ bool D3DApp::UpdateCabin(float dt) {
 }
 
 bool D3DApp::UseWalkAction() {
+    if(Driving() || NearbyRover()>=0)return ToggleRover();
     if (mTransfer.active) { ToggleWalking(); return true; }
     if (ToggleSeat()) return true;
     if (mSeatBlend>0) return false;
