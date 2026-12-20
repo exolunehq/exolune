@@ -128,6 +128,24 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="RoverBoarding.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="RoverDynamics.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="RoverTrail.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="RoverMesh.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="RoverMeshLayout.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="RoverSlots.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="CityRovers.inl"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="RoverDriver.inl"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="RoverHull.inl"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="ParkedV9.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="CityShuttle.inl"><Filter>Fichiers sources</Filter></ClInclude>
+    <None Include="IncidentMeter.hlsli"><Filter>Fichiers sources</Filter></None>
+    <None Include="PortLighting.hlsli"><Filter>Fichiers sources</Filter></None>
+    <None Include="RoverPanel.hlsli"><Filter>Fichiers sources</Filter></None>
+    <None Include="TerrainCityShadow.hlsli"><Filter>Fichiers sources</Filter></None>
+    <ClInclude Include="ComputerSurface.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="CharacterSuit.inl"><Filter>Fichiers sources</Filter></ClInclude>
+    <None Include="CharacterSuit.hlsli"><Filter>Fichiers sources</Filter></None>
     <ClInclude Include="CharacterHands.inl">
       <Filter>Fichiers sources</Filter>
     </ClInclude>

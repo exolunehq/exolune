@@ -1,0 +1,2 @@
+Appels à voix haute · Lune 1 · face au rover du terminal | 0 -50.25655134 -69.15032619 3 -65 lune1 sol-fixe marche | -12 -32
+Appels à voix haute · Lune 1 · aire de la navette | 0 -50.26602180 -69.14246315 1 0 lune1 sol-fixe marche | -12 -32

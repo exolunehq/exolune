@@ -13,9 +13,9 @@
 
 ## Implemented systems
 
-- [AI flight computer](spec-ordinateur-bord.md) covers the hosted LiveKit agent, text and voice, server-side model selection, cockpit tools, autonomous flight and the navigation log.
+- [Companion and flight computer](spec-ordinateur-bord.md) covers local readings, vehicle calls, rover guidance, autonomous flight, the navigation log and text and voice through LiveKit or HTTP.
 
-- **`spec-lune-terrain.md`:** three seeded airless manifests, shared landable rendering, cooked distant surfaces, and bounded contact with retreat/sliding.
+- **`spec-lune-terrain.md`:** three seeded airless manifests, shared landable rendering, cooked distant surfaces, bounded contact with retreat/sliding and the [LVR fleet](../assets/rover/README.md).
 
 - **`spec-ciel-celeste.md`:** altitude-aware orbital exposure; finite moons and planets, photometric stellar points, volumetric galaxies, atmospheric visibility and night adaptation; current prototype and flight review.
 

@@ -155,7 +155,7 @@ class Fixture(BaseHTTPRequestHandler):
 
 class Flight:
     def __init__(
-        self, server, directory, scans, ship, exe=None, parcours="tools/tests/2026-12-05-ordinateur-bord.txt"
+        self, server, directory, scans, ship, exe=None, parcours="tools/tests/2026-12-05-ordinateur-bord.txt", camera="cockpit"
     ):
         self.server, self.path = server, directory
         first = windows()
@@ -181,7 +181,7 @@ class Flight:
             "-ModeleVaisseau",
             ship,
             "-Camera",
-            "cockpit",
+            camera,
             "-DepartTest",
             "1" if ship == "navette" else "2",
             "-Parcours",

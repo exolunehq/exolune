@@ -11,6 +11,7 @@
 #include "Materials.hlsli"
 #include "BeachSediment.hlsli"
 #include "Sea.hlsli"
+#include "PortLighting.hlsli"
 
 Texture2D<float4> citySceneHdr : register(t0);
 
@@ -200,14 +201,17 @@ float4 PSMain(CityPixel input) : SV_TARGET
     const float altitude = max(camVertical.w, 0.0);
     const float mu = dot(up, lightDir.xyz);
     const float haze = RegionalGround(PlanetDirection(up));
-    const float3 beam = SUN_ILLUMINANCE * SunTransmittance(altitude, mu, haze);
-    const float3 sky = SkyIrradiance(altitude, mu, haze);
-    const float3 ground = (sky + beam * max(dot(vertical, lightDir.xyz), 0.0)) * 0.16;
+    float3 beam=0,sky=0,ground;
+    if(citySun.w<.5){
+        beam=SUN_ILLUMINANCE*SunTransmittance(altitude,mu,haze);
+        sky=SkyIrradiance(altitude,mu,haze);
+    }
+    PortLighting((uint)citySun.w,vertical,n,beam,sky,ground);
     const float3 normalLocal = mul(float4(n, 0), transpose(cityModel)).xyz;
     const float shadow = CitySunVisibility(input.local, normalLocal, true);
 
     // Subtle aerial perspective attenuation on distant glass/water reflection.
-    const float aerial = exp(-viewDist * 0.000045);
+    const float aerial = citySun.w>.5?1:exp(-viewDist * 0.000045);
 
     if (role == 29)
     {
@@ -240,7 +244,7 @@ float4 PSMain(CityPixel input) : SV_TARGET
     // Glazed door leaves use the same path as fixed panes. Derivatives include the instance scale.
     const float3 surface=input.model*(input.propLight.w>0?input.propLight.w:1);
     const float footprint=max(length(ddx(surface)),length(ddy(surface)));
-    const float wetRange=cityShadowInfo.w*(1-smoothstep(16,32,viewDist));
+    const float wetRange=citySun.w>.5?0:cityShadowInfo.w*(1-smoothstep(16,32,viewDist));
     float3 water=0;
     float3 bend=0;
     float film=0;
@@ -263,7 +267,7 @@ float4 PSMain(CityPixel input) : SV_TARGET
         n=normalize(n+bend*sign(dot(input.normal,v)));
     }
     // Very slight architectural pane waviness so tall curtain walls catch organic sky reflections.
-    const float wave = sin(input.model.x * 1.4 + input.model.z * 1.1) * 0.0014;
+    const float wave = citySun.w>.5?0:sin(input.model.x * 1.4 + input.model.z * 1.1) * 0.0014;
     const float3 tAxis = normalize(cross(abs(n.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0), n));
     n = normalize(n + tAxis * wave);
 
@@ -289,6 +293,21 @@ float4 PSMain(CityPixel input) : SV_TARGET
     const float3 tint = lerp(float3(0.92, 0.98, 0.98), m.color.rgb, 0.20);
     float3 added = fresnel * (envRefl * tint + sunGlint) * aerial;
     float through = saturate((1.0 - fresnel) * 0.93);
+    if(citySun.w>.5){
+        // A grazing interference tint on the pressure panes. Keep the
+        // vehicle's clear sightline, including when facing into the light.
+        float grazing=pow(1-nv,2);
+        float3 coating=lerp(float3(.82,.95,1.),float3(.54,.83,1.),grazing);
+        added*=coating;
+        if(role==41)through=(1-fresnel)*.978;
+        else{
+            const float shelf=saturate(abs(dot(vertical,n)));
+            const float load=.014+.032*shelf;
+            const float direct=abs(dot(lightDir.xyz,n))*shadow;
+            added+=load*celestialSurface[(uint)citySun.w-1].rgb*(ground+beam*direct)/PI;
+            through*=1-load;
+        }
+    }
     // Replace part of the transmission with the deflected opaque scene. Keep indoor glazing dry.
     [branch] if (water.z>.002) {
         uint width,height;

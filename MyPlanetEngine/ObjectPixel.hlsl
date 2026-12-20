@@ -12,7 +12,9 @@
 StructuredBuffer<FaceVertex> objectGround : register(t4);
 #ifdef AIRLESS_SURFACE
 #include "AirlessMaterial.hlsli"
+#include "EmLight.hlsli"
 #include "Shadows.hlsli"
+#include "TerrainCityShadow.hlsli"
 #include "TerrainShipShadow.hlsli"
 #else
 #include "FoliageShadow.hlsli"
@@ -72,8 +74,15 @@ float4 PSMain(ObjectPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
     if(MeshCell(radial.xy*(faceParams.y/radial.z),groundIds,groundWeights))
         horizon=Bilinear(float4(objectGround[groundIds.x].horizon,objectGround[groundIds.y].horizon,
             objectGround[groundIds.z].horizon,objectGround[groundIds.w].horizon),groundWeights);
-    const float sunlight=SunAboveHorizon(dot(radial,lightDir.xyz),horizon,0)*ShipShadowOn(input.pos);
-    return float4(albedo*AirlessIrradiance(normal,radial,-normalize(input.pos),sunlight,lerp(.5,1,smoothstep(0,.3,input.rise))),length(input.pos)*.001);
+    const float sunlight=SunAboveHorizon(dot(radial,sun),horizon,0)*ShipShadowOn(input.pos)
+        *CityShadowOn(input.pos)*CharShadowOn(input.pos)*AirlessRockVisibility(input.pos,normalize(input.normal),true);
+    const float3 view=-normalize(input.pos);
+    const float cavity=lerp(.5,1,smoothstep(0,.3,input.rise));
+    float direct;
+    float3 radiance=albedo*AirlessIrradiance(normal,radial,view,sunlight,cavity,direct);
+    sunOut=float4(albedo*direct,0);
+    radiance+=EmDynamicLight(input.pos,normal,view,albedo,.90,0);
+    return float4(radiance,length(input.pos)*.001);
 #else
     // Lit like the ground (PixelShader.hlsl): PBR rough rock/moss BRDF, directional sky, relief skyVis,
     // warm 1-bounce terrain GI, and local foliage/rock cast shadows (Komorebi).

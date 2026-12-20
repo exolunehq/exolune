@@ -193,6 +193,11 @@ void D3DApp::GoToTest(size_t index) {
     mCabin={};
     const bool walking = mView==View::Walk;
     if (walking) SetView(mWalkReturnView);
+    // A route row is reproducible even after driving away from its start.
+    if(t.walk && t.fixedLocation && !t.keepShip && mMoonCity.RoverCount()){
+        mMoonCity.RestoreParking();
+        GroundRovers();
+    }
     // A fixed walking row names the standing point, even when the previous
     // test was a cockpit. Preserve the normal exit for parked ship missions.
     if(t.walk&&t.fixedLocation&&!t.mission&&!t.keepShip&&!t.hasSequence&&mView!=View::Free)

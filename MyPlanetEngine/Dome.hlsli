@@ -2,6 +2,7 @@
 // Direction B titanium-framed shells, four a side, telescoping about one horizontal axis onto a bolted
 // foot ring seated dead-flush on the pad's parapet crown. Two multi-stage armored hydraulic trunnion
 // drums with dual amber warning strobes close the ends of the axis.
+#include "IncidentMeter.hlsli"
 cbuffer DomeFrame : register(b0)
 {
     float4x4 viewProj; // face-local frame, camera at the origin, as the scene's
@@ -9,6 +10,7 @@ cbuffer DomeFrame : register(b0)
     float4   up;       // xyz: pad vertical, face-local; w: eased opening, 0 closed, 1 nested
     float4   axis;     // xyz: shells' horizontal axis, face-local; w: clock (s)
     float4   sun;      // xyz: direction to the Sun, face-local; w: deck depth under foot plane (m)
+    float4   irradiance; // x visible solar flux, y planetshine
     float4   state;    // x: signed motion dir (-1..+1), y: pressurised [0..1], z: raw open [0..1], w: vapor plume [0..1]
 };
 cbuffer DomeDraw : register(b1) { uint domePart; };
@@ -45,6 +47,7 @@ struct DomePoint
 
 // Pivot centre of the clamshell sphere & bearing drums, raised onto the foot ring's track deck so no
 // shell or bearing housing ever protrudes below the pad parapet crown (Z_foot - 0.10 m).
+float PadGain(){return PracticalGain(IncidentExposure(DOME_PI*(irradiance.x+irradiance.y)));}
 float3 DomePivot() { return centre.xyz + up.xyz * DOME_PIVOT_Z; }
 
 // Scale drum outer radius cleanly with dome radius so all 4 tiers nest inside the armored housing.

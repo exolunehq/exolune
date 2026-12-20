@@ -183,11 +183,14 @@ class Console:
             if name == "livekit":
                 if profile.base_url:
                     await self.hosted.run(profile, epoch, text, voice)
+                else:
+                    self.show("answer", "Configurez LiveKit avec Ctrl+K. Les boutons locaux restent accessibles.")
                 return
             if self.hosted.room:
                 await self.hosted.close()
             key = profile.key()
             if not key:
+                self.show("answer", "Ajoutez la clé du service avec Ctrl+K. Les boutons locaux restent accessibles.")
                 return
             async with AsyncOpenAI(
                 api_key=key, base_url=profile.base_url, timeout=35, max_retries=1

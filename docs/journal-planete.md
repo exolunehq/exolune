@@ -2,6 +2,31 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-20 · Airless light, regolith, V9 and LVR fleet · baseline `piste/lune-lumiere-2026-12-20-base`**
+
+- Start from `898e972` and the existing `spatioport-f5a4378d9436` bank. Keep the four parking transforms, grading, architecture and asset hashes.
+- Fill the two city and three lunar shuttle berths with the parked V9. Preserve the near mesh and simplify at 32, 82, 186 and 390 mm. Reuse its landing gear pose and suppress an occupied berth.
+- Keep 32 transforms per vehicle before the tyre chart in every buffer view. Test the damper pins over 181 displacements and the door through its full stroke.
+- Use the active observer for [companion readings](spec-ordinateur-bord.md#surface-and-vehicle-controls). Limit V9 calls to eligible pads within 5 km. Keep rover calls inside the Moon 1 site and limit automatic speed to 1–6 m/s.
+- Fit [two shells](../assets/rover/README.md) to the approved second concepts. LVR-04 uses 112,326 / 32,500 / 5,750 / 4,380 triangles. LVR-06 uses 164,238 / 47,076 / 7,918 / 5,884. Keep the yoke registration fixed.
+- Tilt the grip shafts from 27° to 6° forward. Lower the driving elbow pole and let the descending forearm swing out over a slightly wider knee stance. Neutral elbow drops measure 225 and 187 mm. The fingers keep their contact patches in all 25 steering samples.
+- Set nominal heading rates to 1.10 and 0.92 rad/s before speed attenuation. Limit yaw assist to 6.2 and 4.9 rad/s² with 105 and 135 ms response. Balance drive torque during steering recovery. Leave 0.85 times gravity to tyre slip. Bound pitch and roll transfer at local gravity and trim up to 40% of cruise under lock.
+- At 36 km/h with full steering and throttle on level Moon 1 ground the inner wheels reach 9.0° and 10.0° within 200 ms. Headings change by 46.6° and 37.7° in one second. [Moving steering checks](../tools/tests/check_rover_dynamics.cpp)
+- Unseal the port door by 275 mm and lift it by 500 mm before the 1.31 m slide. Extend the treads by 624 mm. Drive the [reversible crossing](../tools/tests/check_rover_access.cpp) in 5.8 s. Gate motion on full closure.
+- Switch to the EVA garment on airless bodies. Filter the character map with nine quadratic B-spline weights. Reduce the isolated first-person projection span from 48 to 8 m. [Equipment checks](../tools/tests/check_player_gear.py)
+- Meter artificial light on the port and dome against the same incident exposure as the observer. Limit fixture gain in darkness so the glazing still transmits the view.
+- Use the visible solar disc, eclipses, ground reflection and planetshine for exposed port surfaces, glazing and characters. Keep dome work lights independent. Share the 56 m near shadow map and a site-sized 760–1080 m broad map with the lunar ground.
+- Retain 3.125–50 cm surface bands. Filter fine inclusions over 7.8–15.6 mm per pixel. Shadow rocks from 25 cm in a 42 m cascade and shorten overlapping screen contacts to 2.5–20 cm. Vary stone density over 4–8 m outside the existing reserve. [Surface rules](spec-lune-terrain.md)
+- Use four or six 0.56 m radius wheels with ±0.18 m travel and a 524 mm barrel over a 574 mm rod. Keep the drive inside the 16 km chart. Track up to 256 accepted rocks of at least 0.70 m within 20 m of the observer.
+- Model 1,860 and 2,600 kg sprung bodies at 0.96 and 1.10 m centre height. Pitch, roll and yaw squared radii are 2.12 / 1.94 / 2.54 and 3.45 / 1.94 / 4.62 m². Substep at most 1/120 s. Tune dampers to 0.80 of critical damping at 36 mm static sag. These are design estimates.
+- Use 25 and 20 m/s forward and 4.5 m/s reverse. Scale forward limits by the square root of gravity below 1.6 m/s². Switch to 240 Hz above 14.5 m/s. Keep 33° and 30° inner steering with 0.72 rad at the yoke. Filter steering over 40.8 and 51 ms and reversals over 27.2 and 34 ms.
+- Use an assisted tyre ellipse. Lateral limits are 1.58 and 1.40 times local gravity. Longitudinal limits are 4.65 and 3.90. Raise peak drive to 3.30 and 2.60 above quarter pedal. Fade assistance with speed and steering lock.
+- On level Moon 1 ground the 0–50 km/h times are 2.79 and 3.63 s. Stops from 90 and 72 km/h take 41.5 and 31.7 m. Match motor sound to rated hub speed and use 10 km/h per gauge segment.
+- Use the impact normal and moment arm of each obstacle. Suppress rebound below 0.9 m/s and bound restitution at 0.105 and rebound at 1.45 m/s. Decay cabin impact sound over 105 ms. [Contact model and limits](spec-lune-terrain.md#surface-transport)
+- Orient the corner lever towards the obstacle. Retry glancing motion after transforming the outgoing velocity into the last safe frame. Check both wall sides at three angles and two approach speeds per rover.
+- Store 128 pairs of tyre segments in the bank chart. Fade the optical print from 22 to 29 m. A fixed walking stop restores parking. The ordinary exit preserves position.
+- Check the [mesh](../tools/tests/check_rover_mesh.cpp), [dynamics](../tools/tests/check_rover_dynamics.cpp), [hands](../tools/tests/check_rover_driver.py) and [native route](../tools/tests/2026-12-20.txt). Return to the baseline tag with the same bank to compare.
+
 **2026-12-19 · First-person EM pistol & AAA lunar colony v2 · `main`**
 
 - Add the true-first-person electromagnetic sidearm (`assets/weapons/pistol_em.wpn`, 21 XAudio2 WAVs in `assets/audio/weapon/`, GPU/CPU ballistics, VFX, and `crew_lead` two-handed full-sphere pitch IK in [CharacterWeapon.cpp](../MyPlanetEngine/CharacterWeapon.cpp)). Seat the right palm snugly into the tang (`wrist = [-11.8, -7.9, -108.5] mm`, `+4.7 mm` clear below the `-26 mm` recoiling slide) and align the right thumb straight forward (`CMC 25.5°`, `MCP 26.6°`, `ax3.z = 0.98`, `+2.0 mm` over left thumb). Verify with [weapon_state_checks.cpp](../tools/tests/weapon_state_checks.cpp), [check_pistol_fit.py](../tools/weapons/check_pistol_fit.py) and [the EM pistol route](../tools/tests/2026-12-19-pistolet-em.txt).

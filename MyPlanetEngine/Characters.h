@@ -209,8 +209,15 @@ private:
     PlayerMotion mMotion;
     bool mCrowdVisible=false, mPlayerVisible=false, mPilotFit=false, mWeaponFit=false, mPlayerWeaponValid=false;
     EmPistol::Mat4f mPlayerWeaponWorld = EmPistol::Mat4f::Identity();
+    bool mExteriorCamera=false;
     uint32_t mLocalFirst=0, mLocalCount=0, mLocalShadowCount=0;
     uint32_t mLocalVertex=0, mLocalVertices=0;
+    // The local cloth, hardware and helmet share one palette. Only the
+    // selected pieces enter the owner and shadow index ranges.
+    struct GearRange { uint32_t first=0, count=0; };
+    GearRange mSleeves, mPressureGear, mHelmet;
+    bool mEva=false, mHelmetOn=false;
+    void DressPlayer(std::vector<RestVertex>& vertices,std::vector<uint32_t>& indices);
     void TailorPlayer(std::vector<RestVertex>& vertices, std::vector<uint32_t>& indices);
     uint32_t DrawBegin() const { return mCrowdVisible ? 0u : uint32_t(mActors.size()); }
     uint32_t DrawEnd() const { return uint32_t(mActors.size()) + uint32_t(mPlayerVisible); }

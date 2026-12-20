@@ -16,6 +16,7 @@
 #include <array>
 
 class Ship {
+    friend struct ParkedV9;
 public:
     Ship();
     const ShipProfile& Profile() const { return mProfile; }

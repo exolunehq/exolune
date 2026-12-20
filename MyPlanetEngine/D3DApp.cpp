@@ -1,6 +1,7 @@
 // D3DApp.cpp - the application: the window, the device and its resources, the frame (Draw), the free camera and the
 // input. The benches, the test views and the ship are in D3DAppBench.cpp, D3DAppTests.cpp and D3DAppShip.cpp.
 #include "D3DApp.h"
+#include "ParkedV9.h"
 #include "ObserverExposure.hlsli"
 #include "PlanetYear.h"
 #include "CelestialSystem.h"
@@ -1241,10 +1242,13 @@ bool D3DApp::InitDirect3D() {
     params[16].InitAsConstants(4,2,0,D3D12_SHADER_VISIBILITY_VERTEX); // shadow cascade index for ObjectShadow.hlsl
     params[17].InitAsShaderResourceView(57, 0, D3D12_SHADER_VISIBILITY_ALL); // compact 16-byte splinePos or tuftIds
     params[18].InitAsDescriptorTable(1, &slopeLutRange, D3D12_SHADER_VISIBILITY_PIXEL); // t58: slopeLut
+    CD3DX12_DESCRIPTOR_RANGE nearCitySunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,62);
+    params[19].InitAsDescriptorTable(1,&nearCitySunRange,D3D12_SHADER_VISIBILITY_PIXEL);
+    params[20].InitAsConstantBufferView(6,0,D3D12_SHADER_VISIBILITY_PIXEL);
+    mRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(_countof(params), params, 5, samplers));
+#if TERRAIN_FOLD_REVIEW
     params[19].InitAsShaderResourceView(96,0,D3D12_SHADER_VISIBILITY_DOMAIN);
     params[20].InitAsConstantBufferView(3,0,D3D12_SHADER_VISIBILITY_DOMAIN);
-    mRootSignature = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(19, params, 5, samplers));
-#if TERRAIN_FOLD_REVIEW
     mFoldGraphicsRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(_countof(params),params,5,samplers));
 #endif
     // Terrain compute: frame constants, u0 verts, tectonics, u1 height sidecar, u2 shadow/ground sidecar, u3 splinePos, b1 MeshShift, u4 cacheState, u5 placement sidecar.
@@ -2125,7 +2129,7 @@ bool D3DApp::InitDirect3D() {
     mTuftLodArgs = CreateBuffer(md3dDevice.Get(), 10 * sizeof(UINT), D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mTuftLodArgsReset = CreateBuffer(md3dDevice.Get(), 10 * sizeof(UINT), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    mObjectCounters = CreateBuffer(md3dDevice.Get(), ObjectCounters * sizeof(UINT), D3D12_HEAP_TYPE_DEFAULT,
+    mObjectCounters = CreateBuffer(md3dDevice.Get(), ROVER_ROCK_END * sizeof(UINT), D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mObjectCandidates = CreateBuffer(md3dDevice.Get(), 16 * ObjectCandidates, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
@@ -2140,7 +2144,7 @@ bool D3DApp::InitDirect3D() {
     mObjectCountersReset = CreateBuffer(md3dDevice.Get(), (ObjectCounters + 4) * sizeof(UINT), D3D12_HEAP_TYPE_UPLOAD,
         D3D12_RESOURCE_STATE_GENERIC_READ);
     for (UINT s = 0; s < InFlightCount; ++s)
-        mObjectReadbacks[s] = CreateBuffer(md3dDevice.Get(), ObjectCounters * sizeof(UINT), D3D12_HEAP_TYPE_READBACK,
+        mObjectReadbacks[s] = CreateBuffer(md3dDevice.Get(), ROVER_ROCK_END * sizeof(UINT), D3D12_HEAP_TYPE_READBACK,
             D3D12_RESOURCE_STATE_COPY_DEST);
     mObjectReadback = mObjectReadbacks[0];
     // MYPLANETENGINE_OBJECT_LIST, in batch mode: the objects of each capture, for the pop measure (tools/banc_objets.py).
@@ -2150,6 +2154,7 @@ bool D3DApp::InitDirect3D() {
     std::vector<ShapeVertex> shapeVertices, tuftVertices, woodVertices, outcropVertices;
     std::vector<UINT> shapeIndices, tuftIndices, woodIndices, outcropIndices;
     BuildRocks(shapeVertices, shapeIndices);
+    for (UINT v = 0; v < RockVariants; ++v) mRockHeight[v] = shapeVertices[v * RockVertices].height;
     BuildTufts(tuftVertices, tuftIndices);
     float projected[2][4]={};
     unsigned variants[4]={};
@@ -2324,6 +2329,12 @@ bool D3DApp::InitDirect3D() {
     // The selected ship's cooked package, found above the executable (ShipProfiles.h).
     const std::wstring shipPack = FindAbove(mShip.Profile().packPath);
     if (!shipPack.empty()) mShip.Load(shipPack);
+    ParkedV9 fleet;
+    if(mShip.HasTransportRig())fleet.Bake(mShip);
+    else {
+        const auto pack=FindAbove(ShuttleShip.packPath);
+        if(!pack.empty())fleet.Load(pack);
+    }
     mShip.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), ShipSrv, mClientWidth, mClientHeight, HdrFormat, SunFormat, mDepthStencilBuffer.Get());
     mDome.Initialize(md3dDevice.Get(), HdrFormat, SunFormat, Ship::OverlayFormat, DXGI_FORMAT_D32_FLOAT);
     mTrail.Initialize(md3dDevice.Get(), Ship::OverlayFormat, DXGI_FORMAT_D32_FLOAT);
@@ -2365,7 +2376,7 @@ bool D3DApp::InitDirect3D() {
     const std::wstring cityFolder = resolveOptionalBank(mSettings.cityAssets, L"assets\\banks\\ville\\scene.bin", L"ville\\scene.bin", wcslen(L"\\scene.bin"));
     const std::wstring charFolder = resolveOptionalBank(mSettings.characterAssets, L"assets\\banks\\personnages\\characters.bin", L"personnages\\characters.bin", wcslen(L"\\characters.bin"));
     mCity.Initialize(md3dDevice.Get(), mCommandList.Get(), mSrvHeap.Get(), CitySrv, cityFolder, mSettings.seed, HdrFormat, SunFormat,
-                     float(PlanetRadius), mSettings.cityAssets.empty(), flushCb, &flushStartupUploads);
+                     float(PlanetRadius), mSettings.cityAssets.empty(), flushCb, &flushStartupUploads,&fleet);
     flushStartupUploads();
     mCity.ReleaseUploads();
     // Both terrain and placement read the same optional field. An older terrestrial
@@ -2438,10 +2449,12 @@ bool D3DApp::InitDirect3D() {
     const std::wstring moonBankFolder = resolveOptionalBank(mSettings.cityMoonAssets,L"assets\\banks\\spatioport\\scene.bin",L"ville-lune\\scene.bin",wcslen(L"\\scene.bin"));
     mMoonCity.Initialize(md3dDevice.Get(),mCommandList.Get(),mSrvHeap.Get(),MoonCitySrv,
                          moonBankFolder,moonBody.seed,
-                         HdrFormat,SunFormat,float(moonBody.radius),mSettings.cityMoonAssets.empty(),flushCb,&flushStartupUploads);
+                         HdrFormat,SunFormat,float(moonBody.radius),mSettings.cityMoonAssets.empty(),flushCb,&flushStartupUploads,&fleet);
+    fleet={};
     flushStartupUploads();
     mMoonCity.ReleaseUploads();
     GradeMoonSurface();
+    GroundRovers();
     LoadMoonDomes(moonBankFolder);
     if (!mShip.Ready()) mView = View::Free;
     const auto opticsCpu=CD3DX12_CPU_DESCRIPTOR_HANDLE(mSrvHeap->GetCPUDescriptorHandleForHeapStart(),CanopyOpticsSrv,
@@ -3536,7 +3549,7 @@ void D3DApp::Draw() {
     if (mOrbitalSun && !mSettings.Automated() && mCine.empty() && !mFlightTake.Connected() && mSettings.flightAudio.empty())
         UpdateSeasonSun();
     // Sun input also moves the outer planets. Resolve their positions before moving an attached camera.
-    if (mView == View::Free && GetForegroundWindow() == mhMainWnd) {
+    if (mView == View::Free && !mComputerOpen && GetForegroundWindow() == mhMainWnd) {
         const int turn = int(GetAsyncKeyState('P') < 0) - int(GetAsyncKeyState('O') < 0);
         mSunDir = Rotate(mSunDir, kNorth, turn * 0.2 * dt);
     }
@@ -3553,7 +3566,9 @@ void D3DApp::Draw() {
     }
     const FlightPose flightBefore=FlightPoseNow();
     if (mCine.empty()) {
-        if (mView == View::Walk) { if (!mComputerOpen) UpdateWalking(dt); }
+        if (mView == View::Walk) {
+            if (!mComputerOpen || Driving() || mTransfer.active) UpdateWalking(dt);
+        }
         else if (mView == View::Free) { if (!mComputerOpen) UpdateCamera(dt); }
         else if (!mTransportMenu) UpdateShip(dt);
         if (!mTransportMenu) AdvanceMission(dt);
@@ -3598,6 +3613,7 @@ void D3DApp::Draw() {
     const bool earthDetailed=!airless && earthProxy<1;
     D3D12_RECT bodyBounds;
     const bool surfaceDetailed=earthDetailed || (airless && CelestialRect(mMoonCentre,bodyRadius+heightEnvelope,bodyBounds));
+    const bool readBoulders = airless && surfaceDetailed && mActiveMoon==int(MoonCityBody) && (Driving() || mSurfacePilot.Uncrewed());
 #if TERRAIN_FOLD_REVIEW
     const auto smooth=[](double a,double b,double v) {
         const double t=std::max(0.0,std::min(1.0,(v-a)/(b-a))); return t*t*(3-2*t);
@@ -3775,7 +3791,10 @@ void D3DApp::Draw() {
         | (mHelmetWorn ? 4096u : 0u)
         | (mSeatAvailable || mSeated ? 8192u : 0u) | (mSeated ? 16384u : 0u)
         | (mCabin.pilot ? 32768u : 0u)
-        | (mTransfer.active || mPilotGrip.leaving ? 65536u : 0u);
+        | (mTransfer.active || mPilotGrip.leaving ? 65536u : 0u)
+        | (mDriver.nearby>=0 ? 131072u : 0u)
+        | (Driving() && !mDriver.direction && mMoonCity.Rover(mDriver.vehicle).CanExit() ? 262144u : 0u)
+        | (Driving() && mDriver.exitWarning>mClock ? 524288u : 0u);
     if (mView==View::Walk) {
         const auto contact=CurrentFootContact();
         const unsigned surface=contact.Primary();
@@ -4184,6 +4203,7 @@ void D3DApp::Draw() {
     }
     UpdateLocalWeather(effectsDt, airless, clearance, localWind, faceX, faceY, faceZ);
     UpdateWorldSound(dt);
+    UpdateShuttleTwin(dt, faceX, faceY, faceZ);
     UpdateCityFrame(faceX,faceY,faceZ,view*proj);
     const bool forestCityActive=mConstants->cityLandGrid.w>0.5f;
     if (mForestErosionMode!=mErosionMode || forestCityActive!=mForestCityActive) {
@@ -4193,8 +4213,8 @@ void D3DApp::Draw() {
     }
     mConstants->forest=mForestCache.Update(up,bodyRadius,
         earthDetailed && mPlanetFoliage.Enabled() && !mSettings.noPlants && clearance<1800.0);
-    UpdateShuttleTwin(dt, faceX, faceY, faceZ);
-    UpdateMoonDomes(dt, faceX, faceY, faceZ);
+    const auto& padBody=celestialBodies[MoonCityBody];
+    UpdateMoonDomes(dt, faceX, faceY, faceZ, {padBody.toSun.x,padBody.toSun.y,padBody.toSun.z}, padBody.sunlight);
     {
         const double charDt = !mCine.empty() ? 1.0 / mCineFps : mSettings.Automated() ? 1.0 / 60.0 : dt;
         XMFLOAT3 sunFace;
@@ -4277,7 +4297,10 @@ void D3DApp::Draw() {
     }
     // 2-cascade planet-locked texel-snapped shadow map for local foliage & boulders (Komorebi dappled sunlight).
     const double sunElevCam = Dot(up, Normalize(mSunDir));
-    const bool foliageShadowActive = earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 140.0 && sunElevCam > 0.015;
+    // On airless ground only nearby stones cast, into the first cascade.
+    const UINT shadowCascades = airless ? 1u : 2u;
+    const bool foliageShadowActive = surfaceDetailed && !mWireframe && mDiagnosticView == 0.0f
+        && clearance < (airless ? 44.0 : 140.0) && sunElevCam > 0.015;
     {
         constexpr double spans[2] = { 42.0, 220.0 };
         constexpr double fwdBias[2] = { 12.0, 32.0 };
@@ -4291,14 +4314,14 @@ void D3DApp::Draw() {
             if (Length(horizFwdP) > 1e-4) horizFwdP = Normalize(horizFwdP); else horizFwdP = {};
             const XMVECTOR sFace = XMVector3Normalize(toLocal(sunP));
             const XMVECTOR upFace = XMVector3Normalize(toLocal(lightUpP));
-            for (UINT c = 0; c < 2; ++c) {
+            for (UINT c = 0; c < shadowCascades; ++c) {
                 const double texel = spans[c] / double(FoliageShadowSize);
-                const Vec3d rawCenterP = mCamPos + horizFwdP * fwdBias[c];
+                const Vec3d rawCenterP = bodyCamera + horizFwdP * fwdBias[c];
                 const double uSnap = std::floor(Dot(rawCenterP, lightRightP) / texel + 0.5) * texel;
                 const double vSnap = std::floor(Dot(rawCenterP, lightUpP) / texel + 0.5) * texel;
                 const double wOrig = Dot(rawCenterP, sunP);
                 const Vec3d snappedP = lightRightP * uSnap + lightUpP * vSnap + sunP * wOrig;
-                const XMVECTOR centerFace = toLocal(snappedP - mCamPos);
+                const XMVECTOR centerFace = toLocal(snappedP - bodyCamera);
                 const XMVECTOR eye = XMVectorAdd(centerFace, XMVectorScale(sFace, float(depthHalf[c])));
                 const XMMATRIX m = XMMatrixLookToLH(eye, XMVectorNegate(sFace), upFace)
                     * XMMatrixOrthographicLH(float(spans[c]), float(spans[c]), 0.5f, float(2.0 * depthHalf[c]));
@@ -4876,7 +4899,8 @@ void D3DApp::Draw() {
     }
     placement.pixelAngle = 2.0f * std::tan(fovY * 0.5f) / float(mClientHeight);
     placement.flags = (mSettings.objectPop ? 1u : 0u) | (mSettings.objectCensus && mSettings.batch ? 2u : 0u)
-                    | (mGrassReview == GrassReview::Meadow || mGrassReview == GrassReview::Surface ? 4u : 0u);
+                    | (mGrassReview == GrassReview::Meadow || mGrassReview == GrassReview::Surface ? 4u : 0u)
+                    | (readBoulders ? ROVER_ROCK_FLAG : 0u);
     const double plantReach = 0.5 * PlanetPlantWindow * 32.0; // the plants' windows' half width (m): tiles of 32 m
     const double reach = 2.0 * plantReach / bodyRadius;
     for (int axis = 0; axis < 3; ++axis) {
@@ -5011,7 +5035,11 @@ void D3DApp::Draw() {
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectCounters.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectDispatch.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST) };
     mCommandList->ResourceBarrier(2, countersToReset);
-    mCommandList->CopyBufferRegion(mObjectCounters.Get(), 0, mObjectCountersReset.Get(), 0, ObjectCounters * sizeof(UINT));
+    // The following dispatch reset starts with zero. Reuse that word as
+    // the rock count when driving, leaving normal object traffic unchanged.
+    static_assert(ObjectCounters == ROVER_ROCK_COUNT, "Rover count must follow object counters");
+    mCommandList->CopyBufferRegion(mObjectCounters.Get(), 0, mObjectCountersReset.Get(), 0,
+        (ObjectCounters + UINT(readBoulders)) * sizeof(UINT));
     mCommandList->CopyBufferRegion(mObjectDispatch.Get(), 0, mObjectCountersReset.Get(), ObjectCounters * sizeof(UINT), 4 * sizeof(UINT));
     const CD3DX12_RESOURCE_BARRIER objectsToWrite[4] = {
         CD3DX12_RESOURCE_BARRIER::Transition(mObjectCounters.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
@@ -5181,7 +5209,8 @@ void D3DApp::Draw() {
             D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE);
         mCommandList->ResourceBarrier(1, &countersClean);
     }
-    mCommandList->CopyBufferRegion(mObjectReadback.Get(), 0, mObjectCounters.Get(), 0, ObjectCounters * sizeof(UINT));
+    mCommandList->CopyBufferRegion(mObjectReadback.Get(), 0, mObjectCounters.Get(), 0,
+        (readBoulders ? ROVER_ROCK_END : ObjectCounters) * sizeof(UINT));
     if (mObjectInstancesReadback)
         mCommandList->CopyBufferRegion(mObjectInstancesReadback.Get(), 0, mObjectInstances.Get(), 0, sizeof(ObjectInstance) * ObjectCapacity);
     endQuery(8);
@@ -5224,13 +5253,13 @@ void D3DApp::Draw() {
         const CD3DX12_VIEWPORT shadowVp(0.0f, 0.0f, float(FoliageShadowSize), float(FoliageShadowSize));
         const CD3DX12_RECT shadowSc(0, 0, LONG(FoliageShadowSize), LONG(FoliageShadowSize));
         const UINT dsvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-        for (UINT cascade = 0; cascade < 2; ++cascade) {
+        for (UINT cascade = 0; cascade < shadowCascades; ++cascade) {
             const CD3DX12_CPU_DESCRIPTOR_HANDLE cascadeDsv(mFoliageShadowDsvHeap->GetCPUDescriptorHandleForHeapStart(), cascade, dsvStep);
             mCommandList->ClearDepthStencilView(cascadeDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
             mCommandList->OMSetRenderTargets(0, nullptr, FALSE, &cascadeDsv);
             mCommandList->RSSetViewports(1, &shadowVp);
             mCommandList->RSSetScissorRects(1, &shadowSc);
-            if (mPlanetFoliage.Enabled() && mRanPlantPlacement)
+            if (earthDetailed && mPlanetFoliage.Enabled() && mRanPlantPlacement)
                 mPlanetFoliage.DrawShadows(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), cascade);
             if (cascade == 0) subStamp(70);
             // Geological 3D rock formations cast shadows into BOTH cascades (0..120 m); small rocks/deadwood cast in cascade 0 only.
@@ -5240,21 +5269,26 @@ void D3DApp::Draw() {
             mCommandList->SetGraphicsRoot32BitConstants(16, 4, cascadeConsts, 0);
             mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             mCommandList->IASetIndexBuffer(&mShapeIndexView);
-            mCommandList->SetPipelineState(mOutcropShadowPSO.Get());
-            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * OutcropBase);
-            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mOutcropShapeOffset);
-            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), OutcropArguments * sizeof(UINT), nullptr, 0);
-            if (cascade != 0) { subStamp(41); continue; }
+            if (earthDetailed) {
+                mCommandList->SetPipelineState(mOutcropShadowPSO.Get());
+                mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * OutcropBase);
+                mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mOutcropShapeOffset);
+                mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), OutcropArguments * sizeof(UINT), nullptr, 0);
+            }
+            if (cascade != 0) continue;
             mCommandList->SetPipelineState(mObjectShadowPSO.Get());
             mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress());
             mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress());
             mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), 0, nullptr, 0);
-            mCommandList->SetPipelineState(mDeadwoodShadowPSO.Get());
-            mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * DeadwoodBase);
-            mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mDeadwoodShapeOffset);
-            mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), DeadwoodArguments * sizeof(UINT), nullptr, 0);
+            if (earthDetailed) {
+                mCommandList->SetPipelineState(mDeadwoodShadowPSO.Get());
+                mCommandList->SetGraphicsRootShaderResourceView(1, mObjectInstances->GetGPUVirtualAddress() + sizeof(ObjectInstance) * DeadwoodBase);
+                mCommandList->SetGraphicsRootShaderResourceView(6, mShapeVertices->GetGPUVirtualAddress() + mDeadwoodShapeOffset);
+                mCommandList->ExecuteIndirect(mObjectCommandSignature.Get(), 1, mObjectCounters.Get(), DeadwoodArguments * sizeof(UINT), nullptr, 0);
+            }
             subStamp(40);
         }
+        subStamp(41);
         const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(mFoliageShadowMap.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shadowRead);
         mCommandList->ResourceBarrier(1, &toRead);
     } else { subStamp(70); subStamp(40); subStamp(41); }
@@ -5303,6 +5337,11 @@ void D3DApp::Draw() {
         mCommandList->SetGraphicsRootDescriptorTable(10, mShip.SunPairSrv());
         mCommandList->SetGraphicsRootDescriptorTable(11, GpuDescriptor(TectonicSrv));
         mCommandList->SetGraphicsRootDescriptorTable(13,shadowCity.Ready()?shadowCity.ShadowSrv():mShip.SunMapSrv());
+        if(airless && !patches){
+            const bool localBank=mActiveMoon==int(MoonCityBody) && mMoonCity.Visible();
+            mCommandList->SetGraphicsRootDescriptorTable(19,localBank?mMoonCity.NearShadowSrv():mShip.SunMapSrv());
+            mCommandList->SetGraphicsRootConstantBufferView(20,localBank?mMoonCity.FrameAddress():mConstantBuffer->GetGPUVirtualAddress());
+        }
         mCommandList->SetGraphicsRootDescriptorTable(14,mCharacters.ShadowSrv());
         mCommandList->SetGraphicsRootDescriptorTable(15,GpuDescriptor(FoliageShadowSrv));
         mCommandList->SetGraphicsRootShaderResourceView(17, mFaceSplinePos->GetGPUVirtualAddress());
@@ -6221,6 +6260,8 @@ void D3DApp::Draw() {
     cur.batchReset = !mBatch.empty() && mBatchFrame == 1;
     cur.batchSample = !mBatch.empty() && mBatchFrame > BatchSettle + mSettings.foliageWarm;
     cur.worldPending = worldQueued;
+    cur.readBoulders = readBoulders;
+    cur.boulderCamera = bodyCamera;
     cur.worldProbePos = mWorldProbePos;
     cur.worldProbeWeatherTime = mWorldProbeWeatherTime;
     std::copy_n(cpuMarks, 4, cur.cpuMarks);
@@ -6327,9 +6368,12 @@ void D3DApp::ReadGpuTimes(UINT slot) {
     CD3DX12_RANGE noWrite(0, 0);
     mTimestampBuffers[slot]->Unmap(0, &noWrite);
     UINT* counters = nullptr;
-    CD3DX12_RANGE countersRange(0, ObjectCounters * sizeof(UINT));
+    const auto& meta = mSlots[slot];
+    const bool rocks = meta.readBoulders && (Driving() || mSurfacePilot.Uncrewed()) && meta.teleportGen == mTeleportGen;
+    CD3DX12_RANGE countersRange(0, (rocks ? ROVER_ROCK_END : ObjectCounters) * sizeof(UINT));
     if (SUCCEEDED(mObjectReadbacks[slot]->Map(0, &countersRange, reinterpret_cast<void**>(&counters)))) {
         std::copy(counters, counters + ObjectCounters, mObjectStats);
+        if (rocks) ReadRoverBoulders(counters, meta.boulderCamera);
         mObjectReadbacks[slot]->Unmap(0, &noWrite);
     }
 }
@@ -6406,7 +6450,10 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
     if (!TemporalAA()) wcscat_s(title, L" | sans lissage (T)");
     if (mView == View::Walk) {
         wchar_t walk[256];
-        if (mWeapon.Ready() && mWeaponState.IsEquipped()) {
+        if (Driving()) {
+            swprintf_s(walk,L" | Rover %+.1f km/h | Fl\u00e8ches : conduite | Espace : frein | Tab : vue | E : descendre",
+                       mMoonCity.Rover(mDriver.vehicle).speed*3.6);
+        } else if (mWeapon.Ready() && mWeaponState.IsEquipped()) {
             swprintf_s(walk,L" | marche %.2f m/s | pistolet EM %d/%d (clic G : tir, clic D : vis\u00e9e, R : recharger, molette/2/X : ranger) | J : vaisseau | 0 : %s le casque",
                        Length(mWalkVelocity), mWeaponState.ammo, EmPistol::MaxAmmo, mHelmetWorn?L"retirer":L"mettre");
         } else if (mWeapon.Ready()) {
@@ -6680,7 +6727,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if ((msg>=WM_MOUSEFIRST && msg<=WM_MOUSELAST) ||
             (msg==WM_KEYDOWN && (wParam<VK_F1 || wParam>VK_F12))) return 0;
     }
-    const bool walkWeaponInput = (mView == View::Walk) && mMouseHeld && !mSeated && mSeatBlend == 0.0
+    const bool walkWeaponInput = (mView == View::Walk) && !Driving() && mMouseHeld && !mSeated && mSeatBlend == 0.0
         && !mTransfer.active && !mTransportMenu && !mComputerOpen && mCine.empty() && !mSettings.Automated();
     switch (msg) {
     case WM_LBUTTONDOWN:
@@ -6696,6 +6743,9 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (!mSettings.Automated() && !mMouseHeld) {
             if (TransportPanelClick(GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam))) return 0;
             const int s=std::min(std::max(int(mClientWidth/640),1),3), x=GET_X_LPARAM(lParam), y=GET_Y_LPARAM(lParam);
+            if (x>=224*s && x<326*s && y>=35*s && y<56*s && !mFlightTake.Connected()) {
+                OpenComputer(true); return 0;
+            }
             if (y>=12*s && y<33*s) {
                 if (x>=12*s && x<114*s) { ToggleWalking(); return 0; }
                 if (x>=118*s && x<220*s) { ToggleAudio(); return 0; }
@@ -6861,6 +6911,14 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (wParam == '9') for (TrafficFlight& flight : mTraffic) if (flight.keyed && flight.begun < 0) flight.begun = mTrafficClock;
+        if (Driving() && wParam == VK_TAB) {
+            ToggleRoverCamera();
+            return 0;
+        }
+        if (Driving() && !mDriver.direction && wParam=='R') {
+            mDriver.yaw=0; mDriver.pitch=-.255;
+            return 0;
+        }
         if (wParam == 'J') ToggleWalking();
         if (wParam == 'Y') ToggleAudio();
         if (wParam == VK_RETURN) RequestRadio();
@@ -7339,7 +7397,7 @@ bool D3DApp::DomeBlockingTakeoff() {
     return false;
 }
 
-void D3DApp::UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ) {
+void D3DApp::UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ, const Vec3d& sun, double flux) {
     auto toLocal = [&](const Vec3d& p) { return XMVectorSet(float(Dot(p, faceX)), float(Dot(p, faceY)), float(Dot(p, faceZ)), 0.0f); };
     mWeaponDomeTargets.clear();
     const bool audioLive = mAudioReady && (!mSettings.Automated() || mFlightAudio);
@@ -7469,7 +7527,17 @@ void D3DApp::UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, c
         XMStoreFloat4(&dome.centre, toLocal(pad.worldCentre - mCamPos)); dome.centre.w = float(pad.spec[3]);
         XMStoreFloat4(&dome.up, toLocal(up)); dome.up.w = float(eased);
         XMStoreFloat4(&dome.axis, toLocal(east * std::cos(turn) + north * std::sin(turn))); dome.axis.w = float(std::fmod(mClock, 3600.0));
-        dome.sun = mConstants->lightDir; dome.sun.w = float(pad.footAboveDeck);
+        XMStoreFloat4(&dome.sun, toLocal(sun)); dome.sun.w = float(pad.footAboveDeck);
+        // Same visible solar disc as PortLighting, once per moving shell.
+        const double cut=std::max(-1.,std::min(1.,-Dot(sun,up)/.004675));
+        const double disc=(std::acos(cut)-cut*std::sqrt(1.-cut*cut))/XM_PI;
+        // The pad has its own root signature. Supply the same planetshine
+        // term as the airless incident meter for its lamps and reflections.
+        const auto towardPlanet=Normalize(mCamPos)*(-1.);
+        const double ratio=PlanetRadius/std::max(PlanetRadius,Length(mCamPos));
+        const double bounce=.105*ratio*ratio*Celestial::Phase(-Dot(towardPlanet,mSunDir))
+                           *std::max(0.,Dot(up,towardPlanet));
+        dome.irradiance = {float(flux*disc),float(bounce),0,0};
         dome.state = { float(motionDir), float(pressure), float(pad.open), float(ventPlume) };
     }
 }

@@ -4,6 +4,7 @@
 #include "Atmosphere.hlsli"
 #include "CanopyLighting.hlsli"
 #include "ObserverExposure.hlsli"
+#include "IncidentMeter.hlsli"
 // Empty sky participates in local adaptation only as it becomes bright enough to meter.
 float LocalMeterWeight(float depth, float stops) {
     return depth != 0.0 ? 1.0 : smoothstep(-8.0, -4.0, stops);
@@ -43,15 +44,13 @@ float Exposure()
         observer=ObserverExposure(dot(daylight,CELESTIAL_LUMA),dot(sheltered,CELESTIAL_LUMA),dot(camVertical.xyz,lightDir.xyz));
     }
     const float illuminance=max(dot(daylight,CELESTIAL_LUMA),NIGHT_IRRADIANCE);
-    const float adaptationLuminance=illuminance*(126000.0/PI)*.18/PI;
-    const float key=(1.03-2.0/(2.0+log10(adaptationLuminance+1.0)))/.69;
-    return observer*exp2(compensation)*PI/illuminance*min(key,1.0);
+    return observer*exp2(compensation)*IncidentExposure(illuminance);
 }
 
 // Dimmable instruments follow the same world illumination as the observer; external beacons keep their flux.
 float NightInstrumentGain() {
     const float3 vertical=erosionMode.w!=0u?-normalize(celestialPosition[max(erosionMode.w,1u)-1].xyz):camVertical.xyz;
     const float night=1.0-smoothstep(-.02,.03,dot(vertical,lightDir.xyz));
-    return lerp(1.0,min(1.0,2.0/max(Exposure(),1.0)),night);
+    return lerp(1.0,PracticalGain(Exposure()),night);
 }
 #endif

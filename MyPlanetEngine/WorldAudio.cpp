@@ -1,4 +1,5 @@
 #include "WorldAudio.h"
+#include "RoverDynamics.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -272,6 +273,25 @@ void WorldAudio::Initialize(const std::wstring& directory) {
         }
     }
     mDomeDrive.frames = unsigned(mDomeDrive.pcm.size());
+
+    // The pawl releases before the carriage moves. On closing, the stop
+    // excites the heavier frame first and the catch engages a moment later.
+    for(unsigned clip:{RoverUnlock,RoverLock}) {
+        auto& pcm=mClips[clip].samples;
+        pcm.assign(Rate/5,0.f);
+        const bool latch=clip==RoverLock;
+        float grit=0;
+        const float k=Coefficient(2400);
+        for(unsigned i=0;i<pcm.size();++i) {
+            const float t=float(i)/Rate;
+            const float stop=t-(latch?0.f:.026f), pawl=t-(latch?.047f:0.f);
+            grit+=k*(initNoise()-grit);
+            if(stop>=0) pcm[i]=(latch?.31f:.14f)*std::exp(-36*stop)*
+                (std::sin(2*Pi*104*stop)+.46f*std::sin(2*Pi*291*stop)+.56f*grit);
+            if(pawl>=0) pcm[i]+=.23f*std::exp(-99*pawl)*
+                (std::sin(2*Pi*519*pawl)+.42f*std::sin(2*Pi*1381*pawl)+.90f*grit);
+        }
+    }
 }
 
 bool WorldAudio::Push(const Event& e) {
@@ -284,6 +304,9 @@ bool WorldAudio::Push(const Event& e) {
 
 void WorldAudio::Reset() {
     mLastUpdate=0;
+    mAccess={};
+    mSeated=false;
+    mSlideRate=0;
     mEpoch.fetch_add(1);
     mBirdWait=2; mFrogWait=4;
 }
@@ -473,6 +496,69 @@ void WorldAudio::SynthesizeLayer(Layer id,Stem& stem) {
     for(float& sample:stem.pcm) sample*=gain;
 }
 
+// Game thread. Follow actual door travel in both directions. The pilot's
+// progress crosses each support once, independently of the render cadence.
+void WorldSound::SetRover(const RoverDynamics& rover,float effort,bool chase) {
+    // Both views retain the seat feed. There is no wheel-to-air path in vacuum.
+    roverSeat=chase?.48f:1.f;
+    roverScout=rover.scout;
+    roverLoad=std::max(-1.f,std::min(1.f,effort));
+    roverShock=Clamp(float(rover.shock));
+    roverSpeed=0;
+    roverContact[0]=roverContact[1]=roverScrub[0]=roverScrub[1]=0;
+    roverTravel={};
+    const float weight=2.f/rover.WheelCount();
+    for(unsigned i=0;i<rover.wheels.size();++i) {
+        if(!rover.HasAxle(i/2))continue;
+        const auto& w=rover.wheels[i];
+        const float support=w.travel<=-RoverDynamics::Travel?0.f:weight*Clamp(float(w.load));
+        roverTravel[i]=float(w.travel);
+        roverSpeed+=.5f*weight*float(std::abs(w.angularSpeed)*RoverDynamics::WheelRadius);
+        roverContact[i%2]+=support;
+        roverScrub[i%2]+=support*Clamp(float(std::abs(w.slip))/.72f);
+    }
+}
+
+void WorldAudio::UpdateRoverAccess(const WorldSound& s,float dt) {
+    const float door=Clamp(s.roverDoor), board=Clamp(s.roverBoard);
+    float rate=0;
+    if(s.roverAccess && mAccess.active && dt>0) {
+        rate=Clamp(.44f*std::abs(door-mAccess.door)/dt);
+        auto latch=[&](unsigned clip,float gain,float pitch){
+            Event e;
+            e.clip=clip; e.epoch=mEpoch.load(); e.ship=e.directOnly=true;
+            e.pan=-.08f-.20f*board; e.gain=gain*(.73f+.27f*board);
+            e.cutoff=1600+1400*board; e.pitch=pitch;
+            Push(e);
+        };
+        if(mAccess.door<=.002f && door>.002f) latch(RoverUnlock,.62f,1.f);
+        if(mAccess.door<.995f && door>=.995f) latch(RoverLock,.23f,.84f);
+        if(mAccess.door>.002f && door<=.002f) latch(RoverLock,.65f,1.f);
+        auto crossed=[&](float at){ return (mAccess.board<at)!=(board<at); };
+        for(float at:{.32f,.44f,.57f})
+            if(crossed(at)) Step(FootContact(FootDeck::Metal,.89f),.80f);
+        if(crossed(.74f)) Step(FootContact(FootDeck::Soft,.94f),board>mAccess.board?.68f:.31f);
+        if(crossed(.88f)) latch(RoverUnlock,.14f,.78f);
+    }
+    mAccess={door,board,s.roverAccess};
+    mSlideRate.store(rate,std::memory_order_relaxed);
+
+    // Damper travel is measured independently on each side. Suppress the
+    // first sample after boarding, a teleport or a change of focus.
+    const bool seated=s.roverSeat>0 && !s.roverAccess;
+    for(unsigned side=0;side<2;++side){
+        float velocity=0;
+        if(seated && mSeated && dt>0)
+            for(unsigned i=side;i<s.roverTravel.size();i+=2)
+                velocity=std::max(velocity,std::abs(s.roverTravel[i]-mLastTravel[i])/dt);
+        mSide[side].stroke.store(Clamp((velocity-.035f)/.92f),std::memory_order_relaxed);
+        mSide[side].contact.store(s.roverContact[side],std::memory_order_relaxed);
+        mSide[side].scrub.store(s.roverScrub[side],std::memory_order_relaxed);
+    }
+    mSeated=seated;
+    mLastTravel=s.roverTravel;
+}
+
 void WorldAudio::UpdateImmersion(const WorldSound& s) {
     const bool cabin=s.listener==SoundListener::Cockpit, helmet=s.listener==SoundListener::Helmet;
     const bool flying=cabin || s.listener==SoundListener::Chase;
@@ -489,19 +575,111 @@ void WorldAudio::UpdateImmersion(const WorldSound& s) {
         stem.filterTarget.store(Coefficient(hz),std::memory_order_relaxed);
     };
     // The Navigator retains its resonant drive. Every cockpit has the same airflow, entry and cabin vocabulary.
-    drive(Reactor,(s.navigator?0.0f:engine)*coupling,0.86f+0.23f*engine,cabin?1300.0f:14000.0f);
-    drive(Cabin,cabin?1.0f:0.0f,1.0f,10500.0f);
+    const float seat=s.roverSeat*(s.roverAccess?Clamp(4.f*(s.roverBoard-.65f)):1.f);
+    if(seat>0){
+        // Magnetic turbulence and circulation use the resident recordings.
+        // The small sealed cab has a faster, quieter fan than the shuttle.
+        const float run=Clamp(s.roverSpeed/float(RoverDynamics::MaxForward(s.roverScout)));
+        const float power=Clamp(s.roverLoad);
+        drive(Cabin,.46f*seat,s.roverScout?1.16f:1.04f,2100.f);
+        drive(Reactor,seat*(.36f*power+.12f*run),.62f+.67f*run+(s.roverScout?.13f:0.f),640.f+450.f*run);
+    }else{
+        drive(Reactor,(s.navigator?0.0f:engine)*coupling,0.86f+0.23f*engine,cabin?1300.0f:14000.0f);
+        drive(Cabin,cabin?1.0f:0.0f,1.0f,10500.0f);
+    }
     drive(Airflow,flow*(cabin?.50f:1.0f),.89f+.16f*flow,cabin?2100.0f:14000.0f);
     drive(Entry,heat*(cabin?.73f:1.0f),.94f+.11f*heat,cabin?3100.0f:13000.0f);
     const float room=Clamp(s.enclosure);
     drive(Foliage,Clamp(s.leaves)*Clamp(s.presence)*(cabin?.23f:helmet?.70f:1.0f)*(1-.86f*room),1.0f,
         1100.f+((cabin?1800.0f:helmet?5900.0f:14500.0f)-1100.f)*(1-room));
     drive(Breath,helmet?.48f+.52f*exertion:0.0f,1.0f+.32f*exertion,9000.0f);
+    mAxleSpeed.store(s.roverSpeed,std::memory_order_relaxed);
+    mImpact.store(Clamp(s.roverShock),std::memory_order_relaxed);
+    mMotorLoad.store(s.roverLoad,std::memory_order_relaxed);
+    mSeat.store(seat,std::memory_order_relaxed);
+    mScout.store(s.roverScout,std::memory_order_relaxed);
     mDomeDriveTarget.store(Clamp(s.domeDrive),std::memory_order_relaxed);
     mDomeAirTarget.store(Clamp(s.domeAir),std::memory_order_relaxed);
     mDomeStructTarget.store(Clamp(s.domeStructure),std::memory_order_relaxed);
     for (int j=0;j<3;++j) mDomePos[j].store(s.domePosition[j],std::memory_order_relaxed);
     mListener.store(s.listener);
+}
+
+// The audio thread interpolates physical targets over the block. The LVR-04
+// has a shorter final drive and a lighter, brighter frame. The 36 tread shoes
+// per revolution stay tied to measured hub spin on both chassis.
+void WorldAudio::RenderRover(float* stereo,unsigned frames,bool alive,float ship) {
+    auto& a=mDrive;
+    const float seat=alive?mSeat.load():0, slide=alive?mSlideRate.load():0;
+    if(!seat && !slide && a.seat<.0001f && a.slide<.0001f)return;
+    const bool scout=mScout.load();
+    const float speed=alive?mAxleSpeed.load():0, load=alive?mMotorLoad.load():0;
+    const float impact=alive?mImpact.load():0;
+    const float tyre=Coefficient(scout?440.f:345.f), frame=Coefficient(52), grit=Coefficient(1680);
+    const float motorPoles=scout?87.f:69.f, meshTeeth=scout?223.f:172.f;
+    const float ratedSpeed=float(RoverDynamics::MaxForward(scout));
+    float support[2], scrub[2], stroke[2];
+    for(unsigned c=0;c<2;++c){
+        support[c]=mSide[c].contact.load();
+        scrub[c]=mSide[c].scrub.load();
+        stroke[c]=mSide[c].stroke.load();
+    }
+    auto random=[&](){
+        a.seed=1664525u*a.seed+1013904223u;
+        return float(a.seed>>8)/16777216.f;
+    };
+    auto wave=[](float& phase,float step){
+        phase+=step;
+        if(phase>2*Pi)phase-=2*Pi;
+        return std::sin(phase);
+    };
+    for(unsigned i=0;i<frames;++i){
+        a.speed+=(speed-a.speed)*.00072f;
+        a.load+=(load-a.load)*.00047f;
+        a.seat+=(seat-a.seat)*.00095f;
+        a.shock+=(impact-a.shock)*.009f;
+        const float run=Clamp(a.speed/ratedSpeed), motion=Clamp(a.speed*1.35f);
+        const float power=Clamp(a.load), regen=Clamp(-a.load);
+        const float step=a.speed/(float(RoverDynamics::WheelRadius)*Rate);
+        const float tread=wave(a.tread,step*36);
+        const float motor=wave(a.motor,step*motorPoles);
+        const float gear=wave(a.gear,step*meshTeeth);
+        const float ring=wave(a.ring,2*Pi*((scout?73.f:56.f)+18.f*a.shock)/Rate);
+        const float drive=motion*(motor*(.009f+.027f*power+.016f*regen)
+                        +gear*(.004f+.009f*power+.016f*regen)*(1.f+.17f*motor));
+        float wheels[2], rumble=0;
+        for(unsigned c=0;c<2;++c){
+            auto& w=a.side[c];
+            w.contact+=(support[c]-w.contact)*.0015f;
+            w.scrub+=(scrub[c]-w.scrub)*.0008f;
+            w.stroke+=(stroke[c]-w.stroke)*(stroke[c]>w.stroke?.006f:.00032f);
+            const float noise=2*random()-1.f;
+            w.grit+=(noise-w.grit)*grit;
+            w.tyre+=(w.grit-w.tyre)*tyre;
+            w.frame+=(w.tyre-w.frame)*frame;
+            const float road=w.tyre-w.frame, fine=w.grit-w.tyre;
+            rumble+=.5f*road;
+            // Small grains strike at uneven distances. Loss of wheel load
+            // removes the regolith path but preserves motor spin in flight.
+            w.pebble*=.997f;
+            if(random()<a.speed*w.contact*3.2f/Rate)w.pebble=.18f+.53f*random();
+            wheels[c]=w.contact*motion*(.42f+.57f*run)*((.67f+.11f*tread)*road+.061f*fine)
+                     +(.19f*w.scrub+w.pebble)*fine
+                     +w.stroke*(.39f*road+.10f*fine+.031f*ring);
+        }
+        const float common=drive+a.shock*(.14f*ring+.80f*rumble);
+        const float gain=ship*a.seat;
+        stereo[2*i]+=gain*(common+.83f*wheels[0]+.28f*wheels[1]);
+        stereo[2*i+1]+=gain*(common+.83f*wheels[1]+.28f*wheels[0]);
+        // Port door carriage. It can be moving before the pilot takes a seat.
+        if(slide>0 || a.slide>.0001f) {
+            a.slide+=(slide-a.slide)*.00091f;
+            const float servo=wave(a.rotor,2*Pi*(73.f+115.f*a.slide)/Rate);
+            const float track=ship*a.slide*(.012f*servo+.005f*std::sin(4*a.rotor)+.21f*rumble);
+            stereo[2*i]+=track;
+            stereo[2*i+1]+=.79f*track;
+        }
+    }
 }
 
 void WorldAudio::RenderImmersion(float* stereo,unsigned frames,bool alive,unsigned epoch) {
@@ -510,6 +688,7 @@ void WorldAudio::RenderImmersion(float* stereo,unsigned frames,bool alive,unsign
         mRadioPlaying=false;
         mRadioDuck=0;
         for(auto& stem:mStem) { stem.level=0; stem.low[0]=stem.low[1]=0; stem.cursor=0; }
+        mDrive={};
         mDomeDrive.level=0; mDomeDrive.low[0]=mDomeDrive.low[1]=0; mDomeDrive.cursor=0;
     }
     const float ship=mShipMix.load(), ambience=mAmbienceMix.load();
@@ -536,6 +715,7 @@ void WorldAudio::RenderImmersion(float* stereo,unsigned frames,bool alive,unsign
             if(stem.cursor>=stem.frames) stem.cursor-=stem.frames;
         }
     }
+    RenderRover(stereo,frames,alive,ship);
     const SoundListener listener=mListener.load();
     const unsigned request=mRadioRequest.exchange(0);
     const bool receiver=alive && HasRadio(listener);
@@ -605,6 +785,7 @@ void WorldAudio::Update(const WorldSound& s,float dt) {
     const float gustNorm=Clamp(s.windGust-0.5f);
     const float fields[TargetCount]={s.wind,s.rain,s.snow,s.snowDryness,s.snowCover,gustNorm,s.surfaceSand,s.surfaceSnow,s.downwash,s.surf,s.insects,s.presence,insulation,s.overhead,s.enclosure};
     for (unsigned i=0;i<TargetCount;++i) mTarget[i]=Clamp(fields[i]);
+    UpdateRoverAccess(s,dt);
     UpdateImmersion(s);
     for (int i=0;i<3;++i) { mPosition[i]=s.position[i]; mRight[i]=s.right[i]; mForward[i]=s.forward[i]; }
     mLastUpdate=GetTickCount64();
@@ -707,14 +888,14 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
         // Sound reaches the listener after its flight time; a new voice waits for its first wavefront.
         if (!v.placed) {
             v.placed=true;
-            v.cursor=(v.event.ship || v.event.weaponAir) ? -double(distance)/343.0*Rate : 0;
+            v.cursor=(!v.event.directOnly && (v.event.ship || v.event.weaponAir)) ? -double(distance)/343.0*Rate : 0;
         }
         const bool thunder=v.event.clip==Thunder;
         const float reference=thunder?1500.0f:12.0f;
         const float absorption=thunder?0.0015f:0.015f;
         float gain=v.event.gain*(v.event.foot?stepMix:ambienceMix*reference/std::max(distance,reference)*mLevel[Presence]);
         float cutoff=v.event.foot?v.event.cutoff:std::min(v.event.cutoff,12000.0f/(1+distance*absorption))*(front<0?0.65f:1.0f);
-        if (v.event.ship) {
+        if (v.event.ship && !v.event.directOnly) {
             // The pilot hears the own ship through its frame, in vacuum too. Outside, air carries and darkens it.
             v.direct=cockpit && distance<40;
             if (v.direct) { v.cursor=std::max(v.cursor,0.0); pan*=0.25f; gain=v.event.gain*shipMix; cutoff=4200; }
@@ -723,10 +904,10 @@ void WorldAudio::Render(float* stereo,unsigned frames) {
                 cutoff=16000.0f/(1+distance*0.0025f)*(front<0?0.7f:1.0f);
             }
         } else if (v.event.directOnly) {
-            // Structure-borne mechanical kick, slide cycle, recharge whine & foley travel through hands/suit even in vacuum.
+            // Mechanical events travel through the hands or suit even in vacuum.
             v.direct=true;
             v.cursor=std::max(v.cursor,0.0);
-            gain=v.event.gain*weaponMix;
+            gain=v.event.gain*(v.event.ship?shipMix:weaponMix);
             cutoff=helmet ? std::min(v.event.cutoff, 8400.0f) : v.event.cutoff;
         } else if (v.event.weaponAir) {
             // Exterior EM discharge snap, supersonic crack & distant impacts travel in air and vanish in vacuum.

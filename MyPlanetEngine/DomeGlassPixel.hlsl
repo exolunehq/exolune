@@ -59,7 +59,7 @@ float4 PSMain(DomePoint input) : SV_TARGET
     {
         float glazed;
         const float shade = FrameShadow(input.pos - pivot, toSun, glazed);
-        return float4(0.0, 0.0, 0.0, (1.0 - 0.90 * shade) * (1.0 - 0.07 * glazed));
+        return float4(0.0, 0.0, 0.0, lerp(1, (1.0 - 0.90 * shade) * (1.0 - 0.07 * glazed), saturate(irradiance.x)));
     }
 
     if (domePart == DOME_PLUME)
@@ -93,7 +93,7 @@ float4 PSMain(DomePoint input) : SV_TARGET
                                 + float3(1.00, 0.97, 0.92) * (1.65 * forwardScatter);
         // Subtle warm pad-light glow right near the seam lip.
         const float3 lipGlow = float3(0.95, 0.82, 0.62) * 0.14 * (1.0 - uOut);
-        return float4((vaporLight + lipGlow) * density, 1.0 - density);
+        return float4((vaporLight * irradiance.x + lipGlow * PadGain()) * density, 1.0 - density);
     }
 
     // DOME_GLASS: multi-coated sapphire aerospace glazing + dark anodized geodesic diagrid mullions & node gussets.
@@ -123,14 +123,14 @@ float4 PSMain(DomePoint input) : SV_TARGET
     const float3 r = reflect(-v, facing);
     const float muS = saturate(dot(u, toSun));
     const float rs = saturate(dot(r, toSun));
-    const float3 ground = DOME_REGOLITH * (0.18 + 1.05 * muS);
+    const float3 ground = DOME_REGOLITH * (irradiance.x * 1.23 * muS);
 
     // Horizon reflection: sunlit regolith below, deep space + subtle starlight/pad glow above.
     const float height = dot(input.pos - centre.xyz, u);
     const float groundMask = smoothstep(0.04, -0.14, dot(r, u));
     const float3 spaceTint = float3(0.016, 0.028, 0.046) * (0.6 + 0.4 * saturate(dot(r, u)));
     const float3 interiorSheen = float3(1.00, 0.78, 0.48) * 0.042 * smoothstep(8.5, 0.6, height) * (0.55 + 0.45 * state.y);
-    const float3 mirrored = ground * groundMask + spaceTint + interiorSheen;
+    const float3 mirrored = ground * groundMask + spaceTint * irradiance.x + interiorSheen * PadGain();
 
     // Crisp multi-lobe solar glint + sapphire AR halo.
     const float3 glint = float3(1.00, 0.98, 0.94) * (pow(rs, 2800.0) * 460.0)
@@ -145,17 +145,17 @@ float4 PSMain(DomePoint input) : SV_TARGET
     const float3 film = DOME_REGOLITH * 2.0 * dust * (0.22 * muS + 0.58 * sunward + 1.5 * behind * sunward)
                       + float3(0.72, 0.88, 1.02) * apexFrost * (0.18 + 0.55 * sunward + 0.9 * behind);
 
-    const float3 glass = fresnel * (mirrored * sapphireAR + glint) + film;
+    const float3 glass = fresnel * (mirrored * sapphireAR + glint * irradiance.x) + film * irradiance.x;
     const float through = 0.94 * (1.0 - fresnel * 0.92) * (1.0 - 0.55 * dust) * (1.0 - 0.32 * apexFrost);
 
     // Dark anodized titanium geodesic mullions + machined steel node gusset plates + central bolt highlight.
     const float3 h = normalize(toSun + v);
-    const float nl = saturate(dot(facing, toSun));
+    const float nl = saturate(dot(facing, toSun)) * irradiance.x;
     const float spec = pow(saturate(dot(facing, h)), 56.0) * 0.55;
     float3 barAlbedo = lerp(float3(0.11, 0.125, 0.145), float3(0.24, 0.265, 0.295), gusset);
     barAlbedo = lerp(barAlbedo, float3(0.55, 0.58, 0.62), gussetBolt);
-    const float3 metalLit = barAlbedo * (0.06 + 0.55 * nl) + (barAlbedo * 0.6 + 0.12) * spec * nl
-                          + float3(1.0, 0.80, 0.54) * 0.014 * smoothstep(10.0, 0.5, height);
+    const float3 metalLit = barAlbedo * (0.06 * irradiance.x * muS + 0.55 * nl) + (barAlbedo * 0.6 + 0.12) * spec * nl
+                          + float3(1.0, 0.80, 0.54) * 0.014 * smoothstep(10.0, 0.5, height) * PadGain();
 
     return float4(lerp(glass, metalLit, frameMask), lerp(through, 0.0, frameMask));
 }

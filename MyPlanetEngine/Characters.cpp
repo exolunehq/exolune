@@ -1,5 +1,6 @@
 // Characters.cpp - ozz-animation runtime evaluation + DX12 compute skinning and Forward HDR rendering.
 #include "CharactersInternal.h"
+#include "RoverMeshLayout.h"
 #include "City.h"
 #include "GpuHelpers.h"
 #include <algorithm>
@@ -80,6 +81,7 @@ void AddSoaTranslation(ozz::vector<ozz::math::SoaTransform>& locals, int joint, 
 } // namespace
 
 #include "CharacterTailor.inl"
+#include "CharacterSuit.inl"
 
 Characters::Characters() : mImpl(std::make_unique<Impl>()) {}
 Characters::~Characters() = default;
@@ -415,7 +417,10 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
     // 2b. Optional scripted character sequence manifests (sequences/*.txt).
     LoadSequences(folder, modelCount);
     PreparePlayer(restVerts,indices);
-    if (mLocalCount) TailorPlayer(restVerts,indices);
+    if (mLocalCount) {
+        TailorPlayer(restVerts,indices);
+        DressPlayer(restVerts,indices);
+    }
     if (mActors.empty() && !mLocalCount) return;
 
     const uint32_t totalActors = uint32_t(mActors.size());
@@ -1013,10 +1018,31 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
     }
 
     mCrowdVisible = minDist2 < 600.0 * 600.0;
+    mExteriorCamera=player.exteriorCamera;
+    mEva=player.eva;
+    mHelmetOn=player.helmetWorn;
     mPlayerVisible = PosePlayer(player,dt,historyValid,camPos,faceX,faceY,faceZ,viewProj);
     mFramePtr->pilotPanel = {};
     for(int i=0;i<2;++i)for(int j=0;j<2;++j)mFramePtr->grips[i][j]={};
-    if (mPlayerVisible && player.pilot.active) {
+    if(mPlayerVisible && player.rover){
+        using namespace RoverMesh;
+        const auto left=Cross(player.seatForward,player.up);
+        const auto local=[&](double x,double y,double z){
+            return player.seatForward*x+left*y+player.up*z;
+        };
+        const auto origin=player.seatBase-camPos-local(SeatBase[0],SeatBase[1],SeatBase[2]);
+        XMStoreFloat4(&mFramePtr->pilotPanel,XMVectorSetW(toFace(origin+local(2.38,-.028,1.69)),1.f));
+        const auto axis=Normalize(local(SteeringAxis[0],SteeringAxis[1],SteeringAxis[2]));
+        // The rover's forward/port/up frame is mirrored in world space.
+        const auto port=Rotate(left,axis,-player.roverSteer*SteeringTurn);
+        const auto top=Cross(axis,port);
+        const auto shaft=top*std::cos(GripPitch)+axis*std::sin(GripPitch);
+        const auto centre=origin+local(SteeringCentre[0],SteeringCentre[1],SteeringCentre[2])+top*GripOffset;
+        for(int i=0;i<2;++i)for(int j=0;j<2;++j){
+            const auto p=centre+port*(i?-SteeringRadius:SteeringRadius)+shaft*(j?.08:-.08);
+            XMStoreFloat4(&mFramePtr->grips[i][j],XMVectorSetW(toFace(p),GripRadius));
+        }
+    } else if (mPlayerVisible && player.pilot.active) {
         const auto display = player.seatBase - camPos + player.seatForward * .56 + player.up * .36;
         XMStoreFloat4(&mFramePtr->pilotPanel, XMVectorSetW(toFace(display), 1.f));
         const auto left=Cross(player.seatForward,player.up);
@@ -1044,7 +1070,10 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
     if (mPlayerVisible) ++nearCount; // Local origin is the eye, in camera-relative metres.
 
     if (mVisible && nearCount > 0) {
-        // Centre the 48x48m local character shadow map on the nearby actor cluster (or camera if closer).
+        // A lone player in first person only occupies a few metres in
+        // light space, even with a long shadow on the ground. Keep the
+        // wide footprint when other actors or the chase camera need it.
+        const float span=mPlayerVisible && nearCount==1 && !mExteriorCamera ? 8.f : ShadowSpanM;
         XMFLOAT3 centre = { clusterSum.x / nearCount, clusterSum.y / nearCount, clusterSum.z / nearCount };
         const float distToCluster = std::sqrt(centre.x * centre.x + centre.y * centre.y + centre.z * centre.z);
         if (distToCluster > ShadowCentreLimitM) {
@@ -1057,7 +1086,7 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
         const XMVECTOR sUp = std::fabs(sunFace.y) < 0.95f ? XMVectorSet(0, 1, 0, 0) : XMVectorSet(1, 0, 0, 0);
         const XMMATRIX lightView = XMMatrixLookToLH(XMVectorAdd(cVec, XMVectorScale(sunV, ShadowEyeM)),
                                                     XMVectorNegate(sunV), sUp);
-        const XMMATRIX lightProj = XMMatrixOrthographicLH(ShadowSpanM, ShadowSpanM, 1.0f, ShadowFarM);
+        const XMMATRIX lightProj = XMMatrixOrthographicLH(span, span, 1.0f, ShadowFarM);
         XMMATRIX shadowMat = lightView * lightProj;
         XMFLOAT4X4 stable;
         XMStoreFloat4x4(&stable, shadowMat);
@@ -1135,7 +1164,15 @@ void Characters::DrawShadows(ID3D12GraphicsCommandList* cmd,
         const auto& m = mModels[a.model];
         const uint32_t c[4] = { a.dstVertexOffset, i, 0u, 0u };
         cmd->SetGraphicsRoot32BitConstants(11, 4, c, 0);
-        if (i == mActors.size()) cmd->DrawIndexedInstanced(mLocalShadowCount, 1, mLocalFirst, 0, 0);
+        if (i == mActors.size()) {
+            cmd->DrawIndexedInstanced(mLocalShadowCount, 1, mLocalFirst, 0, 0);
+            auto cast=[&](GearRange range){
+                if(range.count)cmd->DrawIndexedInstanced(range.count,1,range.first,0,0);
+            };
+            cast(mSleeves);
+            if(mEva)cast(mPressureGear);
+            if(mHelmetOn)cast(mHelmet);
+        }
         else cmd->DrawIndexedInstanced(m.indexCount, 1, m.firstIndex, 0, 0);
     }
     if (extra) extra(cmd, Shadow());
@@ -1169,9 +1206,28 @@ void Characters::Draw(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS 
         const auto& a = RenderActor(i);
         const auto& m = mModels[a.model];
         const bool local = i == mActors.size();
-        const uint32_t c[4] = { a.dstVertexOffset, i, local ? 1u : 0u, 0u };
+        uint32_t c[4] = { a.dstVertexOffset, i, local ? 1u : 0u, local && mEva ? 1u : 0u };
         cmd->SetGraphicsRoot32BitConstants(11, 4, c, 0);
-        if (local) cmd->DrawIndexedInstanced(mLocalCount, 1, mLocalFirst, 0, 0);
+        if (local) {
+            cmd->DrawIndexedInstanced(mLocalCount,1,mLocalFirst,0,0);
+            if(mExteriorCamera){
+                // Continue the neck into the shell. Without the helmet
+                // the face keeps the original character skin.
+                const uint32_t head[4]={a.dstVertexOffset,i,0u,0u};
+                cmd->SetGraphicsRoot32BitConstants(11,4,head,0);
+                cmd->DrawIndexedInstanced(mLocalShadowCount-mLocalCount,1,mLocalFirst+mLocalCount,0,0);
+            }
+            c[3]|=2u;
+            cmd->SetGraphicsRoot32BitConstants(11,4,c,0);
+            auto draw=[&](GearRange range){
+                if(range.count)cmd->DrawIndexedInstanced(range.count,1,range.first,0,0);
+            };
+            draw(mSleeves);
+            if(mEva)draw(mPressureGear);
+            // The camera is inside the helmet. Keep the shell in exterior
+            // views and the shadow, and use the visor pass for first person.
+            if(mHelmetOn && mExteriorCamera)draw(mHelmet);
+        }
         else cmd->DrawIndexedInstanced(m.indexCount, 1, m.firstIndex, 0, 0);
     }
 }

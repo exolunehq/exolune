@@ -2,7 +2,24 @@
 
 Status: reference, since 2026-10-22. Any fix and any new function complies with it; the specs detail, this file is authoritative.
 
+**Surface vehicles and airless lighting**
+
+- Review a generated vehicle concept with the player before production modelling. Check the visibility from the actual seat, stowed access and seating capacity against the selected exterior. Keep engineering prototypes separate from approved designs.
+- Derive parked transports and flight models from the same package and gear travel. One berth has one visible hull and one collision owner.
+- Fold access equipment only after feet and hands leave their supports. During the reach, use the solved forearm for wrist alignment. Restore the measured grip before contact.
+
+- The settlement supplies parking transforms. Keep mobile contact, visibility and collision in the host body's graded chart after departure.
+- Share wheel and control dimensions between the model, physical contacts, seated pose and shadow casters. Derive marks from supported wheel travel.
+- Check driving posture through the full steering range. Keep elbows below the shoulders while the fingers and boots stay on their controls. Test sleeves against thighs.
+- Use one curvature for visible steering, contact slip and yaw assistance. Remove assistance when the wheels lose support. Check the course at speed and in reverse.
+- Derive tyre force from contact load under the host gravity. Share the available friction between driving, braking and cornering. Apply contact impulses at the obstacle while preserving tangential travel. Gate dismount on body motion and support.
+- Tune powered speed together with braking distance and contact sampling. Verify full-speed turns, recovery and stops at the vehicle's rated speed. Keep hub sound and instrument range consistent with it.
+- Use the host body's visible solar disc and eclipse for hardware and people. Keep terrain reflection and local fixtures separate from direct light. Preserve the dark side of unlit surfaces.
+- Resolve the companion's location at the observer or occupied vehicle. Validate commands against the current station at execution. Keep remote pickup separate from occupied guidance. Manual input takes priority.
+
 **First-person contact**
+
+- Select the player's garment from the local environment. Bind equipment to the player's existing skeleton. Keep the same contact surface at fingertips and soles and filter character shadow coverage continuously.
 
 - Bind a parked vehicle's walk surfaces, overhead clearance, moving openings and seat anchors to the same vehicle frame as the rendered parts. Preserve body-relative offsets through an orbital update. Test the crossing in both directions on different bodies.
 - Use one opening fraction for the rendered leaves and the capsule clearance. Hold the opening while occupied. Reserve each scripted destination for its actual passenger and release it after exit.

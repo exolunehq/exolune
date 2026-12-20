@@ -102,7 +102,7 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     const int scale = clamp(size.x / 640,1,3);
     const int2 p = pixel / scale;
     const int2 vp = size / scale;
-    if ((flags & (512u | 8192u | 32768u)) != 0u) {
+    if ((flags & (512u | 8192u | 32768u | 131072u | 262144u | 524288u)) != 0u) {
         const int pw = 124, ph = 21;
         const int px0 = (vp.x - pw) / 2, py0 = vp.y - 44;
         if (p.x >= px0 && p.x < px0 + pw && p.y >= py0 && p.y < py0 + ph) {
@@ -125,7 +125,14 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
             const uint sit[18] = {69,32,32,80,82,69,78,68,82,69,32,80,76,65,67,69,32,32}; // E  PRENDRE PLACE
             const uint rise[18] = {69,32,32,83,69,32,82,69,76,69,86,69,82,32,32,32,32,32}; // E  SE RELEVER
             const uint pilot[18] = {69,32,32,65,85,88,32,67,79,77,77,65,78,68,69,83,32,32}; // E  AUX COMMANDES
-            const uint ch = (flags & 32768u) ? pilot[dc] : (flags & 8192u) ? ((flags & 16384u) ? rise[dc] : sit[dc]) : isSlide ? (isOpen ? closeBay[dc] : openBay[dc]) : (isOpen ? closeDoor[dc] : openDoor[dc]);
+            const uint drive[18]={69,32,32,80,73,76,79,84,69,82,32,82,79,86,69,82,32,32};
+            const uint dismount[18]={69,32,32,68,69,83,67,69,78,68,82,69,32,32,32,32,32,32};
+            const uint stop[18]={69,32,32,65,82,82,69,84,32,82,69,81,85,73,83,32,32,32};
+            const uint blocked[18]={69,32,32,83,79,82,84,73,69,32,66,76,79,81,85,69,69,32};
+            uint ch = (flags & 32768u) ? pilot[dc] : (flags & 8192u) ? ((flags & 16384u) ? rise[dc] : sit[dc]) : isSlide ? (isOpen ? closeBay[dc] : openBay[dc]) : (isOpen ? closeDoor[dc] : openDoor[dc]);
+            if(flags&131072u)ch=drive[dc];
+            if(flags&262144u)ch=dismount[dc];
+            if(flags&524288u)ch=(flags&262144u)?blocked[dc]:stop[dc];
             const uint glyph = ch >= 65u && ch <= 90u ? ch - 65u + 10u : 38u;
             const uint bit = uint(dq.y * 5 + dq.x % 6);
             const float3 ink = dc == 0u ? float3(0.55, 0.94, 0.90) : float3(0.92, 0.96, 1.0);
@@ -137,12 +144,14 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     const bool button2 = (flags & 64u) && p.x >= 224 && p.x < 326 && p.y >= 12 && p.y < 33;
     const bool button3 = (flags & 2u) && p.x >= 330 && p.x < 432 && p.y >= 12 && p.y < 33;
     const bool hint = p.x >= 12 && p.x < 220 && p.y >= 35 && p.y < 47;
-    if (!button0 && !button1 && !button2 && !button3 && !hint) return color;
-    const int left = button0 ? 12 : button1 ? 118 : button2 ? 224 : 330;
-    const int2 origin = hint ? int2(16,38) : int2(left+6,19);
+    const bool computer = p.x >= 224 && p.x < 326 && p.y >= 35 && p.y < 56;
+    if (!button0 && !button1 && !button2 && !button3 && !hint && !computer) return color;
+    const int left = button0 ? 12 : button1 ? 118 : (button2 || computer) ? 224 : 330;
+    const int top = computer ? 35 : 12;
+    const int2 origin = hint ? int2(16,38) : int2(left+6,top+7);
     const int2 q = p-origin;
     const float3 background = color*0.15 + float3(0.015,0.02,0.025);
-    if (!hint && (p.y==12 || p.y==32 || p.x==left || p.x==left+101))
+    if (!hint && (p.y==top || p.y==top+20 || p.x==left || p.x==left+101))
         return float3(0.3,0.42,0.45);
     if (any(q<0) || q.y>=7) return background;
     const uint walk[12] = {74,32,32,77,65,82,67,72,69,82,32,32};
@@ -151,6 +160,7 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     const uint sound[12] = {89,32,32,83,79,78,32,65,67,84,73,70};
     const uint mute[12] = {89,32,32,83,79,78,32,67,79,85,80,69};
     const uint radio[12] = {69,78,84,82,69,69,32,82,65,68,73,79};
+    const uint assistant[12] = {73,78,83,69,82,32,32,73,65,32,32,32}; // INSER  IA
     const uint helmetOn[12] = {48,32,67,65,83,81,85,69,32,79,85,73}; // 0 CASQUE OUI
     const uint helmetOff[12] = {48,32,67,65,83,81,85,69,32,78,79,78}; // 0 CASQUE NON
     const uint cursor[18] = {65,76,84,32,67,85,82,83,69,85,82,32,32,32,32,32,32,32};
@@ -165,10 +175,10 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     const uint ch = hint ? ((flags&8u)!=0u?blocked[c]:(flags&256u)!=0u?distant[c]:(flags&2u)!=0u?ContactCharacter(coordinateInfo.w,c):
                             cameraMode==3u?fixedCam[c]:cameraMode==2u?horizonCam[c]:cameraMode==1u?freeCam[c]:cursor[c])
         : button0 ? ((flags&65536u)!=0u?turnBack[c]:(flags&2u)!=0u?ship[c]:walk[c]) : button2 ? radio[c]
-        : button3 ? ((flags&4096u)!=0u ? helmetOn[c]:helmetOff[c]) : ((flags&4u)!=0u?mute[c]:sound[c]);
+        : button3 ? ((flags&4096u)!=0u ? helmetOn[c]:helmetOff[c]) : computer ? assistant[c] : ((flags&4u)!=0u?mute[c]:sound[c]);
     const uint glyph = ch>=65u && ch<=90u ? ch-65u+10u : ch==45u ? 37u : ch==48u ? 0u : 38u;
     const uint bit = uint(q.y*5+q.x%6);
-    const float3 ink=button0 && (flags&128u)!=0u ? float3(.30,.35,.36) : float3(.9,.95,1);
+    const float3 ink=button0 && (flags&128u)!=0u ? float3(.30,.35,.36) : computer ? float3(.55,.94,.90) : float3(.9,.95,1);
     return ((COORDINATE_GLYPHS[glyph][bit/32u]>>(bit%32u))&1u)!=0u ? ink : background;
 }
 #endif

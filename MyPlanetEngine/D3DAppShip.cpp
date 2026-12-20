@@ -563,6 +563,7 @@ void D3DApp::HoldMouse(bool hold) {
 }
 
 void D3DApp::SetView(View view,bool continuous) {
+    ParkRover();
     mTransfer={};
     if (view == View::Free || view == View::Walk) CancelComputer("left_helm", true);
     ResetFlightContact();

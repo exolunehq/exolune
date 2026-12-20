@@ -4,6 +4,7 @@
 #include "Ocean.h"
 #include "SeatMotion.h"
 #include "V9Seats.h"
+#include "RoverMeshLayout.h"
 #include "TerrainFoldSettings.h"
 #include <algorithm>
 #include <cstring>
@@ -78,6 +79,7 @@ void D3DApp::InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics,D3D12_GPU_DES
 }
 
 void D3DApp::QueueWalkGround() {
+    if(Driving())return;
     const Vec3d up=SurfaceUp(mWalkFoot);
     const Vec3d centre=SurfaceCentre(mWalkFoot);
     const double radius=SurfaceRadius(mWalkFoot);
@@ -304,6 +306,7 @@ bool D3DApp::ExportContactColumns() {
 }
 
 void D3DApp::ToggleWalking(bool immediate) {
+    if(Driving()){ToggleRover();return;}
     if (!mWorldSoundPSO) return;
     if (mTransfer.active) {
         mTransfer.toPilot=!mTransfer.toPilot;
@@ -417,15 +420,47 @@ void D3DApp::EmitFootstep(float strength) {
 }
 
 PlayerBodyFrame D3DApp::PlayerFrame() const {
-    if(mView==View::Cockpit)return PilotFrame();
+    const auto appearance=[this](PlayerBodyFrame& body){
+        body.eva=NearMoon(mCamPos);
+        body.helmetWorn=mHelmetWorn;
+    };
+    if(mView==View::Cockpit){
+        auto f=PilotFrame();
+        appearance(f);
+        return f;
+    }
     if(mTransfer.active){
         const auto p=mTransfer.Current();
         auto f=PilotFrame();
         V9Transfer::Body(f,p,CabinPoint(p.foot),mWalker.Gait());
+        appearance(f);
         return f;
     }
     PlayerBodyFrame f;
     if(mView!=View::Walk || !mCharacters.HasPlayerBody())return f;
+    appearance(f);
+    if(Driving()){
+        f.active=f.grounded=f.rover=true;
+        f.exteriorCamera=mDriver.chase && (!mDriver.direction || mDriver.progress>.064);
+        f.roverSteer=mMoonCity.Rover(mDriver.vehicle).steer;
+        f.look=mDriver.chase?mDriver.forward:mCamForward;
+        f.up=mDriver.up; f.seatForward=mDriver.forward;
+        f.foot=f.seatBase=mDriver.floor;
+        f.cushion=RoverMesh::DriverSeat[2]-RoverMesh::SeatBase[2];
+        f.eye=RoverMesh::PilotEye[2]-RoverMesh::SeatBase[2]; f.seat=1;
+        if(mDriver.direction){
+            const auto& p=mDriver.access;
+            f.access=p;
+            f.seat=p.seat;
+            const auto left=Cross(f.seatForward,f.up);
+            f.transferForward=f.seatForward*std::cos(p.heading)-left*std::sin(p.heading);
+            const auto& base=RoverMesh::SeatBase;
+            f.foot=f.seatBase+f.seatForward*(p.hip.x-base[0])+left*(p.hip.y-base[1])
+                    +f.up*(p.hip.z-base[2]);
+            f.eye=p.eye.z-p.hip.z;
+        }
+        return f;
+    }
     f.active=true;
     f.up=SurfaceUp(mWalkFoot); f.foot=mWalkFoot; f.look=mCamForward;
     f.gait=mWalker.Gait(); f.grounded=mWalker.grounded; f.eye=mWalker.eye;
@@ -458,6 +493,7 @@ void D3DApp::UpdateWalking(float dt) {
     if (piped) {
         mRawDx=take[FlightTake::MouseX]; mRawDy=take[FlightTake::MouseY];
         if(mTransfer.active && take[FlightTake::CentreHead]!=0)mTransfer.targetYaw=mTransfer.targetPitch=0;
+        if(Driving() && take[FlightTake::CentreHead]!=0)ToggleRoverCamera();
         // One Look pulse in a walking take exercises the regular E action.
         if(take[FlightTake::Look]!=0 && UseWalkAction() && mView!=View::Walk)return;
     }
@@ -472,6 +508,12 @@ void D3DApp::UpdateWalking(float dt) {
         return key==VK_SHIFT && take[FlightTake::Boost]!=0?1.0:0.0; };
     const double forward=held(mMoveKeys[0])+held(VK_UP)-held(mMoveKeys[1])-held(VK_DOWN);
     const double strafe=held(mMoveKeys[3])+held(VK_RIGHT)-held(mMoveKeys[2])-held(VK_LEFT);
+    if(Driving()){
+        const auto controls=ComputerRoverInput(dt,{forward,-strafe,held(VK_SPACE)>0 || mWalkJump || (piped && take[FlightTake::Boost]!=0)});
+        DriveRover(dt,controls.throttle,controls.steer,controls.brake);
+        mWalkJump=false;
+        return;
+    }
     if(mSeated&&(mWalkJump||(mSeatBlend>=1 && (forward!=0||strafe!=0))))mSeated=false;
     const bool usingSeat=mSeatBlend>0||mSeated;
     const double dx=mRawDx*.002,dy=mRawDy*.002;
@@ -697,6 +739,13 @@ void D3DApp::UpdateWorldSound(float dt) {
         sound.thunder = true;
         sound.strike[0] = mStorm.source.x; sound.strike[1] = mStorm.source.y; sound.strike[2] = mStorm.source.z;
     }
+    if(focused && Driving()){
+        const auto& rover=mMoonCity.Rover(mDriver.vehicle);
+        sound.roverAccess=mDriver.direction!=0;
+        sound.roverBoard=float(mDriver.progress);
+        sound.roverDoor=float(RoverBoarding::Door(mDriver.progress));
+        sound.SetRover(rover,float(mDriver.effort),mDriver.chase);
+    }
     if (focused) FillDomeAudio(sound);
     mAudio.Update(sound,dt);
 }
@@ -789,7 +838,7 @@ void D3DApp::UpdateWeaponState(float dt) {
 
     EmPistol::EmPistolInput in = {};
     in.clock = mWeaponClock;
-    const bool walkAllowed = (mView == View::Walk) && mWeapon.Ready() && !mSeated && mSeatBlend == 0.0
+    const bool walkAllowed = (mView == View::Walk) && !Driving() && mWeapon.Ready() && !mSeated && mSeatBlend == 0.0
         && !mTransfer.active && mCine.empty();
     if (!walkAllowed) {
         in.forceHolsterNow = true;
