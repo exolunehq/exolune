@@ -1,6 +1,7 @@
 """Exercise provider switching, real SDK tool calls, audio formats and restart memory on a loopback fixture."""
 
 import asyncio
+import gc
 import io
 import json
 import os
@@ -13,7 +14,7 @@ import wave
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from check_flight_computer import ROOT, Fixture
 
@@ -164,7 +165,7 @@ async def check(directory):
                         with wave.open(io.BytesIO(play.call_args.args[0])) as spoken:
                             assert spoken.getframerate() == 24000 and spoken.getnframes() == 4800
                     else:
-                        play.assert_awaited_with(server.audio)
+                        play.assert_awaited_with(server.audio, ANY)
 
                 assert cloud.configuration()[0] == "custom"
                 assert replace(choices["custom"], base_url=custom_url + "-other").key() is None
@@ -187,6 +188,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="exolune-settings-") as directory:
         check_settings(directory, "custom")
         check_settings(directory, "livekit")
+    # Release the two Tk interpreters on their owner thread before the
+    # threaded HTTP fixture can trigger collection of the callback cycles.
+    gc.collect()
     with tempfile.TemporaryDirectory(prefix="exolune-voice-") as directory:
         asyncio.run(check(directory))
     print(

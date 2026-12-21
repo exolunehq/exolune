@@ -11,7 +11,7 @@ cbuffer ShipFrame : register(b3) // b1: the clouds' frame (Clouds.hlsli)
 {
     float4x4 shipModel;     // ship frame -> face-local, camera-relative (m), for mul(float4(p, 1), shipModel)
     float4x4 shipShadow[2]; // ship frame -> shadow map clip space: [0] towards the sun, [1] from overhead (the sky)
-    float4   shipSun;       // the sun's direction, ship frame
+    float4   shipSun;       // xyz sun direction, w distant exterior fade
     float4   shipUp;        // the vertical, ship frame; w: the ship's altitude above the sea (km)
     float4   shipAir;       // x: airspeed as at sea level, the speed scaled by the air's thinning (m/s); y: frame time (s);
                             // z: clock (s), wraps at 3600; w: forced glass state, 0 off
@@ -48,7 +48,7 @@ cbuffer ShipFrame : register(b3) // b1: the clouds' frame (Clouds.hlsli)
 cbuffer ShipDraw : register(b2)
 {
     uint shipMaterial;  // the draw's material
-    uint shipShadowMap; // the shadow pass's map
+    uint shipShadowMap; // shadow pass: map number. Glass pass: 0 primary, 1 twin
     uint shipResetWater; // compute only, first water frame
     uint shipDropGroups; // compute only, 64 particle slots per group
 };
@@ -90,6 +90,7 @@ Texture2D<float> shipShadowMaps[2] : register(t44);
 // [0] wet, rain, frost, max film (um). [1] cloud, temperature (C), extinction (1/km), clock.
 // [2] collected water, relief sun, cloud sun, reset. [3,4] Dispatch XYZ as uint bits,
 // then a float in w: water optics active, film retention per frame respectively.
+// [5,6] current primary pane's solar transmission and sky irradiance.
 StructuredBuffer<float4> shipWeather : register(t46);
 // The water on the canopy (ShipWater.hlsli): its map over both panes, each texel the highest drop there, its height (um)
 // in the high 16 bits and its number in the low ones; and the film the drops leave behind (um).
@@ -100,6 +101,31 @@ StructuredBuffer<float4> shipPaneFit : register(t54);
 StructuredBuffer<float4> shipLipTravel : register(t55);
 SamplerComparisonState shipShadowSampler : register(s4);
 SamplerState shipSampler : register(s5); // wrapping, anisotropic
+
+// Identical pixel coverage for the silhouette, panes and exhaust. A
+// subpixel ship can recede without its hull vanishing before its glass.
+void ShipCoverage(float2 pixel)
+{
+    [branch] if (shipSun.w <= 0.0) return;
+    const float noise = frac(52.982 * frac(dot(floor(pixel), float2(.06711056,.00583715))));
+    clip(noise - shipSun.w);
+}
+
+#ifdef ATMOSPHERE_HLSLI
+// Uniform over the canopy. Use the same light calculation for the primary weather
+// dispatch and the occasional second vehicle, whose local vertical may differ.
+void ShipPaneLight(float3 up, float3 sun, bool lunar, uint body, out float3 transmission, out float3 sky)
+{
+    [branch] if (lunar) {
+        transmission = celestialLight[body].w.xxx;
+        sky = SUN_ILLUMINANCE * PlanetShine(-camVertical.xyz * (PLANET_RADIUS_KM + camVertical.w), up);
+    } else {
+        const float h = max(shipUp.w, 0.0), muS = dot(up, sun), haze = RegionalGround(PlanetDirection(up));
+        transmission = SunTransmittance(h, muS, haze);
+        sky = SkyIrradiance(h, muS, haze);
+    }
+}
+#endif
 
 float ShipOpaqueDistance(float4 pixel, float rayDistance)
 {

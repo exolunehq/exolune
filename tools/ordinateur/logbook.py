@@ -1,14 +1,30 @@
 """The world seed scopes each navigation chart. A visit is one confirmed touchdown."""
 
+from collections import deque
 import json
 import re
 import sqlite3
 import time
+import unicodedata
 from contextlib import contextmanager
+
+
+def quoted_by_pilot(quote, utterance):
+    """Compare complete words, independent of punctuation and recognition accents."""
+    def words(text):
+        folded = unicodedata.normalize("NFKD", text.casefold())
+        return re.findall(r"\w+", "".join(ch for ch in folded if not unicodedata.combining(ch)))
+
+    supplied, heard = words(quote), words(utterance)
+    return bool(supplied) and any(heard[i:i+len(supplied)] == supplied for i in range(len(heard)))
 
 
 class Logbook:
     def __init__(self, directory):
+        self.pending_place = None
+        self.survey_pins = deque(maxlen=12)
+        self.last_survey = (None, [])
+        self.recent_courses = deque(maxlen=12)
         directory.mkdir(parents=True, exist_ok=True)
         self.path = directory / "navigation.sqlite3"
         with self.connect() as db:
@@ -22,7 +38,6 @@ class Logbook:
                     PRIMARY KEY(seed,name));
                 CREATE TABLE IF NOT EXISTS routes(seed INTEGER, name TEXT COLLATE NOCASE, points TEXT,
                     PRIMARY KEY(seed,name));
-                CREATE TABLE IF NOT EXISTS charted_courses(id INTEGER PRIMARY KEY,chart TEXT,site TEXT,lat REAL,lon REAL);
                 CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY, utc INTEGER, kind TEXT, entry TEXT);
                 CREATE VIEW IF NOT EXISTS places AS
                     SELECT seed,name,body,lat,lon,ground AS ground_m,altitude AS altitude_m,utc,'bookmark' AS source FROM bookmarks
@@ -82,14 +97,35 @@ class Logbook:
             )
             return {"name": name, "created": bool(cursor.rowcount)}
 
-    def places(self, seed, query="", offset=0):
+    def mark(self, state, name, pilot_text, use_pending=False):
+        """A naming turn fixes the original observer position, even in flight."""
+        now = time.monotonic()
+        if use_pending:
+            pending = self.pending_place
+            if not pending or pending[0] < now or pending[1]["seed"] != state["seed"]:
+                raise ValueError("Aucun point en attente de nom sur cette planète.")
+            state = pending[1]
+
+        # A model-generated name must never reach the pilot's list.
+        if not quoted_by_pilot(name, pilot_text):
+            self.pending_place = (now + 180., dict(state))
+            return {"created": False, "needs_name": True, "question": "Quel nom veux-tu donner à cet endroit ?"}
+        result = self.bookmark(name, state)
+        if result["created"]:
+            self.pending_place = None
+        else:
+            self.pending_place = (now + 180., dict(state))
+            result.update(needs_name=True, question="Ce nom existe déjà. Quel autre nom veux-tu utiliser ?")
+        return result
+
+    def places(self, seed, query="", offset=0, include_visits=False):
         with self.connect() as db:
             return [
                 dict(row)
                 for row in db.execute(
-                    "SELECT * FROM places WHERE seed=? AND instr(lower(name),lower(?))>0 "
+                    "SELECT * FROM places WHERE seed=? AND (source='bookmark' OR ?) AND instr(lower(name),lower(?))>0 "
                     "ORDER BY utc DESC,name LIMIT 40 OFFSET ?",
-                    (seed, query, max(0, offset)),
+                    (seed, include_visits, query, max(0, offset)),
                 )
             ]
 

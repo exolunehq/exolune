@@ -16,6 +16,7 @@ import sounddevice as sd
 from agents.tool_context import ToolContext
 from cloud import RoomProfile
 from livekit import rtc
+from voice_audio import Listener, VoiceOutput
 from pilot import TOOLS, Cockpit, conversation_input
 from room_protocol import (
     AGENT_ATTRIBUTE,
@@ -156,9 +157,10 @@ class VoiceFrames:
 
 
 class HostedClient:
-    def __init__(self, link, book, memory, show, audio_sink=None):
+    def __init__(self, link, book, memory, show, audio_sink=None, listener=Listener):
         self.link, self.book, self.memory, self.show = link, book, memory, show
         self.audio_sink = audio_sink
+        self.listener = listener
         self.room = self.profile = self.source = self.idle_timer = None
         self.agent = self.turn = self.heard = ""
         self.epoch = 0
@@ -232,6 +234,10 @@ class HostedClient:
         ready = asyncio.Event()
 
         def find_agent(*_):
+            # Keep hello, microphone and commit on the same participant even
+            # if another worker advertises its attributes during the turn.
+            if self.agent:
+                return
             for p in room.remote_participants.values():
                 if (
                     p.kind == rtc.ParticipantKind.PARTICIPANT_KIND_AGENT
@@ -307,7 +313,7 @@ class HostedClient:
         name, request_id = request["name"], request["id"]
         args = encode(request["args"])
         context = ToolContext(
-            context=Cockpit(self.link, self.book, self.epoch),
+            context=Cockpit(self.link, self.book, self.epoch, self.heard or request.get("heard", "")),
             tool_name=name,
             tool_call_id=request_id,
             tool_arguments=args,
@@ -341,12 +347,10 @@ class HostedClient:
                     self.audio_sink(event.frame)
                     continue
                 if output is None:
-                    output = sd.RawOutputStream(samplerate=48000, channels=1, dtype="int16", latency="low")
+                    output = VoiceOutput(48000)
                     self.output = output
-                if not output.active:
-                    output.start()
                 try:
-                    await asyncio.to_thread(output.write, event.frame.data.tobytes())
+                    await output.write(event.frame.data, self.listener(), self.turn)
                 except sd.PortAudioError:
                     if self.voice:
                         raise
@@ -424,7 +428,10 @@ class HostedClient:
                 if voice.discarded:
                     return
                 self.voice = True
-                if await self.rpc("commit", turn=turn) != "ok":
+                ack = await self.rpc("commit", turn=turn)
+                if ack != "ok":
+                    self.book.log("voice_interrupted", {"stage": "commit", "ack": ack[:32]})
+                    await self.close()
                     raise ValueError("La transmission vocale a été interrompue.")
             else:
                 self.book.log("pilot", text)

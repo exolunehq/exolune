@@ -18,6 +18,11 @@ FlightAirProbe RecoveryFace(float3 a,float3 b,float3 c,float radius,float anchor
 
 [numthreads(64,1,1)]
 void CSMain(uint lane : SV_GroupIndex,uint3 group : SV_GroupID) {
+    // Keep XY in the original bounded corridor. For the last metres of a
+    // landing, measure Z along the sole plane's normal instead of gravity.
+    // No landing probe and all placement columns retain the vertical axis.
+    const float3 axis=padDirections[0].w>0 ?
+        float3((float)padDirections[1].w,(float)padDirections[2].w,(float)padDirections[0].w) : float3(0,0,1);
     if (lane==0) invalid=0;
     GroupMemoryBarrierWithGroupSync();
     const uint first=group.x*32, left=group.y*32;
@@ -25,7 +30,8 @@ void CSMain(uint lane : SV_GroupIndex,uint3 group : SV_GroupID) {
     const uint groupIndex=group.y*((probeCount.y+31)/32)+group.x;
     for (uint index=lane;index<(rows+1)*columns;index+=64) {
         const uint sourceIndex=(first+index/columns)*probeCount.x+left+index%columns;
-        patch[index]=vertices[sourceIndex].xyz;
+        const float3 vertex=vertices[sourceIndex].xyz;
+        patch[index]=float3(vertex.xy,dot(axis,vertex));
         if (!all(isfinite(patch[index]))) InterlockedOr(invalid,1);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -33,7 +39,7 @@ void CSMain(uint lane : SV_GroupIndex,uint3 group : SV_GroupID) {
     FlightAirProbe air=FlightAirEmpty();
     const float depth=(float)probeAcross.w;
     const float3 metric=float3(1,1,movement.w/depth);
-    const float3 sweep=movement.xyz*metric;
+    const float3 sweep=float3(movement.xy,dot(axis,movement.xyz))*metric;
     const bool recover=probeCount.z!=0;
     const float anchor=(float)probeAlong.w*metric.z;
     const uint cells=rows*(columns-1);
@@ -51,7 +57,8 @@ void CSMain(uint lane : SV_GroupIndex,uint3 group : SV_GroupID) {
             if (h.fraction<best.fraction) best=h;
         }
     }
-    if (best.fraction<=1) best.normal=normalize(best.normal*metric);
+    // Transform contact covectors by the transpose of the same map.
+    if (best.fraction<=1) best.normal=normalize(float3(best.normal.xy,0)+axis*(best.normal.z*metric.z));
     candidates[lane]=float4(best.fraction,best.normal);
     if (recover) recovery[lane]=air;
     GroupMemoryBarrierWithGroupSync();
@@ -68,7 +75,8 @@ void CSMain(uint lane : SV_GroupIndex,uint3 group : SV_GroupID) {
         } else contacts[groupIndex]=invalid!=0 ? float4(-1,0,0,0) : candidates[0];
     }
     const uint gridCount=probeCount.x*(probeCount.y+1);
-    if (groupIndex==0 && lane<3) contacts[257+lane]=vertices[gridCount+1+lane];
+    if (groupIndex==0 && lane<(aheadDirections[0].w>0 ? 15u : 3u))
+        contacts[257+lane]=vertices[gridCount+1+lane];
     if (groupIndex==0 && lane==0) {
         const uint origin=(uint)probeShape.w*probeCount.x+(uint)probeShape.z;
         contacts[256]=float4(0,vertices[origin].w,vertices[gridCount].w,0);

@@ -1,14 +1,60 @@
-// The parked shuttle uses the same VSX basis as its skin, passengers and pilot.
+// The shuttle uses the same VSX basis as its skin, passengers and pilot.
 #include "D3DApp.h"
-#include "V9Cabin.h"
+#include "V9Deck.h"
 #include "V9Seats.h"
 
 Vec3d D3DApp::CabinLocal(Vec3d v) const {
-    return {Dot(v,Cross(mShipForward,mShipUp)), -Dot(v,mShipForward), Dot(v,mShipUp)};
+    return V9Deck::Frame{mShipPos,mShipForward,mShipUp}.Local(v);
 }
 
 Vec3d D3DApp::CabinPoint(Vec3d p) const {
-    return mShipPos+Cross(mShipForward,mShipUp)*p.x-mShipForward*p.y+mShipUp*p.z;
+    return V9Deck::Frame{mShipPos,mShipForward,mShipUp}.Point(p);
+}
+
+bool D3DApp::CanLeavePilot() const {
+    return mTransport.CanWalk() ||
+        (!mTransport.GroundLocked() && mComputerPilot.mode!=FlightComputer::Mode::Manual);
+}
+
+void D3DApp::PlaceCabinSeat() {
+    const auto s=V9Seats::Get(mCabin.seat);
+    mSeatBase=CabinPoint(s.base);
+    mSeatEye=CabinPoint(s.eye);
+    mSeatCorner=CabinPoint(s.corner);
+    mSeatApproach=CabinPoint(s.approach);
+    mSeatCushion=s.cushion;
+    mSeatForward=mShipForward;
+}
+
+void D3DApp::PlaceCabinWalker() {
+    const V9Deck::Frame frame{mShipPos,mShipForward,mShipUp};
+    const auto foot=frame.Point(mCabin.foot);
+    if (mWalkPatchValid)
+        mCharacters.CarryWalker({mWalkFoot,mWalkPatchY*(-1.),Cross(mWalkPatchY,mWalkPatchX)},
+                                {foot,mShipForward,mShipUp});
+    mWalkFoot=foot;
+    mWalkPatchX=Cross(mShipForward,mShipUp);
+    mWalkPatchY=mShipForward*(-1.);
+    mWalkPatchCentre=frame.Point({mCabin.foot.x,mCabin.foot.y,0});
+    mWalkVelocity=mWalkPatchX*mWalker.vx+mWalkPatchY*mWalker.vy;
+    mCamForward=frame.Vector(mCabin.look);
+    if (mCabin.seat>=0) PlaceCabinSeat();
+    V9Deck::Bind(mWalkTerrain,mWalker,mCabin.foot,mCabin.Open());
+    mWalkPatchValid=true;
+}
+
+void D3DApp::ReleaseCabinWalker() {
+    // Keep the seat and its approach aboard until the player has stood up.
+    // Then hand off to the planet's terrain together with the extended ramp.
+    if (!mTransport.CanWalk() || mSeated || mSeatBlend>0 || mTransfer.active || !mWalker.grounded) return;
+    mCabin.attached=false;
+    mWalker.elevation=SurfaceAltitude(mWalkFoot);
+    const int moon=MoonAt(mWalkFoot);
+    mWalker.gravity=moon>=0 ? Celestial::Moons[moon].gravity : Walker{}.gravity;
+    mWalker.waterFloor=moon>=0 ? -1e10 : Walker{}.waterFloor;
+    mWalkSafeFoot=mWalkFoot; mWalkSafeEye=mWalker.eye; mWalkSafeGrounded=true;
+    mWalkTerrain={};
+    mWalkPatchValid=mWalkProbePending=false;
 }
 
 void D3DApp::BindCabinFloor(Vec3d centre,double radius) {
@@ -47,6 +93,10 @@ void D3DApp::BindCabinFloor(Vec3d centre,double radius) {
 }
 
 bool D3DApp::OnShuttle(bool* inside) const {
+    if (CabinFlight()) {
+        if (inside) *inside=true;
+        return true;
+    }
     if (!mWalkTerrain.fixture || mView!=View::Walk || !mTransport.GroundLocked()) return false;
     const Vec3d p=CabinLocal(mWalkFoot-mShipPos);
     const auto c=V9Cabin::Sample(p.x,p.y,V9Cabin::Ground,mTransport.CanWalk(),mCabin.Open());
@@ -65,13 +115,14 @@ bool D3DApp::UpdateCabin(float dt) {
     const auto leaving=mGameplay.State(Id::ShuttleDisembark).phase;
     const bool cast=boarding==Phase::Running || boarding==Phase::Completed;
     const bool moving=boarding==Phase::Running || (leaving==Phase::Running && mCharacters.ReservedPassengerSeats()!=0);
-    const bool walking=mView==View::Walk && mTransport.CanWalk() && mWalkTerrain.fixture;
+    const bool accessible=mTransport.CanWalk() || CabinFlight();
+    const bool walking=mView==View::Walk && accessible && mWalkTerrain.fixture;
     const Vec3d foot=walking ? CabinLocal(mWalkFoot-mShipPos) : Vec3d{};
     const double gap=foot.y-V9Cabin::DoorY;
     const bool inDoor=walking && mCabin.travel>0 && std::abs(gap)<Walker::Radius+.12 && std::abs(foot.x)<V9Cabin::DoorHalf
                       && foot.z>=V9Cabin::Deck-.1;
-    if (!mTransport.CanWalk()) mCabin.requested=false;
-    mCabin.automatic=mTransport.CanWalk() && (moving || inDoor);
+    if (!accessible) mCabin.requested=false;
+    mCabin.automatic=accessible && (moving || inDoor);
     const bool open=mCabin.requested || mCabin.automatic;
     mCabin.travel=std::max(0.,std::min(1.,mCabin.travel+(open?1.:-1.)*dt/.72));
     if (mTransfer.active) return true;
@@ -95,21 +146,15 @@ bool D3DApp::UpdateCabin(float dt) {
     }
     const int id=V9Seats::Find(foot,look,cast ? mCharacters.ReservedPassengerSeats() : 0u);
     if (id>=0) {
-        const auto s=V9Seats::Get(id);
         mCabin.seat=id;
-        mSeatBase=CabinPoint(s.base);
-        mSeatEye=CabinPoint(s.eye);
-        mSeatCorner=CabinPoint(s.corner);
-        mSeatApproach=CabinPoint(s.approach);
-        mSeatCushion=s.cushion;
-        mSeatForward=mShipForward;
+        PlaceCabinSeat();
         mSeatAvailable=true;
     }
     return true;
 }
 
 bool D3DApp::UseWalkAction() {
-    if(Driving() || NearbyRover()>=0)return ToggleRover();
+    if(Driving() || (!OnShuttle() && NearbyRover()>=0))return ToggleRover();
     if (mTransfer.active) { ToggleWalking(); return true; }
     if (ToggleSeat()) return true;
     if (mSeatBlend>0) return false;
@@ -151,11 +196,17 @@ void D3DApp::BeginTransfer(bool entering) {
         mWalker.vx=mWalker.vy=mWalker.vertical=0;
     } else {
         capture(sitting,mCamPos,mCamForward,mCamUp);
-        // The aisle is on a known, rigid deck. Refresh the walking patch in
-        // the regular asynchronous queue while standing up.
+        // A flight never calls PrepareWalker, which parks the ship.
         mWalkFoot=CabinPoint(V9Transfer::Aisle);
-        PrepareWalker(SurfaceAltitude(mWalkFoot),Walker::Eye);
-        const auto up=SurfaceUp(mWalkFoot);
+        mWalkReturnView=View::Cockpit;
+        mCabin.attached=!mTransport.CanWalk();
+        if (mCabin.attached) {
+            mCabin.foot=V9Transfer::Aisle;
+            mCabin.look=CabinLocal(mCamForward);
+            mCabin.stepOffset=0;
+            V9Deck::Start(mWalkTerrain,mWalker,mCabin.foot);
+        } else PrepareWalker(SurfaceAltitude(mWalkFoot),Walker::Eye);
+        const auto up=mCabin.attached ? mShipUp : SurfaceUp(mWalkFoot);
         const auto aft=Normalize(up*Dot(mShipForward,up)-mShipForward);
         capture(standing,mWalkFoot+up*mWalker.eye,Rotate(aft,Cross(up,aft),-standing.pitch),up);
         mWalkPatchValid=mWalkProbePending=false;
@@ -172,7 +223,17 @@ void D3DApp::BeginTransfer(bool entering) {
 
 void D3DApp::UpdateTransfer(double dt) {
     const auto before=mTransfer.Current();
-    if (!mTransport.CanWalk()) mTransfer.toPilot=true;
+    if (!mTransport.CanWalk() && !CabinFlight()) mTransfer.toPilot=true;
+    if (CabinFlight()) {
+        // The moving seat has the same spring as the pilot's first frame.
+        // Blend its live endpoint through the existing reversible path.
+        auto& pilot=mTransfer.pilot;
+        V9Station::GripCycle hands;
+        hands.Sit();
+        const auto pose=V9Station::ResolvePosture(pilot.yaw,pilot.pitch,mHeadSway,mHeadTilt,hands.Lift());
+        pilot.eye=CabinLocal(V9Station::EyePosition(pose,mShipPos,mShipForward,mShipUp)-mShipPos);
+        pilot.roll=mHeadTilt;
+    }
     mTransfer.Advance(dt,mRawDx*.002,mRawDy*.002);
     mRawDx=mRawDy=0;
     const auto p=mTransfer.Current();
@@ -197,6 +258,6 @@ void D3DApp::UpdateTransfer(double dt) {
         mPilotGrip.glance=false;
         mHeadKept=true;
     }
-    if (mTransportGroundKnown) mGroundHeight=mTransportGround;
+    if (mTransport.GroundLocked() && mTransportGroundKnown) mGroundHeight=mTransportGround;
     UpdateShipCamera(0);
 }

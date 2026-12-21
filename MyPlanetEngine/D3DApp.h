@@ -36,11 +36,14 @@
 #include "Climate.h"
 #include "WalkController.h"
 #include "V9Transfer.h"
+#include "V9Pickup.h"
+#include "V9Recall.h"
 #include "FlightContact.h"
 #include "TerrainFoldGrid.h"
 #include "AirlessTerrain.h"
 #include "FlightFrame.h"
 #include "FlightDynamics.h"
+#include "TransportLanding.h"
 #include "DownwashSim.h"
 #include "GroundMaterialPalette.h"
 #include "GroundObjectLayout.h"
@@ -561,6 +564,11 @@ protected:
     UINT mTerrainHistoryIndex = 0, mTerrainTemporalFrame = 0;
     bool mTerrainHistoryValid = false, mTerrainFullMode = false;
     Vec3d mPrevTerrainSunDir = {};
+    XMFLOAT4X4 mPrevTerrainShipShadow = {};
+    XMFLOAT4X4 mTerrainShipPose[SHIP_POSE_COUNT] = {};
+    float mTerrainShipWing = 0.f;
+    bool mPrevTerrainHasShip = false;
+    bool mPrevTerrainHasActors = false;
     // The screen relief (ScreenRelief.hlsl): the relief under each texel of ScreenReliefScale pixels.
     ComPtr<ID3D12Resource> mScreenPositions;
     ComPtr<ID3D12PipelineState> mScreenReliefPSO, mScreenRiversPSO, mScreenRiverTexelPSO;
@@ -569,7 +577,7 @@ protected:
     ComPtr<ID3D12Resource> mScreenWork;
     ComPtr<ID3D12Resource> mScreenRiverCounter, mScreenRiverDispatch;
     ComPtr<ID3D12Resource> mScreenRiverFallback;
-    static const UINT ScreenTimestampCount = 72;
+    static const UINT ScreenTimestampCount = 81;
     UINT mScreenWorkTexels = 0;
     static const UINT ScreenWorkBytes = (4 + 41) * sizeof(float); // ScreenReliefWork.hlsli
     struct ScreenInputs {
@@ -589,8 +597,11 @@ protected:
     // The planet map (PlanetMap.h): the relief on a cube fixed on the planet, drained, once at startup.
     ComPtr<ID3D12Resource> mPlanetMap;
     void CreatePlanetMap(const Tectonics::Map& tectonics);
-    void CreateComputerAtlas(const std::vector<float>& elevation, const Tectonics::Map& tectonics,
-                             ID3DBlob* planetShader, D3D12_GPU_DESCRIPTOR_HANDLE terrain);
+    void CreateComputerAtlas(const Tectonics::Map& tectonics, ID3DBlob* planetShader, D3D12_GPU_DESCRIPTOR_HANDLE terrain);
+    std::string SurveyTerrain(const std::string& request);
+    ComPtr<ID3D12PipelineState> mComputerSurvey;
+    D3D12_GPU_DESCRIPTOR_HANDLE mSurveyTerrain{};
+    std::vector<Tectonics::Volcano> mSurveyVolcanoes;
     uint64_t mComputerTerrainKey = 0;
     std::string mComputerChart;
     std::vector<float> mComputerElevation;
@@ -716,7 +727,7 @@ protected:
     // The performance bench (tools/banc_perf.py): each pass's time, the last frame's and summed over a batch job's samples.
     // The GPU passes first, then the CPU's frame (ms): preparation, recording, submission and present, the wait for the
     // GPU, the cadence (from one present to the next), and the GPU idle between two frames.
-    static const UINT PerfGpu = 14, PerfPasses = PerfGpu + 6, SubperfCount = 46;
+    static const UINT PerfGpu = 14, PerfPasses = PerfGpu + 6, SubperfCount = 55;
     double mPerfLast[PerfPasses] = {}, mPerfSum[PerfPasses] = {};
     double mSubperfLast[SubperfCount] = {}, mSubperfSum[SubperfCount] = {};
     double mPerfScreenLast = 0.0;
@@ -748,6 +759,10 @@ protected:
     // `view` ("-" for none), its mesh sized by faceFactor if given (half of the default: cells twice finer, the same
     // view); after BatchWarm more frames for the temporal smoothing, it saves the frame and goes on; then it quits.
     struct BatchJob {
+        UINT route = 0; // one-based test palette row, with the live ship or walker
+        bool simulate = false;
+        // Paired profiling only. Preserve the flight, pilot, contacts and camera.
+        bool hullPair = false, chase = false, hideHull = false, hideParked = false;
         std::wstring path;
         float view;
         double height, latitude, longitude, pitchDown, heading, faceFactor;
@@ -759,6 +774,8 @@ protected:
     static const UINT BatchSettle = 12, BatchWarm = 40;
     std::vector<BatchJob> mBatch;
     size_t mBatchIndex = 0;
+    bool SimulatedRoute() const { return mBatchIndex < mBatch.size() && mBatch[mBatchIndex].simulate; }
+    Vec3d mBatchOrigin = {};
     UINT mBatchFrame = 0;
     std::wstring mLabel; // MYPLANETENGINE_LABEL, then what is missing at startup: shown in the title
     ComPtr<ID3D12Resource> mCaptureBuffer;
@@ -838,6 +855,7 @@ protected:
     void ComputerTouchdown();
     void ComputerDeparture();
     Mission::Place ComputerTarget() const;
+    FlightComputer::Guidance ComputerGuidance() const;
     std::vector<CineFrame> mCine;
     double mCineFps = 60.0, mCineFov = 60.0, mCineShipGround = 0.0;
     double mFlightFovOffset = 0.0;
@@ -1041,12 +1059,12 @@ protected:
     FlightDynamics::Pilot mFlightPilot;
     FlightDynamics::Loads mFlightLoads;
     TransportEquipment mTransport;
-    struct LandingSite {
-        Vec3d point = {}, normal = {};
-        bool sampled = false, dry = false;
-    } mLandingSite;
+    using LandingSite = TransportLanding::Site;
+    using LandingReport = TransportLanding::Report;
+    LandingSite mLandingSite;
+    LandingReport TransportLandingReport() const;
     Vec3d mSearchOrigin = {};
-    double mSearchTime = 0;
+    double mSearchTime = 0, mPadStallTime = 0;
     Vec3d TransportPad(unsigned i, Vec3d origin, Vec3d forward, Vec3d up) const;
     LandingSite SiteFromPads(const Vec3d (&points)[3], bool dry, Vec3d vertical) const;
     LandingSite CurrentLandingSite() const;
@@ -1081,6 +1099,9 @@ protected:
     double mHeadYaw = 0.0, mHeadPitch = 0.0; // free look with the right button (rad): the pilot's head, the chase's orbit
     bool mHud = false;      // U: the head-up display on the canopy, off at start
     bool mCoordinates = true; // I: camera coordinates in the final image, independent of the cockpit HUD
+    bool mShowFps = true; // Shift+I: fullscreen only
+    double mFpsSeconds = 0.0;
+    UINT mFpsIntervals = 0, mVisibleFps = 0;
     bool mHeadFree = false; // H: the mouse turns the head until H again; the head then stays where it was left
     bool mHeadKept = false; // the head stays put while the mouse flies, after H or the right button; R brings it back to rest
     Vec3d mHeadSway = {}, mHeadSwayRate = {}; // the eye pushed by the accelerations, ship axes (right, up, forward), m
@@ -1110,6 +1131,25 @@ protected:
     bool mWalkJump = false, mWalkBob = true, mAudioMuted = false, mAudioReady = false;
     double mWalkNoticeUntil = 0.0;
     ComPtr<ID3D12PipelineState> mWalkGroundPSO, mWalkSourcePSO, mWorldSoundPSO;
+    ComPtr<ID3D12PipelineState> mPickupPSO;
+    ComPtr<ID3D12Resource> mPickupGround,mPickupReadback;
+    V9Pickup::Survey mPickupSurvey;
+    std::vector<V9Pickup::Obstacle> mPickupRocks;
+    bool SurveyPickupGround();
+    bool FindV9Pickup(int body,V9Pickup::Pose& pose);
+    struct Recall {
+        V9Recall::Flight flight;
+        Vec3d deck={}, up={}, forward={}; // destination in its body's frame
+        int body=-1;
+        bool active=false, closing=false, offPad=false;
+        double notice=0.;
+    } mRecall;
+    bool V9RecallActive() const { return mRecall.active; }
+    const char* V9RecallState() const;
+    void WriteV9Recall(std::ostream& out) const;
+    std::string V9RecallReply() const;
+    std::string RequestV9Recall(int body, Vec3d deck, Vec3d up, Vec3d forward, bool offPad);
+    void AdvanceV9Recall(double dt);
     ComPtr<ID3D12RootSignature> mWalkColumnRoot, mWorldSoundRoot;
     ComPtr<ID3D12Resource> mWalkPoints, mWalkSource, mWalkGround, mWalkReadback, mWorldSound, mWorldReadbacks[InFlightCount], mWorldReadback;
     XMFLOAT4 mHabitat[6] = {}; // habitat/weather, foot contacts, then observer canopy/height
@@ -1181,11 +1221,19 @@ protected:
     void BeginTransfer(bool entering);
     void UpdateTransfer(double dt);
     struct Cabin {
+        // In transit the deck owns both motion and gaze, even between bodies.
+        bool attached=false;
+        Vec3d foot={}, look={};
         double travel=0, stepOffset=0;
         bool requested=false, automatic=false, door=false, pilot=false;
         int seat=-1;
         double Open() const { return travel*travel*(3-2*travel); }
     } mCabin;
+    bool CabinFlight() const { return mView==View::Walk && mCabin.attached; }
+    bool CanLeavePilot() const;
+    void PlaceCabinWalker();
+    void PlaceCabinSeat();
+    void ReleaseCabinWalker();
     Vec3d CabinLocal(Vec3d v) const;
     Vec3d CabinPoint(Vec3d p) const;
     void BindCabinFloor(Vec3d centre,double radius);
@@ -1280,4 +1328,7 @@ protected:
     float mTitleTimer = 0.0f;
     UINT mTitleFrames = 0;
     UINT mTitleGpuFrames = 0;
+    struct RenderPaths {
+        UINT terrain=0, shipMask=0, rings=0, hiZ=0, clouds=0, contactSync=0;
+    } mRenderPaths;
 };

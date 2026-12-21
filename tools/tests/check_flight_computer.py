@@ -222,7 +222,8 @@ class Flight:
         if self.process:
             handle = wintypes.HANDLE(self.process)
             try:
-                assert ctypes.windll.kernel32.WaitForSingleObject(handle, 30000) == 0
+                # Cold vehicle and walking scenes can release several GB of resources after WM_DESTROY.
+                assert ctypes.windll.kernel32.WaitForSingleObject(handle, 120000) == 0
             finally:
                 ctypes.windll.kernel32.CloseHandle(handle)
 
@@ -272,7 +273,8 @@ class Flight:
     def tool(self, tool_name, **args):
         self.server.command = tool_name, args
         count = self.answered()
-        self.type_order(f"Check {tool_name} {count}")
+        quote = args.get("name", "") if tool_name == "save_place" else args.get("lift_limit_quote")
+        self.type_order(f"Check {tool_name} {count} " + (quote or ""))
         if self.server.delayed:
             assert self.server.requested.wait(10)
             self.key(0x2E)
@@ -353,7 +355,7 @@ def check(game):
     landed = game.reach(lambda s: s["phase"] == "parked", 240)
     assert landed["outcome"] == "landed", landed
     game.wait_for_visits(1)
-    visits = game.tool("list_places", query="visit-", offset=0)
+    visits = game.tool("list_places", query="visit-", offset=0, include_visits=True)
     assert len(visits) == 1 and visits[0]["body"] == -1, visits
     print("Two-leg route, touchdown and exactly one automatic visit confirmed", flush=True)
     game.change_site(2)
@@ -373,7 +375,7 @@ def check(game):
     landed = game.reach(lambda s: s["phase"] == "parked", 135)
     assert landed["outcome"] == "landed" and landed["body"] == 0, landed
     game.wait_for_visits(2)
-    visits = game.tool("list_places", query="visit-", offset=0)
+    visits = game.tool("list_places", query="visit-", offset=0, include_visits=True)
     assert {v["body"] for v in visits} == {-1, 0}, visits
     print("Lunar landing, throttle, manual override and persistent visits confirmed", flush=True)
     game.change_site(4)
@@ -394,7 +396,7 @@ def check_fighter(game):
     game.wait_for_visits(1)
     game.tool("manoeuvre", action="takeoff")
     assert game.reach(lambda s: s["autopilot"] == "hold", 80)["clearance_m"] >= 21
-    assert len(game.tool("list_places", query="visit-", offset=0)) == 1
+    assert len(game.tool("list_places", query="visit-", offset=0, include_visits=True)) == 1
     print("Fighter lunar hull contact, automatic visit and departure confirmed", flush=True)
 
 

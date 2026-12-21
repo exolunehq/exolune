@@ -33,11 +33,6 @@ struct CharRestVertex
     uint   pad;
 };
 
-struct CharBone
-{
-    float4 c0, c1, c2, c3; // column-major 4x4 matching ozz::math::Float4x4
-};
-
 struct CharInstance
 {
     float4x4 currModel;     // glTF local -> current face-local camera-relative (transposed)
@@ -100,55 +95,8 @@ struct CharDualQuat
     float4 d; // dual translation quaternion
 };
 
-CharDualQuat CharBoneToDualQuat(CharBone b)
+CharDualQuat CharBlendDualQuats(CharDualQuat dq0, CharDualQuat dq1, CharDualQuat dq2, CharDualQuat dq3, float4 w)
 {
-    const float m00 = b.c0.x, m10 = b.c0.y, m20 = b.c0.z;
-    const float m01 = b.c1.x, m11 = b.c1.y, m21 = b.c1.z;
-    const float m02 = b.c2.x, m12 = b.c2.y, m22 = b.c2.z;
-    const float trace = m00 + m11 + m22;
-    float4 q;
-    if (trace > 0.0)
-    {
-        const float s = sqrt(max(trace + 1.0, 1e-12)) * 2.0;
-        q = float4((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s);
-    }
-    else if (m00 > m11 && m00 > m22)
-    {
-        const float s = sqrt(max(1.0 + m00 - m11 - m22, 1e-12)) * 2.0;
-        q = float4(0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s);
-    }
-    else if (m11 > m22)
-    {
-        const float s = sqrt(max(1.0 + m11 - m00 - m22, 1e-12)) * 2.0;
-        q = float4((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s);
-    }
-    else
-    {
-        const float s = sqrt(max(1.0 + m22 - m00 - m11, 1e-12)) * 2.0;
-        q = float4((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s);
-    }
-    q = normalize(q);
-
-    const float3 t = b.c3.xyz;
-    float4 d;
-    d.x = 0.5 * ( t.x * q.w + t.y * q.z - t.z * q.y);
-    d.y = 0.5 * (-t.x * q.z + t.y * q.w + t.z * q.x);
-    d.z = 0.5 * ( t.x * q.y - t.y * q.x + t.z * q.w);
-    d.w = 0.5 * (-t.x * q.x - t.y * q.y - t.z * q.z);
-
-    CharDualQuat dq;
-    dq.r = q;
-    dq.d = d;
-    return dq;
-}
-
-CharDualQuat CharBlendDualQuats(CharBone b0, CharBone b1, CharBone b2, CharBone b3, float4 w)
-{
-    const CharDualQuat dq0 = CharBoneToDualQuat(b0);
-    const CharDualQuat dq1 = CharBoneToDualQuat(b1);
-    const CharDualQuat dq2 = CharBoneToDualQuat(b2);
-    const CharDualQuat dq3 = CharBoneToDualQuat(b3);
-
     float4 ref = dq0.r;
     if (w.y > w.x && w.y >= w.z && w.y >= w.w) ref = dq1.r;
     else if (w.z > w.x && w.z >= w.w) ref = dq2.r;
@@ -181,16 +129,6 @@ float3 CharDQTransformPos(CharDualQuat dq, float3 p)
 {
     const float3 t = 2.0 * (dq.r.w * dq.d.xyz - dq.d.w * dq.r.xyz + cross(dq.r.xyz, dq.d.xyz));
     return CharDQTransformDir(dq, p) + t;
-}
-
-float3 CharSkinPos(CharBone b, float3 p)
-{
-    return b.c0.xyz * p.x + b.c1.xyz * p.y + b.c2.xyz * p.z + b.c3.xyz;
-}
-
-float3 CharSkinDir(CharBone b, float3 d)
-{
-    return b.c0.xyz * d.x + b.c1.xyz * d.y + b.c2.xyz * d.z;
 }
 
 // Analytical capsule horizon occlusion shared between hand skin (CharacterPixel.hlsl)

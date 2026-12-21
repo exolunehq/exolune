@@ -8,6 +8,7 @@
 #include <DirectXMath.h>
 #include <wrl.h>
 #include <string>
+#include <memory>
 #include <vector>
 #include <array>
 #include "FootContact.h"
@@ -50,14 +51,9 @@ public:
     void SetFrameSlot(UINT slot) {
         mFrameSlot = slot & 1u;
         if (mInstanceBase) mInstanceData = mInstanceBase + size_t(mFrameSlot) * mCapacity;
-        if (mFrameBase) {
-            char* base = mFrameBase + size_t(mFrameSlot) * SlotBytes;
-            mFrame = reinterpret_cast<Frame*>(base);
-            mNearFrame = reinterpret_cast<Frame*>(base + FrameStride);
-        }
     }
     void Update(DirectX::FXMMATRIX model,DirectX::FXMMATRIX viewProj,const DirectX::XMFLOAT3& camera,
-                const DirectX::XMFLOAT3& sun,UINT screenHeight,UINT moon=0);
+                const DirectX::XMFLOAT3& sun,UINT screenHeight,UINT moon=0,bool hideParked=false);
     D3D12_GPU_DESCRIPTOR_HANDLE NearShadowSrv() const { return mNearShadowTable; }
     D3D12_GPU_VIRTUAL_ADDRESS FrameAddress() const {
         return mConstants->GetGPUVirtualAddress()+UINT64(mFrameSlot)*SlotBytes;
@@ -67,7 +63,7 @@ public:
     const std::vector<DirectX::XMFLOAT4>& ShuttleBerths() const { return mShuttleBerths; }
     bool ShuttleVisible(size_t i) const { return !mPlacements[mShuttlePlacements.at(i)].replaced; }
     void UpdateShuttleBerths(const DirectX::XMFLOAT3& camera,const DirectX::XMFLOAT3* ship,
-                             const DirectX::XMFLOAT3* traffic);
+                             const DirectX::XMFLOAT3* traffic,const DirectX::XMFLOAT3* reserved=nullptr);
     size_t RoverCount() const { return mRovers.size(); }
     const RoverDynamics& Rover(size_t i) const { return mRovers.at(i).pose; }
     DirectX::XMFLOAT4 RoverParking(size_t i) const { return mRovers.at(i).parking; }
@@ -75,8 +71,12 @@ public:
     void SetRoverDoor(size_t index, double opening){mRovers.at(index).door=opening;}
     void RestoreParking();
     RoverDynamics::Contact RoverBlocked(size_t index,const RoverDynamics& pose) const;
+    bool PickupOccupied(double x,double y,double radius) const;
     void DrawShadows(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS);
     void Draw(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE);
+    void DrawOccluded(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,
+                      D3D12_GPU_DESCRIPTOR_HANDLE luts,D3D12_GPU_DESCRIPTOR_HANDLE planet,D3D12_GPU_DESCRIPTOR_HANDLE charShadow,
+                      D3D12_GPU_DESCRIPTOR_HANDLE hiZ,UINT width,UINT height,UINT mips,UINT viewportWidth,UINT viewportHeight);
     void DrawGlass(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE);
     D3D12_GPU_DESCRIPTOR_HANDLE ShadowSrv() const { return mTable; }
     // Walkable street meshes plus optional per-model walkable interior floors & wall collision hulls (CITYLIB1 v4).
@@ -105,6 +105,7 @@ public:
     bool InReachOfFurniture(const DirectX::XMFLOAT3& point,float yaw) const;
     SeatQuery FindSeat(double x,double y,double floor,const DirectX::XMFLOAT3& forward) const;
     // Cover above the observer and lateral enclosure at ear height. Positions are unbent city metres.
+    DirectX::XMFLOAT2 Shelter(const DirectX::XMFLOAT3& eye);
     DirectX::XMFLOAT2 UpdateWeather(const DirectX::XMFLOAT3& eye,float wetness);
     const DirectX::XMFLOAT4& RoofGrid() const { return mRoofGrid; }
     D3D12_GPU_VIRTUAL_ADDRESS RoofAddress() const {
@@ -138,8 +139,11 @@ private:
     };
     struct DoorState { float open=0.0f; bool targetOpen=false; };
     struct ContactCell { std::vector<UINT> walk,wall; };
+    struct Clip;
+    struct Bounds { DirectX::XMFLOAT3 centre,extent; };
     struct Model {
         std::string name;
+        Bounds geometry={}; // union of the actual opaque and glass vertices across levels
         DirectX::XMFLOAT3 lo,hi;
         std::vector<Level> levels;
         std::vector<Tri> walkTris,wallTris;
@@ -153,6 +157,7 @@ private:
             return &contacts[FinishGrid::Cell(y,lo.y,hi.y)*FinishGrid::Side+FinishGrid::Cell(x,lo.x,hi.x)];
         }
     };
+    Bounds WorldBounds(const Model&,const Instance&) const;
     struct Placement {
         UINT model; Instance instance;
         UINT firstDoor=0,doorCount=0,walkEntry=UINT(-1);
@@ -174,13 +179,14 @@ private:
     void BuildFurniture(const std::vector<Vertex>&,const std::vector<UINT>&);
     const std::vector<UINT>& FurnitureAt(double x,double y) const;
     double FurnitureDistance(const Solid&,double x,double y,double elevation) const;
-    struct Batch { UINT model,level,first,count; };
+    struct Batch { UINT model,level,first,count; bool fading=false; };
     struct RoverPlacement { UINT placement; RoverDynamics pose; DirectX::XMFLOAT4 parking; RoverTrail::Last contact{}; double door=0; };
     std::vector<RoverPlacement> mRovers;
     RoverTrail mTrail;
     static constexpr unsigned MaxRovers=CITY_ROVER_COUNT, RoverParts=CITY_ROVER_PARTS;
     void BuildRovers(std::vector<Vertex>&,std::vector<UINT>&,std::vector<DirectX::XMFLOAT4>&);
     void BuildParkedShuttle(const ParkedV9*,std::vector<Vertex>&,std::vector<UINT>&,std::vector<DirectX::XMFLOAT4>&);
+    void ConnectPadPiers(std::vector<Vertex>&,std::vector<UINT>&);
     void ConnectOpenCollars(const std::vector<Vertex>&,const std::vector<UINT>&);
     void UpdateRoverParts();
     struct Frame {
@@ -212,8 +218,50 @@ private:
     std::vector<UINT> mShuttlePlacements;
     std::vector<DoorState> mDoorStates;
     std::vector<Batch> mBatches;
+    // Each workgroup emits one ordered draw of up to 32 surviving instances.
+    struct CullPacket {
+        DirectX::XMFLOAT3 centre;UINT first;
+        DirectX::XMFLOAT3 extent;UINT count;
+        UINT startIndex,indexCount;D3D12_GPU_VIRTUAL_ADDRESS destination;
+    };
+    struct CullRun {UINT first,count;bool fading;};
+    static constexpr UINT CullCapacity=4096,CullStride=32;
+    Resource mCullUpload,mCullInstances,mCullCommands;
+    Resource mIllumination;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> mLightingPso;
+    CullPacket* mCullMapped=nullptr;
+    UINT mCullCount=0;
+    std::vector<CullRun> mCullRuns;
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> mCullRoot;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> mCullPso;
+    Microsoft::WRL::ComPtr<ID3D12CommandSignature> mCullSignature;
+    void InitializeCulling(ID3D12Device*);
+    void BindOpaque(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS,
+                    D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE);
     std::vector<Batch> mShadowBatches;
     std::vector<Batch> mNearShadowBatches;
+    std::vector<Bounds> mPlacementBounds;
+    std::array<std::vector<Instance>,7> mVisibleLevels;
+    // Keep CPU comparisons away from write-combined D3D12 uploads.
+    std::vector<Instance> mShadowInstances;
+    // Depth only. An absent range falls back to the original model indices.
+    struct ShadowRange { UINT first=0,base=0; DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN; };
+    std::vector<std::array<ShadowRange,3>> mShadowRanges;
+    std::vector<UINT> BuildShadowIndices(const std::vector<Vertex>&,const std::vector<UINT>&);
+    Resource mShadowIndices;
+    UINT mShadowIndexBytes=0;
+    UINT mFarCount=0,mNearCount=0;
+    struct ShadowCache {
+        DirectX::XMFLOAT4X4 matrix={};
+        float radius=0;
+        std::vector<Instance> instances;
+        std::vector<Batch> batches;
+        std::vector<DirectX::XMFLOAT4X4> roverParts;
+        bool Reuse(const DirectX::XMFLOAT4X4&,const std::vector<Batch>&,const Instance*,UINT,
+                   const Frame&,size_t);
+    };
+    ShadowCache mFarCache,mNearCache;
+    bool mFarReused=false,mNearReused=false;
     std::vector<Vertex> mRoadVertices;
     struct Finish { Tri face; UINT material; };
     struct FinishGrid {
@@ -243,17 +291,19 @@ private:
     DirectX::XMFLOAT3 mBoundsLo={},mBoundsHi={};
     DirectX::XMFLOAT3 mSiteShadow={}; // static footprint centre (xy) and full span (z)
     double mLatitude=0,mLongitude=0;
-    bool mReady=false,mVisible=false,mShadowReadable=false,mNearShadowReadable=false,mHasGlass=false;
+    bool mReady=false,mVisible=false,mHasGlass=false;
+    void SetBankPriority(bool active) const;
     UINT mCapacity=0,mVisibleCount=0,mDsvStride=0;UINT64 mTriangles=0,mShadowTriangles=0,mBytes=0;
     Resource mVertices,mIndices,mMaterials,mInstances,mShadow,mNearShadow,mConstants,mTextures[3],mAtlases[3];
     std::vector<Resource> mUploads;
     Instance* mInstanceBase=nullptr,*mInstanceData=nullptr;
-    char* mFrameBase=nullptr;Frame* mFrame=nullptr,*mNearFrame=nullptr;
+    char* mFrameBase=nullptr;
+    std::unique_ptr<Frame> mFrame;
     UINT mFrameSlot=0;
     D3D12_INDEX_BUFFER_VIEW mIndexView={};
     D3D12_GPU_DESCRIPTOR_HANDLE mTable={},mImageTable={},mNearShadowTable={};
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> mDsv;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mRoot;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> mDrawPso,mShadowPso,mGlassPso;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> mDrawPso,mSolidPso,mShadowPso,mGlassPso;
     void Bind(ID3D12GraphicsCommandList*,D3D12_GPU_VIRTUAL_ADDRESS);
 };

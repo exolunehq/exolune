@@ -2,6 +2,24 @@
 
 Status: reference, since 2026-10-22. Any fix and any new function complies with it; the specs detail, this file is authoritative.
 
+**Navigation and the observer**
+
+- Recall the same vehicle from its last simulated pose. Attach both endpoints to their own bodies. Keep the observer independent. Declare boarding available only after physical ground contact and full ramp extension.
+- Bind an exterior pilot to the occupied station. Autonomous and empty craft have no player at the controls.
+- Verify rendering optimizations at their draw or dispatch conditions. Keep deliberate safety fallbacks visible and distinguish average frame rate from a guaranteed frame budget.
+- Validate a flight measurement with the active camera, hull displacement and contact path. Report presentation intervals separately from GPU time. A velocity readout alone cannot establish motion.
+- Isolate vehicle rendering at fixed camera and simulation state. Test occupied and parked hulls independently. Check the submitted geometry before attributing a timing change to the fleet.
+- Treat a mesh anchor and its sampled vertices separately. A compatible anchor allows a return to the exact grid. Reuse vertex data only from an exact predecessor.
+- Cull a caster against its light volume independently of camera visibility. Reuse an existing depth map only while all inputs affecting its samples match. Preserve the visibility of both halves of a fading LOD.
+- For a moving shadow, refresh the affected receivers in both the current and previous coordinate frames. Use the same light projection and penumbra as the shadow shader.
+
+- Read geographic features from the current terrain at the scale of the question. Refine the same position before combining relief, shoreline and climate. Describe what the samples support and preserve uncertainty.
+- Keep suggestions temporary. Only a name supplied by the pilot creates a named destination. Keep the landing journal separate.
+- Preserve route, speed and height independently. Distinguish pilot preferences, physical constraints and measured motion. Report the active constraint.
+- Keep the simulation and its occupants in the same moving frame during seat changes. A closed hull must keep the player aboard in flight.
+- Use the same contacts for guidance, collision, visible support and landing readback. Test the whole access route, including the last step onto the craft.
+- Place the assistant at the listener's actual equipment. Apply local acoustics only at playback.
+
 **Surface vehicles and airless lighting**
 
 - Review a generated vehicle concept with the player before production modelling. Check the visibility from the actual seat, stowed access and seating capacity against the selected exterior. Keep engineering prototypes separate from approved designs.

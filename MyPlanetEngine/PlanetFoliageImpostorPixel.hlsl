@@ -61,8 +61,16 @@ Result PSMain(VOut input) {
     ViewSample samples[4];
     SampleColour(a0,e0,input.azTrig.x,input.azTrig.y,input.elTrig.x,input.elTrig.y,origin,ray,samples[0]);
     SampleColour(a1,e0,input.azTrig.z,input.azTrig.w,input.elTrig.x,input.elTrig.y,origin,ray,samples[1]);
-    SampleColour(a0,e1,input.azTrig.x,input.azTrig.y,input.elTrig.z,input.elTrig.w,origin,ray,samples[2]);
-    SampleColour(a1,e1,input.azTrig.z,input.azTrig.w,input.elTrig.z,input.elTrig.w,origin,ray,samples[3]);
+    // Below a crown's centre, the clamped elevation is exactly zero. The
+    // upper pair then has zero weight in coverage, lighting, depth and LOD.
+    // The branch is uniform over the primitive (nointerpolation viewBlend).
+    [branch] if (f.y!=0.0) {
+        SampleColour(a0,e1,input.azTrig.x,input.azTrig.y,input.elTrig.z,input.elTrig.w,origin,ray,samples[2]);
+        SampleColour(a1,e1,input.azTrig.z,input.azTrig.w,input.elTrig.z,input.elTrig.w,origin,ray,samples[3]);
+    } else {
+        samples[2]=(ViewSample)0;
+        samples[3]=(ViewSample)0;
+    }
     float4 c[4]={samples[0].color,samples[1].color,samples[2].color,samples[3].color};
     float4 covered = w * float4(c[0].a,c[1].a,c[2].a,c[3].a);
     float alpha = dot(covered, 1.0); clip(alpha - FOLIAGE_PROXY_ALPHA_MIN);

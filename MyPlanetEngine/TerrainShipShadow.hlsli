@@ -1,5 +1,17 @@
 #ifndef TERRAIN_SHIP_SHADOW_HLSLI
 #define TERRAIN_SHIP_SHADOW_HLSLI
+// Test the entire receiver region in the ship's orthographic sun map.
+// The temporal pass also covers the reconstruction footprint at the edge.
+float ShipShadowDistance(float z) { return z * 39.9 + 0.1 - 20.0; }
+bool ShipShadowRegion(float4 c, float margin)
+{
+    const float behind = ShipShadowDistance(c.z);
+    const float2 uv = c.xy * float2(0.5, -0.5) + 0.5;
+    return c.z * 39.9 >= -margin && behind <= 3000.0 + margin
+        && all(abs(uv - 0.5) <= 0.5 + (0.00465 * behind + margin) / 13.4);
+}
+
+#ifndef SHIP_SHADOW_REGION_ONLY
 Texture2D<float> shipSunMap : register(t44); // the ship's own map towards the sun (Ship.h)
 Texture2D<float> twinSunMap : register(t45); // its parked twin's
 
@@ -9,9 +21,9 @@ Texture2D<float> twinSunMap : register(t45); // its parked twin's
 float ShipShadowFrom(Texture2D<float> map, float4x4 toMap, float3 p)
 {
     const float4 c = mul(float4(p, 1.0), toMap);
-    const float behind = c.z * 39.9 + 0.1 - 20.0; // m behind the ship's centre (Ship.cpp, LightFrame: 0.1 to 40 m)
+    const float behind = ShipShadowDistance(c.z);
     const float2 uv = c.xy * float2(0.5, -0.5) + 0.5;
-    if (c.z < 0.0 || behind > 3000.0 || any(abs(uv - 0.5) > 0.5 + 0.00465 * behind / 13.4))
+    if (!ShipShadowRegion(c, 0.0))
         return 1.0;
     const float radius = max(0.7107 * behind, 1.0); // the penumbra's, in the map's 6.5 mm texels
     float lit = 0.0;
@@ -32,5 +44,6 @@ float ShipShadowOn(float3 p)
     [branch] if (twinShadowInfo.x > 0.5) lit *= ShipShadowFrom(twinSunMap, twinSunShadow, p);
     return lit;
 }
+#endif
 
 #endif

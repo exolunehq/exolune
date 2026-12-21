@@ -91,9 +91,17 @@
     <ClCompile Include="D3DAppCine.cpp" />
     <ClCompile Include="D3DAppContact.cpp" />
     <ClCompile Include="D3DAppMission.cpp" />
-    <ClCompile Include="D3DAppComputer.cpp" />
-    <ClCompile Include="D3DAppAtlas.cpp" />
-    <ClCompile Include="D3DAppGeography.cpp" />
+    <!-- The cockpit bridge and its JSON replies are UTF-8 on every Windows locale. -->
+    <ClCompile Include="D3DAppRecall.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClCompile Include="D3DAppComputer.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="D3DAppAtlas.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="D3DAppGeography.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="FlightComputer.cpp" />
     <ClCompile Include="D3DAppShip.cpp" />
     <ClCompile Include="D3DAppTransportPanel.cpp" />
@@ -189,9 +197,13 @@
     <ClInclude Include="DownwashSim.h" />
     <ClInclude Include="FootContact.h" />
     <ClInclude Include="WalkController.h" />
+    <ClInclude Include="V9Pickup.h" />
+    <ClInclude Include="V9Recall.h" />
+    <ClInclude Include="V9Arrival.h" />
     <ClInclude Include="PilotStation.h" />
     <ClInclude Include="SeatMotion.h" />
     <ClInclude Include="V9Cabin.h" />
+    <ClInclude Include="V9Deck.h" />
     <ClInclude Include="V9Armrest.h" />
     <ClInclude Include="V9Transfer.h" />
     <ClInclude Include="V9Seats.h" />
@@ -231,6 +243,7 @@
     <ClInclude Include="RoverMeshLayout.h" />
     <ClInclude Include="RoverSlots.h" />
     <ClInclude Include="CityRovers.inl" />
+    <ClInclude Include="CityPier.inl" />
     <ClInclude Include="RoverDriver.inl" />
     <ClInclude Include="RoverHull.inl" />
     <ClInclude Include="ParkedV9.h" />
@@ -245,6 +258,7 @@
     <ClInclude Include="CharactersInternal.h" />
     <ClInclude Include="CharacterHands.inl" />
     <ClInclude Include="ComputerSurface.h" />
+    <ClInclude Include="TransportLanding.h" />
     <ClInclude Include="CharacterSuit.inl" />
     <None Include="CharacterSuit.hlsli" />
     <ClInclude Include="CharacterTailor.inl" />
@@ -482,19 +496,14 @@
       <EntryPointName>main</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageHiZClear.hlsl">
-      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>PlanetFoliageVisibility.hlsli;FoliageCatalog.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>Clear</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageHiZCull.hlsl">
-      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>PlanetFoliageHiZ.hlsl;PlanetFoliageVisibility.hlsli;PlanetFoliageDepth.hlsli;PlanetFoliageLod.hlsli;PlanetFoliageReflection.hlsli;FoliageCatalog.hlsli;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
       <EntryPointName>Cull</EntryPointName><DisableOptimizations>false</DisableOptimizations>
-    </FxCompile>
-    <FxCompile Include="PlanetFoliageHiZCount.hlsl">
-      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
-      <ShaderType>Compute</ShaderType><ShaderModel>5.0</ShaderModel>
-      <EntryPointName>CountMasked</EntryPointName><DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantCandidates.hlsl">
       <AdditionalInputs>ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;ForestAssociation.hlsli;Meadow.hlsli;Objects.hlsli;Planet.hlsli;PlantCommunity.hlsli;PlantPlacement.hlsli;Vegetation.hlsli;ForestRegion.hlsli;TropicalFormation.hlsli;WoodlandLayout.hlsli;CityLand.hlsli;ObjectPlacement.hlsl;WoodlandPlantSupport.hlsli;%(AdditionalInputs)</AdditionalInputs>
@@ -529,6 +538,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantScanAdd.hlsl">
+      <AdditionalInputs>PlanetPlantScan.hlsl;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>AddMain</EntryPointName>
@@ -542,14 +552,14 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantClear.hlsl">
-      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>PlanetPlantCompact.hlsl;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>ClearPlants</EntryPointName>
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetPlantScatter.hlsl">
-      <AdditionalInputs>Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>PlanetPlantCompact.hlsl;Objects.hlsli;Planet.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>ScatterPlants</EntryPointName>
@@ -584,7 +594,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="PlanetFoliageProxyVertex.hlsl">
-      <AdditionalInputs>GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;PlanetFoliageCommon.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>PlanetFoliageVisibility.hlsli;PlanetFoliageDepth.hlsli;FoliageCatalog.hlsli;GroundFlower.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;PlanetFoliageCommon.hlsli;TreeSeasonKernels.hlsli;TreeLeafSeason.hlsli;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>VSMain</EntryPointName>
@@ -666,7 +676,7 @@
       <DisableOptimizations>false</DisableOptimizations>
     </FxCompile>
     <FxCompile Include="TerrainTemporalReproject.hlsl">
-      <AdditionalInputs>Planet.hlsli;TerrainFoldSettings.h;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>TerrainShipShadow.hlsli;Planet.hlsli;TerrainFoldSettings.h;%(AdditionalInputs)</AdditionalInputs>
       <ShaderType>Pixel</ShaderType>
       <ShaderModel>6.0</ShaderModel>
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
@@ -907,6 +917,11 @@
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
       <AdditionalInputs>TerrainFoldSettings.h;TerrainFoldGrid.h;TerrainFoldAtlas.hlsli;TerrainFold.hlsli;TerrainBedProfile.hlsli;Planet.hlsli;Relief.hlsli;SurfaceProbe.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="V9PickupGround.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalInputs>WalkPatch.hlsli;V9Pickup.h;TerrainFoldSettings.h;SurfaceProbe.hlsli;Relief.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="WalkGround.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
@@ -1361,9 +1376,21 @@
       <ShaderType>Vertex</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>VSMain</EntryPointName>
       <AdditionalInputs>City.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
+    <FxCompile Include="CityIllumination.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>main</EntryPointName>
+      <AdditionalInputs>City.hlsli;Planet.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;SceneExposure.hlsli;IncidentMeter.hlsli;Celestial.hlsli;AirlessPhotometry.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="CityCull.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>main</EntryPointName>
+      <AdditionalInputs>City.hlsli;Planet.hlsli;PlanetSettings.hlsli;RoverSlots.h;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
     <FxCompile Include="CityPixel.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
       <AdditionalInputs>RoverPanel.hlsli;PortLighting.hlsli;Celestial.hlsli;AirlessPhotometry.hlsli;EmLight.hlsli;City.hlsli;CityInteriors.hlsli;CityGenerated.hlsli;SceneExposure.hlsli;IncidentMeter.hlsli;Planet.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;FoliageLighting.hlsli;SurfaceLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="CitySolid.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>
+      <AdditionalInputs>CityPixel.hlsl;RoverPanel.hlsli;PortLighting.hlsli;Celestial.hlsli;AirlessPhotometry.hlsli;EmLight.hlsli;City.hlsli;CityInteriors.hlsli;CityGenerated.hlsli;SceneExposure.hlsli;IncidentMeter.hlsli;Planet.hlsli;Atmosphere.hlsli;PlanetMap.hlsli;FoliageSequence.hlsli;FoliageLighting.hlsli;SurfaceLighting.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="CityGlass.hlsl">
       <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel><EntryPointName>PSMain</EntryPointName>

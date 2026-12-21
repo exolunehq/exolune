@@ -1,5 +1,9 @@
 # History of hierarchical occlusion of vegetation
 
+## Hashed visibility
+
+Until 2026-12-20, visible proxies set bits in a shared 128 KiB mask. Collisions could keep hidden plants visible. A second dispatch checked how many candidates the mask actually rejected. The vertex shader reconstructed the depth bound again. The current [per-slot table](../vegetation-hiz.md#gpu-visibility-and-depth) replaces this path.
+
 **`../vegetation-hiz.md` sections released the 2026-10-30,** when its witnesses left the engine, commit `3a4508a`. They remain at the `jalon/25-vegetation-performance-main` tag. The present state is in `../vegetation-hiz.md`.
 
 **Witnesses withdrawn:**

@@ -45,6 +45,14 @@ void D3DApp::InitializeWalkGround() {
     mWalkPoints=CreateBuffer(md3dDevice.Get(),pointBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
     mWalkGround=CreateBuffer(md3dDevice.Get(),bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mWalkReadback=CreateBuffer(md3dDevice.Get(),bytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    desc.pRootSignature=mComputeRootSignature.Get();
+    const auto pickup=LoadShader(L"V9PickupGround.cso");
+    desc.CS=CD3DX12_SHADER_BYTECODE(pickup.Get());
+    Check(md3dDevice->CreateComputePipelineState(&desc,IID_PPV_ARGS(&mPickupPSO)),"V9 pickup survey PSO failed.");
+    constexpr UINT pickupBytes=V9Pickup::Count*sizeof(V9Pickup::Sample);
+    mPickupGround=CreateBuffer(md3dDevice.Get(),pickupBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mPickupReadback=CreateBuffer(md3dDevice.Get(),pickupBytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
 }
 
 void D3DApp::InitializeWorld(D3D12_GPU_DESCRIPTOR_HANDLE tectonics,D3D12_GPU_DESCRIPTOR_HANDLE planet,
@@ -127,6 +135,7 @@ void D3DApp::QueueWalkGround() {
     mCommandList->SetComputeRootSignature(mComputeRootSignature.Get());
     mCommandList->SetComputeRootConstantBufferView(0,mWalkPoints->GetGPUVirtualAddress());
     mCommandList->SetComputeRootDescriptorTable(2,mWorldTectonics);
+    // The wider aircraft support grid is only needed for a field pickup.
 #if TERRAIN_FOLD_REVIEW
     auto sourceWrite=CD3DX12_RESOURCE_BARRIER::Transition(mWalkSource.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -155,10 +164,49 @@ void D3DApp::QueueWalkGround() {
     mCommandList->ResourceBarrier(1,&barrier); mWalkProbePending=true;
 }
 
+// The terrain is static. Sample the larger landing footprint only on request
+// using the walker's last validated tangent frame. The RPC runs between frames.
+bool D3DApp::SurveyPickupGround(){
+    if(!mWalkPatchValid || !mWalkPoints || !mPickupPSO)return false;
+    if(mPickupSurvey.samples.size()==V9Pickup::Count && Length(mPickupSurvey.centre-mWalkPatchCentre)<1.)return true;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    Check(md3dDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)),"Pickup allocator");
+    Check(md3dDevice->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator.Get(),mPickupPSO.Get(),
+        IID_PPV_ARGS(&list)),"Pickup list");
+    ID3D12DescriptorHeap* heaps[]={mSrvHeap.Get()};
+    list->SetDescriptorHeaps(1,heaps);
+    list->SetComputeRootSignature(mComputeRootSignature.Get());
+    list->SetComputeRootConstantBufferView(0,mWalkPoints->GetGPUVirtualAddress());
+    list->SetComputeRootDescriptorTable(2,mWorldTectonics);
+    list->SetComputeRootUnorderedAccessView(1,mPickupGround->GetGPUVirtualAddress());
+    list->Dispatch((V9Pickup::Count+63)/64,1,1);
+    D3D12_RESOURCE_BARRIER copy=CD3DX12_RESOURCE_BARRIER::Transition(mPickupGround.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->ResourceBarrier(1,&copy);
+    list->CopyResource(mPickupReadback.Get(),mPickupGround.Get());
+    std::swap(copy.Transition.StateBefore,copy.Transition.StateAfter);
+    list->ResourceBarrier(1,&copy);
+    Check(list->Close(),"Pickup command close");
+    ID3D12CommandList* lists[]={list.Get()};
+    mCommandQueue->ExecuteCommandLists(1,lists);
+    WaitForPreviousFrame();
+    V9Pickup::Sample* samples=nullptr;
+    CD3DX12_RANGE read(0,V9Pickup::Count*sizeof(*samples)),noWrite(0,0);
+    Check(mPickupReadback->Map(0,&read,reinterpret_cast<void**>(&samples)),"V9 pickup survey read failed.");
+    mPickupSurvey.centre=mWalkPatchCentre;
+    mPickupSurvey.east=mWalkPatchX;
+    mPickupSurvey.north=mWalkPatchY;
+    mPickupSurvey.samples.assign(samples,samples+V9Pickup::Count);
+    mPickupReadback->Unmap(0,&noWrite);
+    return true;
+}
+
 void D3DApp::ReadWalkGround() {
     if (!mWalkProbePending) return;
     mWalkProbePending=false; mWalkPatchValid=true;
     CD3DX12_RANGE noWrite(0,0);
+    // This readback covers the walking capsule alone.
 #if TERRAIN_FOLD_REVIEW
     constexpr UINT tiles=WalkTerrain::Tiles*WalkTerrain::Tiles;
     WalkTerrain::Column* parts=nullptr;
@@ -307,17 +355,26 @@ bool D3DApp::ExportContactColumns() {
 
 void D3DApp::ToggleWalking(bool immediate) {
     if(Driving()){ToggleRover();return;}
+    if(V9RecallActive() && mView==View::Walk){
+        NotifyComputer(L"V9 en man\u0153uvre. Attendez l'ouverture de la passerelle.");
+        return;
+    }
     if (!mWorldSoundPSO) return;
-    if (mTransfer.active) {
+    if (mTransfer.active && !immediate) {
         mTransfer.toPilot=!mTransfer.toPilot;
         return;
     }
     if (mView==View::Walk) {
-        if (mSeated || mSeatBlend>0 || (OnShuttle() && !mCabin.pilot)) return;
+        if (immediate && CabinFlight()) {
+            SetView(View::Cockpit,true);
+            UpdateShipCamera(0);
+            return;
+        }
+        if (!immediate && (mSeated || mSeatBlend>0 || (OnShuttle() && !mCabin.pilot))) return;
         if (!MissionMayBoard()) return;
         if (mCabin.pilot) {
             mWalkReturnView=View::Cockpit;
-            if (V9PilotAvailable() && mTransport.CanWalk()) {
+            if (!immediate && V9PilotAvailable() && (mTransport.CanWalk() || CabinFlight())) {
                 BeginTransfer(true);
                 return;
             }
@@ -330,12 +387,15 @@ void D3DApp::ToggleWalking(bool immediate) {
         mWaveReset=true; ++mTeleportGen; mGroundHeight=0; mWorldValid=mWorldWeatherValid=mWeatherFilterValid=mWorldPending=false; mAudio.ResetWorld();
         return;
     }
-    if (TransportInView() && !mTransport.CanWalk()) {
-        TransportNotice(L"Sortie \u00e0 pied disponible au sol, escalier enti\u00e8rement d\u00e9ploy\u00e9.");
+    const bool pilot=!immediate && mView==View::Cockpit && V9PilotAvailable();
+    if (TransportInView() && !mTransport.CanWalk() && !(pilot && CanLeavePilot())) {
+        TransportNotice(pilot && !mTransport.GroundLocked() ?
+            L"En vol, activez le pilote automatique avant de vous lever." :
+            L"Sortie \u00e0 pied disponible au sol, escalier enti\u00e8rement d\u00e9ploy\u00e9.");
         return;
     }
-    if (!immediate && mView==View::Cockpit && V9PilotAvailable()) {
-        // A second J reverses the current movement without snapping a wrist.
+    if (pilot) {
+        // A second E reverses the current movement without snapping a wrist.
         const bool atRest=std::abs(mHeadYaw)+std::abs(mHeadPitch-RestingHeadPitch())<.005;
         mPilotGrip.ToggleExit(!mHeadKept && !mHeadFree && !mLooking && (atRest || mPilotGrip.glance));
         return;
@@ -343,6 +403,11 @@ void D3DApp::ToggleWalking(bool immediate) {
     const Vec3d centre=SurfaceCentre(mCamPos);
     const double radius=SurfaceRadius(mCamPos);
     const bool moon=NearMoon(mCamPos);
+    if(mView==View::Free && mShip.HasTransportRig() && Length(mShipPos)<1.){
+        const auto ground=mGroundHeight;
+        ParkTransportAtSpaceport(false);
+        mGroundHeight=ground;
+    }
     mWalkFoot=centre+SurfaceUp(mCamPos)*radius;
     if (mView!=View::Free) {
         const Vec3d up=SurfaceUp(mShipPos), right=Normalize(Cross(mShipUp,mShipForward));
@@ -462,7 +527,7 @@ PlayerBodyFrame D3DApp::PlayerFrame() const {
         return f;
     }
     f.active=true;
-    f.up=SurfaceUp(mWalkFoot); f.foot=mWalkFoot; f.look=mCamForward;
+    f.up=CabinFlight()?mShipUp:SurfaceUp(mWalkFoot); f.foot=mWalkFoot; f.look=mCamForward;
     f.gait=mWalker.Gait(); f.grounded=mWalker.grounded; f.eye=mWalker.eye;
     f.eye+=mCabin.stepOffset;
     f.stride=mWalker.Stride();
@@ -486,8 +551,8 @@ PlayerBodyFrame D3DApp::PlayerFrame() const {
 }
 
 void D3DApp::UpdateWalking(float dt) {
-    const Vec3d up=SurfaceUp(mWalkFoot),centre=SurfaceCentre(mWalkFoot);
-    const double radius=SurfaceRadius(mWalkFoot);
+    const bool aboard=CabinFlight();
+    const Vec3d up=aboard?mShipUp:SurfaceUp(mWalkFoot);
     // A live take walks with the pilot's controls: mouse turns, burn and brake step, roll strafes, boost runs.
     const auto& take=mFlightTake.input; const bool piped=mFlightTake.Connected();
     if (piped) {
@@ -498,7 +563,7 @@ void D3DApp::UpdateWalking(float dt) {
         if(take[FlightTake::Look]!=0 && UseWalkAction() && mView!=View::Walk)return;
     }
     if(mTransfer.active){ UpdateTransfer(dt); return; }
-    const bool focused=GetForegroundWindow()==mhMainWnd && mMouseHeld;
+    const bool focused=!mComputerOpen && GetForegroundWindow()==mhMainWnd && mMouseHeld;
     auto held=[&](UINT key) {
         if (!piped) return focused && (GetAsyncKeyState(key)&0x8000)?1.0:0.0;
         if (key==mMoveKeys[0]) return take[FlightTake::Burn]!=0?1.0:0.0;
@@ -541,15 +606,24 @@ void D3DApp::UpdateWalking(float dt) {
     if (mWalkPatchValid && !usingSeat) {
         const double previousHeight=mWalker.elevation;
         const bool supported=mWalker.grounded, wasAboard=OnShuttle();
-        const Vec3d foot=centre+up*radius-mWalkPatchCentre;
-        mWalker.x=Dot(foot,mWalkPatchX); mWalker.y=Dot(foot,mWalkPatchY);
-        mWalker.vx=Dot(mWalkVelocity,mWalkPatchX); mWalker.vy=Dot(mWalkVelocity,mWalkPatchY);
-        Vec3d next;
-        mWalker.Advance(dt,{Dot(move,mWalkPatchX),Dot(move,mWalkPatchY),held(VK_SHIFT)>0,held(VK_CONTROL)>0,mWalkJump&&focused},mWalkTerrain,[&] {
-            next=Normalize(mWalkPatchCentre-centre+mWalkPatchX*mWalker.x+mWalkPatchY*mWalker.y);
-            ConstrainCityWalking(next);
-        });
-        mWalkFoot=centre+next*(radius+mWalker.elevation);
+        const Walker::Input input={Dot(move,mWalkPatchX),Dot(move,mWalkPatchY),held(VK_SHIFT)>0,held(VK_CONTROL)>0,mWalkJump&&focused};
+        Vec3d next=up;
+        if (aboard) {
+            mWalker.Advance(dt,input,mWalkTerrain);
+            mCabin.foot={mCabin.foot.x+mWalker.x,mCabin.foot.y+mWalker.y,mWalker.elevation};
+            mWalkFoot=CabinPoint(mCabin.foot);
+        } else {
+            const Vec3d centre=SurfaceCentre(mWalkFoot);
+            const double radius=SurfaceRadius(mWalkFoot);
+            const Vec3d foot=centre+up*radius-mWalkPatchCentre;
+            mWalker.x=Dot(foot,mWalkPatchX); mWalker.y=Dot(foot,mWalkPatchY);
+            mWalker.vx=Dot(mWalkVelocity,mWalkPatchX); mWalker.vy=Dot(mWalkVelocity,mWalkPatchY);
+            mWalker.Advance(dt,input,mWalkTerrain,[&] {
+                next=Normalize(mWalkPatchCentre-centre+mWalkPatchX*mWalker.x+mWalkPatchY*mWalker.y);
+                ConstrainCityWalking(next);
+            });
+            mWalkFoot=centre+next*(radius+mWalker.elevation);
+        }
         // The feet use each actual tread. Let the eye catch up over a few
         // frames, without softening jumps or changing the collision height.
         const double rise=mWalker.elevation-previousHeight;
@@ -565,7 +639,7 @@ void D3DApp::UpdateWalking(float dt) {
         if (mWalker.landing>0.25f) EmitFootstep(mWalker.landing);
     }
     mWalkJump=false;
-    const Vec3d vertical=SurfaceUp(mWalkFoot);
+    const Vec3d vertical=aboard?mShipUp:SurfaceUp(mWalkFoot);
     const double bob=mWalkBob&&mWalker.grounded?0.009*std::sin(mWalker.Gait()*2*XM_PI)*std::min(Length(mWalkVelocity)/1.5,1.0):0;
     double floor=mWalker.elevation,sx=0,sy=0,ceiling=WalkTerrain::OpenSky;
     if (mWalkPatchValid && !mWalkTerrain.Sample(mWalker.x,mWalker.y,floor,sx,sy,ceiling)) {
@@ -579,7 +653,7 @@ void D3DApp::UpdateWalking(float dt) {
         mCamPos=usingSeat?SeatMotion::Eye(pose,vertical,mSeatForward,mSeatEye,height):mWalkFoot+vertical*height;
         if(mCharacters.HasPlayerBody())mCamPos=mCamPos+PlayerBodyFrame::Lean(mCamForward,vertical,mSeatForward,pose.load);
     }
-    mGroundHeight=floor; mOceanElevation=float(floor);
+    if (!aboard) { mGroundHeight=floor; mOceanElevation=float(floor); }
     mSunDir=Rotate(mSunDir,kNorth,(held('P')-held('O'))*0.2*dt);
 }
 
@@ -628,6 +702,7 @@ void D3DApp::ToggleAudio() {
 }
 
 SoundListener D3DApp::AudioListener() const {
+    if (CabinFlight()) return SoundListener::Cockpit;
     switch(mView) {
     case View::Walk: return mHelmetWorn?SoundListener::Helmet:SoundListener::Observer;
     case View::Cockpit: case View::Bare: return SoundListener::Cockpit;
@@ -676,7 +751,7 @@ void D3DApp::UpdateWorldSound(float dt) {
     UpdateShipSounds();
     if(NearMoon(mCamPos)) mWorldValid=mWorldWeatherValid=mWeatherFilterValid=mWorldPending=false;
     const bool focused = GetForegroundWindow() == mhMainWnd || !mSettings.flightAudio.empty();
-    const Vec3d up=SurfaceUp(mCamPos);
+    const Vec3d up=CabinFlight()?mShipUp:SurfaceUp(mCamPos);
     Vec3d horizontal=mCamForward-up*Dot(mCamForward,up);
     if (Length(horizontal)<1e-6) horizontal=Cross(up,Vec3d{0,0,1});
     if (Length(horizontal)<1e-6) horizontal=Cross(up,Vec3d{1,0,0});
@@ -694,6 +769,14 @@ void D3DApp::UpdateWorldSound(float dt) {
     sound.heat=float(mFlightCues.heat);
     sound.rollJet=float(mJets[2]); sound.sideJet=float(mJets[0]); sound.liftJet=float(mJets[1]);
     sound.navigator=mShip.Profile().model==ShipModel::Navigateur;
+    if(focused && V9RecallActive() && mView==View::Walk){
+        const bool vacuum=NearMoon(mCamPos);
+        const double gap=mTransportGroundKnown?
+            SurfaceAltitude(mShipPos)-mTransportGround-TransportEquipment::PadDepth:1.e6;
+        sound.arrival=V9Arrival::AtListener(mShipPos-mCamPos,mShipVelocity-mWalkVelocity,right,
+            mTransportExhaust,vacuum?0.:FlightDynamics::DensityAtAltitude(SurfaceAltitude(mShipPos)),
+            sound.enclosure,mHelmetWorn,vacuum,mWalker.grounded,gap);
+    }
     sound.exertion=mWalker.exertion;
     if (focused && !NearMoon(mCamPos))
         sound.presence=float(FlightDynamics::DensityAtAltitude(Length(mCamPos)-PlanetRadius));
@@ -789,7 +872,9 @@ EmBallistics::FireContext D3DApp::MakeWeaponFireContext(const Vec3d& muzzleWorld
     ctx.walkPatchCentre = mWalkPatchCentre;
     ctx.walkPatchX = mWalkPatchX;
     ctx.walkPatchY = mWalkPatchY;
-    ctx.walkPatchValid = mWalkPatchValid;
+    // The local deck is already tested by the hull collision. It is not a
+    // radial terrain height field and must not be sampled as one.
+    ctx.walkPatchValid = mWalkPatchValid && !CabinFlight();
     ctx.shipValid = mShip.Ready() && Length(mShipPos - mCamPos) < 500.0;
     ctx.shipHasTransportRig = mShip.HasTransportRig();
     ctx.shipStairsOpen = mTransport.CanWalk();
@@ -877,7 +962,7 @@ void D3DApp::UpdateWeaponState(float dt) {
 
     // Apply bounded camera micro-recoil impulse/recovery to sightline without moving collision or horizon up.
     if (walkAllowed && (std::abs(mWeaponPose.cameraPitchDeltaRad) > 1e-9 || std::abs(mWeaponPose.cameraYawDeltaRad) > 1e-9)) {
-        const Vec3d wUp = SurfaceUp(mWalkFoot);
+        const Vec3d wUp = CabinFlight()?mShipUp:SurfaceUp(mWalkFoot);
         if (std::abs(mWeaponPose.cameraYawDeltaRad) > 1e-9)
             mCamForward = Normalize(Rotate(mCamForward, wUp, mWeaponPose.cameraYawDeltaRad));
         if (std::abs(mWeaponPose.cameraPitchDeltaRad) > 1e-9) {
@@ -885,6 +970,7 @@ void D3DApp::UpdateWeaponState(float dt) {
             const double wanted = SeatMotion::Clamp(pitch + mWeaponPose.cameraPitchDeltaRad, -1.45, 1.45);
             mCamForward = Normalize(Rotate(mCamForward, Normalize(Cross(wUp, mCamForward)), pitch - wanted));
         }
+        if (CabinFlight()) mCabin.look=CabinLocal(mCamForward);
     }
 
     if (mAudioReady && (!mSettings.Automated() || mFlightAudio)) {

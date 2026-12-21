@@ -51,6 +51,7 @@
     <ClCompile Include="D3DAppShip.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
+    <ClCompile Include="D3DAppRecall.cpp"><Filter>Fichiers sources</Filter></ClCompile>
     <ClCompile Include="D3DAppComputer.cpp">
       <Filter>Fichiers sources</Filter>
     </ClCompile>
@@ -135,6 +136,10 @@
     <ClInclude Include="RoverMeshLayout.h"><Filter>Fichiers sources</Filter></ClInclude>
     <ClInclude Include="RoverSlots.h"><Filter>Fichiers sources</Filter></ClInclude>
     <ClInclude Include="CityRovers.inl"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="CityPier.inl"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="V9Pickup.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="V9Recall.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="V9Arrival.h"><Filter>Fichiers sources</Filter></ClInclude>
     <ClInclude Include="RoverDriver.inl"><Filter>Fichiers sources</Filter></ClInclude>
     <ClInclude Include="RoverHull.inl"><Filter>Fichiers sources</Filter></ClInclude>
     <ClInclude Include="ParkedV9.h"><Filter>Fichiers sources</Filter></ClInclude>
@@ -144,6 +149,7 @@
     <None Include="RoverPanel.hlsli"><Filter>Fichiers sources</Filter></None>
     <None Include="TerrainCityShadow.hlsli"><Filter>Fichiers sources</Filter></None>
     <ClInclude Include="ComputerSurface.h"><Filter>Fichiers sources</Filter></ClInclude>
+    <ClInclude Include="TransportLanding.h"><Filter>Fichiers sources</Filter></ClInclude>
     <ClInclude Include="CharacterSuit.inl"><Filter>Fichiers sources</Filter></ClInclude>
     <None Include="CharacterSuit.hlsli"><Filter>Fichiers sources</Filter></None>
     <ClInclude Include="CharacterHands.inl">
@@ -156,6 +162,9 @@
       <Filter>Fichiers sources</Filter>
     </ClInclude>
     <ClInclude Include="V9Cabin.h">
+      <Filter>Fichiers sources</Filter>
+    </ClInclude>
+    <ClInclude Include="V9Deck.h">
       <Filter>Fichiers sources</Filter>
     </ClInclude>
     <ClInclude Include="V9Armrest.h">
@@ -269,6 +278,7 @@
     <FxCompile Include="FineNormals.hlsl" />
     <FxCompile Include="PlanetMap.hlsl" />
     <FxCompile Include="AtlasSurvey.hlsl" />
+    <FxCompile Include="V9PickupGround.hlsl" />
     <FxCompile Include="ErosionForm.hlsl" />
     <FxCompile Include="ErosionNodes.hlsl" />
     <FxCompile Include="ErosionStages.hlsl" />

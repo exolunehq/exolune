@@ -1,0 +1,8 @@
+Aire 43 · V9 posée, passer à F2 à pied | 563.312 -11.0033393916 63.6791251489 0.895 45.000 navette-fixe cockpit | 5.003003 43.681051
+Quai voisin · demander la V9 sur l’aire, observer le décollage | 564.835 -11.0031005078 63.6796532411 -7 245 sol-fixe navette-fixe marche | 5.003003 43.681051
+Lune 1 · appeler la V9 hors aire, attendre la rampe | 0 -49.4 -69.12 5 16 lune1 sol-fixe marche | -60 51
+Lune 1 · 63 m plus au nord, rappeler la V9 hors aire | 0 -49.398 -69.12 -5 180 lune1 sol-fixe marche | -60 51
+Exolune · demander un retour sur terrain libre | 0 -5.56752360 -111.86890619 0 0 sol-fixe marche | 5 -108
+Lune 2 · demander une aire, vérifier le refus puis appeler hors aire | 0 -10 14 2 0 lune2 sol-fixe marche | -60 51
+Plage tropicale · au pied des montagnes · Tab pour voir la V9 | 190 -1.31257667 -112.44483298 8 120 sol-fixe cockpit v=0 | 6 -105
+Plage et contreforts · second versant en mouvement | 280 -2.67020591 -47.28376153 12 297.5 sol-fixe cockpit v=60 | 8 -40

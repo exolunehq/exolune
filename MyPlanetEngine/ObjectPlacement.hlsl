@@ -61,11 +61,7 @@ static const int PLANET_PLANT_WINDOW = 512;
 // Allow for the chase camera arm, the full chassis and in-flight frames.
 bool RoverBoulder(float distanceM, float size)
 {
-#ifdef AIRLESS_SURFACE
     return (flags & ROVER_ROCK_FLAG) != 0 && distanceM < 20.0 && size >= 0.70;
-#else
-    return false;
-#endif
 }
 
 #ifdef AIRLESS_SURFACE
@@ -760,7 +756,7 @@ void CullMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint t
         ? -lightDir.xyz * min(1.8 * k.size / max(dot(upFace, lightDir.xyz), 0.18), 28.0) : 0.0;
     const float cullPad = k.kind == OUTCROPS ? 1.8 * k.size : 2.0 * k.d;
     if ((dist > reach || !MaybeVisible(sea + low * upFace, sea + (high + cullPad) * upFace, shadowSweep, cullPad))
-        && !census && !RoverBoulder(dist, k.size))
+        && !census && !((k.kind == STONES || k.kind == DEADWOOD || k.kind == OUTCROPS) && RoverBoulder(dist, k.size)))
         return;
     if (!MakeCandidateNoise(k))
         return;
@@ -924,7 +920,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         : ((stone && k.d >= 0.25) || (deadwood && k.d >= 0.5)) && foliageShadowInfo.x > 0.5 && dist < 44.0
         ? -lightDir.xyz * min(1.8 * k.size / max(dot(upLocal, lightDir.xyz), 0.18), 28.0) : 0.0;
     const float visRadius = outcrop ? 1.8 * k.size : k.size;
-    if ((fade <= 0.0 || (!MaybeVisible(pos, pos, shadowSweep, visRadius) && !RoverBoulder(dist, k.size))) && !census)
+    if ((fade <= 0.0 || (!MaybeVisible(pos, pos, shadowSweep, visRadius)
+                         && !((stone || deadwood || outcrop) && RoverBoulder(dist, k.size)))) && !census)
     {
 #if !defined(AIRLESS_SURFACE) && !defined(PLANET_STABLE_PLANTS)
         if (useObjCache)
@@ -1527,10 +1524,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
                        : outcrop ? (4u * CLASS_CAPACITY + DEADWOOD_CAPACITY)
                                  : CLASS_CAPACITY;
     instances[baseOff + slot] = o;
-#ifdef AIRLESS_SURFACE
-    // Record only accepted, drawn stones. The CPU restores this frame's
-    // camera in double precision before projecting onto the city chart.
-    if (RoverBoulder(dist, o.size))
+    // The local pickup and rover probes consume only accepted obstacles.
+    // Their frame's camera is restored on the CPU in double precision.
+    if ((stone || deadwood || outcrop) && RoverBoulder(dist, o.size))
     {
         uint rock;
         counters.InterlockedAdd(ROVER_ROCK_COUNT * 4u, 1u, rock);
@@ -1541,5 +1537,4 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
             counters.Store(address + 16u, o.seed);
         }
     }
-#endif
 }

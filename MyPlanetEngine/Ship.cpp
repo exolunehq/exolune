@@ -562,8 +562,8 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
     depthView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     depthView.Texture2D.MipLevels = 1;
     device->CreateShaderResourceView(sceneDepth, &depthView, Cpu(MaxImages + 11));
-    // Two more float4 slots contain the indirect particle and atlas Dispatch arguments.
-    const float clearWeather[20] = {0,0,0,0, 0,0,0,0, 0,1,1,0};
+    // Three state vectors, two indirect arguments, two per-frame pane lighting vectors.
+    const float clearWeather[7*4] = {0,0,0,0, 0,0,0,0, 0,1,1,0};
     upload(clearWeather, sizeof(clearWeather), mWeather, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mIndexView = { mIndexBuffer->GetGPUVirtualAddress(), UINT(mIndices.size() * 4), DXGI_FORMAT_R32_UINT };
 
@@ -801,7 +801,7 @@ void Ship::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3
     shadow.RasterizerState.DepthBias = 200;
     shadow.RasterizerState.SlopeScaledDepthBias = 2.0f;
     Check(device->CreateGraphicsPipelineState(&shadow, IID_PPV_ARGS(&mShadowPSO)), "Ship shadow PSO creation failed.");
-    if (mProfile.model == ShipModel::Navette) {
+    if (mProfile.model == ShipModel::Navette && std::find(mModes.begin(), mModes.end(), 3u) != mModes.end()) {
         const auto mask = LoadShader(L"ShipShadowMask.cso");
         shadow.PS = CD3DX12_SHADER_BYTECODE(mask.Get());
         Check(device->CreateGraphicsPipelineState(&shadow, IID_PPV_ARGS(&mMaskedShadowPSO)), "Ship masked shadow PSO creation failed.");
@@ -948,9 +948,19 @@ void Ship::DrawShadows(ID3D12GraphicsCommandList* list, const Tables& t, bool tw
         list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         list->SetGraphicsRoot32BitConstant(2, k, 1);
         list->SetPipelineState(mShadowPSO.Get());
-        for (const Draw& d : mDraws)
-            if (mModes[d.material] == 0 && VisibleInView(d, twin))
-                list->DrawIndexedInstanced(d.count, 1, d.first, 0, 0);
+        // The depth-only shader ignores materials. Join consecutive opaque ranges
+        // without changing index order, leaving gaps for glass, masks and hidden pilots.
+        UINT first = 0, count = 0;
+        for (const Draw& d : mDraws) {
+            if (mModes[d.material] != 0 || !VisibleInView(d, twin)) continue;
+            if (count && first + count != d.first) {
+                list->DrawIndexedInstanced(count, 1, first, 0, 0);
+                count = 0;
+            }
+            if (!count) first = d.first;
+            count += d.count;
+        }
+        if (count) list->DrawIndexedInstanced(count, 1, first, 0, 0);
         if (mMaskedShadowPSO) {
             list->SetPipelineState(mMaskedShadowPSO.Get());
             for (const Draw& d : mDraws)
@@ -1039,6 +1049,7 @@ void Ship::DrawGlass(ID3D12GraphicsCommandList* list, const Tables& t, D3D12_CPU
     const D3D12_CPU_DESCRIPTOR_HANDLE rtv = mRtvHeap->GetCPUDescriptorHandleForHeapStart();
     list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
     Bind(list, t, false);
+    list->SetGraphicsRoot32BitConstant(2, 0, 1); // primary pane uses this frame's weather lighting
     const bool cockpit = mConstants->options.y > 0.5f;
     const bool hot = mConstants->airflow.w > 0.002f && mConstants->options.w > 1.e-9f && mConstants->air.x > 12.0f;
     auto drawOptics = [&]() {
@@ -1105,6 +1116,7 @@ void Ship::DrawTwinGlass(ID3D12GraphicsCommandList* list, const Tables& t, D3D12
     const D3D12_CPU_DESCRIPTOR_HANDLE rtv = mRtvHeap->GetCPUDescriptorHandleForHeapStart();
     list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
     Bind(list, t, false, true);
+    list->SetGraphicsRoot32BitConstant(2, 1, 1); // the twin has its own vertical and altitude
     list->SetPipelineState(mGlassPSO.Get());
     for (uint32_t mode : { 2u, 1u })
         for (const Draw& d : mDraws)

@@ -1,0 +1,9 @@
+Spatioport · V9 sur l’aire 43 · Maj+I pour les FPS | 563.312 -11.0033393916 63.6791251489 0.895 45.000 navette-fixe cockpit | 5.003003 43.681051
+Quai · V9 et terminal à pied | 564.835 -11.0031005078 63.6796532411 -7 245 sol-fixe navette-fixe marche | 5.003003 43.681051
+Ville · place publique à pied | 490.879 -11.0057961550 63.6854844322 3 0 sol-fixe marche | -2.9970 39.6811
+Spatioport · approche en V9 | 690 -11.0063650 63.6770990 14 40 sol-fixe cockpit v=45 | 5.003003 43.681051
+Ville · survol en V9 | 720 -11.0057961550 63.6814844322 18 80 sol-fixe cockpit v=60 | -2.9970 39.6811
+Plage tropicale · au pied des montagnes | 190 -1.31257667 -112.44483298 8 120 sol-fixe cockpit v=0 | 6 -105
+Plage et contreforts · second versant en mouvement | 280 -2.67020591 -47.28376153 12 297.5 sol-fixe cockpit v=60 | 8 -40
+Littoral tropical · V9 face au rivage | 145 -2.67020591 -47.28376153 10 256 sol-fixe cockpit v=38 | 8 -40
+Plage tropicale · vers le large | 148 -1.31257667 -112.44483298 6 300 sol-fixe cockpit v=30 | 6 -105

@@ -1,11 +1,38 @@
 # Optimized flight rendering
 
+## V9 route
+
+- Run `python tools/banc_perf.py --v9 --out <directory>` after a Release build. Use a fresh directory without spaces and a single engine. Append `--before <previous-directory>/perf.json` for like-for-like image checks.
+- [The nine interactive rows](../tools/tests/2026-12-20-performances.txt) enter through the test palette. The engine advances physics at 60 Hz with flight contact, animated characters, weather, local effects and the cockpit. The hidden batch excludes audio, input, overlays and VSync. A 60 Hz simulation clock does not set the render rate.
+- The default uses 1920 × 1080 with 12 settling frames, 120 warm-up frames and 120 samples. Read the presentation interval and its 95th percentile in milliseconds. Use GPU timestamps for attribution. The detailed city, character and ship intervals are subdivisions of the existing totals.
+- Use `--with-poses` to capture a separate frozen control before the physical run. Only the files with a `_flight` suffix then advance flight dynamics. The route sidecars record the camera and hull displacement. Keep job order and weather identical across comparisons.
+- Use `--v9 --views quai,approche,ville,rive --hull-pairs` for F2, F4, F5 and F8. Each flight repeats from cockpit and chase. F2 keeps its walking camera. The `-control` replay suppresses the player's hull, glass and shadow. The `-fleet` replay suppresses only the city's parked V9s on urban rows. Keep collision, passengers, physics, the berth and weather active.
+- Compare the net GPU change with the direct ship passes. A visible cockpit also hides terrain. Compare matching `.route.json` poses and check `.city.json` submissions. City triangle counts precede GPU occlusion and describe the final frame.
+- The driver checks the selected row, camera, physics, displacement and sample count. Use `over_budget` in `perf.json` for the number of frames above 16.67 ms. The title samples a shorter interval.
+- The two city shadow cascades have independent depth caches. Cache keys cover projection, geometry selection, transforms and articulation. The opaque material variant commits depth early only for fully covered batches. Fading batches keep complementary coverage. Glass follows its original order.
+- [Measurements and limitations](log/optimisation-historique.md#v9-at-the-spaceport).
+- [Player and fleet controls](log/optimisation-historique.md#v9-rendering-controls) include two starts of the same executable. Check video memory pressure if opaque city time changes at a constant submission count. The renderer requests higher residency priority for the visible city and lower priority for inactive banks. The driver can ignore this hint.
+
+## Live path audit, 2026-12-20
+
+- The 60 FPS target is a 16.67 ms frame budget. The [December comparison](log/optimisation-historique.md#december-flight-rendering-comparison) reports averages and individual overruns. Its camera never carries the shuttle.
+- [Standard launch](../tools/lance.ps1) clears inherited engine overrides. The Release game defaults to VSync on without a display profile. The historical runner explicitly sets VSync off.
+- Read the window title after a normal launch. It shows total GPU work and percentages of frames using terrain reprojection, ring culling, Hi-Z, temporal clouds and synchronized contact queries. These are frame counts, independent of pixel coverage or time saved. The GPU and display intervals can differ.
+- [Terrain rendering](../MyPlanetEngine/D3DApp.cpp) uses the anchored grid or its moving fallback, a depth prepass, visible ring chunks and specialized near, dry, middle and distant shading. `MYPLANETENGINE_TERRAIN_FULL` disables the terrain history path when present.
+- [Terrain reprojection](../MyPlanetEngine/TerrainTemporalReproject.hlsl) rejects both moving ship shadow footprints. Transform static ground into the previous face before using the stored light map transform. Refresh each [penumbra](../MyPlanetEngine/TerrainShipShadow.hlsli) plus a reconstruction margin. The window title counts frames with this local guard, including the frame when the ship disappears.
+- The terrain-only depth snapshot precedes the cockpit, domes, city and foliage. Only uncovered ground can reproject. An unchanged V9 pose palette, wing travel, light transform and stationary viewpoint allow normal local refresh. See the [software shader check](../tools/tests/check_ship_shadow_history.cpp) for old and new receivers during a turn.
+- Character shadows check the full nine-tap neighbourhood in the light map. Negative history metadata guards previously affected pixels and the outer cubic filter taps. A gun flash prevents reuse both during the flash and immediately afterwards.
+- A separate queue signal follows the flight contact readback. The CPU waits for that result before the next tick. The current frame's rendering can overlap the next tick. The title still counts each contact synchronization.
+- Vegetation uses [placement compaction](../MyPlanetEngine/PlanetPlantPlacement.cpp) and Hi-Z when the plant pass runs on detailed Exolune terrain in a normal view. A skipped pass outside its range is expected.
+- [Temporal clouds](../MyPlanetEngine/Settings.cpp) are enabled by default. `-PassePleine` requests the full pass. C selects cloud detail. The two frame slots overlap except where contact, capture or startup needs results immediately.
+- Compare the same camera, motion, scene, weather, resolution and presentation settings. [F7 and F8](../tools/tests/2026-12-20-rappel-v9.txt) are live tropical cockpit views. Their timings belong to a different workload from the original open-water view.
+
 **The goal:** 60 frames per second minimum in 1920×1080, 120 targeted, with perceived quality retained. Starts the 2026-10-28 on the `optimisation` branch, originated from `main` and the optimized execution profile (`execution-optimisee.md`).
 
 ## The benchmark
 
 **`tools/banc_perf.py` is authentic for the time.**
-- **The flight configuration:** the game, the exe without variable: planetary clouds, sea FFT, vegetation detailed with HiZ, without TAA or halo, cut by default (`lancement.md`).
+- The driver starts the game with planetary clouds, FFT ocean and detailed vegetation. It clears external engine switches. Temporal antialiasing now defaults to on.
 - **Eight views,** from the forest floor at 2 m to the globe at 10 000 km: `foret_sol`, `lisiere`, `montagne`, `mer`, `survol`, `cumulus`, `orbite`, `globe`.
 - **1920×1080, VSync off, no window.** Each view gives the GPU time of each pass, averaged on 120 images (`<capture>.perf`, `D3DApp::ReadGpuTimes`).
 - **Quality guard:** `--before <perf.json>` compares each frame to the previous one: average difference in levels 8 bits, share of pixels moving more than 8 levels.

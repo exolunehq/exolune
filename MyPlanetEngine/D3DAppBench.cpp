@@ -46,9 +46,26 @@ void D3DApp::ReadBatch() {
     std::wifstream jobs(mSettings.batchPath.c_str());
     for (std::wstring line; std::getline(jobs, line);) {
         std::wistringstream fields(line);
-        BatchJob job;
+        BatchJob job{};
         std::wstring name;
-        if (fields >> job.path >> name >> job.height >> job.latitude >> job.longitude >> job.pitchDown >> job.heading) {
+        if (!(fields >> job.path >> name)) continue;
+        if (name == L"route" || name == L"pose") {
+            job.simulate = name == L"route";
+            if (!(fields >> job.route) || !job.route || job.route > mTests.size()) continue;
+            std::wstring variant;
+            if (fields >> variant) {
+                if (!job.simulate || (variant!=L"inside" && variant!=L"inside-control" && variant!=L"inside-fleet" &&
+                                      variant!=L"chase" && variant!=L"chase-control"))
+                    throw std::runtime_error("Invalid flight comparison");
+                job.hullPair=true;
+                job.chase=variant==L"chase" || variant==L"chase-control";
+                job.hideHull=variant==L"inside-control" || variant==L"chase-control";
+                job.hideParked=variant==L"inside-fleet";
+            }
+            mBatch.push_back(job);
+            continue;
+        }
+        if (fields >> job.height >> job.latitude >> job.longitude >> job.pitchDown >> job.heading) {
             if (!(fields >> job.faceFactor)) job.faceFactor = mFaceFactor;
             else fields.clear();
             double extra0 = 0.0, extra1 = 0.0, extra2 = 0.0;
@@ -94,6 +111,21 @@ bool D3DApp::BeginBatchFrame() {
     }
     if (!mBatch.empty()) {
         const BatchJob& job = mBatch[mBatchIndex];
+        if (job.route) {
+            if (!mBatchFrame) {
+                mFoliageFadeFrame = 0;
+                mPlanetPlantPlacement.Reset();
+                mPlanetFoliageSamples.clear();
+                if (job.hullPair) mWeatherTime=mSettings.weatherTime;
+                GoToTest(job.route - 1);
+                if (job.chase) SetView(View::Chase);
+                mBatchOrigin = mShipPos;
+                mHistoryValid = mTerrainHistoryValid = false;
+                mTerrainTemporalFrame = 0;
+            }
+            ++mBatchFrame;
+            return true;
+        }
         const double* motion = mSettings.batchMotion;
         if (job.weatherTime >= 0.0) mWeatherTime = job.weatherTime;
         if (mBatchFrame == 0) {
@@ -252,6 +284,18 @@ void D3DApp::SaveCapture(bool batchCapture, UINT trembleIndex) {
                 fclose(f);
             }
             // Each pass's mean time over the job's samples, ms, at <capture>.perf (tools/banc_perf.py).
+            if (mBatch[mBatchIndex].route && _wfopen_s(&f, (path + L".route.json").c_str(), L"wb") == 0 && f) {
+                fprintf(f, "{\"row\":%u,\"simulate\":%s,\"cockpit\":%s,\"walk\":%s,\"displacement_m\":%.4f,\"speed_mps\":%.4f,"
+                    "\"chase\":%s,\"hide_hull\":%s,\"hide_parked\":%s,\"camera\":[%.12g,%.12g,%.12g],\"forward\":[%.12g,%.12g,%.12g],"
+                    "\"up\":[%.12g,%.12g,%.12g],\"weather\":%.10g}\n",
+                    mBatch[mBatchIndex].route, SimulatedRoute()?"true":"false",
+                    mView==View::Cockpit?"true":"false",mView==View::Walk?"true":"false",
+                    Length(mShipPos-mBatchOrigin),Length(mShipVelocity),
+                    mView==View::Chase?"true":"false",mBatch[mBatchIndex].hideHull?"true":"false",
+                    mBatch[mBatchIndex].hideParked?"true":"false",
+                    mCamPos.x,mCamPos.y,mCamPos.z,mCamForward.x,mCamForward.y,mCamForward.z,mCamUp.x,mCamUp.y,mCamUp.z,mWeatherTime);
+                fclose(f);
+            }
             if (_wfopen_s(&f, (path + L".perf").c_str(), L"wb") == 0 && f) {
                 for (UINT i = 0; i < PerfPasses; ++i) fprintf(f, "%.4f ", mPerfSum[i] / std::max(mPerfFrames, 1u));
                 fprintf(f, "%u\n", mPerfFrames);
@@ -268,7 +312,9 @@ void D3DApp::SaveCapture(bool batchCapture, UINT trembleIndex) {
                     "terrain_contour_sort", "terrain_rings_shade", "terrain_face_contour", "terrain_face_fast",
                     "aux_chars_birds_cel", "aux_contacts", "aux_water_ssr",
                     "cloud_half", "cloud_trace", "cloud_resolve",
-                    "post_particles", "post_glare", "post_galaxy", "post_stars", "post_overlay_weather", "post_adaptation", "post_tonemap"
+                    "post_particles", "post_glare", "post_galaxy", "post_stars", "post_overlay_weather", "post_adaptation", "post_tonemap",
+                    "char_skin_shadow", "ship_shadow", "city_shadow", "ship_opaque", "city_opaque",
+                    "characters", "particles_only", "city_glass", "ship_weather_glass"
                 };
                 const double inv = 1.0 / double(std::max(mPerfFrames, 1u));
                 fprintf(f, "{\n");

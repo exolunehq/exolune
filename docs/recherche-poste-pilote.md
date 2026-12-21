@@ -57,7 +57,7 @@ Eye-to-cushion distances span 29.4 cm. The [city furniture eye offset](../MyPlan
 
 - The [V9 cook](../assets/vaisseau/navette_aaa/flight_packet.py) omits the decorative front tab on the flight stick in the reviewed GLB. The rubber grip stays closed. Retain the amber hat, both pivots and the existing display bindings.
 - Sweep the right hand around the moving thigh. Begin the final reach towards the stick during the last half second of the seated turn. Keep the left sleeve clear of the descending carrier. Bring the palm in from above. Complete wrist alignment before the last finger joints curl.
-- The [clock](../MyPlanetEngine/PilotStation.h) crosses 20% at the seated handoff. Match position and speed there. The seated part takes 1 s to close and 0.864 s to release. J reverses from the current pose. Recover the grip if the hatch or landing interlock changes before the hands clear the controls.
+- The [clock](../MyPlanetEngine/PilotStation.h) crosses 20% at the seated handoff. Match position and speed there. The seated part takes 1 s to close and 0.864 s to release. E reverses from the current pose. Recover the grip if the hatch or landing interlock changes before the hands clear the controls.
 - A parked cockpit start begins at the handoff. Guide the gaze down to −74.5° and recover over the final 51% of the gesture. Manual look or R takes priority. An airborne start already has both hands on the controls.
 
 ## Side entry evidence
@@ -74,8 +74,8 @@ Eye-to-cushion distances span 29.4 cm. The [city furniture eye offset](../MyPlan
 - Raise the [port armrest](../MyPlanetEngine/V9Armrest.h) by 63°. Pivot the lever within its carrier before applying the common hinge. Lower once the knees clear the side. Turn the chest to lead the left hand over the descending lever. The unoccupied carrier and the traffic ship stay down.
 - Hold the pelvis on the cushion from half load onwards. Roll the right boot onto its pedal and swing the left leg in. Settle the boots in sequence. On exit place the left boot in the passage and the right heel back on the deck before rising.
 - The [controller](../MyPlanetEngine/D3DAppCabin.cpp) keeps the standing capsule in a supported position. Switch to cockpit input during the reach. Keep temporal history, field of view and the local breathing clock. Fabric at the back and under the seat can compress into the support during the weight shift.
-- J releases both controls before rising. Start with the actual seated glance. Turn towards the aft door while clearing the same side of the seat. The regular walking queue refreshes the deck under the exit point.
-- E or J during the step brakes the motion and retraces the current path. A small manual glance eases out at the endpoints. J can also reverse the hand gesture. The [gameplay recorder](../tools/cine/prise_jeu.py) accepts a one-frame `board(state)` pulse for J. A walking Look pulse activates E.
+- E releases both controls before rising. Start with the actual seated glance. Turn towards the aft door while clearing the same side of the seat. The regular walking queue refreshes the deck under the exit point.
+- E during the step brakes the motion and retraces the current path. A small manual glance eases out at the endpoints. E can also reverse the hand gesture. The [gameplay recorder](../tools/cine/prise_jeu.py) accepts a one-frame `board(state)` pulse for J. A walking Look pulse activates E.
 
 ## One occupant per station
 

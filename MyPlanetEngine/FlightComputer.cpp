@@ -88,50 +88,6 @@ LRESULT Link::Reply(const std::string& line) const {
     return static_cast<LRESULT>(line.size());
 }
 
-bool ChartExists(const std::string& chart) {
-    const auto dir = DataDirectory();
-    if (dir.empty()) return false;
-    sqlite3* db = nullptr;
-    sqlite3_stmt* row = nullptr;
-    const auto path = Utf8(dir + L"\\navigation.sqlite3");
-    const bool found = sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK &&
-        sqlite3_prepare_v2(db, "SELECT 1 FROM terrain_sites WHERE chart=? LIMIT 1", -1, &row, nullptr) == SQLITE_OK &&
-        sqlite3_bind_text(row, 1, chart.c_str(), -1, SQLITE_STATIC) == SQLITE_OK && sqlite3_step(row) == SQLITE_ROW;
-    sqlite3_finalize(row);
-    sqlite3_close(db);
-    return found;
-}
-
-bool StoreChart(const std::string& chart, const std::vector<ChartSite>& sites) {
-    const auto dir = DataDirectory();
-    if (dir.empty() || sites.empty()) return false;
-    SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
-    sqlite3* db = nullptr;
-    sqlite3_stmt* insert = nullptr;
-    bool ok = sqlite3_open16((dir + L"\\navigation.sqlite3").c_str(), &db) == SQLITE_OK &&
-        sqlite3_busy_timeout(db, 2000) == SQLITE_OK &&
-        sqlite3_exec(db, "BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS terrain_sites("
-            "chart TEXT, id TEXT, kind TEXT, lat REAL, lon REAL, ground_m REAL, sea_temperature_c REAL, "
-            "rain_mm REAL, relief_m REAL, slope REAL, PRIMARY KEY(chart,id)) WITHOUT ROWID", nullptr, nullptr, nullptr) == SQLITE_OK &&
-        sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO terrain_sites VALUES(?,?,?,?,?,?,?,?,?,?)", -1, &insert, nullptr) == SQLITE_OK;
-    for (const auto& site : sites) {
-        if (!ok) break;
-        sqlite3_bind_text(insert, 1, chart.c_str(), -1, SQLITE_STATIC);
-        sqlite3_bind_text(insert, 2, site.id.c_str(), -1, SQLITE_STATIC);
-        sqlite3_bind_text(insert, 3, site.kind.c_str(), -1, SQLITE_STATIC);
-        int i = 4;
-        for (double value : {site.latitude, site.longitude, site.ground, site.seaTemperature, site.annualRain, site.relief, site.slope})
-            sqlite3_bind_double(insert, i++, value);
-        ok = sqlite3_step(insert) == SQLITE_DONE;
-        sqlite3_reset(insert);
-    }
-    sqlite3_finalize(insert);
-    // Closing on failure rolls back the complete survey. Personal visits use separate tables.
-    if (ok) ok = sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK;
-    sqlite3_close(db);
-    return ok;
-}
-
 // The journal exists even if the player never opens the console or supplies cloud credentials.
 bool RecordTouchdown(const Touchdown& landing, int busyTimeoutMs) {
     const auto dir = DataDirectory();

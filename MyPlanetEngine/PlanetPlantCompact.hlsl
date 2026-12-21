@@ -7,6 +7,11 @@ RWStructuredBuffer<ObjectInstance> instances : register(u2);
 RWStructuredBuffer<uint2> offsets : register(u3);
 RWStructuredBuffer<uint2> totals : register(u4);
 RWByteAddressBuffer counters : register(u5);
+RWStructuredBuffer<uint2> blockOffsets : register(u6);
+#elif defined(PLANET_PLANT_CLEAR)
+RWStructuredBuffer<uint2> values : register(u1);
+RWByteAddressBuffer counters : register(u6);
+RWStructuredBuffer<uint2> masks : register(u7);
 #else
 RWStructuredBuffer<uint4> records : register(u0);
 RWStructuredBuffer<uint2> values : register(u1);
@@ -15,11 +20,11 @@ RWStructuredBuffer<uint2> totals : register(u3);
 RWStructuredBuffer<uint4> tiles : register(u4);
 RWByteAddressBuffer tileDispatch : register(u5);
 RWByteAddressBuffer counters : register(u6);
-RWStructuredBuffer<uint2> masks : register(u7);
+RWStructuredBuffer<uint2> blockOffsets : register(u7);
 #endif
 cbuffer CompactSettings : register(b1) { uint length; uint capacity; };
 
-#ifndef PLANET_PLANT_SCATTER
+#if !defined(PLANET_PLANT_SCATTER) && !defined(PLANET_PLANT_CLEAR)
 [numthreads(256,1,1)]
 void CompactTiles(uint id : SV_DispatchThreadID) {
     if (id==0) {
@@ -27,8 +32,11 @@ void CompactTiles(uint id : SV_DispatchThreadID) {
         tileDispatch.Store(0,(count+63)/64); tileDispatch.Store(4,1); tileDispatch.Store(8,1); tileDispatch.Store(12,count);
         counters.Store(37*4,totals[0].x-count);
     }
-    if (id<length && values[id].x!=0 && offsets[id].x<capacity) tiles[offsets[id].x]=records[id];
+    if (id>=length || values[id].x==0) return;
+    const uint slot=blockOffsets[id/256u].x+offsets[id].x;
+    if (slot<capacity) tiles[slot]=records[id];
 }
+#elif defined(PLANET_PLANT_CLEAR)
 [numthreads(256,1,1)]
 void ClearPlants(uint id : SV_DispatchThreadID) {
     if (id==0) counters.Store(PLANT_SCRATCH_COUNT*4u, 0u);
@@ -59,7 +67,7 @@ void ScatterPlants(uint id : SV_DispatchThreadID) {
     const uint bit = 1u << subCell;
     if ((m & bit) == 0u) return;
     const uint before = bit - 1u;
-    const uint2 base = offsets[tileId];
+    const uint2 base = blockOffsets[tileId/256u]+offsets[tileId];
     const uint slot = (coarse ? base.y : base.x) + countbits(m & before);
     if (slot < capacity) instances[(coarse ? 3u : 2u) * capacity + slot] = e.inst;
 }

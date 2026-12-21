@@ -43,6 +43,14 @@ namespace
     const float kClearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     // Sentinel -10 tells ToneMap.hlsl to keep analytical reprojection for untouched static pixels.
     const float kVelocityClear[4] = { -10.0f, -10.0f, 0.0f, 0.0f };
+    // Keep in sync with TerrainTemporalReproject.hlsl b1.
+    struct TerrainTemporalConstants {
+        float mx, my, mz; UINT frame;
+        float maxDrift, turnLimit, zoomLimit; UINT previousCasters;
+        XMFLOAT4X4 previousShadow;
+    };
+    constexpr UINT kTerrainTemporalWords = sizeof(TerrainTemporalConstants) / sizeof(UINT);
+    static_assert(kTerrainTemporalWords == 24, "Terrain temporal root constants");
 
     constexpr D3D12_RESOURCE_STATES ForestColumnRead=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     // The shader visible descriptor heap.
@@ -1136,6 +1144,7 @@ bool D3DApp::InitDirect3D() {
             1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
         D3D12_CLEAR_VALUE metaClear = {};
         metaClear.Format = DXGI_FORMAT_R16_FLOAT;
+        metaClear.Color[0] = -1.f; // Unclassified or moving shadow. See TerrainTemporalReproject.
         for (UINT i = 0; i < 2; ++i) {
             Check(md3dDevice->CreateCommittedResource(&hdrHeapProps, D3D12_HEAP_FLAG_NONE, &metaDesc,
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &metaClear, IID_PPV_ARGS(&mTerrainHistoryMeta[i])),
@@ -1730,11 +1739,13 @@ bool D3DApp::InitDirect3D() {
     Check(md3dDevice->CreateGraphicsPipelineState(&postDesc, IID_PPV_ARGS(&mToneMapPSO)), "Tone map PSO creation failed.");
     {
         CD3DX12_DESCRIPTOR_RANGE ttRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 7, 0); // t0..t6
-        CD3DX12_ROOT_PARAMETER ttParams[3];
+        CD3DX12_DESCRIPTOR_RANGE ttActor(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 7);
+        CD3DX12_ROOT_PARAMETER ttParams[4];
         ttParams[0].InitAsConstantBufferView(0);
-        ttParams[1].InitAsConstants(8, 1, 0, D3D12_SHADER_VISIBILITY_PIXEL);
+        ttParams[1].InitAsConstants(kTerrainTemporalWords, 1, 0, D3D12_SHADER_VISIBILITY_PIXEL);
         ttParams[2].InitAsDescriptorTable(1, &ttRange, D3D12_SHADER_VISIBILITY_PIXEL);
-        mTerrainTemporalRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(3, ttParams, 1, &linearClamp));
+        ttParams[3].InitAsDescriptorTable(1, &ttActor, D3D12_SHADER_VISIBILITY_PIXEL);
+        mTerrainTemporalRoot = CreateRootSignature(md3dDevice.Get(), CD3DX12_ROOT_SIGNATURE_DESC(4, ttParams, 1, &linearClamp));
         const auto ttPs = LoadShader(L"TerrainTemporalReproject.cso");
         auto ttDesc = postDesc;
         ttDesc.pRootSignature = mTerrainTemporalRoot.Get();
@@ -2061,7 +2072,13 @@ bool D3DApp::InitDirect3D() {
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mFineNormals = CreateBuffer(md3dDevice.Get(), FineSampleBytes * FineVertexCount, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    mScreenPositions = CreateBuffer(md3dDevice.Get(), ScreenSampleBytes * ScreenReliefMaxTexels, D3D12_HEAP_TYPE_DEFAULT,
+    // The internal render extent is fixed before creating the frame resources.
+    // Allocate the same clamped rows the relief pass can actually address.
+    const UINT screenAcross = (mClientWidth + ScreenReliefScale - 1) / ScreenReliefScale;
+    const UINT screenRows = std::min((mClientHeight + ScreenReliefScale - 1) / ScreenReliefScale,
+                                     ScreenReliefMaxTexels / screenAcross);
+    const UINT screenBytes = ScreenSampleBytes * screenAcross * screenRows;
+    mScreenPositions = CreateBuffer(md3dDevice.Get(), screenBytes, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     {
         // Face cell classification (TerrainContourCells.hlsl): 5 indirect draw lists
@@ -2112,7 +2129,7 @@ bool D3DApp::InitDirect3D() {
     }
 
     if (!mSettings.capturePath.empty() && GetEnvironmentVariableW(L"MYPLANETENGINE_SCREEN_DUMP", nullptr, 0))
-        mScreenCaptureBuffer = CreateBuffer(md3dDevice.Get(), ScreenSampleBytes * ScreenReliefMaxTexels,
+        mScreenCaptureBuffer = CreateBuffer(md3dDevice.Get(), screenBytes,
             D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
 
     // Objects: their instances, the draw's arguments and the measures, the candidates and the second pass's dispatch,
@@ -2813,7 +2830,7 @@ void D3DApp::CreatePlanetMap(const Tectonics::Map& tectonics) {
     elevation.Reset();
     if (interactive) {
         IndexComputerCoast();
-        CreateComputerAtlas(e, tectonics, shader.Get(), GpuDescriptor(TectonicSrv));
+        CreateComputerAtlas(tectonics, shader.Get(), GpuDescriptor(TectonicSrv));
     }
     PlanetMap::Drainage drainage = PlanetMap::Drain(e);
     QueryPerformanceCounter(&tDrain);
@@ -3500,7 +3517,7 @@ void D3DApp::Draw() {
 
     if (!BeginBatchFrame() || !BeginCineFrame()) return;
     ReadFlightContact();
-    ReadWalkGround();
+    if (!CabinFlight()) ReadWalkGround();
     if (mStartWalking) {
         WaitForPreviousFrame();
         // A walking test keeps its authored sightline when the ground probe
@@ -3523,8 +3540,9 @@ void D3DApp::Draw() {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     const double elapsed = mLastTime.QuadPart ? double(now.QuadPart - mLastTime.QuadPart) / mFrequency.QuadPart : 0.0;
-    const double stepElapsed = !mSettings.flightAudio.empty() ? (1.0 / 60.0) : elapsed;
-    const float dt = (float)(!mCine.empty() ? 1.0 / mCineFps : !mSettings.flightAudio.empty() ? (1.0 / 60.0) : std::min(elapsed, 0.1));
+    const bool routeBatch = !mBatch.empty() && mBatch[mBatchIndex].route;
+    const double stepElapsed = routeBatch || !mSettings.flightAudio.empty() ? (1.0 / 60.0) : elapsed;
+    const float dt = (float)(!mCine.empty() ? 1.0 / mCineFps : std::min(stepElapsed, 0.1));
     mLastTime = now;
     if (mFlightTake.Connected()) {
         const FlightTake::Instruments instruments = {mClock, stepElapsed, mShipPos.x, mShipPos.y, mShipPos.z,
@@ -3539,7 +3557,7 @@ void D3DApp::Draw() {
             return;
         }
     }
-    if (!mSettings.Automated()) {
+    if (!mSettings.Automated() || routeBatch) {
         mWindTime += stepElapsed * mWeatherRate;
         if (!mWeatherPaused || !mSettings.flightAudio.empty()) mWeatherTime += stepElapsed * mWeatherRate;
     }
@@ -3559,29 +3577,50 @@ void D3DApp::Draw() {
         AdvanceComputer(dt);
     if (mCine.empty() && !mTransportMenu) {
         if (mFlightTake.Connected() && mFlightTake.board) ToggleWalking();
-        // Keep the seat until both hands are clear. Recheck the hatch and
-        // ground on the exit frame. A failed transfer restores both grips.
-        if (TransportInView() && mPilotGrip.Advance(dt,mView==View::Cockpit && mTransport.CanWalk()))
+        // Recheck the autopilot or ramp after both hands have cleared.
+        if (TransportInView() && mPilotGrip.Advance(dt,mView==View::Cockpit && CanLeavePilot()))
             BeginTransfer(false);
     }
     const FlightPose flightBefore=FlightPoseNow();
     if (mCine.empty()) {
         if (mView == View::Walk) {
-            if (!mComputerOpen || Driving() || mTransfer.active) UpdateWalking(dt);
+            if (CabinFlight()) {
+                UpdateShip(dt);
+                PlaceCabinWalker();
+            }
+            if (!mComputerOpen || Driving() || mTransfer.active || CabinFlight()) UpdateWalking(dt);
         }
         else if (mView == View::Free) { if (!mComputerOpen) UpdateCamera(dt); }
         else if (!mTransportMenu) UpdateShip(dt);
         if (!mTransportMenu) AdvanceMission(dt);
     }
     UpdateCityDoors(dt);
-    if (!mTransportMenu) PrepareFlightContact(flightBefore);
+    if (!mTransportMenu) {
+        if (CabinFlight()) {
+            // Flight contact may defer this step until the GPU approves the
+            // hull corridor. Render the new walk pose on the accepted hull.
+            const Vec3d eye=CabinLocal(mCamPos-mShipPos),up=CabinLocal(mCamUp);
+            mCabin.look=CabinLocal(mCamForward);
+            PrepareFlightContact(flightBefore);
+            PlaceCabinWalker();
+            mCamPos=CabinPoint(eye);
+            mCamUp=V9Deck::Frame{mShipPos,mShipForward,mShipUp}.Vector(up);
+            ReleaseCabinWalker();
+        } else PrepareFlightContact(flightBefore);
+    }
     if (mView == View::Free && mCameraMode != CameraMode::Free) {
         mOrbitFrame.Follow(mCamPos - mCameraCentre);
         mOrbitFrame.View(mCamForward, mCamUp);
     }
-    const bool shipDrawn = mView != View::Bare && mShip.Ready()
+    // Distant traffic needs a silhouette, not nearby boarding actors
+    // or a full terrain refresh for every frame of the approach.
+    const bool localShip = mView != View::Bare && mShip.Ready()
         && ((mView != View::Walk && mView != View::Free)
             || ((mTransport.GroundLocked() || mView == View::Walk) && Length(mShipPos - mCamPos) < 250.0));
+    const bool hideHull=routeBatch && mBatch[mBatchIndex].hideHull;
+    const bool shipDrawn=!hideHull && (localShip || (mView==View::Walk && mShip.Ready() && mShip.HasTransportRig() &&
+        V9Arrival::Visible(mShipPos-mCamPos,mCamForward,mShip.EnvelopeRadius(),ViewFov()*XM_PI/180.,
+                           mClientWidth,mClientHeight)));
 
     // The mesh reaches the horizon plus the highest mountains that can rise above it.
     // The face can lead the camera on the tangent plane. The outer envelope still surrounds the nadir.
@@ -3592,7 +3631,7 @@ void D3DApp::Draw() {
     const Vec3d up=Normalize(bodyCamera);
     const double camAltitude=Length(bodyCamera)-bodyRadius;
     const double clearance=std::max(camAltitude-mGroundHeight,.01);
-    const bool piloting = mView == View::Cockpit || mView == View::Bare || mView == View::Chase;
+    const bool piloting = mView == View::Cockpit || mView == View::Bare || mView == View::Chase || CabinFlight();
     if (piloting && mCine.empty() && mDiagnosticView == 0) {
         const double speed = Length(mShipVelocity);
         const double groundFlow = FlightDynamics::Smooth(24, 115, speed)
@@ -3613,7 +3652,9 @@ void D3DApp::Draw() {
     const bool earthDetailed=!airless && earthProxy<1;
     D3D12_RECT bodyBounds;
     const bool surfaceDetailed=earthDetailed || (airless && CelestialRect(mMoonCentre,bodyRadius+heightEnvelope,bodyBounds));
-    const bool readBoulders = airless && surfaceDetailed && mActiveMoon==int(MoonCityBody) && (Driving() || mSurfacePilot.Uncrewed());
+    const bool surveyPickup=mView==View::Walk && !CabinFlight() && mShip.Ready() && mShip.HasTransportRig();
+    const bool readBoulders = surfaceDetailed && (surveyPickup ||
+        (airless && mActiveMoon==int(MoonCityBody) && (Driving() || mSurfacePilot.Uncrewed())));
 #if TERRAIN_FOLD_REVIEW
     const auto smooth=[](double a,double b,double v) {
         const double t=std::max(0.0,std::min(1.0,(v-a)/(b-a))); return t*t*(3-2*t);
@@ -3646,6 +3687,7 @@ void D3DApp::Draw() {
 #endif
 
     bool reuseMeshFrame = false;
+    bool recoverExactMesh = false;
     if (!mMeshFrozen) {
         const double horizon = std::acos(std::min(1.0,(bodyRadius-(airless?16000:0))/Length(bodyCamera)));
         const double mountains = std::acos(bodyRadius / (bodyRadius + heightEnvelope));
@@ -3676,7 +3718,7 @@ void D3DApp::Draw() {
             : Vec3d{};
 
         bool canAnchor = surfaceDetailed && !trembleTest && mDiagnosticView == 0.0f && mTerrainKept
-            && mMeshAnchorValid && !mTerrainPairs && mTeleportGen == mMeshAnchorTeleportGen
+            && mMeshAnchorValid && mTeleportGen == mMeshAnchorTeleportGen
             && mErosionMode == mMeshAnchorErosionMode;
 #if TERRAIN_FOLD_REVIEW
         if (foldActive) canAnchor = false;
@@ -3691,7 +3733,12 @@ void D3DApp::Draw() {
                 && desiredRingCount == mMeshRingCount
                 && std::abs(desiredHalfWidth - mMeshHalfWidth) <= 0.04 * mMeshHalfWidth
                 && centerDrift <= 0.12 * mMeshHalfWidth) {
-                reuseMeshFrame = true;
+                // A paired lattice cannot be reused as an exact grid. Once
+                // motion fits the usual anchor bounds again, build one exact
+                // mesh at the new location. Otherwise consecutive rebuilds
+                // would keep selecting pairs until the ship stopped.
+                recoverExactMesh = mTerrainPairs;
+                reuseMeshFrame = !mTerrainPairs;
             }
         }
         if (!reuseMeshFrame) {
@@ -3784,7 +3831,8 @@ void D3DApp::Draw() {
     mConstants->coordinateInfo.z = (mSettings.Automated() || mFlightTake.Connected()) ? 0u : 1u | (mView==View::Walk ? 2u : 0u)
         | (mAudioMuted || !mAudioReady ? 4u : 0u) | (mClock<mWalkNoticeUntil ? 8u : 0u)
         | (mView == View::Free ? unsigned(mCameraMode) << 4 : 0u) | (RadioAvailable()?64u:0u)
-        | ((TransportInView() && !mTransport.CanWalk()) || (OnShuttle() && !mCabin.pilot && !mTransfer.active) ? 128u : 0u)
+        | ((TransportInView() && !(mView==View::Cockpit && V9PilotAvailable() ? CanLeavePilot() : mTransport.CanWalk()))
+           || (OnShuttle() && !mCabin.pilot && !mCabin.door && !mSeated && !mSeatAvailable && !mTransfer.active) ? 128u : 0u)
         | (mClock<mMissionFarUntil ? 256u : 0u)
         | (mView==View::Walk && ((mDoorCity && mDoorState!=UINT(-1)) || mCabin.door || mDomeConsoleIndex >= 0) ? 512u : 0u)
         | (mDoorTargetOpen ? 1024u : 0u) | (mDoorSliding ? 2048u : 0u)
@@ -3794,7 +3842,25 @@ void D3DApp::Draw() {
         | (mTransfer.active || mPilotGrip.leaving ? 65536u : 0u)
         | (mDriver.nearby>=0 ? 131072u : 0u)
         | (Driving() && !mDriver.direction && mMoonCity.Rover(mDriver.vehicle).CanExit() ? 262144u : 0u)
-        | (Driving() && mDriver.exitWarning>mClock ? 524288u : 0u);
+        | (Driving() && mDriver.exitWarning>mClock ? 524288u : 0u)
+        | ((mView==View::Cockpit && V9PilotAvailable()) || OnShuttle() ? 1048576u : 0u);
+    // Bits 22..31 carry the interactive counter. Count wall-clock intervals, including slow
+    // frames, before the simulation's 100 ms clamp. A zero value hides it between sessions.
+    if ((mConstants->coordinateInfo.z & 1u) && mFullscreen && mShowFps && !mTransportMenu && !mComputerOpen
+        && mDiagnosticView == 0.0f && mSettings.glassTest == 0.0f && mSettings.flightPipe.empty()
+        && mSettings.flightVideo.empty() && mSettings.flightAudio.empty() && elapsed > 0.0) {
+        mFpsSeconds += elapsed;
+        ++mFpsIntervals;
+        if (mFpsSeconds >= 0.5) {
+            mVisibleFps = UINT(std::min(999.0, std::round(mFpsIntervals / mFpsSeconds)));
+            mFpsIntervals = 0;
+            mFpsSeconds = 0.0;
+        }
+        mConstants->coordinateInfo.z |= mVisibleFps << 22;
+    } else {
+        mFpsSeconds = 0.0;
+        mFpsIntervals = mVisibleFps = 0;
+    }
     if (mView==View::Walk) {
         const auto contact=CurrentFootContact();
         const unsigned surface=contact.Primary();
@@ -3866,9 +3932,7 @@ void D3DApp::Draw() {
     const XMFLOAT3 terrainCamMove = { (float)Dot(faceX, move), (float)Dot(faceY, move), (float)Dot(faceZ, move) };
     const double terrainMoveMax = std::max(5000.0, 0.25 * std::max(clearance, 1000.0));
     const bool terrainTemporalAllowed = mHistoryValid && mTerrainHistoryValid && !mTerrainFullMode
-        && Dot(Normalize(mSunDir), mPrevTerrainSunDir) > 0.999999 && Length(move) < terrainMoveMax
-        && !(shipDrawn && clearance < 2000.0 && Length(mShipPos - mPrevShipPos) > 0.02)
-        && (!mCharacters.Visible() || mView==View::Walk || (mView==View::Cockpit && V9PilotAvailable()));
+        && Dot(Normalize(mSunDir), mPrevTerrainSunDir) > 0.999999 && Length(move) < terrainMoveMax;
     const Vec3d axes[3] = { faceX, faceY, faceZ };
     XMFLOAT4X4 toPrevious = {};
     for (int i = 0; i < 3; ++i)
@@ -3925,14 +3989,14 @@ void D3DApp::Draw() {
             const bool overWater = shipFloor <= 0.35;
             const bool overSnow = (mWorldValid && (mHabitat[0].w > 0.35f || mHabitat[4].y > 0.35f)) || (mSmoothSnow > 0.25f);
             const double shipSpeed = Length(mShipVelocity);
-            const bool autoStill = mSettings.Automated() && mCine.empty();
+            const bool autoStill = mSettings.Automated() && mCine.empty() && !SimulatedRoute();
 
             auto collectJets = [&](Vec3d shipPosAt, std::array<DownwashJet, DownwashSim::MaxJets>& jets) -> uint32_t {
                 uint32_t count = 0;
                 if (!shipActive) return 0;
                 const auto& sc = mShip.Frame();
                 const auto& prof = mShip.Profile();
-                const Vec3d sLeft = Cross(mShipUp, mShipForward);
+                const Vec3d sLeft = shipLeft;
                 const Vec3d sBack = mShipForward * -1.0;
                 const Vec3d sUp = mShipUp;
                 const Vec3d surfUp = SurfaceUp(shipPosAt);
@@ -4219,7 +4283,7 @@ void D3DApp::Draw() {
         const double charDt = !mCine.empty() ? 1.0 / mCineFps : mSettings.Automated() ? 1.0 / 60.0 : dt;
         XMFLOAT3 sunFace;
         XMStoreFloat3(&sunFace, toLocal(mSunDir));
-        const bool shuttleValid = shipDrawn && mShip.HasTransportRig();
+        const bool shuttleValid = localShip && mShip.HasTransportRig();
         const bool boardingReady = shuttleValid && mTransport.phase == TransportEquipment::Phase::Parked
             && mTransport.position[TransportEquipment::Hatch] >= 0.96 && MissionBoardingCalled()
             && !(mCabin.seat>=0 && (mSeated || mSeatBlend>0));
@@ -4234,27 +4298,37 @@ void D3DApp::Draw() {
         if (shuttleValid) {
             seq.shuttleValid = true;
             seq.cockpitCamera = (mView == View::Cockpit);
-            seq.playerPilot = (TransportInView() || mTransfer.active || (mView==View::Walk && mMission.Active())) && V9PilotAvailable();
+            // A recalled shuttle has no NPC pilot to spawn from a boarding sequence.
+            seq.playerPilot = V9RecallActive() || ((TransportInView() || CabinFlight() || mTransfer.active ||
+                (mView==View::Walk && mMission.Active())) && V9PilotAvailable());
             seq.pos = mShipPos;
             seq.left = Cross(mShipForward, mShipUp);
             seq.back = mShipForward * -1.0;
             seq.up = mShipUp;
         }
+        auto player=PlayerFrame();
+        if(mView==View::Chase && shuttleValid && !V9RecallActive() && V9PilotAvailable()){
+            // Orbiting the external camera must not twist the pilot. Use the
+            // occupied seat, animated controls and full exterior head rig.
+            player=PilotFrame();
+            player.exteriorCamera=true;
+            player.helmetWorn=mHelmetWorn;
+            player.eva=airless;
+            player.look=mShipForward;
+            player.pilot.grasp=1.;
+            player.pilot.posture=V9Station::ResolvePosture(0.,0.,mHeadSway,mHeadTilt,0.);
+        }
         mCharacters.Update(charDt, mHistoryValid, mCamPos, faceX, faceY, faceZ, view * proj, sunFace,
-                           mClientWidth, mClientHeight, mCity, seq, PlayerFrame());
+                           mClientWidth, mClientHeight, mCity, seq, player);
         const auto prog = mCharacters.SequenceState(Gameplay::SequenceId::ShuttleBoarding);
         if (mGameplay.SyncProgress(Gameplay::SequenceId::ShuttleBoarding, prog.done, prog.total)) {
             if (TransportInView())
                 TransportNotice(L"\u00c9quipage et passagers \u00e0 bord \u00b7 pr\u00eat au d\u00e9collage.");
             mTransportPanelRefresh = -1;
         }
-        if (mCharacters.Visible()) {
-            XMStoreFloat4x4(&mConstants->charSunShadow, XMMatrixTranspose(mCharacters.Shadow()));
-            mConstants->charShadowInfo = { 1.0f, 1.0f / float(Characters::ShadowSize), Characters::ShadowReachM(), 0.0f };
-        } else {
-            XMStoreFloat4x4(&mConstants->charSunShadow, XMMatrixIdentity());
-            mConstants->charShadowInfo = { 0.0f, 1.0f / float(Characters::ShadowSize), 0.0f, 0.0f };
-        }
+        mConstants->charShadowInfo = mCharacters.ShadowInfo();
+        XMStoreFloat4x4(&mConstants->charSunShadow, mCharacters.HasShadow()
+            ? XMMatrixTranspose(mCharacters.Shadow()) : XMMatrixIdentity());
         // Synchronized same-frame weapon transform, ballistic slug launch, impact VFX, and dynamic flash lights.
         const Vec3d camFwdW = Normalize(mCamForward);
         const Vec3d camRightW = Normalize(Cross(viewUp, camFwdW));
@@ -4556,7 +4630,7 @@ void D3DApp::Draw() {
         shiftDelta[1] = (float)(curCamPlaneY - mPrevMeshCamPlaneY);
         shiftDelta[2] = (float)(curCamHeight - mPrevMeshCamHeight);
     }
-    if (sameMesh || reuseShift) mConsecutiveMeshRebuilds = 0;
+    if (sameMesh || reuseShift || recoverExactMesh) mConsecutiveMeshRebuilds = 0;
     else if (!sameTerrain) ++mConsecutiveMeshRebuilds;
     // In a flight, the mesh slid this frame and the previous one: the lattice split in pairs of floats, the exact
     // samples aside (round 8), where cells are under EXACT_LATTICE_MAX_CELL, 4 m
@@ -4573,7 +4647,7 @@ void D3DApp::Draw() {
         mPrevMeshCamHeight = curCamHeight;
         mPrevMeshSunDir = { mConstants->lightDir.x, mConstants->lightDir.y, mConstants->lightDir.z };
         if (!reuseShift && surfaceDetailed && !mMeshFrozen && !trembleTest) {
-            mMeshAnchorValid = !latticePairs;
+            mMeshAnchorValid = true; // geometric candidate only, reuseShift still requires an exact predecessor
             mMeshAnchorTeleportGen = mTeleportGen;
             mMeshAnchorErosionMode = mErosionMode;
             mMeshAnchorFineWeight = mConstants->ringParams.z;
@@ -4591,10 +4665,22 @@ void D3DApp::Draw() {
     mCommandAllocator->Reset();
     mCommandList->Reset(mCommandAllocator.Get(), nullptr);
     QueueFlightContact();
+    // Both the candidate hull and the eye must be approved before the next
+    // simulation tick. Only this readback needs to finish, not the later draw.
+    // Keep the allocator alive until its ordinary per-slot fence retires.
+    UINT64 contactFence = 0;
+    if (mFlightPending) {
+        Check(mCommandList->Close(), "Flight contact list close failed.");
+        ID3D12CommandList* contacts[] = {mCommandList.Get()};
+        mCommandQueue->ExecuteCommandLists(1, contacts);
+        contactFence = ++mFenceValue;
+        Check(mCommandQueue->Signal(mFence.Get(),contactFence), "Flight contact signal failed.");
+        Check(mCommandList->Reset(mCommandAllocator.Get(),nullptr), "Frame command list reset failed.");
+    }
     auto gpuStage = [&](const wchar_t* label) {
         if (mGpuBreadcrumbs) mCommandList->SetMarker(0, label, UINT((wcslen(label) + 1) * sizeof(wchar_t)));
     };
-    if (mView==View::Walk) QueueWalkGround();
+    if (mView==View::Walk && !CabinFlight()) QueueWalkGround();
     mWorldPending = false;
     QueueWorldSound();
     const bool worldQueued = mWorldPending;
@@ -5241,8 +5327,10 @@ void D3DApp::Draw() {
     mCharacters.DrawShadows(mCommandList.Get(), [&](ID3D12GraphicsCommandList* cmd, DirectX::FXMMATRIX shadowViewProj) {
         if (mWeapon.Visible()) mWeapon.DrawShadow(cmd, shadowViewProj);
     });
+    subStamp(71);
     if (shipDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables);
     if (mTwinDrawn) mShip.DrawShadows(mCommandList.Get(), shipTables, true);
+    subStamp(72);
     mCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
     mMoonCity.DrawShadows(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress());
     subStamp(39);
@@ -5302,12 +5390,6 @@ void D3DApp::Draw() {
     CD3DX12_RECT scissor(0, 0, LONG(mClientWidth), LONG(mClientHeight));
     mCommandList->RSSetViewports(1, &viewport);
     mCommandList->RSSetScissorRects(1, &scissor);
-    if (shipDrawn)
-        mShip.DrawOpaque(mCommandList.Get(), shipTables); // cockpit first; mirror skins need the world behind them
-    if (mTwinDrawn) mShip.DrawOpaque(mCommandList.Get(), shipTables, true);
-    mCity.Draw(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv());
-    mMoonCity.Draw(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv());
-    for (size_t i = 0; i < mDomes.size(); ++i) if (mDomes[i].drawn) mDome.DrawSteel(mCommandList.Get(), UINT(i));
     // The terrain receives the shadows of the bank on its own body (citySunShadow, D3DAppCity.cpp).
     const City& shadowCity=mActiveMoon==int(MoonCityBody)&&mMoonCity.Ready()?mMoonCity:mCity;
 
@@ -5391,7 +5473,6 @@ void D3DApp::Draw() {
         drawRange(0, indexCount, pso, cornice);
     };
     // The terrain's depth alone (docs/optimisation.md, round 2): its colour waits for the plants, below. The wireframe, at once.
-    subStamp(42);
     const bool terrainDepthFirst = surfaceDetailed && !mWireframe;
     const bool terrainTemporalRecord = terrainDepthFirst && earthDetailed && mDiagnosticView == 0.0f && !mTerrainFullMode;
     const bool nearDetail = clearance < NearDetailClearance;
@@ -5415,6 +5496,20 @@ void D3DApp::Draw() {
         mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
     } else if(surfaceDetailed)
         drawTerrain(airless?mAirlessWirePSO.Get():mWirePSO.Get(), airless ? nullptr : mCorniceWirePSO.Get());
+    // Keep the temporal depth copy strictly terrain-only. The reprojector
+    // uses equality with the final depth to identify uncovered ground.
+    subStamp(42);
+    const bool usePlantHiZ = mRanPlantPlacement && earthDetailed && mPlanetFoliage.Enabled() && mDiagnosticView == 0.0f;
+    const bool cityHiZ = usePlantHiZ && terrainDepthFirst && mCity.Visible();
+    if (shipDrawn) mShip.DrawOpaque(mCommandList.Get(), shipTables);
+    if (mTwinDrawn) mShip.DrawOpaque(mCommandList.Get(), shipTables, true);
+    subStamp(73);
+    if (!cityHiZ)
+        mCity.Draw(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv());
+    mMoonCity.Draw(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv());
+    subStamp(74);
+    for (size_t i = 0; i < mDomes.size(); ++i) if (mDomes[i].drawn) mDome.DrawSteel(mCommandList.Get(), UINT(i));
+    if (surfaceDetailed) bindTerrain(airless?mAirlessDepthPSO.Get():mTerrainDepthPSO.Get());
     // The objects, over the ground, but in the materials' diagnostic views.
     endQuery(4);
     mCommandList->IASetIndexBuffer(&mShapeIndexView);
@@ -5451,7 +5546,6 @@ void D3DApp::Draw() {
     endQuery(10);
     // The plants: the near ones' meshes, the depth pyramid they leave, then the far ones' impostors it does not hide
     // (docs/vegetation-hiz.md); in the diagnostic views, all of them.
-    const bool usePlantHiZ = mRanPlantPlacement && earthDetailed && mPlanetFoliage.Enabled() && mDiagnosticView == 0.0f;
     if (usePlantHiZ) {
         mPlanetFoliage.DrawOccluders(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv),
             mSettings.batch ? mTimestampHeap.Get() : nullptr, qBase + 53);
@@ -5472,11 +5566,18 @@ void D3DApp::Draw() {
         if (earthDetailed && mRanPlantPlacement) mPlanetFoliage.Draw(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), GpuDescriptor(FoliageShadowSrv));
     }
     endQuery(11);
+    if (cityHiZ)
+        mCity.DrawOccluded(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),GpuDescriptor(LutSrv),
+            GpuDescriptor(PlanetMapSrv),mCharacters.ShadowSrv(),mFoliageHiZ.Srv(),
+            mFoliageHiZ.Width(),mFoliageHiZ.Height(),mFoliageHiZ.MipCount(),mClientWidth,mClientHeight);
+    subStamp(80);
     // The terrain's colour, on the pixels its depth still holds: those neither the plants, the objects nor the terrain
     // itself hide.
     if (terrainDepthFirst) {
         const bool emLightsActive = (mConstants->emLightPos[0].w > 0.0f) || (mConstants->emLightPos[1].w > 0.0f);
         const bool terrainTemporalActive = terrainTemporalRecord && terrainTemporalAllowed && !emLightsActive;
+        mRenderPaths.terrain+=terrainTemporalActive;
+        mRenderPaths.shipMask+=terrainTemporalActive && (shipDrawn || mPrevTerrainHasShip);
         const UINT dsvStep = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
         const CD3DX12_CPU_DESCRIPTOR_HANDLE terrainShadeDsv(mDsvHeap->GetCPUDescriptorHandleForHeapStart(), 2, dsvStep);
         if (terrainTemporalRecord) {
@@ -5484,7 +5585,10 @@ void D3DApp::Draw() {
             const auto metaToRt = CD3DX12_RESOURCE_BARRIER::Transition(mTerrainHistoryMeta[ttWrite].Get(),
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
             mCommandList->ResourceBarrier(1, &metaToRt);
-            mCommandList->ClearRenderTargetView(metaWriteRtv, kClearColor, 0, nullptr);
+            // Uncovered pixels, including occluders and interrupted actor frames,
+            // must never become neighbours of a filtered shadow in the next frame.
+            constexpr float metaClear[4] = { -1.f, 0.f, 0.f, 0.f };
+            mCommandList->ClearRenderTargetView(metaWriteRtv, metaClear, 0, nullptr);
             if (terrainTemporalActive) {
                 const CD3DX12_RESOURCE_BARRIER prepDepth[2] = {
                     CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE),
@@ -5503,11 +5607,25 @@ void D3DApp::Draw() {
                 mCommandList->SetGraphicsRootSignature(mTerrainTemporalRoot.Get());
                 mCommandList->SetPipelineState(mTerrainTemporalPSO.Get());
                 mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
-                struct { float mx, my, mz; UINT frame; float maxDrift, turnLimit, zoomLimit, flags; } ttConsts = {
+                // A parked transport can look around without invalidating its
+                // entire sun volume. ShipShadow.hlsl reads the light transform,
+                // the pose palette and the wing travel. The V9 has no baked pilot.
+                const auto& hull=mShip.Frame();
+                const bool fixedHull = mPrevTerrainHasShip && shipDrawn && mShip.HasTransportRig()
+                    && Dot(move,move)==0.0 && hull.airframe.x==mTerrainShipWing
+                    && !memcmp(&mConstants->shipSunShadow,&mPrevTerrainShipShadow,sizeof(mPrevTerrainShipShadow))
+                    && !memcmp(hull.pose,mTerrainShipPose,sizeof(mTerrainShipPose));
+                TerrainTemporalConstants ttConsts = {
                     terrainCamMove.x, terrainCamMove.y, terrainCamMove.z, mTerrainTemporalFrame,
-                    2.0f, 0.12f, 0.18f, 1.0f };
-                mCommandList->SetGraphicsRoot32BitConstants(1, 8, &ttConsts, 0);
+                    2.0f, 0.12f, 0.18f, UINT(mPrevTerrainHasShip) | (UINT(mPrevTerrainHasActors) << 1)
+                        | (UINT(fixedHull) << 2), {} };
+                // Carry static ground into the previous face, never with the moving ship.
+                if(mPrevTerrainHasShip)XMStoreFloat4x4(&ttConsts.previousShadow,
+                    XMMatrixTranspose(XMLoadFloat4x4(&toPrevious)*XMMatrixTranspose(XMLoadFloat4x4(&mPrevTerrainShipShadow))));
+                mCommandList->SetGraphicsRoot32BitConstants(1,kTerrainTemporalWords,&ttConsts,0);
                 mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(TerrainTemporalSrv + 7 * ttRead));
+                // DrawShadows has already returned the map to PIXEL_SHADER_RESOURCE.
+                mCommandList->SetGraphicsRootDescriptorTable(3, mCharacters.ShadowSrv());
                 mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 mCommandList->DrawInstanced(3, 1, 0, 0);
                 const auto depthBack = CD3DX12_RESOURCE_BARRIER::Transition(mDepthStencilBuffer.Get(),
@@ -5693,9 +5811,16 @@ void D3DApp::Draw() {
                 CD3DX12_RESOURCE_BARRIER::Transition(mPrevVisibleDepth.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) };
             mCommandList->ResourceBarrier(6, histPost);
             mTerrainHistoryIndex = ttWrite;
-            mTerrainHistoryValid = true;
+            mTerrainHistoryValid = !emLightsActive; // Do not carry a flash into the next unlit frame.
             ++mTerrainTemporalFrame;
             mPrevTerrainSunDir = Normalize(mSunDir);
+            mPrevTerrainHasShip=shipDrawn;
+            if(shipDrawn){
+                mPrevTerrainShipShadow=mConstants->shipSunShadow;
+                mTerrainShipWing=mShip.Frame().airframe.x;
+                memcpy(mTerrainShipPose,mShip.Frame().pose,sizeof(mTerrainShipPose));
+            }
+            mPrevTerrainHasActors = mCharacters.HasShadow();
         } else {
             mTerrainHistoryValid = false;
         }
@@ -5724,6 +5849,7 @@ void D3DApp::Draw() {
                          mCharacters.ShadowSrv(), activeCityShadow, mShip.SunMapSrv());
         }
     }
+    subStamp(75);
     // Stateless GPU soaring birds: drawn into HDR + SunPart with depth so clouds & atmosphere integrate over them.
     if (earthDetailed && !mWireframe && mDiagnosticView == 0.0f && clearance < 500.0 && sunElevCam > 0.02) {
         mCommandList->OMSetRenderTargets(2, sceneRtvs, FALSE, &dsvHandle);
@@ -5956,6 +6082,7 @@ void D3DApp::Draw() {
             mCommandList->ResourceBarrier(1, &depthToWrite);
         }
     }
+    subStamp(76);
     // Transparent architectural glass & garden water (CITYLIB1 v4) over the lit atmosphere & interiors, before physical glare.
     if (!mWireframe && mDiagnosticView == 0.0f) {
         mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, &dsvHandle);
@@ -5967,6 +6094,7 @@ void D3DApp::Draw() {
         mMoonCity.DrawGlass(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(),
             GpuDescriptor(HdrSrv), GpuDescriptor(LutSrv), GpuDescriptor(PlanetMapSrv), mCharacters.ShadowSrv());
     }
+    subStamp(77);
     // Transition composite/sky/velocity/backbuffer once before Glare, Galaxy, Adaptation, and ToneMap.
     const UINT next = 1 - mHistoryIndex;
     CD3DX12_RESOURCE_BARRIER toResolve[] = {
@@ -6022,6 +6150,7 @@ void D3DApp::Draw() {
         mCommandList->RSSetScissorRects(1, &scissor);
         mEmVfx.DrawOverlay(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress());
     }
+    subStamp(78);
     if (shipDrawn) {
         CloudFrame sc = mCpuCloudConstants;
         sc.cameraKm[0] = mShipPos.x * 0.001;
@@ -6040,6 +6169,7 @@ void D3DApp::Draw() {
         mCommandList->RSSetScissorRects(1, &scissor);
         mShip.DrawTwinGlass(mCommandList.Get(), shipTables, dsvHandle, mTwinPlumes);
     }
+    subStamp(79);
     mShip.OverlayToRead(mCommandList.Get());
     const bool walkingOptics = mView == View::Walk && mHelmetWorn && mDiagnosticView == 0;
     // Let deposited water drain while the helmet is in hand.
@@ -6188,7 +6318,7 @@ void D3DApp::Draw() {
     mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 35, 4,
         mTimestampBuffer.Get(), 35 * sizeof(UINT64));
     if (mSettings.batch)
-        mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 39, 32,
+        mCommandList->ResolveQueryData(mTimestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 39, ScreenTimestampCount - 39,
             mTimestampBuffer.Get(), 39 * sizeof(UINT64));
     ComPtr<ID3D12Resource> forestCapture;
     constexpr UINT forestBytes=FOREST_GRID_SIDE*FOREST_GRID_SIDE*16u;
@@ -6269,10 +6399,14 @@ void D3DApp::Draw() {
     const double* bm = mSettings.batchMotion;
     const bool batchMoving = !mBatch.empty() && (bm[0] != 0.0 || bm[1] != 0.0 || bm[2] != 0.0 || bm[3] > 1.0 || bm[5] != 0.0);
     const bool needSync = capture || bool(forestCapture) || !mCine.empty() || mWalkProbePending
-        || mTransportMenu || mFlightPending || mFrameNumber <= 1
+        || mTransportMenu || mFrameNumber <= 1
         || (!mBatch.empty() && (mBatchFrame <= BatchSettle || (batchMoving && mBatchFrame + 1 == BatchCaptureFrame())));
 
     const UINT prevSlot = 1 - slot;
+    mRenderPaths.rings+=useRingChunks;
+    mRenderPaths.hiZ+=usePlantHiZ;
+    mRenderPaths.clouds+=cloudTemporal && mCloudsOn && earthDetailed;
+    mRenderPaths.contactSync+=mWalkProbePending || mFlightPending;
     if (needSync) {
         if (mSlots[prevSlot].pending) {
             WaitForSlot(prevSlot);
@@ -6284,6 +6418,10 @@ void D3DApp::Draw() {
         RetireSlot(slot);
     } else {
         if (mSlots[prevSlot].pending) WaitForSlot(prevSlot);
+        if (contactFence && mFence->GetCompletedValue() < contactFence) {
+            Check(mFence->SetEventOnCompletion(contactFence,mFenceEvent),"Flight contact fence failed.");
+            WaitForSingleObject(mFenceEvent,INFINITE);
+        }
         QueryPerformanceCounter(&cpuMarks[4]);
         cur.cpuMarks[4] = cpuMarks[4];
         if (mSlots[prevSlot].pending) RetireSlot(prevSlot);
@@ -6302,7 +6440,9 @@ void D3DApp::Draw() {
         const CD3DX12_RANGE noWrites(0,0);
         forestCapture->Unmap(0,&noWrites);
     }
-    UpdateTitle(dt, NearMoon(mCamPos)?std::max(.01,SurfaceAltitude(mCamPos)-mGroundHeight):clearance, halfWidth, ringCount);
+    // The flight route advances by a fixed simulation step. Its capture
+    // sidecar still needs the wall clock, just like the interactive counter.
+    UpdateTitle(routeBatch ? float(elapsed) : dt, NearMoon(mCamPos)?std::max(.01,SurfaceAltitude(mCamPos)-mGroundHeight):clearance, halfWidth, ringCount);
 
     if (capture) SaveCapture(batchCapture, trembleIndex);
     if (!mCine.empty()) EndCineFrame();
@@ -6354,22 +6494,24 @@ void D3DApp::ReadGpuTimes(UINT slot) {
             {7, 68}, {68, 35}, {35, 69}, {69, 36},
             {1, 61}, {61, 62}, {62, 12},
             {12, 46}, {46, 47}, {47, 48}, {48, 49}, {49, 50}, {50, 51}, {51, 52},
-            {3, 39}, {39, 70}, {70, 40}, {40, 41}, {41, 42}, {42, 4},
+            {3, 39}, {39, 70}, {70, 40}, {40, 41}, {42, 4}, {41, 42},
             {4, 63}, {63, 64}, {64, 65}, {65, 5},
             {10, 53}, {53, 14}, {14, 15}, {16, 17}, {17, 11},
-            {11, 43}, {43, 44}, {44, 45}, {45, 21},
+            {80, 43}, {43, 44}, {44, 45}, {45, 21},
             {21, 66}, {66, 67}, {67, 18},
             {18, 54}, {54, 20}, {20, 19},
-            {19, 55}, {55, 56}, {56, 57}, {57, 58}, {58, 59}, {59, 60}, {60, 2}
+            {19, 55}, {55, 56}, {56, 57}, {57, 58}, {58, 59}, {59, 60}, {60, 2},
+            {3, 71}, {71, 72}, {72, 39}, {42, 73}, {73, 74}, {21, 75}, {19, 76}, {76, 77}, {78, 79}
         };
         for (UINT i = 0; i < SubperfCount; ++i)
             mSubperfLast[i] = ms * double(INT64(ticks[subMarks[i][1]] - ticks[subMarks[i][0]]));
+        mSubperfLast[50] += ms * double(INT64(ticks[80] - ticks[11])); // city after terrain and plant occlusion
     }
     CD3DX12_RANGE noWrite(0, 0);
     mTimestampBuffers[slot]->Unmap(0, &noWrite);
     UINT* counters = nullptr;
     const auto& meta = mSlots[slot];
-    const bool rocks = meta.readBoulders && (Driving() || mSurfacePilot.Uncrewed()) && meta.teleportGen == mTeleportGen;
+    const bool rocks = meta.readBoulders && meta.teleportGen == mTeleportGen;
     CD3DX12_RANGE countersRange(0, (rocks ? ROVER_ROCK_END : ObjectCounters) * sizeof(UINT));
     if (SUCCEEDED(mObjectReadbacks[slot]->Map(0, &countersRange, reinterpret_cast<void**>(&counters)))) {
         std::copy(counters, counters + ObjectCounters, mObjectStats);
@@ -6454,13 +6596,13 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
             swprintf_s(walk,L" | Rover %+.1f km/h | Fl\u00e8ches : conduite | Espace : frein | Tab : vue | E : descendre",
                        mMoonCity.Rover(mDriver.vehicle).speed*3.6);
         } else if (mWeapon.Ready() && mWeaponState.IsEquipped()) {
-            swprintf_s(walk,L" | marche %.2f m/s | pistolet EM %d/%d (clic G : tir, clic D : vis\u00e9e, R : recharger, molette/2/X : ranger) | J : vaisseau | 0 : %s le casque",
+            swprintf_s(walk,L" | marche %.2f m/s | pistolet EM %d/%d (clic G : tir, clic D : vis\u00e9e, R : recharger, molette/2/X : ranger) | E : interagir | 0 : %s le casque",
                        Length(mWalkVelocity), mWeaponState.ammo, EmPistol::MaxAmmo, mHelmetWorn?L"retirer":L"mettre");
         } else if (mWeapon.Ready()) {
-            swprintf_s(walk,L" | marche %.2f m/s | molette/2 : pistolet EM | J : vaisseau | Maj : courir | Ctrl : accroupir | H : balancement | 0 : %s le casque",
+            swprintf_s(walk,L" | marche %.2f m/s | molette/2 : pistolet EM | E : interagir | Maj : courir | Ctrl : accroupir | H : balancement | 0 : %s le casque",
                        Length(mWalkVelocity),mHelmetWorn?L"retirer":L"mettre");
         } else {
-            swprintf_s(walk,L" | marche %.2f m/s | J : vaisseau | Maj : courir | Ctrl : accroupir | H : balancement | 0 : %s le casque",
+            swprintf_s(walk,L" | marche %.2f m/s | E : interagir | Maj : courir | Ctrl : accroupir | H : balancement | 0 : %s le casque",
                        Length(mWalkVelocity),mHelmetWorn?L"retirer":L"mettre");
         }
         wcscat_s(title,walk);
@@ -6541,6 +6683,17 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
     wcscat_s(title, tectonics);
     if (!mGpuName.empty()) { wcscat_s(title,L" | "); wcscat_s(title,mGpuName.c_str()); }
     mTitle = title;
+    // Report the selected rendering paths for the same interval as displayed FPS.
+    if(!mSettings.Automated()){
+        wchar_t paths[224];
+        const auto pct=[&](UINT frames){return UINT(std::lround(100.*frames/std::max(1u,mTitleFrames)));};
+        const double gpu=(mComputeMs+mDrawMs+mObjectMs+mObjectDrawMs)/gpuFrames;
+        swprintf_s(paths,L" | GPU total %.2f ms | images : reprojection sol %u %%, ombre locale vaisseau %u %%, anneaux tries %u %%, HiZ %u %%, nuages temporels %u %%, synchro contacts %u %%",
+            gpu,pct(mRenderPaths.terrain),pct(mRenderPaths.shipMask),pct(mRenderPaths.rings),
+            pct(mRenderPaths.hiZ),pct(mRenderPaths.clouds),pct(mRenderPaths.contactSync));
+        mTitle+=paths;
+    }
+    mRenderPaths={};
     if (mPlanetFoliage.Enabled()) {
         wchar_t timings[96];
         swprintf_s(timings, L" | arbres GPU tri %.2f ms, dessin %.2f ms", mFoliagePlaceMs, mFoliageDrawMs);
@@ -6713,6 +6866,13 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return lParam && mComputerLink.Request(*reinterpret_cast<const COPYDATASTRUCT*>(lParam), request)
             ? mComputerLink.Reply(ComputerRequest(request)) : 0;
     }
+    // E is also the physical right-roll key. Resolve the seat action before
+    // the computer can interpret the keydown as a manual flight override.
+    if (msg==WM_KEYDOWN && wParam=='E' && !mComputerOpen && !mTransportMenu && mCine.empty() &&
+        mView==View::Cockpit && V9PilotAvailable() && (mTransport.GroundLocked() || CanLeavePilot())) {
+        if (!(lParam & (1u<<30))) ToggleWalking();
+        return 0;
+    }
     if (ComputerInput(msg, wParam, lParam)) return 0;
     if (!mCine.empty() && (msg == WM_INPUT || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST) ||
         (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST))) return DefWindowProc(hwnd, msg, wParam, lParam);
@@ -6747,7 +6907,11 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 OpenComputer(true); return 0;
             }
             if (y>=12*s && y<33*s) {
-                if (x>=12*s && x<114*s) { ToggleWalking(); return 0; }
+                if (x>=12*s && x<114*s) {
+                    if (OnShuttle() || mTransfer.active) UseWalkAction();
+                    else ToggleWalking(mView!=View::Cockpit || !V9PilotAvailable());
+                    return 0;
+                }
                 if (x>=118*s && x<220*s) { ToggleAudio(); return 0; }
                 if (x>=224*s && x<326*s && RadioAvailable()) { RequestRadio(); return 0; }
                 if (x>=330*s && x<432*s && mView==View::Walk) { mHelmetWorn=!mHelmetWorn; return 0; }
@@ -6826,6 +6990,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_KEYDOWN: {
         if (lParam & (1 << 30)) break; // ignore auto-repeat
+        if (CabinFlight() && (wParam==VK_TAB || wParam==VK_BACK)) return 0;
         if (mTransfer.active && (wParam==VK_TAB || wParam==VK_BACK || wParam==VK_SPACE ||
                                  wParam=='7' || wParam==VK_NUMPAD7)) return 0;
         if ((wParam == VK_F5 || wParam == VK_F6) && (GetKeyState(VK_SHIFT) & 0x8000)) {
@@ -6919,7 +7084,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             mDriver.yaw=0; mDriver.pitch=-.255;
             return 0;
         }
-        if (wParam == 'J') ToggleWalking();
+        if (wParam == 'J' && !mComputerOpen) { ToggleWalking(true); return 0; } // direct debug access
         if (wParam == 'Y') ToggleAudio();
         if (wParam == VK_RETURN) RequestRadio();
         if (wParam == 'E' && mView == View::Walk && !mComputerOpen && UseWalkAction()) return 0;
@@ -6955,7 +7120,10 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             mHeadKept = !mHeadFree;
         }
         if (wParam == 'U') mHud = !mHud; // the green head-up display
-        if (wParam == 'I') mCoordinates = !mCoordinates;
+        if (wParam == 'I') {
+            if (GetKeyState(VK_SHIFT) & 0x8000) mShowFps = !mShowFps;
+            else mCoordinates = !mCoordinates;
+        }
         if (wParam == 'M' && mView != View::Free) { // the cursor to Windows and back, for a screenshot
             mMouseFree = !mMouseFree;
             HoldMouse(GetForegroundWindow() == hwnd);
@@ -6976,6 +7144,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (wParam == 'K' || wParam == VK_SUBTRACT) mFaceFactor = std::max(mFaceFactor / 2.0, 0.25);
         if (wParam == 'L' || wParam == VK_ADD) mFaceFactor = std::min(mFaceFactor * 2.0, 64.0);
         if (wParam >= VK_F1 && wParam <= VK_F12 && size_t(wParam - VK_F1) < mTests.size()) GoToTest(wParam - VK_F1);
+        if (V9RecallActive() && (wParam==VK_TAB || wParam==VK_BACK))return 0;
         if (wParam == VK_TAB && mShip.Ready()) // the cockpit, the chase view, the ship hidden
             SetView(mView == View::Cockpit ? View::Chase : mView == View::Chase ? View::Bare
                 : mShip.Profile().cockpit ? View::Cockpit : View::Chase);
@@ -7405,9 +7574,13 @@ void D3DApp::UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, c
     for (size_t i = 0; i < mDomes.size() && i < Dome::Count; ++i) {
         PadDome& pad = mDomes[i];
         Vec3d deck, east, north, up;
-        pad.drawn = CityPoint(int(MoonCityBody), pad.spec[0], pad.spec[1], pad.spec[2], deck, east, north, up)
-            && Length(deck - mCamPos) < 6000.0;
-        if (!pad.drawn) { pad.velocity = 0.0; continue; }
+        const bool valid=CityPoint(int(MoonCityBody),pad.spec[0],pad.spec[1],pad.spec[2],deck,east,north,up);
+        pad.drawn=valid && Length(deck-mCamPos)<6000.;
+        // A departure can be on another moon. Its door still needs a clock.
+        const bool ferry=valid && V9RecallActive() && mRecall.flight.stage!=V9Recall::Stage::Parked &&
+            (Length(mShipPos-deck)<pad.spec[3]+2. || (mRecall.body==int(MoonCityBody) &&
+             Length(deck-SurfaceCentre(deck)-mRecall.deck)<pad.spec[3]));
+        if (!pad.drawn && !ferry) { pad.velocity = 0.0; continue; }
 
         pad.worldCentre = deck + up * pad.footAboveDeck;
         Vec3d conPt, ce, cn, cu;
@@ -7474,6 +7647,7 @@ void D3DApp::UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, c
             }
 
             // Smooth 7.0 s hydraulic travel toward target.
+            if(ferry)pad.target=1.;
             const double step = double(dt) / Dome::OpenSeconds;
             if (pad.open < pad.target)      pad.open = std::min(pad.target, pad.open + step);
             else if (pad.open > pad.target) pad.open = std::max(pad.target, pad.open - step);
@@ -7510,6 +7684,7 @@ void D3DApp::UpdateMoonDomes(float dt, const Vec3d& faceX, const Vec3d& faceY, c
             pad.soundMoving = nowMoving;
         }
 
+        if(!pad.drawn)continue;
         // Exact sphere target for EM pistol ballistics (pivot raised by DOME_PIVOT_Z = 0.52 m).
         mWeaponDomeTargets.push_back({ pad.worldCentre + up * 0.52, pad.spec[3], pad.open });
 

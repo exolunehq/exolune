@@ -19,10 +19,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from check_flight_computer import ROOT, Flight, until, user32
+from check_v9_recall import RecallTrace, same_position
 
 sys.path.insert(0, str(ROOT / "tools/ordinateur"))
 from bridge import Bridge, data_dir
-from cartography import distance, landscapes
+from cartography import distance
 from logbook import Logbook
 
 
@@ -51,10 +52,17 @@ async def replay_worker(window, ticket):
     class ObservedBridge(Bridge):
         def call(self, message):
             reply = super().call(message)
+            if message == "poll_voice" and reply.startswith("wait\t"):
+                profile = reply.split("\t")[1].split()[0]
+                if profile != getattr(self, "profile", None):
+                    self.profile = profile
+                    book.log("test_listener", profile)
             if message == "instruments" and reply.startswith("ok\t"):
                 book.log("test_read", json.loads(reply.split("\t", 1)[1]))
             if message.startswith("map ") and reply.startswith("ok\t"):
                 book.log("test_map", {"query": message, "reading": json.loads(reply.split("\t", 1)[1])})
+            if message.startswith("survey ") and reply.startswith("ok\t"):
+                book.log("test_survey", {"query": message, "rows": json.loads(reply.split("\t", 1)[1])})
             if message.startswith("route ") and reply.startswith("ok\t"):
                 body, lat, lon, _ = message.split()[-4:]
                 if body == "-1":
@@ -79,6 +87,10 @@ async def replay_worker(window, ticket):
 
     def speaker(frame):
         nonlocal last_audio_turn, last_audio_at
+        if capture := os.getenv("EXOLUNE_TEST_REPLY_DIR"):
+            # Only synthetic test turns reach this isolated sink. Keep the 48 kHz mono reference.
+            with (Path(capture) / (console.hosted.turn + ".pcm")).open("ab") as output:
+                output.write(frame.data.tobytes())
         now = time.monotonic()
         if (console.hosted.turn != last_audio_turn or now - last_audio_at >= 0.1) and max(frame.data) > 160:
             last_audio_turn, last_audio_at = console.hosted.turn, now
@@ -87,7 +99,11 @@ async def replay_worker(window, ticket):
     async def sample():
         state = {}
         while True:
-            result = Bridge.call(bridge, "instruments")
+            try:
+                result = await asyncio.to_thread(Bridge.call, bridge, "instruments")
+            except ConnectionError:
+                await asyncio.sleep(.25)
+                continue
             if result.startswith("ok\t"):
                 state = json.loads(result.split("\t", 1)[1])
                 fields = (
@@ -110,8 +126,11 @@ async def replay_worker(window, ticket):
                     "look_pitch_deg",
                     "leg",
                 )
-                fields += ("mode", "remote_ship", "nearby_rover", "surface_guidance", "airless")
-                book.log("test_sample", {key: state[key] for key in fields if key in state})
+                fields += ("mode", "at_helm", "remote_ship", "nearby_rover", "surface_guidance", "airless")
+                row = {key: state[key] for key in fields if key in state}
+                if row.get("mode") == "walk":
+                    row["sampled_at"] = time.monotonic()
+                book.log("test_sample", row)
             await asyncio.sleep(.2 if state.get("mode") == "walk" else 1)
 
     console.hosted.audio_sink = speaker
@@ -215,6 +234,26 @@ def turn(game, book, text, voice):
     return answer, entries(book, "flight", start), readings
 
 
+def await_recall(book, start, before, answer, landing="auto"):
+    # A short flight may be under way by the time the spoken reply ends.
+    # Consume every native sample, including those recorded during the turn.
+    trace = RecallTrace(before, answer, landing)
+    deadline = time.monotonic() + 80
+    with book.connect() as db:
+        while not trace.final and time.monotonic() < deadline:
+            rows = db.execute(
+                "SELECT id,entry FROM journal WHERE id>? AND kind='test_sample' ORDER BY id", (start,)
+            ).fetchall()
+            for start, data in rows:
+                state = json.loads(data)
+                trace.observe(state["sampled_at"], state)
+                if trace.final:
+                    break
+            if not rows:
+                time.sleep(.2)
+    return trace.finish()
+
+
 def check_pickup(game):
     game.agents()
     book = Logbook(game.path)
@@ -230,7 +269,7 @@ def check_pickup(game):
         print("Tools:", tools, "native:", actions, flush=True)
         assert tools.count("summon_vehicle") == 1 and len(actions) == 1
         command = actions[0]
-        assert command["command"] == "summon" and command["arguments"] == [vehicle]
+        assert command["command"] == "summon" and command["arguments"][0] == vehicle
         return command["readback"], start
 
     rover, start = request("rover", "Appelle un rover pour venir me chercher ici, s’il te plaît.")
@@ -240,14 +279,11 @@ def check_pickup(game):
     ranges = [s["surface_guidance"]["range_m"] for s in samples if s.get("surface_guidance", {}).get("mode") == "pickup"]
     print("Approach (m):", [round(d, 1) for d in ranges], flush=True)
     assert ranges and min(ranges) < 11 and min(ranges) < rover["distance_m"] - 3
-    shuttle, _ = request("shuttle", "Maintenant, appelle la navette spatiale pour moi.")
-    assert shuttle["status"] == "parked_at_pad" and shuttle["ramp_open"] and 12 <= shuttle["distance_m"] <= 5000
-    final = sample(book)
+    before = sample(book)
+    shuttle, start = request("shuttle", "Maintenant, appelle la navette spatiale pour moi.")
+    final = await_recall(book, start, before, shuttle)
     print("After pickup:", final, flush=True)
     assert final["remote_ship"]["body"] == 0 and final["mode"] == "walk"
-    parked = final["remote_ship"]
-    assert parked["phase"] == "parked" and parked["ramp_open"] and parked["stair_distance_m"] > 0
-    assert abs(parked["distance_m"] - shuttle["distance_m"]) < 1
     arrival = final["nearby_rover"]
     assert arrival["vehicle"] == rover["vehicle"] and arrival["distance_m"] < 11
     assert not arrival["dispatched"] and arrival["speed_mps"] < .12
@@ -337,19 +373,72 @@ def replay(game):
     )
 
 
+def surveyed_point(book, start, lat, lon):
+    return next((row for scan in entries(book, "test_survey", start) for row in scan["rows"]
+                 if distance(lat, lon, row["lat"], row["lon"]) < .001), None)
+
+
+def check_navigation(game):
+    """Use a disposable game profile, the production agent and recorded French input."""
+    game.agents()
+    book = Logbook(game.path)
+    state = until(lambda: sample(book) or None, 45, "initial flight instruments")
+    start = since(book)
+    answer, actions, _ = turn(
+        game, book, "Cherche une plage tropicale à flanc de montagne, sans changer de cap. Quel est le dénivelé ?",
+        voice=True,
+    )
+    assert not actions and "pin-" not in answer, answer
+    scans = entries(book, "test_survey", start)
+    assert any("tropical_beach" in scan["query"] and scan["rows"] and
+               all(row["rise_1km_m"] >= 100 and row["rise_3km_m"] >= 300 and row["rise_8km_m"] >= 500
+                   for row in scan["rows"]) for scan in scans), [scan["query"] for scan in scans]
+    assert "shuttle" in entries(book, "test_listener", 0)
+    start = since(book)
+    answer, _, _ = turn(game, book, "Mémorise ma position actuelle.", voice=False)
+    assert "save_place" in entries(book, "test_tool", start) and not book.places(state["seed"]), answer
+    turn(game, book, "Appelle cet endroit Pointe Azur.", voice=False)
+    assert book.place(state["seed"], "Pointe Azur")["body"] == -1
+    game.change_site(7)
+    _, actions, _ = turn(
+        game, book, "Prends le cap 90 à 200 mètres par seconde et à 600 mètres au-dessus de la mer.", True
+    )
+    assert actions and actions[-1]["readback"]["autopilot"] == "heading", actions
+    assert not actions[-1]["readback"]["speed_override"], actions[-1]["arguments"]
+    _, actions, _ = turn(
+        game, book, "Garde le cap, monte à 1500 mètres et lève la limite de vitesse. Passe à 800 mètres par seconde.", True
+    )
+    assert actions and all(action["command"] == "adjust" for action in actions), actions
+    adjusted = actions[-1]["readback"]
+    assert adjusted["speed_override"] and adjusted["target_clearance_m"] == 1500, adjusted
+    assert adjusted["target_heading_deg"] == 90 and adjusted["target_speed_mps"] == 800, adjusted
+    parked = None
+    for palette, body in [(9, 0), (8, -1)]:
+        game.change_site(palette)
+        until(lambda: sample(book).get("body") == body and sample(book).get("mode") == "walk", 25, "on foot")
+        if body == -1:
+            game.key(0x2D)
+            game.key(ord("0"))
+            game.key(0x2D)
+        before = sample(book)
+        if parked:
+            same_position(parked, before["remote_ship"])
+        start = since(book)
+        _, actions, _ = turn(game, book, "Fais venir la navette ici sur le terrain, en dehors des aires.", True)
+        assert actions and actions[-1]["command"] == "summon", actions
+        parked = await_recall(book, start, before, actions[-1]["readback"], "terrain")["remote_ship"]
+    print("Listener profiles", entries(book, "test_listener", 0), flush=True)
+    assert set(entries(book, "test_listener", 0)) >= {"shuttle", "helmet", "watch"}
+    print("PASS: real voice, measured terrain, naming, altitude, speed override and off-pad arrivals.", flush=True)
+
+
 def check_discovery(game):
     game.agents()
     book = Logbook(game.path)
     apron = until(lambda: sample(book), 30, "chart and live instruments")
     with book.connect() as db:
-        counts = dict(
-            db.execute(
-                "SELECT kind, COUNT(*) FROM terrain_sites WHERE chart=? GROUP BY kind", (apron["chart"],)
-            )
-        )
+        assert not db.execute("SELECT name FROM sqlite_master WHERE name='terrain_sites'").fetchall()
         assert db.execute("SELECT COUNT(*) FROM landings").fetchone()[0] == 0
-    assert counts.keys() >= {"coast", "beach", "tropical_beach", "mountain", "volcano"}, counts
-    print(f"Fresh chart {counts}", flush=True)
 
     start = since(book)
     answer, actions, _ = turn(
@@ -359,14 +448,14 @@ def check_discovery(game):
         voice=False,
     )
     assert "search_landscapes" in entries(book, "test_tool", start) and not actions
-    assert "atlas-" not in answer.casefold(), answer
+    assert "pin-" not in answer.casefold(), answer
     assert sample(book)["phase"] == "parked"
-    first = landscapes(book, apron, "mountain")[0]
+    first = entries(book, "test_survey", start)[-1]["rows"][0]
     start = since(book)
     _, actions, _ = turn(
         game,
         book,
-        f"Enregistre un itinéraire nommé Relief avec pour seule étape {first['name']}.",
+        "Enregistre un itinéraire nommé Relief avec pour seule étape le premier massif du relevé précédent.",
         voice=False,
     )
     assert "create_route" in entries(book, "test_tool", start) and not actions
@@ -375,20 +464,11 @@ def check_discovery(game):
     def fly_to_kind(palette, kind, order, voice):
         game.change_site(palette)
 
-        # The review starts within sight of a charted site, outside the five-kilometre discovery radius.
-        def nearby():
-            state = sample(book)
-            sites = landscapes(book, state, kind)
-            return sites[0] if sites and 5 < sites[0]["distance_km"] < 15 else None
-
-        until(nearby, 25, f"approach to a {kind}")
+        start = since(book)
         _, actions, _ = turn(game, book, order, voice)
         assert len(actions) == 1 and actions[0]["command"] == "route", actions
         route = actions[0]
-        with book.connect() as db:
-            row = db.execute(
-                "SELECT s.* FROM charted_courses c JOIN terrain_sites s ON (s.chart,s.id)=(c.chart,c.site) ORDER BY c.id DESC LIMIT 1"
-            ).fetchone()
+        row = surveyed_point(book, start, *route["arguments"][3:5])
         assert row and row["kind"] == kind, (kind, dict(row) if row else None)
         assert route["arguments"] == [0, 1, -1, row["lat"], row["lon"], row["ground_m"]], route
         assert route["readback"]["autopilot"] in ("departure", "route")
@@ -524,11 +604,7 @@ def check_beach_flight(game):
     assert len(actions) == 1 and actions[0]["command"] == "route", actions
     land, count, body, lat, lon, ground = actions[0]["arguments"]
     assert (land, count, body) == (1, 1, -1), actions
-    with book.connect() as db:
-        target = db.execute(
-            "SELECT kind,id,ground_m FROM terrain_sites WHERE chart=? AND abs(lat-?)<0.00001 AND abs(lon-?)<0.00001 LIMIT 1",
-            (origin["chart"], lat, lon),
-        ).fetchone()
+    target = surveyed_point(book, start, lat, lon)
     assert target and target["kind"] in ("beach", "tropical_beach"), (lat, lon, ground)
     weather = entries(book, "test_destination_weather", start)[-1]
     verified = [x["reading"] for x in entries(book, "test_map", start)]
@@ -540,7 +616,7 @@ def check_beach_flight(game):
     air = weather["climate"]["annual_surface_air_c"]
     closest = min((distance(lat, lon, row["lat"], row["lon"]) for row in previous), default=float("inf"))
     print(
-        f"Beach {target['id']} at {lat:.5f}, {lon:.5f}; from departure {distance(origin['lat'], origin['lon'], lat, lon):.2f} km; closest prior visit {closest:.2f} km; annual air {air:.2f} C; clouds {sky['low_cloud_index']:.3f}/{sky['high_cloud_index']:.3f}.",
+        f"Probable beach at {lat:.5f}, {lon:.5f}, departure {distance(origin['lat'], origin['lon'], lat, lon):.2f} km, closest prior visit {closest:.2f} km, annual air {air:.2f} C, clouds {sky['low_cloud_index']:.3f}/{sky['high_cloud_index']:.3f}.",
         flush=True,
     )
     assert closest > 5 and air >= 25 and max(sky["low_cloud_index"], sky["high_cloud_index"]) < 0.30, weather
@@ -763,6 +839,7 @@ if __name__ == "__main__":
         parser.add_argument("--url", required=True)
         parser.add_argument("--scans")
         scenario = parser.add_mutually_exclusive_group()
+        scenario.add_argument("--navigation", action="store_true", help="Voice, relief, naming, guidance and off-pad pickup")
         scenario.add_argument("--pickup", action="store_true", help="Summon a rover and the V9 by voice on Moon 1")
         scenario.add_argument(
             "--controls", action="store_true", help="Exercise interruptions and guided mouse look"
@@ -798,6 +875,8 @@ if __name__ == "__main__":
             )
             if args.pickup:
                 parcours = "tools/tests/2026-12-20-appels.txt"
+            if args.navigation:
+                parcours = "tools/tests/2026-12-20-navigation.txt"
             if args.visits_from:
                 book = Logbook(Path(profile))
                 with (
@@ -820,7 +899,9 @@ if __name__ == "__main__":
             )
             try:
                 run = (
-                    check_pickup
+                    check_navigation
+                    if args.navigation
+                    else check_pickup
                     if args.pickup
                     else check_beach_flight
                     if args.beach_flight

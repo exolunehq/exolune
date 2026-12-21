@@ -2,6 +2,41 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-20 · Cockpit, chase and parked V9 · baseline `piste/perf-vol-v9-2026-12-20-base`**
+
+- Return to an exact mesh as soon as the existing anchor tests pass after paired terrain rebuilds.
+- Allocate screen relief for the internal render extent. At 1920 × 1080 the working buffer drops from 126.56 to 31.64 MiB with the same sample spacing.
+- Hint high residency priority for the visible city's geometry, materials and shadow maps. Mark distant banks as lowest priority. The driver decides residency. Keep every level and texture.
+- Batch the V9 shadow indices without changing their order. Compute the primary pane lighting once in the weather dispatch. Reject fully obstructed glass early.
+- Share the current occlusion depth with vegetation drawing. The per-slot table costs about 5.9 MiB more than the mask. Shorten prefix scans and remove redundant compact work.
+- Compare [matched cockpit, chase and fleet passes](log/optimisation-historique.md#v9-rendering-controls). The tag identifies the common committed base. The first run includes the earlier local V9 changes.
+
+**2026-12-20 · V9 at the spaceport · baseline `piste/perf-v9-2026-12-20-base`**
+
+- Show a half-second frame counter in full screen. Shift+I toggles it. Leave VSync, render resolution, coverage thresholds, shadow resolution and vegetation density unchanged.
+- Share the atmospheric lighting calculation across the opaque city pass. Reject occluded city instances using the current terrain and foliage depth pyramid. Keep the two shadow cascades independently while their inputs match.
+- Build skinning palettes once per articulation. Track camera and shadow visibility separately. Refresh the actual actor shadow footprint in terrain history. Reject flash history and retain the moving hull guard.
+- Signal the flight contact readback before the main draw. Keep both probes and wait for confirmation before advancing the next simulation tick.
+- End automatic head recentring within one microradian of rest. This lets stationary frames reuse placement. Manual head movement keeps its full precision.
+- Compare [fixed views and flight](log/optimisation-historique.md#v9-at-the-spaceport) separately. Follow the [interactive route](lancement.md#frame-rate-and-v9-flight-checks).
+
+**2026-12-20 · Remote V9 and rendering audit · baseline `piste/rappel-v9-2026-12-20-base`**
+
+- Carry the existing shuttle between two moving surface frames. Compress remote travel. Approach a 13 m hold and descend over 5 s when clear. Open the ramp over 3 s after the 0.4 s interlock.
+- Use projected size for distant V9 visibility. Increase exterior V9 glass transmission to 85% before Fresnel and draw the occupied pilot. Keep the inner coating.
+- Move the 89 × 89 Exolune pickup survey from repeated walking updates to field requests. Reuse its static samples within 1 m.
+- Expose active rendering paths in the game title. Preserve VSync defaults and contact synchronization. The [archived comparison](log/optimisation-historique.md#december-flight-rendering-comparison) uses existing data only.
+- Replace full terrain refresh for low flying ships with the old and current projected shadow regions. Allow 0.10 m plus two projected pixels beyond the penumbra. Check the moving silhouette on both tropical approaches.
+
+**2026-12-20 · Terrain navigation and V9 access · baseline `piste/navigation-relief-2026-12-20-base`**
+
+- Compare against `9825e14` with [the navigation route](../tools/tests/2026-12-20-navigation.txt). Terrain settings and bank hashes stay fixed.
+- Scan a requested map window and measure the dry rise within 1, 3 and 8 km. Require at least 100, 300 and 500 m respectively for a mountainside. Retire the startup destination catalogue.
+- Separate 650 m regional cruise from 65 m final hover. Keep the twelve forward terrain samples and braking envelope during a requested speed override.
+- Increase the dry three-foot slope limit from 12° to 18°. Use 1.6 m/s contact speed, 4° final alignment and a 35 s search timeout. Check the hull separately.
+- Add protected paths to the two isolated lunar berths. Allow local terrain pickup on each body and keep the V9 cabin accessible in automatic flight.
+- Smooth voice changes over 45 ms. Use reflections at 3.3–5.2 ms and 9.1–13.7 ms in vehicles, with 18.9–42.6 ms room returns for the wrist speaker.
+
 **2026-12-20 · Airless light, regolith, V9 and LVR fleet · baseline `piste/lune-lumiere-2026-12-20-base`**
 
 - Start from `898e972` and the existing `spatioport-f5a4378d9436` bank. Keep the four parking transforms, grading, architecture and asset hashes.

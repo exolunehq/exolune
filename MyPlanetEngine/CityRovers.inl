@@ -137,6 +137,23 @@ void City::UpdateRoverParts(){
     }
 }
 
+// Keep a summoned ship and the walking path to its stairs clear of the
+// complete footprint of every active prop, including moving vehicles.
+bool City::PickupOccupied(double x,double y,double radius) const {
+    for(const auto& p:mPlacements){
+        if(p.replaced)continue;
+        const auto& model=mModels[p.model];
+        if(Ground(model.name))continue;
+        const auto& q=p.instance.originYaw;
+        const double a=std::cos(q.w),b=std::sin(q.w);
+        const double u=a*(x-q.x)+b*(y-q.y),v=a*(y-q.y)-b*(x-q.x);
+        const double dx=u-std::max(double(model.lo.x),std::min(u,double(model.hi.x)));
+        const double dy=v-std::max(double(model.lo.y),std::min(v,double(model.hi.y)));
+        if(dx*dx+dy*dy<radius*radius)return true;
+    }
+    return false;
+}
+
 // Separating axes of the two oriented footprints. Use the complete swept
 // vehicle at every physics step, including when turning beside a tall wall.
 RoverDynamics::Contact City::RoverBlocked(size_t index,const RoverDynamics& pose) const {

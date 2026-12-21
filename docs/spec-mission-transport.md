@@ -23,7 +23,7 @@
 
 ## Pads
 
-- **Airless body:** the three landing feet find their plane on the graded surface, as a landing does. A plane tilted more than 12° is refused and the local vertical stands.
+- **Airless body.** The three landing feet find their plane on the graded surface. Above the shared 18° limit, the local vertical stands.
 - **Exolune:** the bank's parking anchor gives the pose. Without the bank, the site's own altitude stands.
 - **Moving bodies:** a pad is stored from its body's centre. Its world place is rebuilt every frame.
 
@@ -40,7 +40,7 @@
 
 | Step | Key | Done when |
 | --- | --- | --- |
-| Board | E at the station or J outside | The pilot sits at the controls. |
+| Board | E at the station | The pilot sits at the controls. |
 | Passengers | 7 | The cast has taken its seats, or the stand-in clock has run. |
 | Ramp | 5 | The ramp is closed. |
 | Cabin | 8 | The cabin announcement has run for 4 s. |

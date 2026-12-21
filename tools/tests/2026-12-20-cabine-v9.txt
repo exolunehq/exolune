@@ -1,0 +1,7 @@
+V9 · Demander un cap à l’IA, puis E pour se lever en vol | 2100 8.03 -117.68 0 180 sol-fixe cockpit v=0 | 10 -110
+V9 · Aire 43 · E, regarder un fauteuil libre et E, puis E pour se relever | 563.312 -11.0033393916 63.6791251489 0.895 45.000 navette-fixe cockpit | 5.003003 43.681051
+V9 · Spatioport · E pour inverser le geste pendant la transition | 563.000 -11.0033650 63.6790990 0.000 45.000 cockpit mission=retour_lune vers=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 · Lune · E, porte intérieure E, descendre la rampe et remonter | 0.000 -50.2644310 -69.1534180 0.000 16.000 lune1 mission=premier_vol cockpit depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 · Lune · Monter à pied, ouvrir la porte puis E devant le pilote | 0.000 -50.2644310 -69.1534180 0.000 16.000 lune1 mission=premier_vol depart=-50.264431,-69.153418,16 | -59.7664 51.5299
+V9 · En altitude · Programmer une route, E puis revenir face au pilote et E | 15500.000 -11.2574440 63.4202460 0.000 45.000 cockpit mission=premier_vol v=250 | -59.7664 51.5299
+V9 · Descente · Demander à l’IA de se poser puis E, attendre la rampe | 190 -1.31257667 -112.44483298 8 120 sol-fixe cockpit v=0 | 6 -105

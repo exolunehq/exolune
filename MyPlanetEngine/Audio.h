@@ -55,6 +55,7 @@ private:
     // The targets, written by the game's thread.
     std::atomic<float> mThrust{0.0f}, mRoll{0.0f}, mStrafe{0.0f}, mLift{0.0f}, mDensity{0.0f}, mCockpit{1.0f};
     std::atomic<uint64_t> mLastUpdate{0};
+    std::atomic<float> mRangeGain{1},mRangePan{0},mRangePitch{1},mRangeCutoff{16000};
 
     // The synthesis, on XAudio2's thread only.
     struct Svf { float a = 0.0f, b = 0.0f; void Run(float x, float fc, float q, float& low, float& band, float& high); };
@@ -62,6 +63,7 @@ private:
     uint32_t mSeed = 0x9e3779b9u;
     float Noise();
     float mOn = 0.0f, mPower = 0.0f, mThin = 0.0f, mInside = 1.0f;
+    float mSourceGain=1, mSourcePan=0, mSourcePitch=1, mSourceCutoff=16000;
     double mPhase = 0.0, mPhase2 = 0.0, mWhine = 0.0, mWobble = 0.0, mThrob = 0.0;
     Svf mRumbleFilter, mRoar[2], mHull[2], mEngineHull[2], mHumFilter;
     Jet mJets[3]; // roll, strafe, lift

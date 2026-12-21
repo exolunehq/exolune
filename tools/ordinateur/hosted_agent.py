@@ -111,7 +111,9 @@ class DeckSession:
                     destination_identity=self.pilot,
                     method=TOOL,
                     payload=encode(
-                        {"id": request_id, "turn": self.active, "name": schema["name"], "args": raw_arguments}
+                        {"id": request_id, "turn": self.active, "name": schema["name"], "args": raw_arguments,
+                         **({"heard": self.pilot_text[:1600]}
+                            if schema["name"] in ("save_place", "adjust_guidance", "set_course") else {})}
                     ),
                     response_timeout=40,
                 )

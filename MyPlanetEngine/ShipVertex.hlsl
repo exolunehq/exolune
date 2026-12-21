@@ -5,9 +5,15 @@
 ShipPixel VSMain(uint id : SV_VertexID)
 {
     const ShipVertex v = ShipSkinnedVertex(id);
-    const float4x4 pose = ShipPose(v.pose), model = mul(pose, shipModel);
     ShipPixel o;
-    o.local = mul(float4(v.pos, 1.0), pose).xyz;
+    // Fixed skin needs neither a pose lookup nor a matrix product per vertex.
+    float4x4 model = shipModel;
+    o.local = v.pos;
+    [branch] if (v.pose > 0.0) {
+        const float4x4 pose = ShipPose(v.pose);
+        model = mul(pose, shipModel);
+        o.local = mul(float4(v.pos, 1.0), pose).xyz;
+    }
     o.pos = mul(float4(v.pos, 1.0), model).xyz;
     o.normal = mul(float4(v.normal, 0.0), model).xyz;
     o.tangent = float4(mul(float4(v.tangent.xyz, 0.0), model).xyz, v.tangent.w);

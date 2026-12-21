@@ -7,6 +7,7 @@
 #include <vector>
 #include "FootContact.h"
 #include "EmImpactMaterial.h"
+#include "V9Arrival.h"
 
 enum class SoundListener { Observer, Chase, Cockpit, Helmet };
 inline bool HasRadio(SoundListener listener) {
@@ -29,6 +30,7 @@ struct WorldSound {
     float engine = 0, flightDensity = 0, equivalentAirspeed = 0, heat = 0, exertion = 0;
     float rollJet = 0, sideJet = 0, liftJet = 0;
     bool navigator = false;
+    V9Arrival::Sound arrival; // external vessel, independent of cockpit and driver audio
     bool thunder = false; // wavefront of the visible discharge just reached this listener
     double strike[3] = {};
     double position[3] = {};

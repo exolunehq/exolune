@@ -521,33 +521,13 @@ void Characters::UpdateSequenceActor(size_t i, double dt, bool historyValid, con
         }
     }
 
-    BoneMatrix* dstCurr = mBonesCurrPtr + a.boneBaseOffset;
-    BoneMatrix* dstPrev = mBonesPrevPtr + a.boneBaseOffset;
-    for (uint32_t j = 0; j < mJointCount; ++j) {
-        const ozz::math::Float4x4 ibm = LoadColumnMajor(m.invBind[j].c);
-        const ozz::math::Float4x4 skinMat = mImpl->models[size_t(m.meshToOzz[j])] * ibm;
-        BoneMatrix bm;
-        StoreColumnMajor(skinMat, bm.c);
-        dstCurr[j] = bm;
-        dstPrev[j] = (a.hasPrev && historyValid) ? a.prevBones[j] : bm;
-        a.prevBones[j] = bm;
-    }
-
     const XMMATRIX currModel(
         XMVectorScale(toFace(leftB), scB),
         XMVectorScale(toFace(upB), scB),
         XMVectorScale(toFace(fwdB), scB),
         XMVectorSetW(toFace(rel), 1.0f));
-    const XMMATRIX currClip = currModel * viewProj;
-    const XMMATRIX prevClip = (a.hasPrev && historyValid) ? XMLoadFloat4x4(&a.prevClipModel) : currClip;
-
-    XMStoreFloat4x4(&mInstancePtr[i].currModel, XMMatrixTranspose(currModel));
-    XMStoreFloat4x4(&mInstancePtr[i].prevClipModel, XMMatrixTranspose(prevClip));
-    mInstancePtr[i].tint = a.tint;
-    mInstancePtr[i].meta = { m.firstVertex, m.vertexCount, a.dstVertexOffset, a.boneBaseOffset };
-
-    XMStoreFloat4x4(&a.prevClipModel, currClip);
-    a.hasPrev = true;
+    UploadPose(a, i, historyValid, currModel, viewProj);
+    if (scB == 0.f) a.poseRadius = 0.f;
 
     if (scB > 0.0f && d2 < 80.0 * 80.0) {
         XMFLOAT3 relF;

@@ -13,7 +13,7 @@
 
 ## Implemented systems
 
-- [Companion and flight computer](spec-ordinateur-bord.md) covers local readings, vehicle calls, rover guidance, autonomous flight, the navigation log and text and voice through LiveKit or HTTP.
+- [Companion and flight computer](spec-ordinateur-bord.md) covers map zoom, vehicle calls, guidance, cabin access and spatial voice. [Earlier survey](log/spec-ordinateur-bord-historique.md).
 
 - **`spec-lune-terrain.md`:** three seeded airless manifests, shared landable rendering, cooked distant surfaces, bounded contact with retreat/sliding and the [LVR fleet](../assets/rover/README.md).
 
@@ -82,7 +82,7 @@
 - **`spec-volcanisme.md`** covers the tectonic volcano catalogue and its pointwise relief. It includes shield and arc vents, fissure-aligned scoria cones, flows, calderas, reefs and flood basalts.
 - **`spec-erosion.md`:** replacement of the frozen network-valley stage by ravines and river corridors; current flight route `2026-11-04-confluents.txt`. Earlier trough-stage observations are preserved in the erosion log.
 - **`recherche-relief.md`:** planetary terrain, tectonics, erosion, eroded noise and games; licenses; the four-layer architecture and plan behind the spec.
-- **`optimisation.md`:** at least 60 fps at 1080p, targeting 120, preserving perceived quality; performance benchmark, baseline and rounds.
+- [Flight rendering](optimisation.md) documents the 60 FPS target at 1080p, active paths and their limits. See the [December measurements](log/optimisation-historique.md#december-flight-rendering-comparison) for all eleven historical views.
 - **`recherche-nuages.md`:** cloud cover, weather map, types and rendering from orbit to ground; state of the art and plan; the old volume is in the log.
 - **`recherche-mer.md`:** sea and lakes; state of the art and reference laws; coasts and lakes remain to be implemented.
 - **`recherche-cotes.md`:** beaches, cliffs and shores; audit of complexplanet at the coast, state of the art and plan; step 1 ported to the FFT sea, beach based on distance to water; step 2 on branch `plages`, awaiting porting.
