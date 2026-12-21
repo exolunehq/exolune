@@ -1,45 +1,31 @@
 """Local French scenario announcements. The game has already displayed the line."""
 
 import asyncio
-import io
-import wave
+import hashlib
+import json
 from collections import deque
+from functools import lru_cache
+from pathlib import Path
 
 from voice_audio import play_wav
 
 
-def _speech(text):
-    # Keep COM objects on the synthesis thread and release them before CoUninitialize.
-    from win32com.client import DispatchEx
+BANK = Path(__file__).resolve().parents[2] / "assets" / "lia"
 
-    speaker = DispatchEx("SAPI.SpVoice")
-    voices = speaker.GetVoices("Language=40C")  # Installed French desktop voices.
-    if not voices.Count:
-        return None
-    stream = DispatchEx("SAPI.SpMemoryStream")
-    stream.Format.Type = 22  # SAFT22kHz16BitMono
-    speaker.AudioOutputStream = stream
-    speaker.Voice = voices.Item(0)
-    speaker.Speak(text, 16)  # SVSFIsNotXML. Only speak plain text to the memory stream.
-    fmt = stream.Format.GetWaveFormatEx()
-    if fmt.FormatTag != 1 or fmt.BitsPerSample != 16 or fmt.Channels != 1:
-        return None
-    data = io.BytesIO()
-    with wave.open(data, "wb") as wav:
-        wav.setparams((1, 2, fmt.SamplesPerSec, 0, "NONE", "not compressed"))
-        wav.writeframes(bytes(stream.GetData()))
-    return data.getvalue()
+
+@lru_cache(maxsize=1)
+def _recordings():
+    manifest = json.loads((BANK / "speech.json").read_text(encoding="utf-8"))
+    return {entry["text_sha256"]: BANK / (name + ".wav") for name, entry in manifest["clips"].items()}
 
 
 def french_wav(text):
-    # pywin32 is optional. Its absence must not break the companion's normal startup.
-    import pythoncom
-
-    pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+    """Match the exact authored line, never a scene number or a partial transcription."""
     try:
-        return _speech(text)
-    finally:
-        pythoncom.CoUninitialize()
+        path = _recordings().get(hashlib.sha256(text.encode("utf-8")).hexdigest())
+        return path.read_bytes() if path else None
+    except (OSError, KeyError, ValueError):
+        return None
 
 
 class Announcements:
@@ -76,5 +62,5 @@ class Announcements:
                 if audio and self.listener().gain:
                     await play_wav(audio, self.listener)
         except Exception:
-            # Missing SAPI, voice or output device. Keep the existing on-screen text.
+            # Missing recording or output device. Keep the existing on-screen text.
             return

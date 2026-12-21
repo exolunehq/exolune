@@ -2,9 +2,19 @@
 
 **This specification defines the foundational pattern for Exolune gameplay mechanics and scripted character sequences.** It separates pure gameplay state from rendering, skinning and review tools.
 
+**Sessions**
+
+- [The menu](../MyPlanetEngine/D3DAppMenu.cpp) resolves stable names in [starts.txt](../gameplay/starts.txt). A review route can change its order without moving a new game.
+- The title freezes simulation and keeps the HUD and pilot prompts off. Free play starts outside the authored story.
+- Continue loads the newest valid record by file time. Load lists the existing automatic checkpoint and three manual slots for the current planet seed.
+- A mission slot stores the safe scene from the versioned story. The player starts at home with the V9 at the quay. Opening a manual slot leaves the automatic record intact until the next safe stage.
+- Free play stores body-relative positions, the standing player or V9, flight settings, weather and time. The pilot takes manual control on load. A transfer, an active recall or an unsupported pose must finish before saving.
+- [SaveGame.h](../gameplay/SaveGame.h) owns the format. [The runtime](../MyPlanetEngine/D3DAppSaves.cpp) checks the selected record again before loading or replacing it. Files live under the companion data directory. Use `EXOLUNE_COMPUTER_DATA` to isolate test runs.
+- Run [check_save_game.ps1](../tools/tests/check_save_game.ps1) for format and compatibility tests. [The review route](../tools/tests/2026-12-21-accueil.txt) covers both starting sites, flight, the mission and a moon.
+
 ## La releve
 
-**La relève** is the first authored [daily programme](../gameplay/stories/releve.story). Start with [the launcher](lancement.md#launch-the-app). Use a V9 with the city, character and lunar banks installed.
+**La relève** is the first authored [daily programme](../gameplay/stories/releve.story). Choose **Nouvelle mission** at the title. The keys below apply to [the dedicated review route](../tools/tests/2026-12-21-releve.txt) in [the launcher](lancement.md#launch-the-app). Use a V9 with the city, character and lunar banks installed.
 
 | Key | Start | Check |
 | --- | --- | --- |

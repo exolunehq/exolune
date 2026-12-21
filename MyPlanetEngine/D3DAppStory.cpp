@@ -19,6 +19,17 @@ bool Checkpoint(const std::wstring& path,const std::string& value){
 }
 }
 
+Story::Script D3DApp::ReadProgramme(const std::string& id) const {
+    if(!Story::Identifier(id))throw std::runtime_error("invalid id");
+    const auto file=FindAbove(L"gameplay\\stories\\"+Wide(id)+L".story");
+    std::ifstream in(file.c_str(),std::ios::binary);
+    if(!in)throw std::runtime_error("file missing");
+    auto script=Story::Read(in,{"transport_ready","departed","beyond_atmosphere","home_in_view","landed","delivered"},
+                               {"accept","defer","decline","share","continue"});
+    if(script.id!=id || !Mission::Find(Wide(script.route)))throw std::runtime_error("unknown programme or route");
+    return script;
+}
+
 void D3DApp::BeginProgramme(const TestView& row){
     if(mStory.Active()){
         mComputerInbox.erase(std::remove_if(mComputerInbox.begin(),mComputerInbox.end(),
@@ -35,16 +46,11 @@ void D3DApp::BeginProgramme(const TestView& row){
     mStoryLook=0;
     if(row.programme.empty())return;
     try{
-        if(!Story::Identifier(row.programme))throw std::runtime_error("invalid id");
-        const auto file=FindAbove(L"gameplay\\stories\\"+Wide(row.programme)+L".story");
-        std::ifstream in(file.c_str(),std::ios::binary);
-        if(!in)throw std::runtime_error("file missing");
-        auto script=Story::Read(in,{"transport_ready","departed","beyond_atmosphere","home_in_view","landed","delivered"},
-                                   {"accept","defer","decline","share","continue"});
+        auto script=ReadProgramme(row.programme);
         const auto* route=Mission::Find(Wide(script.route));
         if(!route || script.id!=row.programme || (row.mission && std::wstring(row.mission->id)!=route->id))
             throw std::runtime_error("unknown or conflicting route");
-        std::string saved;
+        std::string saved=row.checkpoint;
         if(!row.storyScene.empty()){
             if(!script.scenes.count(row.storyScene))throw std::runtime_error("unknown review scene");
         }else{

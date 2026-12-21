@@ -22,7 +22,7 @@
 
 **Daily programme**
 
-- [La relève](spec-gameplay.md#la-releve) starts with a local announcement in the watch. A French Windows voice and an installed cockpit runtime enable speech. Text and numbered choices work independently. End interrupts the announcement.
+- [La relève](spec-gameplay.md#la-releve) plays Lia’s recorded lines through the watch with the installed cockpit runtime. [The bank](../assets/lia/speech.json) maps exact UTF-8 lines to 24 kHz mono PCM files. Missing or edited lines stay readable and silent. End interrupts the announcement. No network request or microphone access is needed.
 - Announcements share the current listener and master gain. Finish the current device write before aborting or closing a stream. Only one local announcement can hold the output at a time.
 - The daily [instructions](../tools/ordinateur/skills/programme.md) run in the desktop and hosted agents. `read_programme` reads the current scene and observer. `answer_programme` requires the full current utterance, offer ID, revision and an available choice. An ambiguous reply requires clarification.
 - A separate flight order can use `fly_to_place` with `@mission`. The bridge resolves the current destination from instruments. Landing requires an explicit request. The console's **Vol automatique** action includes landing.
@@ -57,19 +57,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/ordinateur/deployer.ps
 
 - The dispatch name is `exolune-cockpit`. One private room pairs a pilot with one LiveKit Agents session. Typed orders and microphone audio share its conversation context and tools. Speech replies return over WebRTC. The cockpit leaves the room after three idle minutes and restores recent dialogue on reconnect.
 - Releasing End commits the current utterance to the session before the agent chooses a tool. The agent uses a two-second finalization timeout when the recognizer has already delivered a final phrase and allows six seconds for a pending transcript. An instrument question reads live telemetry. The agent speaks the cockpit's reason when a command fails.
-- Before a voice turn the cockpit supplies up to 40 pilot bookmark names for recognition. Ambiguous requests prompt the pilot for the destination.
-- Select providers in the agent's server environment. A deployment can read a dotenv file outside the repository with `deployer.ps1 -SecretsFile <path>`. The defaults use LiveKit Inference. Choose a tool-capable dialogue model and a voice supported by the selected synthesizer. [Inference model catalogue](https://docs.livekit.io/agents/models/inference/)
+- Recognition includes Lia and Exolune. Before a voice turn the cockpit supplies up to 40 pilot bookmark names for recognition. Ambiguous requests prompt the pilot for the destination.
+- Select providers in the agent's server environment. A deployment can read a dotenv file outside the repository with `deployer.ps1 -SecretsFile <path>`. Use the [ElevenLabs plugin](https://docs.livekit.io/agents/models/tts/elevenlabs/) for direct speech synthesis. The other defaults use LiveKit Inference. Choose a tool-capable dialogue model and a voice supported by the selected synthesizer. [Inference model catalogue](https://docs.livekit.io/agents/models/inference/)
 
 | Server variable | Default | Purpose |
 | --- | --- | --- |
 | `EXOLUNE_STT` | `deepgram/nova-3` | Streaming speech recognition |
 | `EXOLUNE_LLM` | `deepseek-ai/deepseek-v4.1-flash-1017` | Dialogue and tool calls |
-| `EXOLUNE_TTS` | `inworld/inworld-tts-2-flash` | Streaming speech synthesis |
-| `EXOLUNE_VOICE` | `Hélène` | French synthesizer voice |
+| `ELEVEN_API_KEY` | Server secret | ElevenLabs speech access. `ELEVENLABS_API_KEY` also works. |
+| `EXOLUNE_TTS` | `eleven_v4_turbo` with a key, `inworld/inworld-tts-2-flash` without one | An explicit `eleven_v4` or `eleven_v4_turbo` requires a key. |
+| `EXOLUNE_VOICE` | Aurélie for ElevenLabs, Hélène for Inworld | Use the provider’s voice identifier. |
 | `EXOLUNE_LANGUAGE` | `fr` | Recognition and synthesis language |
 
 - For example, set `EXOLUNE_LLM=google/gemma-4-31b-it` on the agent to use LiveKit's latency-optimized Gemma deployment for dialogue and tool calls. The same cockpit address, microphone and journal work with this configuration. [Hosted Gemma](https://docs.livekit.io/agents/models/llm/livekit/)
-- LiveKit meters recognition by connection time, dialogue by input and output tokens, and synthesis by characters. Agent hosting and transport are billed separately. [Inference rates](https://livekit.com/pricing/inference)
+- [Eleven v4 Turbo](https://elevenlabs.io/docs/eleven-api/choosing-the-right-model) bills the connected ElevenLabs account. Lia uses stability 0.42 and similarity 0.78. [LiveKit](https://livekit.com/pricing/inference) bills hosted recognition, dialogue, agent compute and transport.
+- On Windows, [cle_elevenlabs.cmd](../tools/ordinateur/cle_elevenlabs.cmd) encrypts the copied key for the current user in `%LOCALAPPDATA%\Exolune\credentials\elevenlabs.dpapi`. It leaves the clipboard unchanged. Use `deployer.ps1 -UserProject <alias> -Lia` to update an existing agent with that key. The temporary secrets file stays outside the bundle. Subsequent deployments keep server secrets.
+- Run `tools/tests/check_announcement.py` for line coverage, interruption and playback. Run `tools/tests/check_lia.py` in the server environment for offline provider selection. Add `--expect-tts eleven_v4_turbo` to the hosted speech test to verify the model reported by the connected agent.
 
 - For distributed copies of the game, enter an authenticated **HTTPS token endpoint** in the cockpit. The client POSTs `room_name`, `participant_identity` and `room_config.agents` with the dispatch name. The issuer authenticates the pilot, grants that pilot access to a fresh private room, dispatches the named agent and returns `server_url` and `participant_token`. The optional credential in the cockpit is the issuer's bearer token. The project signing secret stays on the issuer. [LiveKit token endpoint contract](https://docs.livekit.io/frontends/build/authentication/endpoint/)
 - On the personal workstation, the authenticated `lk` CLI obtains a ten-minute pilot token, creates the room and dispatches the agent. It can use either a linked project key or an account session for the selected subdomain. Renew an expired account session with `lk cloud auth --user-auth`. A supplied room JWT uses its own room and expiry. `EXOLUNE_LIVEKIT_URL` and an optional `EXOLUNE_LIVEKIT_TOKEN` configure an isolated test profile. [Explicit agent dispatch](https://docs.livekit.io/agents/server/agent-dispatch/)
@@ -104,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/ordinateur/deployer.ps
 
 - LiveKit Agents runs the hosted model and tool loop. The desktop process forwards typed tool requests to the running game and returns their results to the requesting turn. The game continues rendering during requests.
 - The HTTP profiles use the OpenAI Agents SDK runner and one client for the selected base URL. The direct OpenAI preset uses `gpt-4o-mini-transcribe`, `gpt-4.1-mini` and `gpt-4o-mini-tts`.
-- Audio capture and playback use the default Windows devices. Transcription, model inference and speech synthesis use cloud services. Only a pressed voice turn opens the mic.
+- Audio capture and playback use the default Windows devices. Interactive turns use cloud transcription, dialogue and speech synthesis. Authored announcements play offline. Only a pressed voice turn opens the mic.
 - The [local renderer](../tools/ordinateur/voice_audio.py) processes the received voice at playback. A helmet uses a close, centred signal. The watch uses a narrower band at the left wrist with room returns. The V9 console and rover dashboard follow head orientation and have different reflection times. The mixer interpolates across sources and respects the game master volume and mute.
 - Transcription receives microphone audio. The model receives text and tool results. Speech synthesis receives the reply. The cockpit keeps audio in memory during the turn.
 - A private Windows mapping and authenticated window messages connect one worker to one game. Only the game thread reads or changes ship state.

@@ -4,6 +4,8 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 
 **Authored gameplay**
 
+- Keep the title outside live play. Start a session through the same world entry path for the menu, saves and review routes.
+- Keep manual saves independent of automatic story checkpoints. Validate the world, version and safe stage or pose before replacing a live session.
 - Keep prose, decisions, checkpoints and event order in versioned scenario data.
 - The engine publishes observed facts and applies the same flight and crew checks for every input device. A dialogue reply alone cannot complete a physical action.
 - Bind a decision to the current offer and revision. Read progress from the game on every turn. Store pilot conversations separately.
@@ -77,6 +79,7 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 
 - Cloud agents issue typed orders. The game owns flight dynamics, equipment interlocks, terrain contact and manoeuvre outcomes.
 - Bind each cloud turn and its credential to one chosen endpoint. Keep provider selection independent of ship tools and the persistent flight log.
+- Use the same voice identity for recorded story lines and the corresponding live voice. Bind each clip to its exact spoken text. Keep spontaneous conversation separate from vehicle commands.
 - For a hosted cockpit, route writing and speech to the same private agent session. Select inference providers on the server. Accept tool calls only from the linked agent and the active pilot turn.
 - Commit the current pilot utterance to conversation history before requesting a decision. Confirm movement from the engine's readback. Relay a rejected operation's reason to the pilot.
 - Ground a discovery in the current world's measured terrain and climate. Keep charted destinations separate from the pilot's confirmed touchdowns.

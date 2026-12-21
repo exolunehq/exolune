@@ -10,8 +10,8 @@
 namespace {
     using namespace GameControls;
     constexpr int MenuW=1080, MenuH=678, ChatW=810, ChatH=608, FpsW=84, FpsH=28;
-    enum { None=-1, Resume=pageCount, FpsToggle, Quit, Cancel, Confirm };
-    enum : UINT { Hidden=0, Modal=1, Counter=2 };
+    enum { None=-1, Resume=pageCount, FpsToggle };
+    enum : UINT { Hidden=0, Modal=1, Counter=2, Title=3, Session=4 };
     constexpr COLORREF Back=RGB(14,23,31), Band=RGB(28,42,52), Rule=RGB(44,60,70);
     constexpr COLORREF Ink=RGB(237,244,246), Muted=RGB(161,182,193), Accent=RGB(123,230,207);
     constexpr COLORREF Shade=RGB(19,31,40), Hover=RGB(40,61,72), Copper=RGB(252,167,136);
@@ -20,23 +20,31 @@ namespace {
         int x,y,w,h;
         bool contains(int px,int py) const {return px>=x && px<x+w && py>=y && py<y+h;}
     };
-    constexpr Box resume={40,600,206,48}, toggle={285,600,220,48}, quit={860,600,180,48};
-    constexpr Box cancel={292,379,236,48}, confirm={552,379,236,48};
+    constexpr Box resume={40,600,206,48}, toggle={285,600,220,48};
+    struct Layout {
+        int w;
+        static constexpr int h=900;
+        explicit Layout(double aspect):w(std::max(1240,std::min(2000,int(h*aspect)))){}
+        int left() const { return w*7/100; }
+        Box choice(int i,int n,bool slots,bool confirm) const {
+            const int step=slots?91:68;
+            return {left(),(confirm?410:slots?252:303+(6-n)*16)+step*i,slots?528:448,step-4};
+        }
+    };
     Box tab(int i) {
         const int x=40+i*1000/pageCount;
         return {x,155,40+(i+1)*1000/pageCount-x,50};
     }
-    int hit(int x,int y,bool prompt) {
-        if(prompt) return cancel.contains(x,y)?Cancel:confirm.contains(x,y)?Confirm:None;
+    int hit(int x,int y) {
         for(int i=0;i<pageCount;++i) if(tab(i).contains(x,y)) return i;
-        return resume.contains(x,y)?Resume:toggle.contains(x,y)?FpsToggle:quit.contains(x,y)?Quit:None;
+        return resume.contains(x,y)?Resume:toggle.contains(x,y)?FpsToggle:None;
     }
 
     struct Canvas {
         HDC dc=CreateCompatibleDC(nullptr);
         HBITMAP bitmap=nullptr;
         HGDIOBJ oldBitmap=nullptr, oldFont=nullptr;
-        HFONT fonts[9]={};
+        HFONT fonts[15]={};
         void* pixels=nullptr;
         Canvas(int w,int h,int dw,int dh) {
             BITMAPINFO info={};
@@ -61,8 +69,8 @@ namespace {
             DeleteDC(dc);
         }
         void font(int i){
-            static const int sizes[]={15,17,20,30,40,18,14,16,12};
-            if(!fonts[i]) fonts[i]=CreateFontW(-sizes[i],0,0,0,i==1||i==5?FW_NORMAL:FW_SEMIBOLD,
+            static const int sizes[]={15,17,20,30,40,18,14,16,12,71,28,24,46,21,35};
+            if(!fonts[i]) fonts[i]=CreateFontW(-sizes[i],0,0,0,i==9?FW_LIGHT:i==1||i==5||i==10||i==11||i==13?FW_NORMAL:FW_SEMIBOLD,
                 FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,
                 ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe UI");
             SelectObject(dc,fonts[i]);
@@ -85,6 +93,17 @@ namespace {
             font(f);
             SetTextColor(dc,color);
             DrawTextW(dc,value.c_str(),int(value.size()),&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX|align);
+        }
+        void spaced(int x,int y,int w,int h,const std::wstring& value,int f,COLORREF color,int extra) {
+            const int old=SetTextCharacterExtra(dc,extra);
+            text({x,y,w,h},value,f,color);
+            SetTextCharacterExtra(dc,old);
+        }
+        void paragraph(Box b,const std::wstring& value,int f,COLORREF color) {
+            RECT r={b.x,b.y,b.x+b.w,b.y+b.h};
+            font(f);
+            SetTextColor(dc,color);
+            DrawTextW(dc,value.c_str(),int(value.size()),&r,DT_WORDBREAK|DT_NOPREFIX|DT_WORD_ELLIPSIS);
         }
         void line(int x,int y,int w,const std::wstring& value,int f=1,COLORREF color=Ink) {
             RECT r={x,y,x+w,y+42};
@@ -112,22 +131,14 @@ namespace {
         }
     };
 
-    void PausePage(Canvas& c,int page,int active,bool showFps,bool prompt,const std::wstring& context) {
+    void PausePage(Canvas& c,int page,int active,bool showFps,bool title,const std::wstring& context) {
         // Crescent and satellite, with the same mint accent as the ship's instruments.
         c.shape({40,25,30,30},Accent,30);
         c.shape({47,21,28,28},Back,28);
         c.shape({62,29,7,7},Ink,7);
         c.text({86,19,240,40},L"E X O L U N E",7);
-        c.fill(922,34,4,13,Accent); c.fill(930,34,4,13,Accent);
-        c.text({947,19,93,42},L"EN PAUSE",6,Accent,DT_RIGHT);
+        c.text({735,19,305,42},title?L"MENU PRINCIPAL":L"EN PAUSE",6,Accent,DT_RIGHT);
         c.fill(40,76,1000,1,Rule);
-        if(prompt) {
-            c.text({50,220,980,60},L"Quitter Exolune ?",4,Ink,DT_CENTER);
-            c.text({50,289,980,38},L"La progression depuis le dernier point de reprise sera perdue.",5,Muted,DT_CENTER);
-            c.button(cancel,L"Annuler",active==Cancel,true);
-            c.button(confirm,L"Quitter le jeu",active==Confirm,false,true);
-            return;
-        }
         c.text({39,83,292,62},L"Commandes",4);
         c.text({337,95,702,42},context,1,Muted,DT_RIGHT);
         c.fill(40,204,1000,1,Rule);
@@ -148,25 +159,26 @@ namespace {
             c.key(x+467-keyWidth,y+7,keyWidth,entry.key);
         }
         c.fill(40,576,1000,1,Rule);
-        c.button(resume,L"Reprendre    ·    Échap",active==Resume,true);
+        c.button(resume,L"Retour    ·    Échap",active==Resume,true);
         const COLORREF toggleColor=showFps?Accent:Muted;
         c.shape({toggle.x,613,40,22},active==FpsToggle?Ink:toggleColor,22);
         c.shape({toggle.x+(showFps?21:3),616,16,16},Back,16);
         c.text({toggle.x+53,600,165,48},L"Compteur FPS",7,active==FpsToggle?Accent:Ink);
         c.text({520,600,300,48},L"←   →     Changer de rubrique",0,Muted,DT_CENTER);
-        c.button(quit,L"Quitter le jeu",active==Quit,false,true);
+
     }
 }
 
 void D3DApp::SetPauseMenu(bool open) {
     mPauseOpen=open;
     mMenuFocus=mMenuHover=mMenuPressed=None;
-    mConfirmQuit=false;
+    if(!open)mAtTitle=false;
+    else ShowMenu(mAtTitle?MenuScreen::Home:MenuScreen::Pause);
     mPanelRect={};
     ++mUiRevision;
     if(open) {
         FinishRecording(false);
-        mMenuPage=Driving()?3:mView==View::Free?5:OnShuttle() || TransportInView()?1:mView==View::Walk?0:2;
+        mMenuPage=mAtTitle?0:Driving()?3:mView==View::Free?5:OnShuttle() || TransportInView()?1:mView==View::Walk?0:2;
         if(GetCapture()==mhMainWnd) ReleaseCapture();
         mWeaponFireQueued=mWeaponToggleQueued=mWeaponHolsterQueued=mWeaponReloadQueued=false;
     }
@@ -175,58 +187,96 @@ void D3DApp::SetPauseMenu(bool open) {
     HoldMouse(!open && mView!=View::Free && GetForegroundWindow()==mhMainWnd);
 }
 
-bool D3DApp::PauseInput(UINT msg,WPARAM key,LPARAM flags) {
-    const bool escape=key==VK_ESCAPE;
-    if(!mPauseOpen) {
-        if(msg!=WM_KEYDOWN || (!escape && !(key=='P' && TransportInView())))return false;
-        if(!(flags&(1u<<30))) SetPauseMenu(true);
+bool D3DApp::FrontInput(UINT msg,WPARAM key,LPARAM flags) {
+    const int count=int(mMenuChoices.size());
+    if(!count)return false;
+    auto select=[&](int i) {
+        i=(i+count)%count;
+        if(mMenuIndex!=i){mMenuIndex=i;mMenuMessage.clear();++mUiRevision;}
+    };
+    if(msg==WM_KEYDOWN){
+        if(flags&(1u<<30))return true;
+        if(key==VK_ESCAPE || key==VK_BACK)BackMenu();
+        else if(key==VK_RETURN || key==VK_SPACE)ChooseMenu(mMenuChoices[mMenuIndex]);
+        else if(key==VK_UP || key==VK_LEFT || (key==VK_TAB && GetKeyState(VK_SHIFT)<0))select(mMenuIndex-1);
+        else if(key==VK_DOWN || key==VK_RIGHT || key==VK_TAB)select(mMenuIndex+1);
+        else if(key==VK_HOME)select(0);
+        else if(key==VK_END)select(count-1);
         return true;
     }
-    auto activate=[&](int item) {
-        mMenuHover=mMenuPressed=None;
-        ++mUiRevision;
-        if(item==Resume) SetPauseMenu(false);
-        else if(item==FpsToggle) mShowFps=!mShowFps;
-        else if(item==Quit || item==Cancel) {
-            mConfirmQuit=item==Quit;
-            mMenuFocus=mConfirmQuit?Cancel:Resume;
-        } else if(item==Confirm && mConfirmQuit) PostMessageW(mhMainWnd,WM_CLOSE,0,0);
-        else if(item>=0 && item<GameControls::pageCount) { mMenuPage=item; mMenuFocus=None; }
-    };
-    auto cycle=[&](int step) {
-        if(mConfirmQuit){
-            mMenuHover=None;
-            mMenuFocus=mMenuFocus==Confirm?Cancel:Confirm;
-            ++mUiRevision;
-        } else activate((mMenuPage+step+GameControls::pageCount)%GameControls::pageCount);
-    };
-    if(msg==WM_KEYDOWN) {
-        if(flags&(1u<<30)) return true;
-        if(escape) activate(mConfirmQuit?Cancel:Resume);
-        else if(key=='P' && TransportInView() && !mConfirmQuit) activate(Resume);
-        else if(key==VK_LEFT || key==VK_RIGHT) cycle(key==VK_LEFT?-1:1);
-        else if(key==VK_TAB || key==VK_DOWN || key==VK_UP) {
-            if(mConfirmQuit) cycle(1);
-            else {
-                const bool reverse=key==VK_UP || (key==VK_TAB && GetKeyState(VK_SHIFT)<0);
-                if(mMenuFocus==None) mMenuFocus=reverse?Quit:Resume;
-                else mMenuFocus=Resume+(mMenuFocus-Resume+(reverse?2:1))%3;
-                mMenuHover=None;
-                ++mUiRevision;
-            }
-        } else if(key==VK_RETURN || key==VK_SPACE) {
-            activate(mMenuFocus==None?(mConfirmQuit?Cancel:Resume):mMenuFocus);
+    if(msg==WM_MOUSEWHEEL)select(mMenuIndex+(GET_WHEEL_DELTA_WPARAM(key)>0?-1:1));
+    if(msg==WM_ACTIVATE && LOWORD(key)==WA_INACTIVE)mMenuPressed=None;
+    if(msg==WM_MOUSEMOVE || msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP){
+        RECT client={};
+        GetClientRect(mhMainWnd,&client);
+        const auto& r=mPanelRect;
+        const int px=MulDiv(GET_X_LPARAM(flags),mClientWidth,std::max<LONG>(1,client.right));
+        const int py=MulDiv(GET_Y_LPARAM(flags),mClientHeight,std::max<LONG>(1,client.bottom));
+        const Layout layout(double(mClientWidth)/mClientHeight);
+        int item=None;
+        if(PtInRect(&r,POINT{px,py})){
+            const int x=(px-r.left)*layout.w/(r.right-r.left),y=(py-r.top)*layout.h/(r.bottom-r.top);
+            for(int i=0;i<count;i++)if(layout.choice(i,count,mScreen==MenuScreen::Save || mScreen==MenuScreen::Load,
+                mScreen==MenuScreen::Confirm).contains(x,y)){item=i;break;}
+        }
+        if(item!=None)select(item);
+        if(msg==WM_LBUTTONDOWN)mMenuPressed=item;
+        if(msg==WM_LBUTTONUP) {
+            const bool execute=item!=None && item==mMenuPressed;
+            mMenuPressed=None;
+            if(execute)ChooseMenu(mMenuChoices[item]);
+        }
+    }
+    if(msg==WM_SYSKEYDOWN && key==VK_F10)return true;
+    return msg==WM_KEYUP || msg==WM_CHAR || (msg>=WM_MOUSEFIRST && msg<=WM_MOUSELAST);
+}
+
+bool D3DApp::PauseInput(UINT msg,WPARAM key,LPARAM flags) {
+    if(!mPauseOpen) {
+        if(msg!=WM_KEYDOWN || (key!=VK_ESCAPE && !(key=='P' && TransportInView())))return false;
+        if(!(flags&(1u<<30))){
+            SetPauseMenu(true);
+            if(key=='P')ShowMenu(MenuScreen::Controls);
         }
         return true;
     }
-    if(msg==WM_ACTIVATE && LOWORD(key)==WA_INACTIVE) mMenuPressed=None;
+    if(msg==WM_KEYDOWN && key=='P' && !mAtTitle && TransportInView() && mScreen==MenuScreen::Controls){
+        if(!(flags&(1u<<30)))SetPauseMenu(false);
+        return true;
+    }
+    if(mScreen!=MenuScreen::Controls)return FrontInput(msg,key,flags);
+    auto activate=[&](int item) {
+        mMenuHover=mMenuPressed=None;
+        ++mUiRevision;
+        if(item==Resume)BackMenu();
+        else if(item==FpsToggle)mShowFps=!mShowFps;
+        else if(item>=0 && item<GameControls::pageCount) { mMenuPage=item; mMenuFocus=None; }
+    };
+    auto cycle=[&](int step) {
+        activate((mMenuPage+step+GameControls::pageCount)%GameControls::pageCount);
+    };
+    if(msg==WM_KEYDOWN) {
+        if(flags&(1u<<30)) return true;
+        if(key==VK_ESCAPE || key==VK_BACK)activate(Resume);
+        else if(key==VK_LEFT || key==VK_RIGHT)cycle(key==VK_LEFT?-1:1);
+        else if(key==VK_TAB || key==VK_DOWN || key==VK_UP) {
+            mMenuFocus=mMenuFocus==Resume?FpsToggle:Resume;
+            mMenuHover=None;
+            ++mUiRevision;
+        }else if(key==VK_RETURN || key==VK_SPACE)activate(mMenuFocus==None?Resume:mMenuFocus);
+        return true;
+    }
+    if(msg==WM_ACTIVATE && LOWORD(key)==WA_INACTIVE)mMenuPressed=None;
     if(msg==WM_SYSKEYDOWN && key==VK_F10)return true;
-    if(msg==WM_MOUSEWHEEL && !mConfirmQuit) cycle(GET_WHEEL_DELTA_WPARAM(key)>0?-1:1);
+    if(msg==WM_MOUSEWHEEL)cycle(GET_WHEEL_DELTA_WPARAM(key)>0?-1:1);
     if(msg==WM_MOUSEMOVE || msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP) {
+        RECT client={};
+        GetClientRect(mhMainWnd,&client);
         const auto& r=mPanelRect;
-        const int x=GET_X_LPARAM(flags),y=GET_Y_LPARAM(flags);
+        const int x=MulDiv(GET_X_LPARAM(flags),mClientWidth,std::max<LONG>(1,client.right));
+        const int y=MulDiv(GET_Y_LPARAM(flags),mClientHeight,std::max<LONG>(1,client.bottom));
         const int item=PtInRect(&r,POINT{x,y})?hit((x-r.left)*MenuW/(r.right-r.left),
-            (y-r.top)*MenuH/(r.bottom-r.top),mConfirmQuit):None;
+            (y-r.top)*MenuH/(r.bottom-r.top)):None;
         if(mMenuHover!=item) {mMenuHover=item; ++mUiRevision;}
         if(msg==WM_LBUTTONDOWN) mMenuPressed=item;
         if(msg==WM_LBUTTONUP) {
@@ -240,10 +290,13 @@ bool D3DApp::PauseInput(UINT msg,WPARAM key,LPARAM flags) {
 void D3DApp::DrawInterface() {
     const bool interactive=mCine.empty() && !mSettings.Automated() && !mFlightTake.Connected();
     const bool pause=interactive && mPauseOpen, chat=interactive && mComputerOpen;
-    const UINT kind=pause||chat?Modal:mVisibleFps?Counter:Hidden;
-    const int w=pause?MenuW:chat?ChatW:FpsW, h=pause?MenuH:chat?ChatH:FpsH;
+    const bool front=pause && mScreen!=MenuScreen::Controls;
+    const Layout layout(double(mClientWidth)/mClientHeight);
+    const UINT kind=front?(mAtTitle?Title:Session):pause||chat?Modal:mVisibleFps?Counter:Hidden;
+    const int w=front?layout.w:pause?MenuW:chat?ChatW:FpsW, h=front?layout.h:pause?MenuH:chat?ChatH:FpsH;
     // Rasterise at the display resolution. The shader never magnifies a bitmap font.
-    const double scale=kind==Counter?std::max(.9,std::min(2.,mClientHeight/960.)):
+    const double scale=front?std::min(double(mClientWidth)/w,double(mClientHeight)/h):
+        kind==Counter?std::max(.9,std::min(2.,mClientHeight/960.)):
         std::min({(mClientWidth-24.)/w,(mClientHeight-24.)/h,
                   std::max(1.,mClientHeight/830.),1.8});
     const int dw=std::max(1,std::min(int(mClientWidth),int(std::round(w*scale))));
@@ -251,7 +304,7 @@ void D3DApp::DrawInterface() {
     const int margin=int(std::round(19*scale));
     const int x=kind==Counter?std::max(0,int(mClientWidth)-dw-margin):(int(mClientWidth)-dw)/2;
     const int y=kind==Counter?std::min(margin,int(mClientHeight)-dh):(int(mClientHeight)-dh)/2;
-    mPanelRect=kind==Modal?RECT{x,y,x+dw,y+dh}:RECT{};
+    mPanelRect=front||kind==Modal?RECT{x,y,x+dw,y+dh}:RECT{};
     auto& slot=mUiUpload[mFrameSlot];
     const UINT64 bytes=32+(kind==Hidden?0:4ull*dw*dh);
     if (!slot.buffer || slot.buffer->GetDesc().Width<bytes) {
@@ -260,7 +313,7 @@ void D3DApp::DrawInterface() {
     }
     mCommandList->SetGraphicsRootShaderResourceView(10,slot.buffer->GetGPUVirtualAddress());
     if (slot.kind==kind && slot.revision && slot.width==mClientWidth && slot.height==mClientHeight &&
-        (kind==Modal?slot.revision==mUiRevision:slot.fps==mVisibleFps))return;
+        (front||kind==Modal?slot.revision==mUiRevision:slot.fps==mVisibleFps))return;
     slot.kind=kind; slot.width=mClientWidth; slot.height=mClientHeight;
     slot.revision=mUiRevision; slot.fps=mVisibleFps;
     UINT* out=nullptr; CD3DX12_RANGE noRead(0,0);
@@ -272,6 +325,50 @@ void D3DApp::DrawInterface() {
         else if(kind==Counter) {
             c.text({6,0,34,27},std::to_wstring(mVisibleFps),7,Ink,DT_RIGHT);
             c.text({47,1,34,27},L"FPS",8,Accent);
+        } else if(front) {
+            using S=MenuScreen;
+            const bool slots=mScreen==S::Load || mScreen==S::Save;
+            const bool confirm=mScreen==S::Confirm;
+            const int left=layout.left(), count=int(mMenuChoices.size());
+            const auto& row=mMenuChoices[mMenuIndex];
+            const auto heading=mScreen==S::Home?L"MENU PRINCIPAL":mScreen==S::Pause?L"EN PAUSE":
+                mScreen==S::Load?L"CHARGER UNE PARTIE":mScreen==S::Save?L"SAUVEGARDER":
+                mScreen==S::Free?L"JEU LIBRE":L"CONFIRMATION";
+            c.fill(0,0,w,h,RGB(0,0,0));
+            c.spaced(left+93,79,630,106,L"EXOLUNE",9,Ink,12);
+            c.fill(left,212,37,2,Accent);
+            c.spaced(left+53,193,540,40,heading,0,Accent,3);
+            for(int i=0;i<count;++i) {
+                const auto& item=mMenuChoices[i];
+                const auto b=layout.choice(i,count,slots,confirm);
+                const bool on=i==mMenuIndex;
+                const bool two=!item.sub.empty();
+                if(on){
+                    header[4]=b.y; header[5]=b.h; header[7]=b.w;
+                    c.fill(b.x,b.y+5,3,b.h-10,Accent);
+                    c.text({b.x+b.w-61,b.y,48,b.h},L"→",10,Accent,DT_CENTER);
+                }
+                if(two)c.text({b.x+26,b.y+7,b.w-78,28},item.sub,6,on?Accent:Muted);
+                c.text({b.x+26,b.y+(two?23:0),b.w-81,b.h-(two?19:0)},item.title,
+                    two?11:10,on?Ink:RGB(191,205,216));
+            }
+            const int detail=w-left-500;
+            if(!row.headline.empty()){
+                c.spaced(detail,575,530,39,row.label,0,Accent,3);
+                c.text({detail,613,522,70},row.headline,c.width(row.headline,12)>512?14:12);
+                c.paragraph({detail,695,500,118},row.description,13,RGB(205,219,229));
+            }
+            if(!mMenuMessage.empty())c.paragraph({left,724,515,80},mMenuMessage,5,Accent);
+            int next=left;
+            const auto hint=[&](const std::wstring& key,const std::wstring& desc){
+                const int width=c.width(key,0)+22;
+                c.key(next,819,width,key);
+                c.text({next+width+11,816,111,34},desc,7,Muted);
+                next+=width+46+c.width(desc,7);
+            };
+            hint(L"↑   ↓",L"Naviguer");
+            hint(L"Entrée",L"Valider");
+            hint(L"Échap",mScreen==S::Home?L"Quitter":mScreen==S::Pause?L"Reprendre":L"Retour");
         } else if(pause) {
             std::wstring context;
             if(mClock<mTransportNoticeUntil && TransportInView()) context=mTransportNotice;
@@ -283,7 +380,7 @@ void D3DApp::DrawInterface() {
             else if(mStory.Active()) context=FlightComputer::Wide(mStory.Current().notice);
             else if(Driving()) context=FlightComputer::Wide(mMoonCity.Rover(mDriver.vehicle).Name());
             else if(mComputerPilot.mode!=FlightComputer::Mode::Manual) context=L"Pilote automatique";
-            PausePage(c,mMenuPage,mMenuHover==None?mMenuFocus:mMenuHover,mShowFps,mConfirmQuit,context);
+            PausePage(c,mMenuPage,mMenuHover==None?mMenuFocus:mMenuHover,mShowFps,mAtTitle,context);
         } else {
             c.fill(0,0,w,64,Band);
             c.line(24,12,w-180,Driving()?L"Exolune   /   "+FlightComputer::Wide(mMoonCity.Rover(mDriver.vehicle).Name()):

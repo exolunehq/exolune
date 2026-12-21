@@ -1,4 +1,4 @@
-param([string]$Region = 'eu-central', [string]$Subdomain, [string]$UserProject, [string]$SecretsFile, [string]$Python, [string]$Lk)
+param([string]$Region = 'eu-central', [string]$Subdomain, [string]$UserProject, [string]$SecretsFile, [string]$Python, [string]$Lk, [switch]$Lia)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (!$Lk) {
@@ -11,6 +11,10 @@ if (!$Python) {
 }
 if ($SecretsFile) { $SecretsFile = (Resolve-Path -LiteralPath $SecretsFile).Path }
 $config = Join-Path $root 'livekit.toml'
+if ($Lia -and ($SecretsFile -or !(Test-Path -LiteralPath $config))) {
+    throw 'Use -Lia only with an existing agent and without -SecretsFile.'
+}
+$voiceFile = $null
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $bundle = Join-Path $tempRoot ('exolune-agent-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($bundle)
@@ -29,6 +33,18 @@ try {
     $options = @('--yes')
     if ($UserProject) { $options += @('--user-auth', '--project', $UserProject) }
     elseif ($Subdomain) { $options += @('--subdomain', $Subdomain) }
+    if ($Lia) {
+        # The CLI consumes a dotenv file. Keep this temporary file outside its build context.
+        Add-Type -AssemblyName System.Security
+        $vault = Join-Path $env:LOCALAPPDATA 'Exolune\credentials\elevenlabs.dpapi'
+        $raw = [Security.Cryptography.ProtectedData]::Unprotect(
+            [IO.File]::ReadAllBytes($vault), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        try {
+            $voiceFile = Join-Path $tempRoot ('exolune-voice-' + [guid]::NewGuid().ToString('N') + '.env')
+            [IO.File]::WriteAllText($voiceFile, ('ELEVEN_API_KEY=' + [Text.Encoding]::UTF8.GetString($raw)), [Text.Encoding]::ASCII)
+            $SecretsFile = $voiceFile
+        } finally { [Array]::Clear($raw, 0, $raw.Length) }
+    }
     if ($SecretsFile) { $options += @('--secrets-file', $SecretsFile) }
     if (Test-Path -LiteralPath $config) {
         Copy-Item -LiteralPath $config -Destination $bundle
@@ -47,6 +63,7 @@ try {
         if ($code -ne 0) { throw "LiveKit agent $action failed ($code)." }
     } finally { Pop-Location }
 } finally {
+    if ($voiceFile -and (Test-Path -LiteralPath $voiceFile)) { Remove-Item -LiteralPath $voiceFile -Force }
     $resolved = (Resolve-Path -LiteralPath $bundle).Path
     if ([IO.Path]::GetDirectoryName($resolved) -eq $tempRoot.TrimEnd('\','/') -and
         [IO.Path]::GetFileName($resolved) -match '^exolune-agent-[a-f0-9]{32}$') {

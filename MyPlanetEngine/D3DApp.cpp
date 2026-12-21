@@ -2,6 +2,7 @@
 // input. The benches, the test views and the ship are in D3DAppBench.cpp, D3DAppTests.cpp and D3DAppShip.cpp.
 #include "D3DApp.h"
 #include "ParkedV9.h"
+#include "StartupScreen.h"
 #include "ObserverExposure.hlsli"
 #include "PlanetYear.h"
 #include "CelestialSystem.h"
@@ -534,8 +535,10 @@ void D3DApp::UpdateSeasonSun() {
     mSunDir = LatLonToDir(declination, longitude);
 }
 
-D3DApp::D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, double longitude, double pitchDown, double heading)
-    : mhAppInst(hInstance), mSettings(ReadSettings())
+D3DApp::D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, double longitude, double pitchDown, double heading, bool direct)
+    : mhAppInst(hInstance), mSettings(ReadSettings()),
+      mStartAtTitle(!direct && !mSettings.firstTest && !mSettings.shipSet && !mSettings.Automated() &&
+                    mSettings.flightPipe.empty()), mShip(mStartAtTitle)
 {
     QueryPerformanceFrequency(&mFrequency);
     mFullscreen = mSettings.fullscreen;
@@ -552,6 +555,7 @@ D3DApp::D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, doubl
     mLabel = mSettings.label;
     mErosionMode = mSettings.erosionMode;
     ReadTests();
+    ReadViews(FindAbove(L"gameplay\\starts.txt"),mStarts);
     ReadBatch(); // before MYPLANETENGINE_FACE_FACTOR: a job that gives no face factor takes the default one
     ReadCine();
     mFaceFactor = mSettings.faceFactor;
@@ -667,9 +671,12 @@ bool D3DApp::Initialize() {
     }
     if (!mSettings.flightPipe.empty()) mFlightTake.Connect(mSettings.flightPipe);
     if (!InitWindow()) return false;
-    if (!InitDirect3D()) return false;
+    StartupScreen loading;
+    if(mStartAtTitle)loading.Start(mhMainWnd);
+    if (!InitDirect3D() || loading.Cancelled()) return false;
     UpdateCelestialFrame();
     if(mSettings.firstTest && mSettings.firstTest<=mTests.size())GoToTest(mSettings.firstTest-1);
+    else if(mStartAtTitle && mShip.HasTransportRig())OpenTitle();
     if (!mSettings.flightVideo.empty())
         mCineVideo = std::make_unique<CineVideo>(mSettings.flightVideo, mClientWidth, mClientHeight, 60.0, true);
     if (!mSettings.flightAudio.empty()) {
@@ -677,6 +684,12 @@ bool D3DApp::Initialize() {
         mFlightAudio = std::make_unique<FlightAudio>(mSettings.flightAudio);
     } else if (!mSettings.Automated()) mAudioReady = mAudio.Initialize(); // offline films stay silent
     mAudio.SetMix(mSettings.audioMaster,mSettings.audioFootsteps,mSettings.audioAmbience,mSettings.audioShip);
+    if(mStartAtTitle){
+        if(mAtTitle)Draw();
+        if(loading.Cancelled())return false;
+        ShowWindow(mhMainWnd,SW_SHOW);
+        if(!mAtTitle)CreateTestsWindow();
+    }
     return true;
 }
 
@@ -730,7 +743,7 @@ bool D3DApp::InitWindow() {
     if (!mhMainWnd) return false;
     // The benches (capture, tremble) render without showing the window: it never takes the user's focus, and
     // the title goes to a file next to the capture instead.
-    if (!mSettings.Automated() && !mFlightTake.Connected()) {
+    if (!mSettings.Automated() && !mFlightTake.Connected() && !mStartAtTitle) {
         ShowWindow(mhMainWnd, SW_SHOW);
         CreateTestsWindow();
     }
@@ -767,7 +780,7 @@ void D3DApp::ToggleFullscreen() {
     mFullscreen=!mFullscreen;
     if (!mFullscreen) {
         if (!mTestsWnd) CreateTestsWindow();
-        else ShowWindow(mTestsWnd,SW_SHOWNOACTIVATE);
+        else if(!mAtTitle)ShowWindow(mTestsWnd,SW_SHOWNOACTIVATE);
     }
     if (mMouseHeld) { HoldMouse(false); HoldMouse(true); } // the ship's clip follows the window
     mHistoryValid=false;
@@ -3522,7 +3535,7 @@ void D3DApp::Draw() {
         WaitForPreviousFrame();
         // A walking test keeps its authored sightline when the ground probe
         // places the feet. Ordinary disembarkation still levels the horizon.
-        const bool keepLook=mView==View::Free && !mSettings.tests.empty();
+        const bool keepLook=mView==View::Free;
         const Vec3d look=mCamForward;
         mStartWalking = false; ToggleWalking(true);
         if(keepLook && mView==View::Walk && fabs(Dot(look,mCamUp))<.992)mCamForward=look;
@@ -3828,6 +3841,7 @@ void D3DApp::Draw() {
     // Rendering happens in the face frame with the camera at the origin: no large float coordinates.
     // Overlay state never enters temporal history. The voice animation follows wall time.
     mConstants->coordinateInfo = {};
+    if(mAtTitle)mConstants->coordinateInfo.w=UINT(GetTickCount64()%60000u);
     const bool interactive = !mSettings.Automated() && mCine.empty() && !mFlightTake.Connected()
         && !mPauseOpen && !mComputerOpen && mDiagnosticView == 0.0f && mSettings.glassTest == 0.0f
         && mSettings.flightPipe.empty() && mSettings.flightVideo.empty() && mSettings.flightAudio.empty();
@@ -6334,8 +6348,9 @@ void D3DApp::Draw() {
     mCommandQueue->ExecuteCommandLists(_countof(lists), lists);
     const UINT64 frameFence = ++mFenceValue;
     mCommandQueue->Signal(mFence.Get(), frameFence);
-    const UINT presentFlags=!mSettings.vsync && mAllowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    if (FAILED(mSwapChain->Present(mSettings.vsync ? 1 : 0, presentFlags))) { // say why the GPU gave up, rather than freeze or vanish
+    const bool sync=mSettings.vsync || mPauseOpen;
+    const UINT presentFlags=!sync && mAllowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    if (FAILED(mSwapChain->Present(sync ? 1 : 0, presentFlags))) { // say why the GPU gave up, rather than freeze or vanish
         if (mGpuBreadcrumbs) {
             ComPtr<ID3D12DeviceRemovedExtendedData1> dred;
             D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 output = {};
@@ -6888,7 +6903,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         break;
     }
     case WM_ACTIVATE: // the mouse is let go when another window takes the focus, held again when it comes back
-        HoldMouse(LOWORD(wParam) != WA_INACTIVE && mView != View::Free);
+        HoldMouse(LOWORD(wParam) != WA_INACTIVE && mView != View::Free && !mPauseOpen);
         break;
     case WM_SYSKEYDOWN: // Alt held lets the cursor go, to reach the tests' palette; not the window menu's key
         if (wParam==VK_F10 && !(lParam & (1u<<29))) {
@@ -6900,7 +6915,7 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         break;
     case WM_SYSKEYUP:
         if (wParam == VK_F10) return 0;
-        if (wParam == VK_MENU) { HoldMouse(mView != View::Free && GetForegroundWindow() == hwnd); return 0; }
+        if (wParam == VK_MENU) { HoldMouse(!mPauseOpen && mView != View::Free && GetForegroundWindow() == hwnd); return 0; }
         break;
     case WM_SYSCOMMAND:
         if ((wParam & 0xfff0u)==SC_KEYMENU) return 0; // Alt releases the mouse; F10 belongs to the route, not a modal menu

@@ -92,6 +92,8 @@
     <ClCompile Include="D3DAppContact.cpp" />
     <ClCompile Include="D3DAppMission.cpp" />
     <ClCompile Include="D3DAppStory.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClCompile Include="D3DAppMenu.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClCompile Include="D3DAppSaves.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
     <!-- The cockpit bridge and its JSON replies are UTF-8 on every Windows locale. -->
     <ClCompile Include="D3DAppRecall.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
     <ClCompile Include="D3DAppComputer.cpp">
@@ -273,6 +275,9 @@
     <ClInclude Include="Gameplay.h" />
     <ClInclude Include="Mission.h" />
     <ClInclude Include="..\gameplay\Story.h" />
+    <ClInclude Include="..\gameplay\SaveGame.h" />
+    <ClInclude Include="StartupScreen.h" />
+    <None Include="..\gameplay\starts.txt" />
     <ClInclude Include="FlightComputer.h" />
     <ClInclude Include="FlightComputerGuidance.h" />
     <ClInclude Include="TransportEquipment.h" />

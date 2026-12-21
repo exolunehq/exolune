@@ -374,3 +374,8 @@ FodyWeavers.xsd
 /.wrangler/
 /assets/banks/
 .banque.sha256
+
+# Local voice credentials stay outside the deployment bundle and Git.
+.env
+.env.*
+!.env.example

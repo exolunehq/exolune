@@ -17,7 +17,7 @@
 - Only free, supported seats within reach accept the player. Keep the standing approach clear for the return.
 - E operates a door or sits on a seat within reach. E, a movement key or Space returns the player to the grounded approach point. Mouse look remains available while sitting.
 - Use E at the pilot station. Reserve J for the direct debug shortcut.
-- Hold Alt or toggle M to release the cursor. Escape opens the controls and releases the cursor automatically.
+- Hold Alt or toggle M to release the cursor. Escape opens pause and releases the cursor. Select **Commandes** for the controls.
 - WASD/ZQSD follows physical key positions; arrow keys also work.
 - Shift runs; Ctrl crouches; Space jumps; H toggles the small walking bob.
 - Mouse look is direct, without the flight stick or roll.

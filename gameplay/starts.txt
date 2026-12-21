@@ -1,0 +1,5 @@
+# Stable starting locations. The menu resolves these names independently of review shortcuts.
+home | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche | -7 115
+port | 563.0 -11.003365 63.679099 0 45 sol-fixe navette-fixe cockpit | -7 115
+# Tangential speed in m/s from sqrt(ExoluneGM / (PlanetRadius + altitude)).
+orbit | 650000 -9.60 61.32 0 85 sol-fixe cockpit v=7531.00631 | 10 92

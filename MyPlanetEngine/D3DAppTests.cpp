@@ -28,8 +28,16 @@ int ReadList(const std::wstring& text, double out[4]) {
 // row's own place unused, or in flight where the row puts the ship when it has v=. depart= and vers= replace the
 // departure or arrival pad: latitude,longitude[,heading[,altitude]], on the pad's own body.
 void D3DApp::ReadTests() {
-    if (mSettings.tests.empty()) return;
-    std::ifstream file(mSettings.tests.c_str(), std::ios::binary);
+    ReadViews(mSettings.tests,mTests);
+    for (const auto& t:mTests) {
+        mGrassReviewRoute |= t.grass != GrassReview::Off;
+        mGrassSurfaceRoute |= t.grass == GrassReview::Surface;
+    }
+}
+
+void D3DApp::ReadViews(const std::wstring& path,std::vector<TestView>& rows) {
+    if (path.empty()) return;
+    std::ifstream file(path.c_str(), std::ios::binary);
     for (std::string bytes; std::getline(file, bytes);) {
         if (bytes.size() >= 3 && bytes.compare(0, 3, "\xEF\xBB\xBF") == 0) bytes.erase(0, 3); // a BOM
         wchar_t wide[1024] = {};
@@ -148,15 +156,13 @@ void D3DApp::ReadTests() {
             std::wistringstream wind(line.substr(windBar+1));
             t.wind=static_cast<bool>(wind>>t.windSpeed>>t.windDirection>>t.swellHeight);
         }
-        mGrassReviewRoute |= t.grass != GrassReview::Off;
-        mGrassSurfaceRoute |= t.grass == GrassReview::Surface;
-        mTests.push_back(t);
+        rows.push_back(t);
     }
 }
 
 // The "Tests" palette: a small tool window owned by the render window, on its right, one button per test view.
 void D3DApp::CreateTestsWindow() {
-    if (mTests.empty() || mFullscreen) return;
+    if (mTests.empty() || mFullscreen || mAtTitle) return;
     WNDCLASS wc = {};
     wc.lpfnWndProc = TestsProc;
     wc.hInstance = mhAppInst;
@@ -186,11 +192,14 @@ void D3DApp::CreateTestsWindow() {
 // The camera at test `index`: its place, its sun or the startup one (the previous test's could leave it in the
 // night); the smoothing starts afresh; the focus back to fly.
 void D3DApp::GoToTest(size_t index) {
+    ApplyView(mTests[index]);
+}
+
+void D3DApp::ApplyView(const TestView& t) {
     CancelComputer("changed_location", true);
     mComputerContactTime = 0;
     mComputerSettled = false;
     if (mPauseOpen) SetPauseMenu(false);
-    const TestView& t = mTests[index];
     if(!t.walk || t.mission || t.hasSequence || !t.programme.empty())mRecall={};
     mPilotGrip={};
     mTransfer={};

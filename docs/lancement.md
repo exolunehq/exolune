@@ -1,5 +1,12 @@
 # Launch the app
 
+**Start a game**
+
+- Run `tools\lance.ps1` or open the Release executable without camera arguments. The title uses the V9 and a live orbital view.
+- Choose **Nouvelle mission** for La relève or **Jeu libre** for home, the spaceport or orbit. Use the mouse or the arrow keys and Enter.
+- **Échap** opens pause. Save to one of three manual slots. Load lists these and the mission checkpoint. Continue opens the newest valid record. [Session rules](spec-gameplay.md)
+- [The review route](../tools/tests/2026-12-21-accueil.txt) keeps the title. Choose a start before using F1 through F5. Explicit `-DepartTest`, `-Position`, `-Camera` and other ship models bypass the title.
+
 **La relève**
 
 ```powershell
@@ -8,6 +15,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours to
 
 - Start with `-DepartTest 2` to resume. F1 starts a fresh morning and replaces the checkpoint.
 - Open the watch with Insert. Click a response or type its number with an empty input. Hold End to talk. Escape returns to movement.
+- To hear Lia without writing a checkpoint, start with `-Parcours tools\tests\2026-12-21-lia.txt`. Select **Jeu libre**. Use F1 for the watch, F2 for the quay and F3 or F4 for the botanist. Hold End to interrupt and speak to Lia.
 - Follow [the review route](spec-gameplay.md#la-releve) for the crew, passenger and landing.
 
 **Frame rate and V9 flight checks**
@@ -135,7 +143,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours to
 
 ## Transport shuttle
 
-- Run `tools/jouer_navette.cmd` to start parked on the coastal plain. P opens the in-game flight controls and pauses piloting. P or Escape resumes.
+- Run `tools/jouer_navette.cmd` to start parked on the coastal plain. P opens the V9 controls. Press P to resume or Escape for pause options.
 - In atmosphere the wheel holds its setting. The main plumes stay lit at cruise speed and reach full output at notch 25 of 30. Tap Up to leave the lever at full power.
 - In wing-borne flight the outer wing panels roll and pitch the shuttle. The split rudder yaws it. Space and Ctrl pitch up and down. The lateral keys steer into the turn. F1 starts a coastal flight and F5 a valley flight.
 - Roll the wheel down to zero or tap Down or X to brake to a powered hover. The retro jets slow the shuttle, then the main grilles turn down and the ventral jets stabilize it. Space and Ctrl change height. Release to hold position. Advance the wheel to fly on.
@@ -222,7 +230,7 @@ python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs
 ## Launcher options
 
 - **`-Build`,** **`-NoLaunch`:** build, then do not open.
-- **`-Parcours <fichier>`:** the “Tests” palette, one button per line and F1 to F12; defaults to `tools\tests\vues.txt`. Line format: `libellé | alt lat lon tangage cap [vue] | lat lon du soleil`, with an optional view name from `MYPLANETENGINE_VIEW`; without it, the game render. The fields are label, altitude, latitude, longitude, pitch, heading, optional view, and sun latitude and longitude.
+- **`-Parcours <fichier>`:** enable the “Tests” palette in play with one button per line and F1 through F12. Direct launches default to `tools\tests\vues.txt`. Line format: `libellé | alt lat lon tangage cap [vue] | lat lon du soleil`, with an optional view name from `MYPLANETENGINE_VIEW`; without it, the game render. The fields are label, altitude, latitude, longitude, pitch, heading, optional view, and sun latitude and longitude.
 - Add `sol-fixe` after the heading to keep a terrain landmark at its geographic coordinates while the weather moves.
 - Use `assis` to request a seated walking start. The normal interaction must find a supported, free seat within reach. If it cannot, the walker stays at the approach. The authored pitch remains available for close review.
 - Start the [V9 grip route](../tools/tests/2026-12-16-prise-v9.txt) with `-Parcours tools\tests\2026-12-16-prise-v9.txt -DepartTest 2 -ModeleVaisseau navette -Camera cockpit`.
@@ -247,11 +255,11 @@ python tools/foliage/bake.py --impostor-only --out assets/foliage/climate_shrubs
 - Add `averse` for a local rain test with clouds enabled. The minimum rain fraction is 0.85 within 180 m. The override fades by 250 m and ends on the next unmarked row. Sky lighting stays live.
 - The [garden route](../tools/tests/2026-12-15.txt) and [boarding and seating route](../tools/tests/2026-12-16.txt) use the default city bank. Launch with `-Camera libre -DepartTest 1 -Resolution fenetre`. Use `-Ville` for a separate [review bank](../tools/city/README.md#pedestrian-review-bank).
 - On the boarding route, walk forward at F1 to climb to the shuttle and at F2 to descend the other platform. F3 and F4 have occupied benches. At F5–F7 and F11, use E to sit or stand. Compare the rain outside at F8, the door at F9, the hard floor at F10 and timber upstairs at F12. Use 0 on foot to toggle the helmet.
-- **`-Position '<alt> <lat> <lon> <tangage> <cap>'`:** starting view, the globe by default.
+- **`-Position '<alt> <lat> <lon> <tangage> <cap>'`:** explicit starting view for a direct launch.
 - **`-Soleil '<lat> <lon>'`:** sun position, `10 -5` by default.
 - **`-Resolution '1920 1080'`** by default, full screen; `fenetre` for a 1280x720 window, where the palette is visible.
-- **`-ModeleVaisseau chasseur|classique|navigateur|navette`** selects the physical model. The fighter is the default. `navette` loads the V9 transport. Direct executable launches use `MYPLANETENGINE_MODELE_VAISSEAU`. [Model profiles](spec-vaisseau.md)
-- **`-Camera cockpit|poursuite|sans|libre|orbite|altitude-fixe|marche`** selects the initial view. `orbite` starts in Horizon. The default is the cockpit.
+- **`-ModeleVaisseau chasseur|classique|navigateur|navette`** selects the physical model. The title uses the V9 transport. Direct review launches default to the fighter. Direct executable launches use `MYPLANETENGINE_MODELE_VAISSEAU`. [Model profiles](spec-vaisseau.md)
+- **`-Camera cockpit|poursuite|sans|libre|orbite|altitude-fixe|marche`** selects the initial view. `orbite` starts in Horizon. A direct launch defaults to the cockpit.
 - **`-PassePleine`:** clouds in a single pass, without their temporal pass (`optimisation.md`); for comparison.
 - **`-SansNuages`:** start with clouds hidden for terrain review; N toggles them during flight. Use this option for the current erosion review.
 - **`-Scans <dossier>`:** ground photos.
@@ -383,5 +391,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/cine/rendre.ps1 -Parco
 - **F:** wireframe. **R:** flat shading. **G:** terrain mesh stops following the camera.
 - **K and L,** or **− and +:** finer or coarser terrain mesh, for testing.
 - **F1 to F12** select review locations during play.
-- **Escape** closes the current conversation or toggles pause. The [controls](../MyPlanetEngine/GameControls.h) open on the current activity. Select a page by clicking its title, scrolling or using the left and right arrows. Tab selects Resume, the FPS switch or Quit. Enter confirms. Escape cancels the quit prompt.
+- **Escape** closes the current conversation or toggles pause. Choose **Commandes** for [controls](../MyPlanetEngine/GameControls.h). Click a page, scroll or use the left and right arrows. Tab selects Return or the FPS switch. Enter confirms. Escape returns to the previous menu.
 - **HUD review** uses [this route](../tools/tests/2026-12-21-hud.txt) with the V9 in cockpit view. The opening announcement uses a temporary scenario with no checkpoint writes.
