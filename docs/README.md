@@ -70,7 +70,7 @@
 - [Gameplay](spec-gameplay.md) covers authored programmes, crew sequences and the playable **La relève** route.
 - [Gameplay and agent design](recherche-gameplay-agent.md) records the source review, the runtime boundary and memory ownership.
 - [Transport missions](spec-mission-transport.md) covers the V9 checklist, navigation glass, guidance, landing and ramp checks.
-- **`spec-vaisseau.md`:** default fighter, model selection, cockpit, independent flight/free-camera controls and canopy weather; history in `log/spec-vaisseau-historique.md`.
+- **`spec-vaisseau.md`:** V9 for play, fighter for direct reviews, model selection, cockpit, independent flight/free-camera controls and canopy weather; history in `log/spec-vaisseau-historique.md`.
 - **`recherche-vaisseau-navigateur.md`:** Trimaxion references, smooth editable v2 exterior and provenance of the selectable runtime derivative.
 - **`recherche-eau-verriere.md`:** water on the canopy glass, drops, rivulets and film in flight; state of the art; simulated drops and trails implemented, awaiting in-flight review.
 - [Ship and environmental audio](recherche-son.md) describes the XAudio2 voices and the generated flight and suit recordings.

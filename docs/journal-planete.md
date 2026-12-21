@@ -2,6 +2,20 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-21 · Lia · baseline `piste/lia-v4-2026-12-21-base`**
+
+- Replace French Windows narration in La relève with 13 offline Aurélie clips made with Eleven v4. Two arrival scenes share their line. Keep the existing watch, helmet and vehicle acoustics.
+- Use Eleven v4 Turbo for the same French voice on LiveKit. Set stability to 0.42 and similarity to 0.78. Retain the dialogue model and the flight contract. Add Lia and Exolune to recognition hints.
+- Deploy `K8jBMwbZY8v7` to the shared cockpit. The prior production worker before this work was `xm9mHiXnLYyj`. Use `EXOLUNE_TTS=inworld/inworld-tts-2-flash` to restore Hélène independently.
+- Verify manual speech interruption and recording coverage offline. Test WebRTC audio, recognition, a 27 percent throttle command on test instruments and the native home briefing, deferral and acceptance on an isolated pilot. [Listening route](../tools/tests/2026-12-21-lia.txt)
+
+**2026-12-21 · Game sessions · baseline `piste/accueil-parties-2026-12-21-base`**
+
+- Open the [title screen](lancement.md#launch-the-app) with the V9. Explicit review views keep their direct start and model selection. Show the review palette only in play.
+- Frame the live planet at 7,700 km. Limit presentation to the display refresh during menus. The title grade leaves live play and captures unchanged.
+- Choose La relève or one of three [free starts](../gameplay/starts.txt). Start the orbital V9 on a tangent at 7,531 m/s for the 650 km orbit. Keep three manual saves per seed alongside the mission checkpoint. Confirm replacements and session changes.
+- Use [the session route](../tools/tests/2026-12-21-accueil.txt) to check movement, flight and mission entry. No terrain, vehicle or asset changes.
+
 **2026-12-21 · Lunar districts · baseline `piste/quartiers-lunaires-2026-12-21-base`**
 
 - [Site D](spec-ville-procedurale.md#lunar-spaceport) retains the Moon 1 terrain export and the 19-model library. The station expands from 8 to 48 connected buildings. Its 107 residential links cover 1,847 m between module centres.

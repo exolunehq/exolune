@@ -42,7 +42,10 @@ server = AgentServer()
 def chart_keyterms(names, language):
     language = language.split("-")[0].lower()
     prefix = {"fr": "visite", "en": "visit"}.get(language)
-    terms = [prefix] if prefix else []
+    # Names used even on the first flight, before the pilot has saved a place.
+    terms = ["Lia", "Exolune"]
+    if prefix:
+        terms.append(prefix)
     length = sum(map(len, terms))
     if not isinstance(names, list):
         return terms
@@ -58,6 +61,34 @@ def chart_keyterms(names, language):
     return terms
 
 
+# The personal voice in the authored French lines and in real-time dialogue.
+LIA_VOICE = "qaBJ6hBx6hjpiLFDX16U"  # Aurélie, Lively and Natural
+LIA_MODEL = "eleven_v4_turbo"
+INWORLD_MODEL = "inworld/inworld-tts-2-flash"
+
+
+def speech_engine():
+    """Choose one voice for the whole room. Never forward provider keys to the cockpit."""
+    key = (os.getenv("ELEVEN_API_KEY") or os.getenv("ELEVENLABS_API_KEY") or "").strip()
+    model = os.getenv("EXOLUNE_TTS") or (LIA_MODEL if key else INWORLD_MODEL)
+    if model in ("eleven_v4", LIA_MODEL):
+        if not key:
+            raise ValueError("ElevenLabs synthesis requires ELEVEN_API_KEY on the agent")
+        from livekit.plugins import elevenlabs
+
+        return elevenlabs.TTS(
+            model=model,
+            voice_id=os.getenv("EXOLUNE_VOICE") or LIA_VOICE,
+            api_key=key,
+            voice_settings=elevenlabs.VoiceSettings(stability=0.42, similarity_boost=0.78),
+        )
+    return inference.TTS(
+        model,
+        voice=os.getenv("EXOLUNE_VOICE") or "Hélène",
+        language=os.getenv("EXOLUNE_LANGUAGE", "fr"),
+    )
+
+
 def cloud_session():
     return AgentSession(
         stt=inference.STT(
@@ -65,11 +96,7 @@ def cloud_session():
             language=os.getenv("EXOLUNE_LANGUAGE", "fr"),
         ),
         llm=inference.LLM(os.getenv("EXOLUNE_LLM", "deepseek-ai/deepseek-v4.1-flash-1017")),
-        tts=inference.TTS(
-            os.getenv("EXOLUNE_TTS", "inworld/inworld-tts-2-flash"),
-            voice=os.getenv("EXOLUNE_VOICE", "Hélène"),
-            language=os.getenv("EXOLUNE_LANGUAGE", "fr"),
-        ),
+        tts=speech_engine(),
         turn_handling={
             "turn_detection": "manual",
             "preemptive_generation": {"enabled": False},
@@ -302,7 +329,10 @@ class DeckSession:
             ),
         )
         self.session.input.set_audio_enabled(False)
-        await self.room.local_participant.set_attributes({AGENT_ATTRIBUTE: VERSION})
+        await self.room.local_participant.set_attributes({
+            AGENT_ATTRIBUTE: VERSION,
+            "exolune.tts": self.session.tts.model,
+        })
 
 
 class FlightAgent(Agent):

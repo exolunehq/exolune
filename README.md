@@ -100,7 +100,7 @@ After that, `tools\lance.ps1` alone starts the game. `-Resolution fenetre` opens
 <details>
 <summary><b>Controls</b></summary>
 
-The game starts in the cockpit. Key positions are physical: on AZERTY, W A S D are Z Q S D.
+Choose **Nouvelle mission** for La relève or **Jeu libre** to start at home, at the spaceport or in orbit. **Continuer** opens your latest valid save. Press Escape in game to save, load or open the controls. On AZERTY, W A S D are Z Q S D.
 
 | Ship | |
 |---|---|

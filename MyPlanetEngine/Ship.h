@@ -18,7 +18,7 @@
 class Ship {
     friend struct ParkedV9;
 public:
-    Ship();
+    explicit Ship(bool gameplay=false);
     const ShipProfile& Profile() const { return mProfile; }
     static constexpr UINT MaxImages = SHIP_MAX_IMAGES;
     // The images, the two shadow maps, the overlay, then the water's: its drops, map, film and merges as UAVs, its map and

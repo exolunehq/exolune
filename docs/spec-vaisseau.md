@@ -48,10 +48,10 @@ after `tools\lance.ps1 -Build -NoLaunch` if the code has changed.
 
 | Model | Asset directory | Package | Pilot eye height | Main engines | Pivots | Water map |
 |---|---|---|---|---|---|---|
-| `chasseur` (default) | `assets/vaisseau/chasseur/` | VSX3 | 1.03 m | 4 | 6 | 1684 × 2450 |
+| `chasseur` (direct review default) | `assets/vaisseau/chasseur/` | VSX3 | 1.03 m | 4 | 6 | 1684 × 2450 |
 | `classique` | `assets/vaisseau/` | VSX2 | 1.07 m | 3 | 2 | 1584 × 3660 |
 | `navigateur` (cabin prototype) | `assets/vaisseau/navigateur/` | VSX3 | 0.70 m | 0 | 0 | 2560 × 1536 |
-| `navette` (V9 transport) | `assets/vaisseau/navette/` | VSX4 | −0.20 m | 2 | 2 + 75 clip nodes + 2 elevons + 2 door leaves | 3456 × 1256 |
+| `navette` (V9 transport, title default) | `assets/vaisseau/navette/` | VSX4 | −0.20 m | 2 | 2 + 75 clip nodes + 2 elevons + 2 door leaves | 3456 × 1256 |
 
 - The executable alone selects the approved fighter.
 - `tools/lance.ps1 -ModeleVaisseau classique` selects the original triangular ship.

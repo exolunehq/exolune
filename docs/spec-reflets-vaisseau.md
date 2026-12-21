@@ -8,7 +8,7 @@
 - Metallic 1, linear base colour `(0.84, 0.87, 0.91)`, roughness 0.075; no normal texture or baked reflection.
 - Existing GGX sunlight and Fresnel use the actual smooth mesh normals.
 - Solar attenuation includes the hull's shadow maps, terrain horizon and cloud shadow at the ship.
-- Selection retains the fighter as the executable's default.
+- Direct reviews default to the fighter. Starting from the title uses the V9.
 - The Navigator starts in its modelled cockpit. Its panoramic field carries the shared canopy weather. [Flight, canopy and suit](spec-vol-immersion.md)
 - The profile supplies no exhaust jets or animation pivots.
 

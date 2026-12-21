@@ -65,7 +65,6 @@ $previous = @{}
 Get-ChildItem Env: | Where-Object { $_.Name -like 'MYPLANETENGINE_*' } | ForEach-Object { $previous[$_.Name] = $_.Value }
 try {
     Get-ChildItem Env: | Where-Object { $_.Name -like 'MYPLANETENGINE_*' } | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
-    $env:MYPLANETENGINE_TESTS = $tests
     if ($DepartTest) { $env:MYPLANETENGINE_FIRST_TEST = "$DepartTest" }
     if (Test-Path -LiteralPath $Scans -PathType Container) {
         $env:MYPLANETENGINE_SCANS = (Resolve-Path -LiteralPath $Scans).Path
@@ -75,13 +74,17 @@ try {
     if ($Personnages) { $env:MYPLANETENGINE_CHARACTER_ASSETS = (Resolve-Path -LiteralPath $Personnages).Path }
     if ($VilleLune) { $env:MYPLANETENGINE_CITY_MOON_ASSETS = (Resolve-Path -LiteralPath $VilleLune).Path }
     $env:MYPLANETENGINE_SUN = $Soleil
-    $env:MYPLANETENGINE_MODELE_VAISSEAU = $ModeleVaisseau
+    $direct = $DepartTest -or $Camera -or $PSBoundParameters.ContainsKey('Position') -or
+              ($PSBoundParameters.ContainsKey('ModeleVaisseau') -and $ModeleVaisseau -ne 'navette')
+    if ($direct -or $PSBoundParameters.ContainsKey('Parcours') -or $nextTests) { $env:MYPLANETENGINE_TESTS = $tests }
+    $env:MYPLANETENGINE_MODELE_VAISSEAU = if ($direct) { $ModeleVaisseau } else { 'navette' }
     if ($Verriere) { $env:MYPLANETENGINE_VERRIERE = $Verriere }
     if ($Camera) { $env:MYPLANETENGINE_VAISSEAU = $Camera }
     if ($Resolution -ne 'fenetre') { $env:MYPLANETENGINE_RESOLUTION = $Resolution; $env:MYPLANETENGINE_FULLSCREEN = '1' }
     if ($PassePleine) { $env:MYPLANETENGINE_CLOUD_FULL = '1' }
     if ($SansNuages) { $env:MYPLANETENGINE_NO_CLOUDS = '1' }
-    $start = @{ FilePath = $exe; WorkingDirectory = (Split-Path $exe); ArgumentList = $Position }
+    $start = @{ FilePath = $exe; WorkingDirectory = (Split-Path $exe) }
+    if ($direct) { $start.ArgumentList = $Position }
     if ($nextTests) {
         # The planet seed belongs to the process. Release its GPU resources before starting the next route.
         $firstLeg = Start-Process @start -PassThru

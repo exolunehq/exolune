@@ -1,0 +1,6 @@
+# Start at the title. In game, compare the free starts and the mission without changing its checkpoint.
+Maison · À pied | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche | -7 115
+Spatioport · Aire 43 | 563.0 -11.003365 63.679099 0 45 sol-fixe navette-fixe cockpit | -7 115
+Orbite · 650 km | 650000 -9.60 61.32 0 85 sol-fixe cockpit v=7531.00631 | 10 92
+La relève · Maison | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche programme=releve scene=matin | -7 115
+Lune · À pied | 0 -50.25619977 -69.15113432 1 -156 lune1 sol-fixe marche | -12 -32

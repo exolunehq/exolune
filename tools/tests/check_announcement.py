@@ -17,20 +17,21 @@ from check_voice_audio import Device, rms, stereo
 from voice_audio import Listener
 
 
-async def check_sapi():
-    try:
-        audio = await asyncio.to_thread(announcement.french_wav, "Bonjour. La relève vous attend.")
-    except ImportError:
-        audio = None
-    if not audio:
-        assert "--require-french" not in sys.argv, "Install a French SAPI voice for this check"
-        print("No French desktop speech runtime, skipping in-memory synthesis.")
-        return
-    with wave.open(io.BytesIO(audio)) as wav:
-        assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
-        assert wav.getframerate() == 22050 and wav.getnframes() > wav.getframerate()
-        assert any(wav.readframes(wav.getnframes()))
-        print(f"French SAPI: {wav.getnframes()} samples at {wav.getframerate()} Hz.")
+async def check_bank():
+    root = Path(__file__).resolve().parents[2]
+    story = (root / "gameplay" / "stories" / "releve.story").read_text(encoding="utf-8")
+    lines = [line[4:] for line in story.splitlines() if line.startswith("say ")]
+    assert len(set(lines)) == len(announcement._recordings()) > 0
+    assert announcement.french_wav(lines[0] + " Une nouvelle phrase.") is None
+    for line in lines:
+        audio = await asyncio.to_thread(announcement.french_wav, line)
+        assert audio, line
+        with wave.open(io.BytesIO(audio)) as wav:
+            assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
+            assert wav.getframerate() == 24000 and wav.getnframes() > wav.getframerate()
+            assert any(wav.readframes(wav.getnframes()))
+    print(f"Lia: {len(lines)} lines, {len(set(lines))} distinct recordings.")
+    audio = announcement.french_wav(lines[0])
     speaker = Device(samplerate=48000, channels=2)
     endpoint = {"default_samplerate": speaker.rate, "max_output_channels": speaker.channels}
     with (
@@ -112,7 +113,7 @@ async def check_poll():
         await step(watch)
         assert synth.call_count == 3
 
-        # End cuts even a slow synthesis without waiting for COM or playing stale bytes.
+        # End cuts even a slow read without waiting for the disk or playing stale bytes.
         entered, release = threading.Event(), threading.Event()
         def delayed(text):
             entered.set()
@@ -124,7 +125,7 @@ async def check_poll():
         assert await asyncio.to_thread(entered.wait, 2)
         await step("record\t23")
         release.set()
-        synth.side_effect = ImportError("No desktop voices")
+        synth.side_effect = OSError("Missing voice bank")
         await step("announcement\tTexte seul.", "poll_voice")
         await step(watch)
         assert len(played) == 3
@@ -137,5 +138,5 @@ async def check_poll():
 
 if __name__ == "__main__":
     asyncio.run(check_poll())
-    asyncio.run(check_sapi())
+    asyncio.run(check_bank())
     print("Announcements OK: mute, listener changes, interrupt, busy turns and text fallback.")

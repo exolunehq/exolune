@@ -71,7 +71,7 @@
 **Rendering and selection**
 
 - `navigateur` starts in cockpit view; Tab cycles cockpit, chase and bare view.
-- The fighter remains the executable's default model.
+- Direct reviews default to the fighter. Starting from the title uses the V9.
 - `ShipProfiles.h` supplies the pilot eye, the panoramic water mapping and the exterior reflection selection.
 - VSX material role 10 identifies the reflective exterior; role 11 identifies cabin materials; role 12 identifies live instrument faces.
 - Draw the cabin in the ordinary opaque pass in cockpit views, with the world's depth, atmosphere and temporal smoothing.

@@ -74,7 +74,7 @@ const double kWeatherWindSpeed = 12.0; // m/s at the equator: a shared eastward 
 
 class D3DApp {
 public:
-    D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, double longitude, double pitchDown, double heading);
+    D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, double longitude, double pitchDown, double heading, bool direct);
     virtual ~D3DApp();
 
     bool Initialize();
@@ -128,10 +128,13 @@ protected:
         double domeOpen = -1.0; // dome=<0..1> pins lunar pad domes deterministically for review captures
         // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
         // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
-        std::string programme, storyScene;
+        std::string programme, storyScene, checkpoint;
         bool storyResume=false;
         const Mission::Definition* mission=nullptr; bool airborne=false; int missionPadValues[2]={0,0}; double missionPad[2][4]={}; };
     std::vector<TestView> mTests;
+    std::vector<TestView> mStarts;
+    void ReadViews(const std::wstring& path,std::vector<TestView>& rows);
+    const TestView* GameStart(const wchar_t* name) const;
     HWND mTestsWnd = nullptr;
     std::wstring mTestLabel;
     bool mTestShower=false;
@@ -139,6 +142,20 @@ protected:
     void ReadTests();
     void CreateTestsWindow();
     void GoToTest(size_t index);
+    void ApplyView(const TestView& row);
+    void EnterWorld(const TestView& row);
+    void StartDay(const std::string& checkpoint);
+    Story::Script ReadProgramme(const std::string& id) const;
+    struct SaveEntry {
+        bool available=false, occupied=false;
+        std::wstring title, detail, date;
+        unsigned long long stamp=0;
+    };
+    SaveEntry mSaveSlots[4]{};
+    void ScanSaves();
+    bool StoreGame(int index,std::wstring& message);
+    bool LoadGame(int index,std::wstring& message);
+    std::wstring SaveHint() const;
     void ParkTransportAtSpaceport(bool resetHatch);
     void SpaceportPark(Vec3d& ground, Vec3d& forward, double& surface) const;
     void ParkTransport(Vec3d ground, Vec3d up, Vec3d forward, bool resetHatch);
@@ -304,6 +321,7 @@ protected:
 
     HINSTANCE mhAppInst = nullptr;
     const Settings mSettings; // read once, at startup
+    const bool mStartAtTitle;
     HWND mhMainWnd = nullptr;
     UINT mClientWidth = 1280;
     UINT mClientHeight = 720;
@@ -1082,7 +1100,26 @@ protected:
     void TransportToggle(TransportEquipment::Part part);
     bool TransportInView() const;
     void TransportNotice(const wchar_t* notice);
-    bool mPauseOpen = false, mConfirmQuit = false;
+    bool mPauseOpen = false, mAtTitle = false;
+    enum class MenuScreen { Home, Pause, Free, Load, Save, Controls, Confirm };
+    enum class MenuAction { Back, Continue, NewDay, Free, Load, Save, Controls, Exit, Home, Resume,
+                            Walk, Port, Orbit, ChooseSlot, Cancel, Confirm };
+    struct MenuChoice {
+        MenuAction action;
+        std::wstring title, sub, label, headline, description;
+        int slot=-1;
+    };
+    MenuScreen mScreen=MenuScreen::Home, mPreviousScreen=MenuScreen::Home;
+    MenuChoice mPendingChoice{};
+    std::vector<MenuChoice> mMenuChoices;
+    std::wstring mMenuMessage;
+    int mMenuIndex=0, mPreviousIndex=0, mRootIndex=0;
+    void OpenTitle();
+    void ShowMenu(MenuScreen screen,int preferred=0);
+    void ChooseMenu(MenuChoice choice,bool confirmed=false);
+    void BackMenu();
+    bool FrontInput(UINT msg,WPARAM key,LPARAM flags);
+    void TitleCamera();
     int mMenuPage = 0, mMenuHover = -1, mMenuFocus = -1, mMenuPressed = -1;
     std::wstring mTransportNotice;
     double mTransportNoticeUntil = 0;

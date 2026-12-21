@@ -408,7 +408,7 @@ Opened the 2026-10-23, to resume after rendering. **The proximity geometry is wa
 - **Glass:** unchanged analytic shape, tessellated at 64 × 52 for the thinner retainer.
 - **Reference frame:** the ship; no change to Exolune relief, planetary meshes or terrain settings.
 - **Source:** `assets/vaisseau/chasseur/forme_chasseur.py`, `cockpit_chasseur.py`, `panneaux_cockpit.py`, `encastrements.py`, `cadre_verriere.py` and `finitions_cockpit.py`.
-- **Selection:** the accepted fighter is the default; `-ModeleVaisseau classique` restores the original triangular asset and its geometry profile.
+- **Selection:** the title uses the existing V9. Direct review launches default to the fighter. `-ModeleVaisseau classique` restores the original triangular asset and its geometry profile.
 - **Milestone:** `jalon/2026-11-01-chasseur-par-defaut`; approved asset source: `b43d8ee`.
 - **Specification:** [ship assembly](spec-vaisseau.md).
 

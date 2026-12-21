@@ -4,8 +4,7 @@
 
 // Usage: MyPlanetEngine.exe [altitude in metres] [latitude] [longitude] [pitch below the horizon] [heading east
 // of north], in degrees. The title shows the camera's own, to come back to a view.
-// The default start is 300 km above a continent of the tectonic relief, seed 0, a collision chain on the horizon to the
-// north (docs/spec-relief-tectonique.md).
+// Launch without coordinates for the title screen. A camera argument selects a direct start.
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR cmdLine, int)
 {
     try
@@ -13,8 +12,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR cmdLine, int)
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         double altitude = 300000.0, latitude = -12.0, longitude = 116.875, pitchDown = 50.0, heading = 0.0;
         ApplyProfile(altitude,latitude,longitude,pitchDown,heading);
-        if (cmdLine) sscanf_s(cmdLine, "%lf %lf %lf %lf %lf", &altitude, &latitude, &longitude, &pitchDown, &heading);
-        D3DApp app(hInstance, altitude > 0.0 ? altitude : 300000.0, latitude, longitude, pitchDown, heading);
+        const bool direct = cmdLine && sscanf_s(cmdLine, "%lf %lf %lf %lf %lf", &altitude, &latitude, &longitude, &pitchDown, &heading)>0;
+        D3DApp app(hInstance, altitude > 0.0 ? altitude : 300000.0, latitude, longitude, pitchDown, heading, direct);
         if (!app.Initialize())
             return 0;
 

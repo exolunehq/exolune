@@ -68,11 +68,14 @@ namespace
     }
 }
 
-Ship::Ship()
+Ship::Ship(bool gameplay)
 {
     wchar_t model[32] = {};
     const DWORD size = GetEnvironmentVariableW(L"MYPLANETENGINE_MODELE_VAISSEAU", model, _countof(model));
-    if (size == 0) return; // The executable alone starts with the fighter.
+    if (size == 0) {
+        if (gameplay) mProfile = ShuttleShip;
+        return;
+    }
     if (size < _countof(model) && _wcsicmp(model, L"classique") == 0) mProfile = ClassicShip;
     else if (size < _countof(model) && _wcsicmp(model, L"navigateur") == 0) mProfile = NavigatorShip;
     else if (size < _countof(model) && _wcsicmp(model, L"navette") == 0) mProfile = ShuttleShip;

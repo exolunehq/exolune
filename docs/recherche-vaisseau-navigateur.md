@@ -77,7 +77,7 @@
 - The runtime derivative uses scale ×4 and a half-turn around Z: about 7.99 m wide, 7.63 m long and 4.35 m high, nose −Y and up +Z.
 - This scale is an authoring choice; no authenticated metric plan was found.
 - `assets/vaisseau/navigateur/` retains the editable source, GLB and VSX3 runtime packet.
-- Optional `navigateur` selection starts in its reconstructed cockpit; the fighter remains the default.
+- Selecting `navigateur` opens its reconstructed cockpit. The fighter remains the default for direct review launches.
 - Runtime chrome uses roughness 0.075 and current-scene reflections, with a physical sky/planet fallback; `spec-reflets-vaisseau.md`.
 - The continuous cockpit, fitted seat, recessed controls and wall-mounted sensor are authored in `cabine_maillage.py`.
 - The forward viewing field is clear inside while the exterior remains opaque; `spec-navigateur-cockpit-son.md`.
