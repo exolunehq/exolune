@@ -3,6 +3,8 @@
 import asyncio
 import json
 import math
+import re
+import unicodedata
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -110,6 +112,63 @@ def read_instruments(ctx: RunContextWrapper[Cockpit]) -> dict:
 def read_surroundings(ctx: RunContextWrapper[Cockpit]) -> dict:
     """Read the player's live position, mode of transport, ground height, altitude, season, calendar, local climate and weather, nearby settlement and rover guidance. Bodies 0..2 are airless moons 1..3. An annual mean is not the temperature now."""
     return ctx.context.request("observer")
+
+
+@flight_tool
+def read_programme(ctx: RunContextWrapper[Cockpit]) -> dict:
+    """Read today's live briefing, observer, objective and available choices from any station. No decision or vehicle command. Use the returned id and revision for a reply."""
+    return ctx.context.request("programme")
+
+
+ProgrammeChoice = Literal["accept", "defer", "decline", "share", "continue"]
+
+
+def _words(text):
+    folded = unicodedata.normalize("NFKD", text.casefold())
+    words = " ".join(re.findall(r"\w+", "".join(ch for ch in folded if not unicodedata.combining(ch))))
+    # French speech recognition also returns « enmène-nous ». Normalize only
+    # this verb, preserving the rest of the utterance for the consent checks.
+    return re.sub(r"\benmene(r)?\b", r"emmene\1", words)
+
+
+# A decision needs a complete, unambiguous reply. Matching only a quoted
+# substring would authorise “j’accepte” inside “je n’ai pas dit j’accepte”.
+# Keep consent separate from the scenario's own choices and transitions.
+_REPLIES = {
+    "accept": (r"(?:j accepte|je prends|je veux bien faire)(?: (?:la|cette) (?:mission|course))?"
+               r"|je la prends|je les (?:emmene|transporte)|je veux bien les (?:emmener|transporter)"
+               r"|je prends (?:le|ce) vol|i accept(?: the mission)?"),
+    "defer": r"(?:on verra |on voit ca |a |maybe )?(?:plus tard|later)|pas maintenant|reporte(?: la mission)?|not now",
+    "decline": r"je (?:refuse|decline|passe)(?: (?:la|cette) mission)?|non merci|sans moi|i decline(?: the mission)?|no thanks",
+    "share": (r"(?:on prend|prenons) (?:un moment|le temps)|partageons ce moment|regardons ensemble"
+              r"|(?:regardons|on regarde) (?:la planete|exolune)(?: ensemble)?|let s take a moment"),
+    "continue": r"continu(?:e|ons)|on continue|poursuivons|on poursuit|let s continue|keep going",
+}
+
+
+def _decision_matches(choice, text, quote):
+    reply = _words(text)
+    if not reply or any(mark in text for mark in '?«»“”"') or reply != _words(quote):
+        return False
+    if choice in ("accept", "share", "continue"):
+        reply = re.sub(r"^(?:oui |ouais |ok |d accord |yes )", "", reply)
+    pattern = rf"(?:{_REPLIES[choice]})(?: s il te plait| s il vous plait| please| merci)?"
+    return re.fullmatch(pattern, reply) is not None
+
+
+@flight_tool
+def answer_programme(
+    ctx: RunContextWrapper[Cockpit], offer_id: str, revision: int, choice: ProgrammeChoice, quote: str
+) -> dict:
+    """Reply to a current offer or optional moment. Copy id and revision from read_programme and quote the entire current player utterance. This never flies, summons a vehicle or changes guidance."""
+    cockpit = ctx.context
+    if not _decision_matches(choice, cockpit.pilot_text, quote):
+        raise ValueError("Je n’ai rien changé. Peux-tu préciser ton choix ?")
+    current = cockpit.request("programme")
+    if not (current.get("active") and current.get("id") == offer_id and current.get("revision") == revision
+            and choice in current.get("choices", []) and re.fullmatch(r"[a-zA-Z0-9._-]+", offer_id)):
+        raise ValueError("Ce choix n’est plus disponible. Demande-moi le programme actuel.")
+    return cockpit.fly("decision", offer_id, revision, choice)
 
 
 @flight_tool
@@ -441,6 +500,24 @@ def previous_survey(ctx: RunContextWrapper[Cockpit]) -> list:
     return options if chart == ctx.context.instruments().get("chart") else []
 
 
+def _mission_flight_order(text, destination, land_at_end):
+    # Never turn an answer to a programme question into an order to take off.
+    # Require the pilot to ask for navigation in this turn, even on a retry.
+    words = _words(text)
+    if not words or re.search(r"\b(?:ne|n|non|pas|jamais|sans|annule|stop|no|not|don t|never|si|if)\b", words):
+        return False
+    target = _words(destination or "")
+    if not re.search(r"\b(?:mission|destination)\b", words) and not (target and f" {target} " in f" {words} "):
+        return False
+    if land_at_end and not re.search(r"\b(?:pose|poser|atterris|atterrir|atterrissage|land|touch down)\b", words):
+        return False
+    return bool(re.match(
+        r"^(?:vas y |peux tu |pourrais tu |please |can you )?"
+        r"(?:emmene|amene|conduis|rejoins|vole|allons|partons|decolle|cap sur|"
+        r"(?:active|engage|lance|mets) (?:(?:le|l) )?(?:guidage|pilote automatique|autopilote)|"
+        r"fly|take (?:me|us)|engage autopilot)\b", words))
+
+
 @flight_tool
 def fly_to_place(
     ctx: RunContextWrapper[Cockpit],
@@ -452,12 +529,22 @@ def fly_to_place(
     radius_km: Literal[1, 3, 8] = 3,
     max_distance_km: float | None = None,
 ) -> dict:
-    """Fly to a saved place, port, explicit visit or exact search reference. For discovery leave destination empty and combine landscape with backdrop (tropical_beach + mountainside for a tropical beach backed by mountains). Keep every requested constraint. Hover unless asked to land."""
+    """Fly to a saved place, port, explicit visit or exact search reference. For an explicit order to fly to the active mission target use destination="@mission". For discovery leave destination empty and combine landscape with backdrop (tropical_beach + mountainside for a tropical beach backed by mountains). Keep every requested constraint. Hover unless asked to land."""
     cockpit = ctx.context
     state = cockpit.instruments()
     destination = destination.strip()
     if destination:
-        target = cockpit.destination(state, destination)
+        if destination == "@mission":
+            # The live pad is authoritative. Looking up the mission title in
+            # the pilot's log might select a user bookmark on a different body.
+            mission = state.get("mission")
+            if not mission or not state.get("mission_active"):
+                raise ValueError("Aucune destination de mission active à ce poste.")
+            if not _mission_flight_order(cockpit.pilot_text, mission.get("destination_name", ""), land_at_end):
+                raise ValueError("Précise le trajet vers la destination de la mission et si tu veux qu’on se pose.")
+            target = {**mission, "name": mission.get("destination_name") or "la destination de la mission"}
+        else:
+            target = cockpit.destination(state, destination)
         if max_distance_km is not None:
             if (state["body"] != -1 or target["body"] != -1 or not 0 < max_distance_km <= 20040 or
                     distance(state["lat"], state["lon"], target["lat"], target["lon"]) > max_distance_km):
@@ -516,6 +603,8 @@ class CockpitSession(SQLiteSession):
 TOOLS = [
     read_instruments,
     read_surroundings,
+    read_programme,
+    answer_programme,
     summon_vehicle,
     guide_rover,
     read_planet_map,

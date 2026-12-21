@@ -12,6 +12,7 @@
 #include <vector>
 #include <array>
 #include "FootContact.h"
+#include "LandingDeck.h"
 #include "EmImpactMaterial.h"
 #include "RoverTrail.h"
 #include "RoverSlots.h"
@@ -61,6 +62,7 @@ public:
     bool Visible() const { return mVisible; }
     // Bank-local deck centres in metres. The fourth component is yaw in radians.
     const std::vector<DirectX::XMFLOAT4>& ShuttleBerths() const { return mShuttleBerths; }
+    const std::vector<LandingDeck>& LandingDecks() const { return mLandingDecks; }
     bool ShuttleVisible(size_t i) const { return !mPlacements[mShuttlePlacements.at(i)].replaced; }
     void UpdateShuttleBerths(const DirectX::XMFLOAT3& camera,const DirectX::XMFLOAT3* ship,
                              const DirectX::XMFLOAT3* traffic,const DirectX::XMFLOAT3* reserved=nullptr);
@@ -186,7 +188,12 @@ private:
     static constexpr unsigned MaxRovers=CITY_ROVER_COUNT, RoverParts=CITY_ROVER_PARTS;
     void BuildRovers(std::vector<Vertex>&,std::vector<UINT>&,std::vector<DirectX::XMFLOAT4>&);
     void BuildParkedShuttle(const ParkedV9*,std::vector<Vertex>&,std::vector<UINT>&,std::vector<DirectX::XMFLOAT4>&);
-    void ConnectPadPiers(std::vector<Vertex>&,std::vector<UINT>&);
+    struct PierJoint {
+        enum : UINT { Elbow=1,Tee=2 };
+        UINT placement,kind;
+        float angle;
+    };
+    void ConnectPadPiers(std::vector<Vertex>&,std::vector<UINT>&,const std::vector<PierJoint>&);
     void ConnectOpenCollars(const std::vector<Vertex>&,const std::vector<UINT>&);
     void UpdateRoverParts();
     struct Frame {
@@ -215,6 +222,7 @@ private:
     std::vector<Model> mModels;
     std::vector<Placement> mPlacements, mWalkPlacements;
     std::vector<DirectX::XMFLOAT4> mShuttleBerths;
+    std::vector<LandingDeck> mLandingDecks;
     std::vector<UINT> mShuttlePlacements;
     std::vector<DoorState> mDoorStates;
     std::vector<Batch> mBatches;

@@ -82,7 +82,7 @@ struct Settings
     UINT trembleFrames = 24;
     std::wstring batchPath;
     bool batch = false; // MYPLANETENGINE_BATCH set: hidden, and quits even when no job could be read
-    bool coordinates = true; // I: screenshot coordinates; off by default in automated captures
+    bool coordinates = false; // I or an explicit capture override
     double batchMotion[6] = {};
 
     std::wstring flightPipe, flightVideo, flightAudio; // A live controller, lossless RGB capture, and optional 48 kHz WAV audio.

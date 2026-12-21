@@ -3541,7 +3541,7 @@ void D3DApp::Draw() {
     QueryPerformanceCounter(&now);
     const double elapsed = mLastTime.QuadPart ? double(now.QuadPart - mLastTime.QuadPart) / mFrequency.QuadPart : 0.0;
     const bool routeBatch = !mBatch.empty() && mBatch[mBatchIndex].route;
-    const double stepElapsed = routeBatch || !mSettings.flightAudio.empty() ? (1.0 / 60.0) : elapsed;
+    const double stepElapsed = mPauseOpen ? 0.0 : (routeBatch || !mSettings.flightAudio.empty() ? (1.0 / 60.0) : elapsed);
     const float dt = (float)(!mCine.empty() ? 1.0 / mCineFps : std::min(stepElapsed, 0.1));
     mLastTime = now;
     if (mFlightTake.Connected()) {
@@ -3567,22 +3567,22 @@ void D3DApp::Draw() {
     if (mOrbitalSun && !mSettings.Automated() && mCine.empty() && !mFlightTake.Connected() && mSettings.flightAudio.empty())
         UpdateSeasonSun();
     // Sun input also moves the outer planets. Resolve their positions before moving an attached camera.
-    if (mView == View::Free && !mComputerOpen && GetForegroundWindow() == mhMainWnd) {
+    if (mView == View::Free && !mPauseOpen && !mComputerOpen && GetForegroundWindow() == mhMainWnd) {
         const int turn = int(GetAsyncKeyState('P') < 0) - int(GetAsyncKeyState('O') < 0);
         mSunDir = Rotate(mSunDir, kNorth, turn * 0.2 * dt);
     }
     UpdateCelestialFrame();
     mClock += dt;
-    if (!mSettings.Automated() && mCine.empty() && !mFlightTake.Connected() && !mTransportMenu)
+    if (!mSettings.Automated() && mCine.empty() && !mFlightTake.Connected() && !mPauseOpen)
         AdvanceComputer(dt);
-    if (mCine.empty() && !mTransportMenu) {
+    if (mCine.empty() && !mPauseOpen) {
         if (mFlightTake.Connected() && mFlightTake.board) ToggleWalking();
         // Recheck the autopilot or ramp after both hands have cleared.
         if (TransportInView() && mPilotGrip.Advance(dt,mView==View::Cockpit && CanLeavePilot()))
             BeginTransfer(false);
     }
     const FlightPose flightBefore=FlightPoseNow();
-    if (mCine.empty()) {
+    if (mCine.empty() && !mPauseOpen) {
         if (mView == View::Walk) {
             if (CabinFlight()) {
                 UpdateShip(dt);
@@ -3591,11 +3591,12 @@ void D3DApp::Draw() {
             if (!mComputerOpen || Driving() || mTransfer.active || CabinFlight()) UpdateWalking(dt);
         }
         else if (mView == View::Free) { if (!mComputerOpen) UpdateCamera(dt); }
-        else if (!mTransportMenu) UpdateShip(dt);
-        if (!mTransportMenu) AdvanceMission(dt);
+        else UpdateShip(dt);
+        AdvanceMission(dt);
+        if (mStory.Active()) AdvanceProgramme(dt);
     }
-    UpdateCityDoors(dt);
-    if (!mTransportMenu) {
+    if (!mPauseOpen) {
+        UpdateCityDoors(dt);
         if (CabinFlight()) {
             // Flight contact may defer this step until the GPU approves the
             // hull corridor. Render the new walk pose on the accepted hull.
@@ -3644,7 +3645,7 @@ void D3DApp::Draw() {
         mFlightFovOffset += (target - mFlightFovOffset) * follow;
     } else mFlightFovOffset = 0;
     const float weaponStepDt = !mCine.empty() ? float(1.0 / mCineFps) : (mSettings.Automated() ? float(1.0 / 60.0) : dt);
-    UpdateWeaponState(weaponStepDt);
+    if (!mPauseOpen) UpdateWeaponState(weaponStepDt);
     const double pixelAngle=2*std::tan(ViewFov()*XM_PI/360)/mClientHeight;
     const double reliefPixels=kMaxElevation/(Length(mCamPos)*pixelAngle);
     const double proxyRise=mDiagnosticView!=0?0:std::min(std::max((.5-reliefPixels)/.25,0.0),1.0);
@@ -3825,49 +3826,30 @@ void D3DApp::Draw() {
         (float)(bodyCamera.z - az * kDetailUnit), (float)kDetailUnit };
 
     // Rendering happens in the face frame with the camera at the origin: no large float coordinates.
-    // Screenshot coordinates use the actual camera, updated every frame, including while the clock is paused.
-    // Keep the text out of temporal history and the terrain; ToneMap draws it after the film curve.
+    // Overlay state never enters temporal history. The voice animation follows wall time.
     mConstants->coordinateInfo = {};
-    mConstants->coordinateInfo.z = (mSettings.Automated() || mFlightTake.Connected()) ? 0u : 1u | (mView==View::Walk ? 2u : 0u)
-        | (mAudioMuted || !mAudioReady ? 4u : 0u) | (mClock<mWalkNoticeUntil ? 8u : 0u)
-        | (mView == View::Free ? unsigned(mCameraMode) << 4 : 0u) | (RadioAvailable()?64u:0u)
-        | ((TransportInView() && !(mView==View::Cockpit && V9PilotAvailable() ? CanLeavePilot() : mTransport.CanWalk()))
-           || (OnShuttle() && !mCabin.pilot && !mCabin.door && !mSeated && !mSeatAvailable && !mTransfer.active) ? 128u : 0u)
-        | (mClock<mMissionFarUntil ? 256u : 0u)
-        | (mView==View::Walk && ((mDoorCity && mDoorState!=UINT(-1)) || mCabin.door || mDomeConsoleIndex >= 0) ? 512u : 0u)
-        | (mDoorTargetOpen ? 1024u : 0u) | (mDoorSliding ? 2048u : 0u)
-        | (mHelmetWorn ? 4096u : 0u)
-        | (mSeatAvailable || mSeated ? 8192u : 0u) | (mSeated ? 16384u : 0u)
-        | (mCabin.pilot ? 32768u : 0u)
-        | (mTransfer.active || mPilotGrip.leaving ? 65536u : 0u)
-        | (mDriver.nearby>=0 ? 131072u : 0u)
-        | (Driving() && !mDriver.direction && mMoonCity.Rover(mDriver.vehicle).CanExit() ? 262144u : 0u)
-        | (Driving() && mDriver.exitWarning>mClock ? 524288u : 0u)
-        | ((mView==View::Cockpit && V9PilotAvailable()) || OnShuttle() ? 1048576u : 0u);
-    // Bits 22..31 carry the interactive counter. Count wall-clock intervals, including slow
-    // frames, before the simulation's 100 ms clamp. A zero value hides it between sessions.
-    if ((mConstants->coordinateInfo.z & 1u) && mFullscreen && mShowFps && !mTransportMenu && !mComputerOpen
-        && mDiagnosticView == 0.0f && mSettings.glassTest == 0.0f && mSettings.flightPipe.empty()
-        && mSettings.flightVideo.empty() && mSettings.flightAudio.empty() && elapsed > 0.0) {
+    const bool interactive = !mSettings.Automated() && mCine.empty() && !mFlightTake.Connected()
+        && !mPauseOpen && !mComputerOpen && mDiagnosticView == 0.0f && mSettings.glassTest == 0.0f
+        && mSettings.flightPipe.empty() && mSettings.flightVideo.empty() && mSettings.flightAudio.empty();
+    if (interactive) {
+        const auto ticks=GetTickCount64();
+        mConstants->coordinateInfo.z = ticks<mVoiceActivityUntil ? mVoiceActivity : 0u;
+        mConstants->coordinateInfo.w = UINT(ticks%8000u);
+    }
+    // Count real intervals before the 100 ms simulation clamp, also in windowed play.
+    if (interactive && mShowFps && elapsed > 0.0) {
         mFpsSeconds += elapsed;
         ++mFpsIntervals;
         if (mFpsSeconds >= 0.5) {
-            mVisibleFps = UINT(std::min(999.0, std::round(mFpsIntervals / mFpsSeconds)));
+            mVisibleFps = UINT(std::min(999.0, std::max(1.0, std::round(mFpsIntervals / mFpsSeconds))));
             mFpsIntervals = 0;
             mFpsSeconds = 0.0;
         }
-        mConstants->coordinateInfo.z |= mVisibleFps << 22;
     } else {
         mFpsSeconds = 0.0;
         mFpsIntervals = mVisibleFps = 0;
     }
-    if (mView==View::Walk) {
-        const auto contact=CurrentFootContact();
-        const unsigned surface=contact.Primary();
-        mConstants->coordinateInfo.w=contact.deck!=FootDeck::Natural ? FootContact::Count+unsigned(contact.deck)
-                                   : surface<FootContact::Count?surface+1:0;
-    }
-    if (mCoordinates) {
+    if (mCoordinates && !mPauseOpen && !mComputerOpen) {
         const bool orbit = mView == View::Free && mCameraMode != CameraMode::Free;
         const int body = orbit ? mCameraBody : (airless ? mActiveMoon : Celestial::Exolune);
         const bool lunar = body >= 0 && body < int(Celestial::MoonCount);
@@ -4324,7 +4306,7 @@ void D3DApp::Draw() {
         if (mGameplay.SyncProgress(Gameplay::SequenceId::ShuttleBoarding, prog.done, prog.total)) {
             if (TransportInView())
                 TransportNotice(L"\u00c9quipage et passagers \u00e0 bord \u00b7 pr\u00eat au d\u00e9collage.");
-            mTransportPanelRefresh = -1;
+            ++mUiRevision;
         }
         mConstants->charShadowInfo = mCharacters.ShadowInfo();
         XMStoreFloat4x4(&mConstants->charSunShadow, mCharacters.HasShadow()
@@ -6240,7 +6222,7 @@ void D3DApp::Draw() {
     mCommandList->OMSetRenderTargets(2, resolveRtvs, FALSE, nullptr);
     mCommandList->SetGraphicsRootSignature(mResolveRootSignature.Get());
     mCommandList->SetPipelineState(walkingOptics ? mVisorResolvePSO.Get() : mToneMapPSO.Get());
-    DrawTransportPanel();
+    DrawInterface();
     mCommandList->SetGraphicsRootConstantBufferView(0, mConstantBuffer->GetGPUVirtualAddress());
     mCommandList->SetGraphicsRootDescriptorTable(1, GpuDescriptor(CompositeSrv));
     mCommandList->SetGraphicsRootDescriptorTable(2, GpuDescriptor(HistorySrv + mHistoryIndex));
@@ -6399,7 +6381,7 @@ void D3DApp::Draw() {
     const double* bm = mSettings.batchMotion;
     const bool batchMoving = !mBatch.empty() && (bm[0] != 0.0 || bm[1] != 0.0 || bm[2] != 0.0 || bm[3] > 1.0 || bm[5] != 0.0);
     const bool needSync = capture || bool(forestCapture) || !mCine.empty() || mWalkProbePending
-        || mTransportMenu || mFrameNumber <= 1
+        || mPauseOpen || mFrameNumber <= 1
         || (!mBatch.empty() && (mBatchFrame <= BatchSettle || (batchMoving && mBatchFrame + 1 == BatchCaptureFrame())));
 
     const UINT prevSlot = 1 - slot;
@@ -6670,6 +6652,7 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
             mCloudsOn && mWorldValid ? 100*mHabitat[5].z : 0.0f,
             100*mWeatherVisuals.airborne.y, 100*mWeatherVisuals.lightning.w);
         wcscat_s(title,conditions); wcscat_s(title,mTestLabel.c_str());
+        if (mStory.Active()) wcscat_s(title,(L" ["+FlightComputer::Wide(mStory.stage)+L"]").c_str());
     }
     wchar_t display[128];
     swprintf_s(display,L" | %ux%u %s | VSync %s%s",mClientWidth,mClientHeight,
@@ -6868,27 +6851,20 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     // E is also the physical right-roll key. Resolve the seat action before
     // the computer can interpret the keydown as a manual flight override.
-    if (msg==WM_KEYDOWN && wParam=='E' && !mComputerOpen && !mTransportMenu && mCine.empty() &&
+    if (msg==WM_KEYDOWN && wParam=='E' && !mComputerOpen && !mPauseOpen && mCine.empty() &&
         mView==View::Cockpit && V9PilotAvailable() && (mTransport.GroundLocked() || CanLeavePilot())) {
         if (!(lParam & (1u<<30))) ToggleWalking();
         return 0;
     }
+    if (!mComputerOpen && !mSettings.Automated() && mCine.empty() && !mFlightTake.Connected()) {
+        if (mPauseOpen && msg==WM_INPUT) return DefWindowProc(hwnd,msg,wParam,lParam);
+        if (PauseInput(msg,wParam,lParam)) return 0;
+    }
     if (ComputerInput(msg, wParam, lParam)) return 0;
     if (!mCine.empty() && (msg == WM_INPUT || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST) ||
         (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST))) return DefWindowProc(hwnd, msg, wParam, lParam);
-    if (msg==WM_KEYDOWN && (wParam=='P' || (wParam==VK_ESCAPE && mTransportMenu)) &&
-        (mTransportMenu || TransportInView())) {
-        if (!(lParam & (1u<<30))) SetTransportMenu(!mTransportMenu);
-        return 0;
-    }
-    if (mTransportMenu) {
-        if (msg==WM_LBUTTONUP) { TransportPanelClick(GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam)); return 0; }
-        if (msg==WM_INPUT) return DefWindowProc(hwnd,msg,wParam,lParam);
-        if ((msg>=WM_MOUSEFIRST && msg<=WM_MOUSELAST) ||
-            (msg==WM_KEYDOWN && (wParam<VK_F1 || wParam>VK_F12))) return 0;
-    }
     const bool walkWeaponInput = (mView == View::Walk) && !Driving() && mMouseHeld && !mSeated && mSeatBlend == 0.0
-        && !mTransfer.active && !mTransportMenu && !mComputerOpen && mCine.empty() && !mSettings.Automated();
+        && !mTransfer.active && !mPauseOpen && !mComputerOpen && mCine.empty() && !mSettings.Automated();
     switch (msg) {
     case WM_LBUTTONDOWN:
         if (walkWeaponInput && mWeapon.Ready() && (GetTickCount64() - mMouseHoldTick >= 60)) {
@@ -6899,24 +6875,6 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         break;
     case WM_LBUTTONUP: {
         mWeaponFireHeld = false;
-        // The same pixel rectangles as ActionOverlay. Alt or M releases the raw FPS mouse to click them.
-        if (!mSettings.Automated() && !mMouseHeld) {
-            if (TransportPanelClick(GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam))) return 0;
-            const int s=std::min(std::max(int(mClientWidth/640),1),3), x=GET_X_LPARAM(lParam), y=GET_Y_LPARAM(lParam);
-            if (x>=224*s && x<326*s && y>=35*s && y<56*s && !mFlightTake.Connected()) {
-                OpenComputer(true); return 0;
-            }
-            if (y>=12*s && y<33*s) {
-                if (x>=12*s && x<114*s) {
-                    if (OnShuttle() || mTransfer.active) UseWalkAction();
-                    else ToggleWalking(mView!=View::Cockpit || !V9PilotAvailable());
-                    return 0;
-                }
-                if (x>=118*s && x<220*s) { ToggleAudio(); return 0; }
-                if (x>=224*s && x<326*s && RadioAvailable()) { RequestRadio(); return 0; }
-                if (x>=330*s && x<432*s && mView==View::Walk) { mHelmetWorn=!mHelmetWorn; return 0; }
-            }
-        }
         break;
     }
     case WM_INPUT: { // raw mouse motion, for the ship's views
@@ -7150,7 +7108,6 @@ LRESULT D3DApp::MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 : mShip.Profile().cockpit ? View::Cockpit : View::Chase);
         if (wParam == VK_BACK && mShip.Ready()) // independent free camera and back to the cockpit
             SetView(mView == View::Free ? (mShip.Profile().cockpit ? View::Cockpit : View::Chase) : View::Free);
-        if (wParam == VK_ESCAPE) { if (mFullscreen) ToggleFullscreen(); else DestroyWindow(hwnd); }
         }
         return 0;
     case WM_DESTROY:
@@ -7173,7 +7130,7 @@ void D3DApp::TriggerSequence(Gameplay::SequenceId id) {
         TransportNotice(id == Gameplay::SequenceId::ShuttleDisembark
             ? L"S\u00e9quence d\u00e9clench\u00e9e : d\u00e9barquement navette."
             : L"S\u00e9quence d\u00e9clench\u00e9e : embarquement navette.");
-    mTransportPanelRefresh = -1;
+    ++mUiRevision;
 }
 
 // The bank's parking anchor in the world: the apron under the shuttle, the parked nose, the apron above the sea (m).
@@ -7480,7 +7437,7 @@ void D3DApp::ShowDomeNotice(const wchar_t* notice) {
     mDomeNotice = notice;
     mDomeNoticeUntil = mClock + 5.0;
     if (TransportInView()) TransportNotice(notice);
-    else mTransportPanelRefresh = -1;
+    else ++mUiRevision;
 }
 
 bool D3DApp::TogglePadDome(size_t index) {

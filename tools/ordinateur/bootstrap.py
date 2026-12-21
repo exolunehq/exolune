@@ -12,7 +12,7 @@ from pathlib import Path
 from bridge import Bridge
 
 
-def runtime(root, notify=lambda _: None):
+def runtime(root, notify=lambda _: None, cached_only=False):
     directory = Path(__file__).resolve().parent
     requirements = directory / "requirements.txt"
     # Keep the original Windows cache key. Also reuse an LF checkout's
@@ -22,6 +22,10 @@ def runtime(root, notify=lambda _: None):
         root / ("python-" + hashlib.sha256(raw).hexdigest()[:12])
         for raw in (lf.replace(b"\n", b"\r\n"), lf)
     ]
+    if cached_only:
+        # A local announcement never causes a network installation.
+        return next((env / "Scripts" / "python.exe" for env in candidates
+                     if (env / "ready").is_file() and (env / "Scripts" / "python.exe").is_file()), None)
     root.mkdir(parents=True, exist_ok=True)
     with (root / "install.lock").open("a+b") as lock:
         waiting = False
@@ -66,6 +70,9 @@ def runtime(root, notify=lambda _: None):
 
 
 if __name__ == "__main__":
+    cached_only = sys.argv[-1:] == ["--cached"]
+    if cached_only:
+        sys.argv.pop()
     link = None if sys.argv[1:] == ["--install"] else Bridge(*sys.argv[1:])
 
     def status(message):
@@ -73,10 +80,15 @@ if __name__ == "__main__":
             link.call("status\t" + message)
 
     try:
-        python = runtime(Path(os.environ["LOCALAPPDATA"]) / "Exolune" / "computer-runtime", status)
+        python = runtime(Path(os.environ["LOCALAPPDATA"]) / "Exolune" / "computer-runtime", status, cached_only)
+        if python is None:
+            sys.exit(0)
         if link:
             status("Démarrage du service de bord…")
-            subprocess.run([python, "-E", Path(__file__).with_name("worker.py"), *sys.argv[1:]], check=True)
+            args = [python, "-E", Path(__file__).with_name("worker.py"), *sys.argv[1:]]
+            if cached_only:
+                args.append("--welcome")
+            subprocess.run(args, check=True)
         else:
             print(python)
     except Exception:

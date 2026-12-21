@@ -112,13 +112,17 @@ async def check_output():
         with wave.open(buffer, "wb") as file:
             file.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
             file.writeframes(tone(1500))
-        await voice_audio.play_wav(buffer.getvalue(), lambda: Listener("watch", -.29))
+        watch = voice_audio.PlayoutMeter()
+        await voice_audio.play_wav(buffer.getvalue(), lambda: Listener("watch", -.29, meter=watch))
+        assert watch.audible_until > 0
         speaker = devices[-1]
         assert speaker.closed and not speaker.active
         l, r = stereo(b"".join(speaker.writes))
         assert .40*RATE <= len(l) < .45*RATE and rms(l) > rms(r)
 
-        mood = Listener("helmet")
+        radio = voice_audio.PlayoutMeter()
+        assert radio.audible_until == 0
+        mood = Listener("helmet", meter=radio)
         events = []
         client = hosted_client.HostedClient(None, None, None, lambda *args: events.append(args),
                                             listener=lambda: mood)
@@ -128,7 +132,7 @@ async def check_output():
                 nonlocal mood
                 for n in range(15):
                     if n == 4:
-                        mood = Listener("rover", .45)
+                        mood = Listener("rover", .45, meter=radio)
                     yield SimpleNamespace(frame=SimpleNamespace(data=memoryview(tone(700, .02)).cast("h")))
                 client.interrupt()
                 yield SimpleNamespace(frame=SimpleNamespace(data=bytes(1920)))
@@ -138,6 +142,7 @@ async def check_output():
 
         with patch.object(hosted_client.rtc.AudioStream, "from_track", return_value=Incoming()):
             await client.listen(None, client.agent)
+        assert radio.audible_until > 0
         speaker = devices[-1]
         assert speaker.aborted and speaker.closed and not events and len(speaker.writes) == 15
         l, r = stereo(speaker.writes[0])
@@ -148,6 +153,9 @@ async def check_output():
         await voice_audio.play_wav(buffer.getvalue(), Listener)
         assert devices[-1].channels == 1
         assert len(b"".join(devices[-1].writes)) * 2 == len(b"".join(devices[0].writes))
+        muted = voice_audio.PlayoutMeter()
+        await voice_audio.play_wav(buffer.getvalue(), lambda: Listener(gain=0, meter=muted))
+        assert muted.audible_until == 0
 
         # Interrupt while a device is still draining the local file.
         started = threading.Event()
@@ -158,15 +166,63 @@ async def check_output():
             assert not device.closed
 
         def abort(device):
+            assert released.is_set(), "Abort raced native drain"
             device.aborted = True
-            released.set()
 
         with patch.object(Device, "stop", drain), patch.object(Device, "abort", abort):
             task = asyncio.create_task(voice_audio.play_wav(buffer.getvalue(), Listener))
             assert await asyncio.to_thread(started.wait, 2)
             task.cancel()
+            await asyncio.sleep(.01)
+            assert not devices[-1].closed and not devices[-1].aborted
+            released.set()
             await asyncio.gather(task, return_exceptions=True)
-            assert task.cancelled() and released.is_set() and devices[-1].closed
+            assert task.cancelled() and devices[-1].aborted and devices[-1].closed
+
+
+async def check_indicator():
+    now = 0.
+    clock = SimpleNamespace(monotonic=lambda: now)
+    codes = []
+
+    def report(request):
+        codes.append(request)
+        if len(codes) == 1:
+            raise ConnectionError
+        return "ok"
+
+    lamp = worker.VoiceIndicator()
+    console = SimpleNamespace(
+        link=SimpleNamespace(call=report), microphone=SimpleNamespace(stream=None),
+        listener=Listener(meter=lamp.meter), voice_turn=False, turn=asyncio.get_running_loop().create_future(),
+    )
+    with patch.object(worker, "time", clock), patch.object(voice_audio, "time", clock):
+        await lamp.update(console)  # text only
+        console.microphone.stream = object()
+        await lamp.update(console)
+        await lamp.update(console)  # resync
+        now = .45
+        await lamp.update(console)
+        now = .65
+        await lamp.update(console)  # heartbeat
+        console.microphone.stream = None
+        console.voice_turn = True
+        lamp.meter.observe(bytes(100))
+        await lamp.update(console)
+        lamp.meter.observe(array("h", [-500]).tobytes())
+        await lamp.update(console)
+        console.turn.set_result(None)
+        now = .72
+        await lamp.update(console)
+        now = .90
+        await lamp.update(console)  # speech ended
+        lamp.meter.observe(tone(930, .02))
+        await lamp.update(console)  # local announcement outside an interactive turn
+        console.listener = Listener(gain=0, meter=lamp.meter)
+        await lamp.update(console)
+        now = 50.
+        await lamp.update(console)  # no heartbeat at rest
+    assert codes == [f"voice_state\t{code}" for code in (1, 1, 1, 2, 3, 0, 3, 0)], codes
 
 
 async def check_poll():
@@ -196,9 +252,28 @@ async def check_poll():
         assert calls == ["poll"] + (["poll"] if legacy else ["poll_voice"]) * 3
         assert console.listener == (Listener() if legacy else Listener("watch", -.29, .73, .60))
 
+    for first in ("voice", "watch -29 73 60"):
+        replies = iter(["wait\t" + first + "+state", "wait\trover 20 0 90+state"])
+        def negotiated(request):
+            if request == "voice_state\t2":
+                return "ok"
+            assert request in ("poll", "poll_voice")
+            packet = next(replies, None)
+            if not packet:
+                raise Finished
+            return packet
+        console.link = SimpleNamespace(call=negotiated)
+        console.listener = Listener()
+        try:
+            await worker.Console.poll(console)
+        except Finished:
+            pass
+        assert console.listener == Listener("rover", .2, 0, .90) and console.listener.meter
+
 
 if __name__ == "__main__":
     check_filters()
     asyncio.run(check_output())
+    asyncio.run(check_indicator())
     asyncio.run(check_poll())
-    print("Voice playback OK: local WAV, RTC, source transitions, interruption, mono and legacy bridge.")
+    print("Voice playback OK: local WAV, RTC, source transitions, interruption, mono, activity and legacy bridge.")

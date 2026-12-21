@@ -11,7 +11,7 @@
 - Borderless full screen on the primary monitor, at its native resolution at startup.
 - VSync disabled in this profile; the application does not limit frame rate to refresh rate, subject to the compositor and driver.
 - The DXGI unrestricted-presentation flag is used only if the system supports it; VRR compatibility depends on the driver and display.
-- Alt+Enter switches between full screen and windowed mode; Esc returns to a window, then closes the application on the second press.
+- Alt+Enter switches between full screen and windowed mode. Escape toggles the pause menu. Quit requires confirmation.
 - F1–F12 retain the twelve vegetation views; the button palette appears in windowed mode.
 - Switching to a window preserves internal resolution and stretches the image; no volume, HDR target or HiZ reallocation during flight.
 - `-Fenetre` starts in a window; `-VSync` enables synchronization; `-Resolution '1280 720'` keeps the cost of 720p even in full screen. Choose the same aspect ratio as the display to avoid stretching.

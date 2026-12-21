@@ -2,9 +2,10 @@
 
 **Use the console**
 
-- Press **Insert** in free view, on foot, in a cabin, in either rover or at the helm. Alternatively, release the pointer with **Alt** or **M** and click **INSER IA** on the HUD. Press **Enter** to send text.
+- Press **Insert** in free view, on foot, in a cabin, in either rover or at the helm. Press **Enter** to send text. Escape closes the console.
+- During play a small waveform in the lower right shows microphone capture in amber, processing in pale grey and audible speech in mint. The mark disappears at rest. The local worker reports playback after mixing and refreshes active states every 600 ms. The game drops stale states after two seconds.
 - Hold **End** to speak with the panel open or closed. Press it during a reply to cut the audio. Release it to send the new turn. Releasing it during setup cancels the pending capture. Losing focus discards a recording. Sending text with **Enter** can also interrupt a reply.
-- Entering the cabin or taking the wheel displays a local greeting. This never starts a voice session or a paid request.
+- Entering the cabin or taking the wheel adds a local greeting to the conversation. This never starts a voice session or a paid request.
 - **Escape** or **Insert** closes the panel while the ship continues flying.
 - During automatic flight, move the mouse to look around the cockpit or orbit the chase camera. **R** centres the view. **Delete**, the throttle wheel and manual flight keys return control to the pilot.
 - Interrupting a conversation expires pending flight commands from the previous turn. An accepted manoeuvre continues while the pilot speaks. LiveKit keeps the interrupted conversation in the same room and returns the spoken part for the local memory.
@@ -18,6 +19,15 @@
 - **Passerelle personnalisée** accepts a cloud gateway such as a hosted LiteLLM Proxy. Enter its HTTPS base URL including the API prefix, the three model names or gateway aliases, and a voice. The same gateway key authenticates all three stages. [LiteLLM gateway clients](https://docs.litellm.ai/docs/proxy/user_keys)
 - For the HTTP profiles, expand **Adresse, modèles et voix** to change models individually. In the LiveKit profile this panel configures the connection to the hosted agent. For a compatible HTTP gateway, select `chat` for tool-capable Chat Completions or `responses` for Responses. Voice requires multipart WAV transcription and speech output in WAV or signed 16-bit mono PCM. Raw PCM defaults to 24 kHz. A text order uses only the dialogue endpoint.
 - Windows Credential Manager binds each key to its exact base address. A blank key field reuses that endpoint's credential. Public preferences live in `cloud.json` in the cockpit data directory. The settings window uses the Tcl/Tk component of the standard Windows Python distribution.
+
+**Daily programme**
+
+- [La relève](spec-gameplay.md#la-releve) starts with a local announcement in the watch. A French Windows voice and an installed cockpit runtime enable speech. Text and numbered choices work independently. End interrupts the announcement.
+- Announcements share the current listener and master gain. Finish the current device write before aborting or closing a stream. Only one local announcement can hold the output at a time.
+- The daily [instructions](../tools/ordinateur/skills/programme.md) run in the desktop and hosted agents. `read_programme` reads the current scene and observer. `answer_programme` requires the full current utterance, offer ID, revision and an available choice. An ambiguous reply requires clarification.
+- A separate flight order can use `fly_to_place` with `@mission`. The bridge resolves the current destination from instruments. Landing requires an explicit request. The console's **Vol automatique** action includes landing.
+- Store the last safe scene per seed and story in the computer profile. Recent dialogue, named visits and journal entries have no authority over progress.
+- Run `tools/tests/check_day_companion.py --hosted` with the agent test environment for an offline RPC check. Run `tools/tests/check_day_livekit.py --offline` with the cockpit runtime for a private native replay. Replace `--offline` with `--url <project URL>` only for an authorised metered voice test.
 
 **Surface and vehicle controls**
 

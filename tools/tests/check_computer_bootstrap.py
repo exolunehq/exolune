@@ -39,6 +39,9 @@ def check(directory):
         patch.object(subprocess, "run", side_effect=offline),
     ):
         worker.write_text("raise ImportError('incomplete install')", encoding="utf-8")
+        # Entering a story never creates an environment or starts pip.
+        assert bootstrap.runtime(root, events.append, cached_only=True) is None
+        assert not root.exists() and not events and not installs
         for reason in ("Première installation", "Reprise"):
             events.clear()
             try:
@@ -58,6 +61,7 @@ def check(directory):
         events.clear()
         worker.write_text("raise AssertionError('warm path imported worker twice')", encoding="utf-8")
         assert bootstrap.runtime(root, events.append) == python
+        assert bootstrap.runtime(root, events.append, cached_only=True) == python
         assert not events and len(installs) == 3
 
         # A concurrent LF checkout can finish while this one waits. Prefer

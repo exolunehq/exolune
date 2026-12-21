@@ -39,6 +39,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from grading import Grading, bank as grade_bank, pad, polygon  # noqa: E402
 from layout import Terrain, write_plan  # noqa: E402
+import lunar_districts as planning  # noqa: E402
 
 
 DEFAULT_MODELS_DIR = Path(r"G:\ExoluneAssets\lune-aaa-2026-12-19\models")
@@ -547,13 +548,16 @@ def collect_and_verify_sources(
     return recipe, overrides, expected, model_specs, prop_bank, total_doors
 
 
-def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, deck_ground: bool = False):
+def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True,
+                     deck_ground: bool = False, districts: bool = False):
     """Grade Moon 1 terrain and place the full cohesive AAA Lunar Spaceport & Base."""
     terrain = Terrain(terrain_path)
     terrain_sha = digest(terrain_path)
     bank_dir = delivery / "bank"
     library = read_json(bank_dir / "library.json")
     models = {m["id"]: (i, m) for i, m in enumerate(library["models"])}
+    if districts and not set(ALL_MODELS).issubset(models):
+        raise ValueError("The district plan requires the full lunar kit")
     grade = Grading(terrain)
     instances: list[dict] = []
     shapes = []
@@ -672,6 +676,16 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
                 "transport",
             )
 
+    if districts:
+        def terrace(cx, cy, yaw, a, b, rounded):
+            talus = grade_bank(terrain.slope(cx, cy, max(a, b, 4.0)))
+            radius = min(a, b) + MARGIN_M if rounded else ROUND_M
+            footprint = pad(cx, cy, yaw, a + MARGIN_M, b + MARGIN_M, street_level, radius, talus)
+            grade.add(footprint)
+            shapes.append(polygon(footprint))
+
+        concourse = planning.campus(instances, size, put, terrace, zone_map, COLLAR, PRESS_M, TUBE_OVERLAP_M)
+
     # 1b. South Covered Boarding Pier (lunar_terminal -Y collar -> 5x lunar_tube at yaw=90 deg -> Domed Pressurized Pad 0)
     #     Graded on the EXACT same horizontal street_level terrace so passengers board under the dome in shirtsleeves!
     plo, phi = size("lunar_landing_pad")
@@ -680,7 +694,8 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
     term_x, term_y = centres[term_idx], sides[term_idx]
     pier_x = term_x + TERMINAL_SOUTH_COLLAR_X
     pier_north_y = term_y + TERMINAL_SOUTH_MATING_Y + PRESS_M
-    pier_run = SOUTH_PIER_TUBES * tube_len - (SOUTH_PIER_TUBES - 1) * TUBE_OVERLAP_M
+    pier_count = 3 if districts else SOUTH_PIER_TUBES
+    pier_run = pier_count * tube_len - (pier_count - 1) * TUBE_OVERLAP_M
     pier_south_y = pier_north_y - pier_run
     pad0_y = pier_south_y - (float(phi[0]) - PAD_COLLAR_DEPTH) + PRESS_M
 
@@ -694,7 +709,8 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
     shapes.append(polygon(p_pier))
 
     pier_yaw = math.radians(90.0)
-    for t in range(SOUTH_PIER_TUBES):
+    central_gate = list(range(len(instances), len(instances) + pier_count))
+    for t in range(pier_count):
         ty = pier_north_y - tube_len / 2.0 - t * (tube_len - TUBE_OVERLAP_M)
         put("lunar_tube", pier_x, ty, street_level + SEAT_M - tube_lo_z, pier_yaw, "transport")
 
@@ -705,11 +721,15 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
         {"name": "Pad 1", "xy": LANDING[0], "fixed_h": None, "initial_open": 0, "shuttle_dyaw": -0.40},
         {"name": "Pad 2", "xy": LANDING[1], "fixed_h": None, "initial_open": 1, "shuttle_dyaw": 0.60},
     ]
+    if districts:
+        pad_specs[0]["approach"] = central_gate
+        planning.departures(instances, concourse, pad_specs, put, terrace, street_level,
+                            float(phi[0]) - PAD_COLLAR_DEPTH - PRESS_M + tube_len / 2)
     decks = []
     domes_manifest = []
     for pspec in pad_specs:
         px, py = pspec["xy"]
-        yaw = math.radians(90.0)
+        yaw = pspec.get("yaw", math.pi / 2)
         if pspec["fixed_h"] is not None:
             tal = grade_bank(terrain.slope(px, py, pad_half))
             p_pad = pad(px, py, yaw, pad_half, pad_half, float(pspec["fixed_h"]), pad_half, tal)
@@ -718,6 +738,8 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
             h = float(p_pad[7])
         else:
             h = earthwork(px, py, yaw, pad_half, pad_half, pad_half)
+        if districts:
+            pspec["approach"].append(len(instances))
         put("lunar_landing_pad", px, py, h + SEAT_M - float(plo[2]), yaw, "arrival")
         deck = h + SEAT_M + float(phi[2] - plo[2]) * DECK_FRACTION
         if shuttles:
@@ -732,9 +754,9 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
             "y": round(float(py), 4),
             "deck_z": round(float(deck), 4),
             "radius": float(DOME_RADIUS_M),
-            "axis_deg": float(DOME_AXIS_DEG),
+            "axis_deg": float(DOME_AXIS_DEG + math.degrees(yaw) - 90),
             "initial_open": int(pspec["initial_open"]),
-            "pad_yaw_deg": 90.0,
+            "pad_yaw_deg": math.degrees(yaw),
             "foot_above_deck": float(DOME_FOOT_ABOVE_DECK_M),
         }
         if PAD_CONSOLE_LOCAL is not None:
@@ -748,17 +770,30 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
 
     # 3. Ultra-clean Launch Hangar on its own graded pad (exact shipped coordinates).
     hlo, hhi = size("lunar_hangar")
-    hx, hy, hyaw = HANGAR
-    h_hangar = earthwork(hx, hy, hyaw, float(hhi[0] - hlo[0]) / 2.0 + MARGIN_M, float(hhi[1] - hlo[1]) / 2.0 + MARGIN_M)
+    hx, hy, hyaw = planning.HANGARS[0] if districts else HANGAR
+    def hangar_pad(x, y, yaw):
+        a, b = (hhi[:2] - hlo[:2]) / 2
+        if districts:
+            terrace(x + 8*math.cos(yaw), y + 8*math.sin(yaw), yaw, a + 8, b, False)
+            return street_level
+        return earthwork(x, y, yaw, a + MARGIN_M, b + MARGIN_M)
+
+    h_hangar = hangar_pad(hx, hy, hyaw)
     put("lunar_hangar", hx, hy, h_hangar + SEAT_M - float(hlo[2]), hyaw, "arrival")
 
     # 4. Power, Nuclear, Thermal & Deep-Space Comms District (expanded lunar colony).
     if "solar_tower" in models:
         tlo, thi = size("solar_tower")
         half_s = max(float(thi[0] - tlo[0]), float(thi[1] - tlo[1])) / 2.0 + 2.0
-        for sx, sy in SOLAR_TOWERS:
+        field = SOLAR_TOWERS
+        if districts:
+            loop = [instances[i]["position"] for i in concourse["routes"][0]["nodes"]]
+            field = planning.solar_field((loop[0][0] + loop[-1][0]) / 2, max(p[1] for p in loop))
+        for sx, sy in field:
             h_sol = earthwork(sx, sy, SOLAR_YAW, half_s, half_s, half_s, clamp_existing=True)
             put("solar_tower", sx, sy, h_sol + SEAT_M - float(tlo[2]), SOLAR_YAW, "civic")
+            if districts:
+                instances[-1]["district"] = "solar"
 
     if "lunar_reactor" in models:
         relo, rehi = size("lunar_reactor")
@@ -777,7 +812,11 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
     if "radiator_array" in models:
         rlo, rhi = size("radiator_array")
         rw, rd = float(rhi[0] - rlo[0]), float(rhi[1] - rlo[1])
-        for bank_cfg in RADIATOR_BANKS:
+        thermal = RADIATOR_BANKS
+        if districts:
+            thermal = [{"center": (-36., -147.), "yaw": 0., "units": [(-36., -142.), (-36., -152.)]},
+                       *RADIATOR_BANKS[1:]]
+        for bank_cfg in thermal:
             bcx, bcy = bank_cfg["center"]
             byaw = bank_cfg["yaw"]
             units = bank_cfg["units"]
@@ -796,13 +835,13 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
     # 5. Industrial Operations, Apron Logistics & Ground Vehicles: Propellant, Regolith, Gantries, Rovers, Beacons.
     if "propellant_depot" in models:
         dlo, dhi = size("propellant_depot")
-        dx, dy, dyaw = PROPELLANT_DEPOT
+        dx, dy, dyaw = planning.SUPPLY if districts else PROPELLANT_DEPOT
         h_pd = earthwork(dx, dy, dyaw, float(dhi[0] - dlo[0]) / 2.0 + MARGIN_M, float(dhi[1] - dlo[1]) / 2.0 + MARGIN_M, ROUND_M, clamp_existing=True)
         put("propellant_depot", dx, dy, h_pd + SEAT_M - float(dlo[2]), dyaw, "public")
 
     if "regolith_plant" in models:
         plo2, phi2 = size("regolith_plant")
-        rx, ry, ryaw = REGOLITH_PLANT
+        rx, ry, ryaw = planning.PROCESSING if districts else REGOLITH_PLANT
         h_rp = earthwork(rx, ry, ryaw, float(phi2[0] - plo2[0]) / 2.0 + MARGIN_M, float(phi2[1] - plo2[1]) / 2.0 + MARGIN_M, ROUND_M, clamp_existing=True)
         put("regolith_plant", rx, ry, h_rp + SEAT_M - float(plo2[2]), ryaw, "public")
 
@@ -810,23 +849,37 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
         glo, ghi = size("lunar_cargo_gantry")
         gw = float(ghi[0] - glo[0]) / 2.0 + MARGIN_M
         gd = float(ghi[1] - glo[1]) / 2.0 + MARGIN_M
-        for gx, gy, gyaw in CARGO_GANTRIES:
-            h_g = earthwork(gx, gy, gyaw, gw, gd, ROUND_M, clamp_existing=True)
+        for gx, gy, gyaw in (planning.GANTRIES if districts else CARGO_GANTRIES):
+            if districts:
+                terrace(gx, gy, gyaw, gw, gd, False)
+                h_g = street_level
+            else:
+                h_g = earthwork(gx, gy, gyaw, gw, gd, ROUND_M, clamp_existing=True)
             put("lunar_cargo_gantry", gx, gy, h_g + SEAT_M - float(glo[2]), gyaw, "public")
 
     if "lunar_rover" in models:
         rvlo, rvhi = size("lunar_rover")
         rvw = float(rvhi[0] - rvlo[0]) / 2.0 + 2.0
         rvd = float(rvhi[1] - rvlo[1]) / 2.0 + 2.0
-        for rvx, rvy, rvyaw in LUNAR_ROVERS:
+        for rvx, rvy, rvyaw in (LUNAR_ROVERS[:2] + planning.SERVICE_ROVERS if districts else LUNAR_ROVERS):
             h_rv = earthwork(rvx, rvy, rvyaw, rvw, rvd, 2.0, clamp_existing=True)
             put("lunar_rover", rvx, rvy, h_rv + SEAT_M - float(rvlo[2]), rvyaw, "transport")
+
+    if districts:
+        for x, y, yaw in planning.HANGARS[1:]:
+            h = hangar_pad(x, y, yaw)
+            put("lunar_hangar", x, y, h + SEAT_M - float(hlo[2]), yaw, "arrival")
+            instances[-1]["district"] = "freight"
+        surfaces, access, decks_xy = planning.service_decks(instances, concourse, library, terrace)
+    else:
+        surfaces, access, decks_xy = [], [], []
 
     if "lunar_beacon" in models:
         blo, bhi = size("lunar_beacon")
         half_b = max(float(bhi[0] - blo[0]), float(bhi[1] - blo[1])) / 2.0 + 1.2
         major_shapes = list(shapes)
-        for bi, (bx, by) in enumerate(BEACON_WAYPOINTS):
+        lights = list(planning.lights(pad_specs)) if districts else BEACON_WAYPOINTS
+        for bi, (bx, by) in enumerate(lights):
             # Nudge slightly out of any micro-crater slope while staying clear of major building pads.
             best = None
             for ox in (0.0, -2.0, 2.0, -4.0, 4.0):
@@ -840,25 +893,30 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
                     if best is None or score < best[0]:
                         best = (score, cx, cy, sl)
             if best is None:
+                # The wider service aprons can consume a historic marker.
+                # Keep the approach clear instead of embedding a light in the building.
+                if districts and any(s.distance(Point(bx, by)) < 1.0 for s in major_shapes):
+                    continue
                 cx, cy = bx, by
             else:
                 _, cx, cy, _ = best
             # Aim each beacon toward the next waypoint along its track (or toward terminal).
-            nx, ny = BEACON_WAYPOINTS[(bi + 1) % len(BEACON_WAYPOINTS)]
+            nx, ny = lights[(bi + 1) % len(lights)]
             byaw = math.atan2(ny - cy, nx - cx)
             h_b = earthwork(cx, cy, 0.0, half_b, half_b, half_b, clamp_existing=True)
             put("lunar_beacon", cx, cy, h_b + SEAT_M - float(blo[2]), byaw, "transport")
 
+    if districts:
+        planning.check_clearance(instances, size, concourse)
+
     # Land mask (256 x 256 cells of 4 m around anchor): clear natural Moon 1 boulders from all graded pads.
     cell, side = 4.0, 256
     origin = -side * cell / 2.0
-    bits = np.zeros(side * side // 32, dtype="<u4")
-    land = unary_union(shapes).buffer(6.0)
-    for j in range(side):
-        for i in range(side):
-            if land.contains(Point(origin + (i + 0.5) * cell, origin + (j + 0.5) * cell)):
-                b = j * side + i
-                bits[b // 32] |= np.uint32(1 << (b % 32))
+    land = unary_union(shapes + decks_xy).buffer(6.0)
+    from shapely import contains_xy
+    axis = origin + (np.arange(side) + 0.5) * cell
+    mask = contains_xy(land, axis[None, :], axis[:, None])
+    bits = np.packbits(mask, bitorder="little").view("<u4")
 
     report = {
         "instances": instances,
@@ -867,7 +925,7 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
         "foundation_materials": {"wall": 0},
         "cables": [],
         "road_lines": [],
-        "access_lines": [],
+        "access_lines": access,
         "transport": {},
         "earthworks": {"pads": [list(p) for p in grade.pads]},
         "parcels": [list(s.exterior.coords) for s in shapes],
@@ -878,9 +936,13 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
         "performance_accepted": False,
     }
 
+    if districts:
+        report["concourse"] = concourse
+        report["districts_sha256"] = digest(Path(planning.__file__))
+
     # Verify EVERY grounded structure sits level (<= 5 cm tolerance) on its Moon 1 graded pad.
     for p in instances:
-        if p["id"] in ("civil_shuttle", "lunar_tube"):
+        if p["id"] in ("civil_shuttle", "lunar_tube") and p.get("district") != "campus":
             continue
         lo, hi = size(p["id"])
         c, s = math.cos(p["yaw"]), math.sin(p["yaw"])
@@ -899,7 +961,7 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
                         f"{p['id']} at ({p['position'][0]:.1f}, {p['position'][1]:.1f}) not level at ({x_w:.1f}, {y_w:.1f}): {err:+.3f} m"
                     )
 
-    write_plan(bank_dir, report, [], bits, terrain, grade)
+    write_plan(bank_dir, report, surfaces, bits, terrain, grade)
     counts: dict[str, int] = {}
     for p in instances:
         counts[p["id"]] = counts.get(p["id"], 0) + 1
@@ -913,12 +975,14 @@ def place_lunar_base(delivery: Path, terrain_path: Path, shuttles: bool = True, 
             "x_m": round(float(pier_x), 3),
             "y_north_m": round(float(pier_north_y), 3),
             "y_south_m": round(float(pier_south_y), 3),
-            "tubes": SOUTH_PIER_TUBES,
+            "tubes": pier_count,
             "pad0_xy": [round(float(pier_x), 3), round(float(pad0_y), 3)],
         },
         "decks_m": [[round(v, 3) for v in d] for d in decks],
         "domes": domes_manifest,
     }
+    if districts:
+        summary["districts_sha256"] = report["districts_sha256"]
     print(json.dumps(summary, indent=2), flush=True)
     return summary
 
@@ -940,6 +1004,7 @@ def main():
     parser.add_argument("--place-only", action="store_true", help="Skip materials/cook and only re-run Moon 1 placement")
     parser.add_argument("--no-shuttles", action="store_true")
     parser.add_argument("--deck-ground", action="store_true")
+    parser.add_argument("--districts", action="store_true", help="Build the Site D housing loop and service districts")
     a = parser.parse_args()
     ensure_g_tmp()
 
@@ -949,10 +1014,13 @@ def main():
     terrain_info = verify_terrain(terrain_path)
 
     if a.place_only:
-        place_summary = place_lunar_base(out, terrain_path, not a.no_shuttles, a.deck_ground)
+        place_summary = place_lunar_base(out, terrain_path, not a.no_shuttles, a.deck_ground, a.districts)
         prov_path = out / "provenance.json"
         if prov_path.is_file():
             prov = read_json(prov_path)
+            if a.districts and "districts_sha256" not in prov.get("placement", {}):
+                prov["parent_files"] = prov["files"]
+            prov["bank"] = str(bank)
             prov["placement"] = place_summary
             prov["files"] = {p.name: digest(p) for p in sorted(list(bank.glob("*.bin")) + ([bank / "domes.json"] if (bank / "domes.json").is_file() else []))}
             prov["runner"] = digest(Path(__file__))
@@ -1023,7 +1091,7 @@ def main():
     if actual_doors != expected_doors:
         raise ValueError(f"CITYDOR1 doors mismatch: expected {expected_doors}, got {actual_doors}")
 
-    place_summary = place_lunar_base(out, terrain_path, not a.no_shuttles, a.deck_ground)
+    place_summary = place_lunar_base(out, terrain_path, not a.no_shuttles, a.deck_ground, a.districts)
 
     write_json(
         out / "provenance.json",

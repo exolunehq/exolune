@@ -1,0 +1,8 @@
+# F1 starts a fresh day. F2 reads the last safe checkpoint. Review shortcuts leave the checkpoint intact.
+La relève · Nouvelle matinée chez soi | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche programme=releve | -7 115
+La relève · Reprendre le programme à la maison | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche reprendre=releve | -7 115
+La relève · Au pied de la passerelle | 562.6534 -11.003414208387 63.679051013692 0 45 sol-fixe navette-fixe marche programme=releve scene=quai | -7 115
+La relève · Équipage au départ | 563.0 -11.003365 63.679099 0 45 sol-fixe navette-fixe cockpit programme=releve scene=quai | -7 115
+La relève · Au-dessus d’Exolune | 20000000 -11.003365 63.679099 80 45 mission=retour_lune v=1200 programme=releve scene=demande | 5.003003 43.681051
+La relève · Approche de l’aire 1 | 240 -50.2674 -69.15342 45 0 lune1 mission=retour_lune v=0 programme=releve scene=traversee | -42 -78
+Vol libre · Sans programme | 563.312 -11.0033393916 63.6791251489 0.895 45 sol-fixe navette-fixe cockpit | 5.003003 43.681051

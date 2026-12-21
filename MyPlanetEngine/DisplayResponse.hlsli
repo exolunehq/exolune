@@ -16,43 +16,48 @@ float3 FilmCurve(float3 color)
 
 ByteAddressBuffer transportPanel : register(t60);
 
-// A fixed-width, right-aligned value keeps "FPS" still when the number of digits changes.
-float3 FrameRateOverlay(float3 scene, int2 pixel, int2 size, uint fps, uint4 panel)
+// The corner mark only lives during a local voice turn. One rounded stroke per
+// pixel, evaluated inside its tiny footprint. The phase wraps every eight seconds.
+float3 VoiceMark(float3 scene, int2 pixel, int2 size)
 {
-    const int scale = clamp((size.y + 480) / 600, 1, 4);
-    const int2 extent = int2(47,13) * scale;
-    const int left = size.x - 8 - extent.x;
-    int top = left < 440 ? 62 : 10; // clear the action buttons on narrow displays
-    if (panel.z && panel.y < uint(top + extent.y)) top = int(panel.y + panel.w) + 6;
-    const int2 local = pixel - int2(left,top);
-    [branch] if (any(local < 0) || any(local >= extent)) return scene;
-
-    const float3 background = scene * 0.12 + float3(0.01,0.015,0.02);
-    const int2 q = local / scale - 3;
-    if (any(q < 0) || q.x >= 41 || q.y >= 7 || q.x % 6 >= 5) return background;
-    const int column = q.x / 6;
-    const uint glyph = column == 0 ? (fps >= 100u ? fps / 100u : 38u)
-                     : column == 1 ? (fps >= 10u ? fps / 10u % 10u : 38u)
-                     : column == 2 ? fps % 10u : column == 3 ? 38u
-                     : column == 4 ? 15u : column == 5 ? 25u : 28u; // F P S
-    const uint bit = uint(q.y * 5 + q.x % 6);
-    const float3 ink = column < 3 ? float3(0.92,0.96,1.0) : float3(0.50,0.83,0.82);
-    return ((COORDINATE_GLYPHS[glyph][bit / 32u] >> (bit % 32u)) & 1u) ? ink : background;
+    const uint state=coordinateInfo.z;
+    [branch] if (!state || any(pixel < size - int2(168,108))) return scene;
+    const float scale=clamp(size.y/900.0,0.9,2.0);
+    const float2 p=(float2(pixel-size)+0.5)/scale+float2(43,34);
+    [branch] if (any(abs(p)>float2(28,16))) return scene;
+    const float beat=coordinateInfo.w*(6.2831853/1000.0);
+    const float capsule=length(float2(max(0,abs(p.x)-12),p.y))-14;
+    const float3 base=lerp(scene,float3(.006,.013,.019),.72*saturate(.5-capsule*scale));
+    const float k=round(p.x/5.0);
+    const float wave=sin(beat*2.0-k*1.35)*.5+.5;
+    const float envelope=saturate(1.0-abs(k)*.23);
+    const float high=state==2u ? 1.0+2.6*pow(wave,3)
+        : 1.0+envelope*(2.5+5*wave+1.5*sin(3*beat+k*.85));
+    const float lineDistance=length(float2(p.x-5*k,max(0,abs(p.y)-high)))-1.22;
+    const float3 tint=state==1u ? float3(.99,.69,.32) :
+                      state==2u ? float3(.71,.81,.9) : float3(.21,.91,.77);
+    return lerp(base,tint,abs(k)<=3 ? saturate(.5-lineDistance*scale) : 0);
 }
 
-float3 TransportOverlay(float3 scene, int2 pixel, int2 size) {
+float3 InterfaceOverlay(float3 scene, int2 pixel, int2 size)
+{
+    scene=VoiceMark(scene,pixel,size);
     const uint4 rect=transportPanel.Load4(0);
-    const uint fps = coordinateInfo.z >> 22u;
-    [branch] if (fps != 0u && pixel.x >= size.x - (47 * 4 + 8))
-        scene = FrameRateOverlay(scene,pixel,size,fps,rect);
-    if (rect.z==0) return scene;
-    const uint4 image=transportPanel.Load4(16);
+    [branch] if (rect.z==0) return scene;
     const int2 p=pixel-int2(rect.xy);
-    if (any(p<0) || any(p>=int2(rect.zw))) return image.z ? scene*.35 : scene;
-    const uint2 uv=uint2(p)*image.xy/rect.zw;
-    const uint bgra=transportPanel.Load(32+4*(uv.y*image.x+uv.x));
-    return pow(float3((bgra>>16)&255,(bgra>>8)&255,bgra&255)/255.0,2.2);
+    // Closed panels and the FPS counter leave the rest of the world untouched.
+    const bool counter=transportPanel.Load(24)==2u;
+    [branch] if (any(p<0) || any(p>=int2(rect.zw))) return counter ? scene : scene*.24;
+    const uint bgra=transportPanel.Load(32+4*(uint(p.y)*rect.z+uint(p.x)));
+    const float3 ink=pow(float3((bgra>>16)&255,(bgra>>8)&255,bgra&255)/255.0,2.2);
+    const float2 halfExtent=float2(rect.zw)*.5;
+    const float radius=counter ? halfExtent.y : min(14.0,halfExtent.y*.022);
+    const float2 edge=abs(float2(p)+.5-halfExtent)-(halfExtent-radius);
+    const float mask=saturate(.5+radius-length(max(0,edge)));
+    if (counter) return lerp(scene,scene*.24*(1-saturate(ink.g*2))+ink,mask);
+    return lerp(scene*.24,ink,mask);
 }
+
 
 float4 DisplayPixel(float3 light, int2 pixel, int2 size, bool diagnostic)
 {
@@ -64,7 +69,6 @@ float4 DisplayPixel(float3 light, int2 pixel, int2 size, bool diagnostic)
         screen = pow(saturate(encoded),2.2);
     }
     screen = CoordinateOverlay(screen,pixel,size);
-    screen = ActionOverlay(screen,pixel,size);
-    return float4(TransportOverlay(screen,pixel,size),1);
+    return float4(InterfaceOverlay(screen,pixel,size),1);
 }
 #endif

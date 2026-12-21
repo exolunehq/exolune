@@ -535,12 +535,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Ville $bank
 - **Interactive doors (`interactive_doors.py`):** Each house exports its hinged timber entrance doors and bronze-framed sliding glass bays in door-local coordinates (`doors/<id>.glb` + `doors.json`), excluded from static GI lightmaps so live near shadows move with the leaf. Press `E` in Walk mode near a doorway to open or close it (`E  OUVRIR / FERMER LA PORTE` or `LA BAIE`).
 - **Unified multi-house delivery and audits:** `deliver_furnished_batch.py` cooks multiple furnished houses into one local review bank while preserving `shell_house` V10; `check_batch_lods.py` audits every declared PV field across all five LODs (plus `check_fitted_lods.py` regression); `check_batch_walk.py` runs the MSVC CPU walking, static barrier, closed-vs-open interactive door and 1:1 human-scale probes across all four houses; `review_batch_native.py` captures native DX12 reviews, builds the comparison gallery and emits `tools/tests/2026-12-12-trois-batiments-aaa.txt`.
 
+## Lunar district review
+
+Start from a private copy of the full Moon 1 delivery, including `bank` and `provenance.json`. Keep the shared asset cache intact. Use the same exported Site D terrain as the source scene.
+
+```powershell
+$delivery = 'E:\ExoluneAssets\lune-quartiers-2026-12-21\livraison'
+$bank = Join-Path $delivery 'bank'
+python -B tools/city/deliver_lunar_aaa.py --place-only --districts --out $delivery
+python -B tools/city/review_lunar_native.py --bank $bank --out "$delivery\review" --walk-only
+python -B tools/city/check_lunar_piers.py $bank
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours tools\tests\2026-12-21-quartiers-lunaires.txt -VilleLune $bank -DepartTest 1 -Camera libre -ModeleVaisseau navette
+```
+
+- Match the parent scene, source model, terrain and library hashes. Inspect the new scene from above, from both approaches and through the west junction. Inspect the outer threshold and the loading clearances from the ground.
+- The [district planner](lunar_districts.py) closes the loop before grading it. Each route stores placement indices. The native walk audit follows every new link in both directions. The pier probe checks all three decks independently.
+- Keep art, performance and publication decisions separate. The published asset lock stays unchanged during review.
+
 **Native formats**
 
 - `CITYLIB1` version 5 stores model bounds, opaque and transparent LOD ranges, walk and wall triangles, local prop transforms, 48-byte material records, 48-byte vertices with visibility and two UV sets, and 32-bit indices.
 - `CITYTEX1`: square RGBA8 mip chains, layer-major; colour is sRGB, normal and metal/roughness are linear.
 - `CITYATL1`: displayed draft atlases, block compressed, layer-major mip chains: `atlas0` BC1 sRGB colour, `atlas1` BC5 normal (X, Y), `atlas2` BC1 linear metal-roughness.
 - `CITYSCN1` version 4: planet seed, anchor, 256 × 256 occupancy bits, 24-byte placements, manufactured ground triangles and the walkable index count. Step risers and cables follow the walkable triangles.
+- `CITYSCN1` version 5 appends a little-endian uint32 count and one `<IIf>` per joint. Fields are the placement index, type (1 bend, 2 tee) and signed angle in radians from local +X. Scenes without fittings retain version 4.
 - `CITYPAD2` (`grading.bin`): pad and index counts, default talus slope, knee, edge rounding, index origin and cell; per pad, centre, yaw, its own talus slope, half extents, corner radius and level; 32 × 32 cells (first entry, count); 16-bit pad indices. `CITYPAD1` stored the frame's cosine and sine and one slope for all; the engine still loads it. Optional: a bank without it keeps the natural relief.
 - `CITYCOR1` (`corridor.bin`): segment count, half width (m), then each segment's start and end in the city frame; at most 192. The vegetation keeps clear of it beyond the land grid. Optional.
 - `CITYDOR1` (`doors.bin`): version 1 and door record count, then 84-byte records (`ownerModel`, `leafModel`, `flags`, local `pivot`, `closedYaw`, `swingRad`, `slide`, closed barrier segment `a..b`, `zMin..zMax`, `interactRadius`, `skyVis`, `warmLamp`, `ao`). Optional; preserves `CITYLIB1` v5 compatibility.

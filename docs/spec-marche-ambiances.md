@@ -3,31 +3,31 @@
 **Status**
 - Implemented on 2026-11-01; Release x64 and targeted controller/audio checks pass.
 - Ground placement visually checked in tropical forest, desert, snow and a coastal plain.
-- Ship return, keyboard/button mute and visible refusal above the sea checked.
+- Ship return, keyboard mute and refusal above the sea checked.
 - F10 reaches its route test without opening a modal Windows menu.
 - Listening and the complete interactive route remain for user review.
 - Footstep revision: six recorded material banks; textured coating selection and targeted PCM checks pass.
-- Contact labels visually checked: grass in forest, sand in desert, snow on the plateau, bare soil on the coastal plain.
+- Foot contact is audible on grass, sand, snow and bare soil. Material names stay off the HUD.
 - Integration on current public main preserves its ship selection, cloud contrast and existing vegetation.
 - Milestone: `jalon/2026-11-02-marche-ambiances`; vegetation authoring continues separately.
 
 **Controls**
 - Enter calls the radio through the suit. Breathing follows exertion. [Helmet, cockpit and audio](spec-vol-immersion.md)
-- Press 0 or use the helmet button to remove or replace the helmet. This also controls the suit breath and personal radio.
+- Press 0 to remove or replace the helmet. This also controls the suit breath and personal radio.
 - Only free, supported seats within reach accept the player. Keep the standing approach clear for the return.
-- E operates a door or sits on the indicated seat. E, a movement key or Space returns the player to the grounded approach point. Mouse look remains available while sitting.
+- E operates a door or sits on a seat within reach. E, a movement key or Space returns the player to the grounded approach point. Mouse look remains available while sitting.
 - Use E at the pilot station. Reserve J for the direct debug shortcut.
-- Hold Alt or toggle M to release the cursor and click a button.
+- Hold Alt or toggle M to release the cursor. Escape opens the controls and releases the cursor automatically.
 - WASD/ZQSD follows physical key positions; arrow keys also work.
 - Shift runs; Ctrl crouches; Space jumps; H toggles the small walking bob.
 - Mouse look is direct, without the flight stick or roll.
-- Y, or the sound button, mutes and restores master volume.
+- Y mutes and restores master volume.
 - Tab and Backspace retain the ship views and free camera.
 - Alt releases the cursor; Windows menu activation must not capture route keys or suspend the game loop.
 
 **Disembarkation**
 - Query the dry ground beside the ship. Under a folded bed, place the walker on the floor of the connected air interval if the crouched body fits.
-- Refuse submerged ground and slopes above 45 degrees; show a message in the action overlay.
+- Refuse submerged ground and slopes above 45 degrees. The pause menu reports the failed placement.
 - Hold the ship at its saved pose, with throttle and jets stopped.
 - The V9 requires parked gear and a fully deployed stair. Other models retain dry-ground placement and return to the saved flight view. [Transport landing](spec-vaisseau.md)
 

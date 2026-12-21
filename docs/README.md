@@ -67,8 +67,9 @@
 - **`suivi-migration-aaa.md`:** authoritative unit-calibrated tracker of the city AAA migration across all 54 city models, 5 ground PBR materials, completed waves, active lots, and remaining backlog.
 - **`recherche-generation-architecture.md`:** tested local methods, rejected house reconstructions, original-reference master and exploratory series, hosted first-draft decision and house pilot, separate technical/artistic promotion gates.
 - **`spec-marche-ambiances.md`:** instant disembarkation, FPS walking, contextual foot contacts, environmental audio and shared keyboard/button controls.
-- **`spec-gameplay.md`:** pure state separation, scripted sequences (`Dormant -> Armed -> Running -> Completed`), shuttle boarding (`shuttle_boarding`) and generic launch discovery.
-- **`spec-mission-transport.md`:** playable transport mission from the shuttle's cockpit: missions as data, departure checklist, mission computer on the navigation glass (page, route scope, pad plan), one route rule for every body, automatic approach onto the pad; CPU checks; Windows build and in-flight review pending.
+- [Gameplay](spec-gameplay.md) covers authored programmes, crew sequences and the playable **La relève** route.
+- [Gameplay and agent design](recherche-gameplay-agent.md) records the source review, the runtime boundary and memory ownership.
+- [Transport missions](spec-mission-transport.md) covers the V9 checklist, navigation glass, guidance, landing and ramp checks.
 - **`spec-vaisseau.md`:** default fighter, model selection, cockpit, independent flight/free-camera controls and canopy weather; history in `log/spec-vaisseau-historique.md`.
 - **`recherche-vaisseau-navigateur.md`:** Trimaxion references, smooth editable v2 exterior and provenance of the selectable runtime derivative.
 - **`recherche-eau-verriere.md`:** water on the canopy glass, drops, rivulets and film in flight; state of the art; simulated drops and trails implemented, awaiting in-flight review.

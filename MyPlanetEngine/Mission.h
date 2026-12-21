@@ -22,6 +22,8 @@ struct Site {
     double heading;                       // the parked nose, degrees east of north
     bool cityPark;                        // the city bank's parking anchor gives the exact pose when it is loaded
     bool air;                             // the passengers walk to the ramp: open air, or a pressurised dome
+    double deckRadius = 0;                // known deck in metres, zero for an unmarked landing zone
+    int deckIndex = -1;                   // physical deck in the loaded bank, independent of parked ships
 };
 struct Definition {
     const wchar_t* id;    // the route token: mission=<id>
@@ -31,8 +33,8 @@ struct Definition {
 };
 // Two pads of the banks (tools/city/lunar_spaceport.py, the hill city's parking anchor): the missions' data, never
 // conditions. A route row replaces either one (D3DAppTests.cpp: depart=, vers=). On the Moon the nose faces Exolune.
-constexpr Site LunarPad = {"AIRE 1", 0, -50.266596, -69.153419, 0, 16, false, false};
-constexpr Site HillPad = {"AIRE 43", -1, -11.003365, 63.679099, 561.0, 45, true, true};
+constexpr Site LunarPad = {"AIRE 1", 0, -50.266596, -69.153419, 0, 16, false, false, 12.4, 1};
+constexpr Site HillPad = {"AIRE 43", -1, -11.003365, 63.679099, 561.0, 45, true, true, 14};
 constexpr Definition Catalogue[] = {
     {L"premier_vol", L"first_run", "PREMIER VOL", LunarPad, HillPad},
     {L"retour_lune", L"moon_return", "RETOUR LUNE", HillPad, LunarPad},
@@ -84,7 +86,8 @@ constexpr double PlanReach = 5000;      // the pad plan takes over within this g
 constexpr double PlanCeiling = 4000;    // ...and under this height above the pad (m), where the automatic landing answers
 constexpr double CaptureReach = 400;    // the automatic approach centres on the pad from this ground distance (m)...
 constexpr double CaptureSpeed = 300;    // ...and under this speed (m/s): the automatic landing refuses 1 200 km/h
-constexpr double ArrivalRadius = 45;    // a touchdown this close to the pad's centre (m) ends the flight
+constexpr double ArrivalRadius = 45;    // tolerance (m) for an unmarked landing zone
+constexpr double BoardingRadius = 8;    // keep the cast at its assigned stand, within one V9 footprint of PARK
 constexpr double StopSeconds = 1.6;     // the transport's brake sheds three quarters of its speed a second
                                         // (FlightDynamics.h): its stopping distance is this many seconds of travel
 constexpr double ArcTurn = .05;         // around a body, the speed that turns the course .05 rad/s is advised
@@ -239,14 +242,31 @@ struct Inputs {
     double dt = 0;
     bool seated = false;   // the player is at the controls
     bool grounded = false; // the gear carries the ship: parked, or closing before its lift
+    bool parked = false;   // locked down on extended gear, outside the take-off sequence
+    int body = -2;         // body under the shuttle, independent of the camera
+    double gearDepth = 0;  // height of the shuttle origin over its support plane (m)
     bool lifting = false;  // the automatic take-off climbs to its hover
     double hatch = 0;      // the ramp: 0 closed, 1 open
     bool cast = false;     // a boarding sequence is loaded
     bool boarded = false;  // it has run to its end
-    uint32_t aboard = 0, seats = 0;
+    uint32_t aboard = 0, seats = 0; // Passengers only. The vehicle supplies capacity for a simulated boarding.
     bool landable = true;  // the automatic landing would take its command now
     Vec3d ship = {}, velocity = {}, forward = {0, 0, 1}, right = {1, 0, 0};
     Place origin, destination;
+
+    bool Settled() const { return parked && grounded && !lifting && Length(velocity) < .14; }
+    double Offset(const Place& pad) const {
+        const Vec3d delta = ship - pad.point;
+        return Length(delta - pad.up * Dot(delta, pad.up));
+    }
+    bool AtPad(const Place& pad, double deckRadius) const {
+        // The tangent projection alone also hits the antipode. A surveyed deck additionally
+        // rules out stacked surfaces. Allow a metre for sloped gear and deck grading.
+        if (!Settled() || body != pad.body || !(Dot(ship - pad.centre, pad.up) > 0)) return false;
+        if (deckRadius <= 0) return Offset(pad) <= ArrivalRadius;
+        const double gap = Dot(ship - pad.point, pad.up) - gearDepth;
+        return std::abs(gap) <= 1 && Offset(pad) <= deckRadius;
+    }
 };
 // What a frame changed, for one-shot sounds and notices.
 enum Event : uint32_t {
@@ -265,17 +285,19 @@ struct State {
     double refused = 0;      // a refused command's flash, 1 to 0
     double clock = 0;        // the flight's time (s), from leaving the pad to the touchdown
     double offset = 0;       // the touchdown's distance from the pad's centre (m)
+    double deckRadius = 0;   // destination's physical deck, if known
     double range = -1, closing = 0; // the last distance to the pad (m) and its smoothed rate (m/s): moons move
     uint32_t aboard = 0, seats = 0;
-    bool grounded = false;   // the last frame's, to see a touchdown
+    bool grounded = false;   // last frame's stable contact, to see a touchdown
     Guide guide;
 
     bool Active() const { return phase != Phase::Inactive; }
     void Stop() { *this = {}; }
     // Armed on the pad, the mission starts at its checklist. Armed in flight, it starts en route, screens on.
-    void Start(const Definition& mission, bool airborne) {
+    void Start(const Definition& mission, bool airborne, bool customDestination = false) {
         *this = {};
         definition = &mission;
+        deckRadius = customDestination ? 0 : mission.destination.deckRadius;
         phase = airborne ? Phase::Enroute : Phase::Departure;
         if (airborne) {
             wake = 1;
@@ -303,8 +325,8 @@ struct State {
         }
     }
     // The ramp closes once everyone is aboard. It may always open again: the steps after it then start over.
-    bool MayMoveHatch(bool closing) {
-        if (phase != Phase::Departure || !closing || Current() >= Step::Hatch) return true;
+    bool MayMoveHatch(bool closingRamp) {
+        if (phase != Phase::Departure || !closingRamp || Current() >= Step::Hatch) return true;
         Refuse();
         return false;
     }
@@ -328,7 +350,7 @@ struct State {
             for (double* timer : {&cabin, &engines, &clearance})
                 if (in.hatch > .02) *timer = -1;
                 else if (*timer >= 0) *timer += dt;
-            seats = in.cast ? in.seats : 9;
+            seats = in.seats;
             aboard = !called ? 0 : in.cast ? in.aboard : std::min(seats, uint32_t(standIn / StandInBoarding * seats));
             const bool away = !in.grounded && !in.lifting &&
                 (Dot(in.ship - in.origin.point, in.origin.up) > 30 || Length(in.ship - in.origin.point) > 60);
@@ -350,6 +372,14 @@ struct State {
                 events |= Departed;
             }
         }
+        const bool atDestination = definition->destination.body == in.destination.body && in.AtPad(in.destination, deckRadius);
+        // A touchdown is provisional until the ramp is walkable. Restore navigation on
+        // departure, including a take-off command while the gear still carries the ship.
+        if (phase == Phase::Arrived && !atDestination) {
+            phase = Phase::Enroute;
+            range = -1;
+            closing = offset = 0;
+        }
         if (phase == Phase::Enroute) {
             clock += dt;
             guide = Route(world, in.destination, in.ship, in.velocity, in.forward, in.right);
@@ -357,16 +387,14 @@ struct State {
             range = guide.distance;
             guide.timeToGo = closing > .5 ? guide.distance / closing : -1;
             guide.capture = guide.capture && in.landable;
-            const Vec3d from = in.ship - in.destination.point;
-            const double aside = Length(from - in.destination.up * Dot(from, in.destination.up));
-            if (in.grounded && aside <= ArrivalRadius) {
+            if (atDestination) {
                 phase = Phase::Arrived;
-                offset = aside;
+                offset = in.Offset(in.destination);
                 events |= Landed;
-            } else if (in.grounded && !grounded) events |= Missed;
+            } else if (in.Settled() && !grounded) events |= Missed;
         }
-        grounded = in.grounded;
-        if (phase == Phase::Arrived && in.hatch >= .96) {
+        grounded = in.Settled();
+        if (phase == Phase::Arrived && in.hatch >= 1) {
             phase = Phase::Complete;
             events |= Completed;
         }

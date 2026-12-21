@@ -97,7 +97,7 @@
 - The [particle shader](../MyPlanetEngine/ShipEntryParticleVertex.hlsl) sheds small grains from exposed shoulders and from the compressed gas. The hull, cockpit posts and wings occlude them. The volume and particles skip their draw calls when cold.
 - [The audio manifest](../assets/audio/immersion/bank.ini) identifies the seven production takes, source hashes, prompts, channel layouts and nominal gains. The [PCM receipt](../assets/audio/immersion/cooked.json) identifies the exact cooked sounds. The local bank totals 7,761,498 bytes.
 - [The runtime mixer](../MyPlanetEngine/WorldAudio.cpp) maps flight and habitat signals onto the layers. The procedural Navigator resonance, ground material contacts and wildlife keep their own identities. [Audio design and verification](recherche-son.md)
-- Enter or the radio button plays the French relay response over the cockpit or helmet receiver. The mix briefly ducks under the voice. Airflow, foliage and entry noise need their respective physical source. The sealed receiver and breathing work on the moons.
+- Enter plays the French relay response over the cockpit or helmet receiver. The mix briefly ducks under the voice. Airflow, foliage and entry noise need their respective physical source. The sealed receiver and breathing work on the moons.
 
 ## Weather, sightlines and perceived speed
 

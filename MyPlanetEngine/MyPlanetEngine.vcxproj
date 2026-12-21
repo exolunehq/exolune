@@ -91,6 +91,7 @@
     <ClCompile Include="D3DAppCine.cpp" />
     <ClCompile Include="D3DAppContact.cpp" />
     <ClCompile Include="D3DAppMission.cpp" />
+    <ClCompile Include="D3DAppStory.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
     <!-- The cockpit bridge and its JSON replies are UTF-8 on every Windows locale. -->
     <ClCompile Include="D3DAppRecall.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
     <ClCompile Include="D3DAppComputer.cpp">
@@ -104,7 +105,7 @@
     </ClCompile>
     <ClCompile Include="FlightComputer.cpp" />
     <ClCompile Include="D3DAppShip.cpp" />
-    <ClCompile Include="D3DAppTransportPanel.cpp" />
+    <ClCompile Include="D3DAppTransportPanel.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
     <ClCompile Include="D3DAppWalk.cpp" />
     <ClCompile Include="D3DAppCabin.cpp" />
     <ClCompile Include="D3DAppWeather.cpp" />
@@ -253,6 +254,8 @@
     <None Include="RoverPanel.hlsli" />
     <None Include="TerrainCityShadow.hlsli" />
     <ClInclude Include="City.h" />
+    <ClInclude Include="LandingDeck.h" />
+    <ClInclude Include="GameControls.h" />
     <ClInclude Include="CityFurniture.inl" />
     <ClInclude Include="Characters.h" />
     <ClInclude Include="CharactersInternal.h" />
@@ -269,6 +272,7 @@
     <ClInclude Include="EmVfx.h" />
     <ClInclude Include="Gameplay.h" />
     <ClInclude Include="Mission.h" />
+    <ClInclude Include="..\gameplay\Story.h" />
     <ClInclude Include="FlightComputer.h" />
     <ClInclude Include="FlightComputerGuidance.h" />
     <ClInclude Include="TransportEquipment.h" />

@@ -927,7 +927,7 @@ void D3DApp::UpdateWeaponState(float dt) {
         && !mTransfer.active && mCine.empty();
     if (!walkAllowed) {
         in.forceHolsterNow = true;
-    } else if (mTransportMenu || mComputerOpen) {
+    } else if (mPauseOpen || mComputerOpen) {
         if (mWeaponState.IsEquipped()) in.requestHolster = true;
     } else {
         in.toggleEquip = mWeaponToggleQueued;

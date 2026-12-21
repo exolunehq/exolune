@@ -21,5 +21,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Mission checks did not compile.' }
         & (Join-Path $out 'mission_checks.exe') @args
         if ($LASTEXITCODE -ne 0) { throw 'Mission checks failed.' }
+        & $compiler /nologo /std:c++14 /EHsc /utf-8 /O2 (Join-Path $PSScriptRoot 'story_checks.cpp')
+        if ($LASTEXITCODE -ne 0) { throw 'Story checks did not compile.' }
+        Push-Location $repo
+        try {
+            & (Join-Path $out 'story_checks.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Story checks failed.' }
+        } finally { Pop-Location }
     } finally { Pop-Location }
 } finally { $env:INCLUDE,$env:LIB = $oldInclude,$oldLib }

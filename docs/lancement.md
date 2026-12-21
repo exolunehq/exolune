@@ -1,12 +1,22 @@
 # Launch the app
 
+**La relève**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours tools\tests\2026-12-21-releve.txt -DepartTest 1 -ModeleVaisseau navette -Camera cockpit
+```
+
+- Start with `-DepartTest 2` to resume. F1 starts a fresh morning and replaces the checkpoint.
+- Open the watch with Insert. Click a response or type its number with an empty input. Hold End to talk. Escape returns to movement.
+- Follow [the review route](spec-gameplay.md#la-releve) for the crew, passenger and landing.
+
 **Frame rate and V9 flight checks**
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours tools\tests\2026-12-20-performances.txt -DepartTest 1 -Camera cockpit -ModeleVaisseau navette
 ```
 
-- Full screen shows the last half-second of frame intervals at the top right. Shift+I toggles the counter independently of I. Use Alt+Enter to inspect the window title and its GPU timings.
+- The top-right counter averages half a second of frame intervals in both window modes. Shift+I toggles it. Alt+Enter switches window modes.
 - Start at F1 on berth 43. Turn the head, check cockpit edges and watch the moving shadows. F2 looks at the parked ship from the quay. F3 starts on the square.
 - F4 and F5 fly towards the terminal and over the city. Watch building transitions, glass, tree silhouettes and moving shadows. Use X to brake.
 - F6 faces tropical forest. F7 follows the foothills. F8 faces along the beach. F9 looks out to sea.
@@ -82,6 +92,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours to
 
 ## Game banks
 
+**Moon 1 station.** The [district route](../tools/tests/2026-12-21-quartiers-lunaires.txt) opens on the three boarding gates. F2 shows the whole site. F11 approaches the first assigned berth. F12 starts Premier vol in the V9. Use Backspace to return to the independent camera before selecting another aerial view.
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours tools\tests\2026-12-21-quartiers-lunaires.txt -DepartTest 1 -ModeleVaisseau navette -Camera libre
+~~~
+
 **Cooked banks are hosted on Cloudflare R2; Git holds only their manifest, `assets/banques.json`.** Each entry gives the file, its SHA-256 and its destination.
 
 - **Download:** `tools/lance.ps1` runs `tools/banques.ps1`, which fetches and verifies every missing bank. Run it directly in a new worktree.
@@ -121,7 +137,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/lance.ps1 -Parcours to
 
 - Run `tools/jouer_navette.cmd` to start parked on the coastal plain. P opens the in-game flight controls and pauses piloting. P or Escape resumes.
 - In atmosphere the wheel holds its setting. The main plumes stay lit at cruise speed and reach full output at notch 25 of 30. Tap Up to leave the lever at full power.
-- In wing-borne flight the outer wing panels roll and pitch the shuttle. The split rudder yaws it. Space and Ctrl pitch up and down. The lateral keys steer into the turn. P shows which controls carry the load. F1 starts a coastal flight and F5 a valley flight.
+- In wing-borne flight the outer wing panels roll and pitch the shuttle. The split rudder yaws it. Space and Ctrl pitch up and down. The lateral keys steer into the turn. F1 starts a coastal flight and F5 a valley flight.
 - Roll the wheel down to zero or tap Down or X to brake to a powered hover. The retro jets slow the shuttle, then the main grilles turn down and the ventral jets stabilize it. Space and Ctrl change height. Release to hold position. Advance the wheel to fly on.
 - In vacuum, zero allows an inertial coast. Up gives full thrust while held. Hold X or Down to stop. With the gear down below 120 m, Space and Ctrl also control manual landing on the Moon.
 - L initiates automatic landing below 5 km and 1,200 km/h ground speed. The shuttle levels, brakes, deploys the gear and descends. It searches nearby when the surface is wet or too steep. L returns control in flight.
@@ -353,11 +369,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/cine/rendre.ps1 -Parco
 - **Fixed altitude** carries the arrows or WASD/ZQSD around the body at constant radius. Page Up/Down changes altitude in both horizon-aligned modes.
 - **Free flight** uses the same movement keys along the camera's own axes. Shift + Left/Right rolls.
 - **The wheel** selects the detached camera's speed at any altitude. All three modes start from the same 100 m/s setting. The title shows the selected speed. [Flight review](../tools/tests/2026-11-22-vitesse-camera.txt)
-- **J / Marcher button:** instant ground placement; J again returns to the saved ship. Hold Alt or toggle M to click the upper-left buttons.
-- **Walking:** WASD/ZQSD or arrows; Shift runs, Ctrl crouches, Space jumps, H toggles bob. Y / Son button mutes audio.
+- **J** is a debug shortcut for instant ground placement and return to the saved ship.
+- **Walking** uses WASD/ZQSD or arrows. Shift runs, Ctrl crouches, Space jumps and H toggles bob. Y mutes audio.
 - **Walking route:** `tools/tests/2026-11-02-marche-main.txt`; an optional `marche` pose token places a test on current terrain.
 - **Audio:** default on; optional `MYPLANETENGINE_AUDIO="master footsteps ambience ship"`, gains in [0,1], or `[Audio] Volumes` in the local profile; `spec-marche-ambiances.md`.
-- **I:** camera coordinates in screenshots; enabled in interactive views and disabled in automated output by default. `MYPLANETENGINE_COORDINATES=1` includes them in a capture.
+- **I** toggles the diagnostic coordinate readout. It starts hidden. `MYPLANETENGINE_COORDINATES=1` explicitly includes it in a capture.
 
 - **H:** tree impostor-to-mesh fade, enabled by default; disabled, each tree switches abruptly.
 - **T:** temporal antialiasing.
@@ -366,4 +382,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/cine/rendre.ps1 -Parco
 - **N:** clouds on or off. **C:** cloud quality, Eco or Reference. **B:** ground view under the cloud silhouette.
 - **F:** wireframe. **R:** flat shading. **G:** terrain mesh stops following the camera.
 - **K and L,** or **− and +:** finer or coarser terrain mesh, for testing.
-- **F1 to F12:** route tests. **Esc:** windowed mode, then close.
+- **F1 to F12** select review locations during play.
+- **Escape** closes the current conversation or toggles pause. The [controls](../MyPlanetEngine/GameControls.h) open on the current activity. Select a page by clicking its title, scrolling or using the left and right arrows. Tab selects Resume, the FPS switch or Quit. Enter confirms. Escape cancels the quit prompt.
+- **HUD review** uses [this route](../tools/tests/2026-12-21-hud.txt) with the V9 in cockpit view. The opening announcement uses a temporary scenario with no checkpoint writes.

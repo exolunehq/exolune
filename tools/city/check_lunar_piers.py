@@ -21,7 +21,8 @@ def checks(layout):
     pads = sites("lunar_landing_pad")
     if len(pads) != 3:
         raise ValueError("Expected the three-pad lunar port")
-    tubes = [s for s in sites("lunar_tube") if abs(s["yaw"] - pads[0]["yaw"]) < .01]
+    tubes = [s for s in sites("lunar_tube")
+             if s.get("district") != "campus" and abs(s["yaw"] - pads[0]["yaw"]) < .01]
     hub = tubes[1]["position"]
     pitch = math.dist(tubes[0]["position"], hub)
     half = pitch / 2
@@ -34,7 +35,19 @@ def checks(layout):
         # Independent witnesses in the released bank. The east route
         # passes outside the cargo gantry and back in front of the pad.
         way = [(hx, -90, base + .64), (hx, hy, base + .76)]
-        if abs(px - hx) > .05:
+        gates = layout.get("concourse", {}).get("gates")
+        if gates:
+            nodes = gates[i]
+            if layout["instances"][nodes[-1]] != pad:
+                raise ValueError(f"Gate {i} ends on another deck")
+            entry = [layout["instances"][j]["position"] for j in nodes[:-1]]
+            way = [(hx, -90, base + .64)]
+            if i:
+                # Walk from the transverse terminal gallery to the correct
+                # socket before following the splayed arm towards the pad.
+                way.append((hx, -90, base + .76))
+            way.extend((x, y, z + .76) for x, y, z in entry)
+        elif abs(px - hx) > .05:
             side = math.copysign(1, px - hx)
             lane = px if side < 0 else px + pitch
             way += [(hx + side * half, hy, base + .76),
@@ -44,14 +57,15 @@ def checks(layout):
                 turn = lock + 4 * pitch
                 way += [(lane, turn, top + .76), (px, turn, top + .76)]
             way.append((px, way[-1][1] - half, top + .76))
-        way.append((px, lock, pz + .76))
+        c, s = math.cos(pad["yaw"]), math.sin(pad["yaw"])
+        way.append((px + c*19.49, py + s*19.49, pz + .76))
 
         axis = []
         for a, b in zip(way, way[1:]):
             n = math.ceil(math.dist(a, b) / 5)
             for k in range(n):
                 x, y, z = (u + (v-u)*k/n for u, v in zip(a, b))
-                axis.append((y - py, px - x, z - pz))
+                axis.append((c*(x-px)+s*(y-py), c*(y-py)-s*(x-px), z - pz))
         add("SITE lunar_landing_pad")
         add("BARRIERS 3")
         add("drum -11 0 2.482 -17 0 2.482")

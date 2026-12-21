@@ -2,6 +2,31 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-21 · Lunar districts · baseline `piste/quartiers-lunaires-2026-12-21-base`**
+
+- [Site D](spec-ville-procedurale.md#lunar-spaceport) retains the Moon 1 terrain export and the 19-model library. The station expands from 8 to 48 connected buildings. Its 107 residential links cover 1,847 m between module centres.
+- Use 8 bends and 13 tees on the residential loop and branches. Add two more of each on the departure side. The three deck centres sit 68–81 m from the terminal. The former remote decks were 301 and 292 m away. Reorient hinges and consoles with their decks.
+- Resolve Aire 1 by the loaded deck index. Preserve explicit mission overrides. Move two service rovers and four loading gantries beside the new apron. Retain the two passenger rover starts.
+- Publish `spatioport-75f4fde14080.tar` through the [bank manifest](../assets/banques.json). The [flight route](../tools/tests/2026-12-21-quartiers-lunaires.txt) uses the new default. The prior bank was `spatioport-f5a4378d9436.tar`. No benchmark was run.
+
+**2026-12-21 · HUD and pause menu · baseline `piste/hud-2026-12-21-base`**
+
+- Hide screenshot coordinates by default. Keep I and the explicit capture override. Show FPS in both window modes with a half-second sample.
+- Retire fixed action rectangles, notices and transport strips during play. Use Escape for the shared controls menu and Insert for the companion transcript.
+- Display [voice activity](spec-ordinateur-bord.md) from the local audio path. No changes to the hosted agent, terrain or assets.
+- [Review at home, at the port, in flight and on the moon](../tools/tests/2026-12-21-hud.txt). This work shares the uncommitted mission changes below.
+
+**2026-12-21 · La relève · baseline `piste/mission-releve-2026-12-21-base`**
+
+- Add an opt-in [morning route](spec-gameplay.md#la-releve) at home with a local spoken offer, a versioned checkpoint and a V9 crew flight. Standard launches keep their current controls.
+- Bind the departure to the live V9 and boarding cast. Use surveyed deck radii, stable contact and the fully deployed ramp for delivery. Unmarked destinations retain the previous radius.
+- Separate the [authored workflow](../gameplay/stories/releve.story) from the renderer, transport and voice providers. Keep guidance behind a separate order.
+- Deploy the 25-tool contract to the shared LiveKit agent as `xm9mHiXnLYyj`. Its previous revision was `c8Rz6dxJpDCv`. The real French test covered the briefing, deferral and acceptance on foot.
+- Use a normal free-flight route to omit the programme.
+- A [continuous voice run](spec-gameplay.md#continuous-voice-test) exposed a 2.49 m gap between the centre of lunar pad 1 and the grade beneath it. Derive [ship support](geometrie.md) from each walkable lunar pad. Keep the terrain, meshes and exposure settings unchanged.
+- Light the cockpit with the host body's sun and reflected light. The old atmospheric fill washed out the panel on the night side of the moon.
+- Exclude the pilot from the passenger count. Preserve the active guidance indication in the exterior view. Accept the French transcription variant “enmène” under the same consent checks.
+
 **2026-12-20 · Cockpit, chase and parked V9 · baseline `piste/perf-vol-v9-2026-12-20-base`**
 
 - Return to an exact mesh as soon as the existing anchor tests pass after paired terrain rebuilds.

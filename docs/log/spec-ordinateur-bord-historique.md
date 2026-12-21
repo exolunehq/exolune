@@ -1,5 +1,10 @@
 # Previous navigation behaviour
 
+**Before daily programmes, 2026-12-21**
+
+- The cockpit had 23 tools. Mission offers and physical progress had no shared dialogue contract.
+- During native review, rapid scene changes interrupted announcements. The Python audio process exited once. The previous cancellation path called abort while a device operation could still be pending. [Current playback](../spec-ordinateur-bord.md#daily-programme) serialises those calls.
+
 **Before autonomous recall, 2026-12-20**
 
 - A successful V9 call placed the hull at the destination with its stair open in the same frame. The response described a parked shuttle immediately.

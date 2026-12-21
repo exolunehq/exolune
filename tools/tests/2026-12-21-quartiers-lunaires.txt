@@ -1,0 +1,13 @@
+# Site D, Moon 1. Use -ModeleVaisseau navette -Camera libre -DepartTest 1.
+Les trois aires · Vue du terminal | 181 -50.2620250 -69.1504717 56 0 lune1 | -59.7664 51.5299
+Site D · Plan d'ensemble, nord a gauche | 475 -50.25227166 -69.15167726 89.9 90 lune1 | -59.7664 51.5299
+Les serres · Vue du nord-ouest | 192 -50.2423720 -69.1674064 23.2 134 lune1 | -59.7664 51.5299
+La cour · Serres et habitat | 113.000 -50.25618686 -69.15142782 31.00 -3.00 lune1 | -59.7664 51.5299
+Aile ouest · Face aux biodomes | 44.000 -50.25360846 -69.16586533 12.00 71.00 lune1 | -59.7664 51.5299
+Quartier solaire · Lumiere rasante | 68.000 -50.24246717 -69.14500913 16.00 -145.00 lune1 | 11.4422 -3.3753
+Galerie ouest · Bifurcation vers les logements | 2.430 -50.25349765 -69.15737470 2.00 0.00 lune1 | -59.7664 51.5299
+Marche · Sortie du terminal au pied de la boucle | 0.000 -50.25670883 -69.15041409 0.00 0.00 lune1 marche | -59.7664 51.5299
+Fret · La cour des ateliers | 49.000 -50.26178929 -69.15690416 26.00 10.00 lune1 | -59.7664 51.5299
+Tour de controle · Arrivee de nuit | 61.000 -50.26248863 -69.14306180 18.00 -41.00 lune1 | 56.7 80.4
+Quais · Descente vers la premiere aire | 55.000 -50.26299879 -69.15349181 18.00 0.00 lune1 | -59.7664 51.5299
+Aire 1 · Mission Premier vol, a bord | 0 -50.2588820 -69.1534923 0 16 lune1 mission=premier_vol cockpit | -59.7664 51.5299

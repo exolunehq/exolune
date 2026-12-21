@@ -2,6 +2,40 @@
 
 **This specification defines the foundational pattern for Exolune gameplay mechanics and scripted character sequences.** It separates pure gameplay state from rendering, skinning and review tools.
 
+## La releve
+
+**La relève** is the first authored [daily programme](../gameplay/stories/releve.story). Start with [the launcher](lancement.md#launch-the-app). Use a V9 with the city, character and lunar banks installed.
+
+| Key | Start | Check |
+| --- | --- | --- |
+| F1 | A new morning at home | Listen, ask about the day, then defer, decline or accept. The player stays on foot. This replaces the previous checkpoint. |
+| F2 | Last safe checkpoint | Keep a deferred offer, an accepted job or the ending. A flight in progress resumes at home with the job accepted and the V9 at the quay. |
+| F3 | Foot of the stairs | Walk up the ramp, open the cabin door and take the pilot seat with E. |
+| F4 | Seat at pad 43 | Call the crew with 7. Follow [the cockpit checklist](spec-mission-transport.md#departure-checklist) or explicitly request automatic flight and landing. |
+| F5 | Passenger request | Take a moment and face Exolune for two seconds. Repeat and continue instead. Either path permits landing. |
+| F6 | Lunar approach | Guide the ship to pad 1 and deploy the ramp with 5. Leaving the pad early cancels arrival. |
+| F7 | Free flight | Confirm normal controls without a programme. |
+
+- Insert opens the console. Click a response or type its number with the input empty. Escape closes it. Hold End for voice.
+- F3 through F7 leave the checkpoint untouched. Use F1 for a continuous playthrough. F3 and F4 load an accepted offer and use the same live seat checks as F1.
+- The player may ignore the passenger. The system never turns the ship to satisfy her request.
+
+**Authoring and memory**
+
+- [Design notes](recherche-gameplay-agent.md) describe the engine and companion boundary.
+- Edit the UTF-8 `.story` file. Reload the route to read changes without a build. Each scene supplies `notice`, `say` and `goal`. Add up to three `choice <id> <target> <label>` rows and any `on <fact> <target>` rows. Mark a final scene with `end`.
+- Use `resume <safe scene>` when entering a scene requires a staged world. Bump `version` when saved stages change meaning. The checkpoint contains only the story ID, version and safe scene. Invalid saves return to the opening.
+- [Story.h](../gameplay/Story.h) validates the graph and applies facts or versioned decisions. [D3DAppStory.cpp](../MyPlanetEngine/D3DAppStory.cpp) provides the supported vocabulary, actual observations, announcements and storage. New physical capabilities require a new adapter binding.
+- `programme=<id>` starts a day. `reprendre=<id>` reads its checkpoint. `scene=<id>` selects a non-saving review scene. The test row provides world placement independently of the scenario.
+- Run [check_mission.ps1](../tools/tests/check_mission.ps1) to exercise the transport and [shipped graph](../tools/tests/story_checks.cpp) under C++14. The cockpit runtime can run [check_day_livekit.py](../tools/tests/check_day_livekit.py) with `--offline --review` to verify the native route through touchdown.
+
+### Continuous voice test
+
+- Build Release x64. Close other game instances. Run [check_day_continuous.py](../tools/tests/check_day_continuous.py) with the cockpit Python runtime and `--url wss://<project>` on a configured machine. This consumes LiveKit inference. Keep the game in the foreground for mouse and keyboard input.
+- The test starts a new day in a temporary profile. Windows speech synthesis supplies the French microphone track. The test checks the returned transcript, audio and game actions.
+- Follow the house stairs and public paths to the V9 using normal controls. Open the cabin, sit down and request a flight and landing by voice. Accept the passenger's request and turn the camera to Exolune during guidance.
+- Require eight passengers, continuous automatic flight, contact on the surveyed deck and full ramp extension. Only the initial row loads. The review coordinates belong to this test fixture.
+
 ## State and rendering separation
 
 - **Pure C++ state modules:** game rules, state machines and preconditions live in zero-D3D12 headers (`TransportEquipment.h`, `WalkController.h`, `Gameplay.h`, `Mission.h`).
@@ -25,5 +59,5 @@
 ## Generic launch integration
 
 - **Profile configuration:** `MyPlanetEngine.ini` accepts an optional `[Monde]` section (`Ville`, `Personnages`, `Vaisseau`, `Camera`) applied by [Settings.cpp](../MyPlanetEngine/Settings.cpp) without overriding explicit environment variables.
-- **Automatic discovery:** when no environment override is given, [D3DApp.cpp](../MyPlanetEngine/D3DApp.cpp) searches `assets\city\scene.bin` (or shared sibling `ville\scene.bin`) and `assets\characters\characters.bin` (or shared sibling `personnages\characters.bin`) via `FindAbove`.
+- **Automatic discovery.** [D3DApp.cpp](../MyPlanetEngine/D3DApp.cpp) searches `assets\banks\ville\scene.bin` and `assets\banks\personnages\characters.bin`, with shared `ville` and `personnages` fallbacks.
 - **Priority:** explicit `-Ville` / `-Personnages` launcher arguments and `MYPLANETENGINE_CITY_ASSETS` / `MYPLANETENGINE_CHARACTER_ASSETS` always override automatic discovery.

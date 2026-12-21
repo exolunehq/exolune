@@ -365,6 +365,50 @@ def local_to_world(inst: dict, lx: float, ly: float, lz: float) -> tuple[float, 
     return (x + lx * c - ly * s, y + lx * s + ly * c, z + lz)
 
 
+def _concourse(layout: dict) -> tuple[list[dict], set[int]]:
+    """Resolve scene indices before the runtime splits tees and bends from straight tubes."""
+    instances = layout["instances"]
+    campus = {i for i, p in enumerate(instances) if p.get("district") == "campus"}
+    network = layout.get("concourse", {})
+    routes = network.get("routes", [])
+    joints = set()
+    for joint in network.get("joints", []):
+        i = joint["index"]
+        if (type(i) is not int or not 0 <= i < len(instances)
+                or instances[i]["id"] != "lunar_tube" or i in joints
+                or joint["kind"] not in ("tee", "bend") or not math.isfinite(joint["angle"])):
+            raise ValueError(f"Invalid concourse joint: {joint}")
+        joints.add(i)
+
+    names = set()
+    neighbours: dict[int, set[int]] = {}
+    for route in routes:
+        name, nodes = route["name"], route["nodes"]
+        if not name or not name.isascii() or not name.isprintable() or name in names:
+            raise ValueError(f"Invalid or duplicate concourse route name: {name!r}")
+        names.add(name)
+        if len(nodes) < 2 or any(type(i) is not int or not 0 <= i < len(instances) for i in nodes):
+            raise ValueError(f"{name}: invalid concourse scene indices {nodes}")
+        for a, b in zip(nodes, nodes[1:]):
+            if a == b:
+                raise ValueError(f"{name}: zero length link at instance {a}")
+            neighbours.setdefault(a, set()).add(b)
+            neighbours.setdefault(b, set()).add(a)
+    missing = campus.difference(neighbours)
+    if missing:
+        raise ValueError(f"Campus instances without a walking route: {sorted(missing)}")
+    # Reachability is independent of route order. A detached loop is not a connection.
+    reached = set(neighbours).difference(campus)
+    pending = list(reached)
+    while pending:
+        for i in neighbours[pending.pop()] - reached:
+            reached.add(i)
+            pending.append(i)
+    if campus - reached:
+        raise ValueError(f"Campus disconnected from the original street: {sorted(campus - reached)}")
+    return routes, joints
+
+
 def audit_lunar_bank(bank: Path, reduced: bool = False) -> dict:
     """Strictly verify all models, 5 LODs, bounds, collar continuity, shuttle seating, ground level, doors & textures."""
     ctx = LunarBankContext(bank)
@@ -465,8 +509,10 @@ def audit_lunar_bank(bank: Path, reduced: bool = False) -> dict:
                     errors.append(f"domes.json[{di}]: radius {dm.get('radius')} != {DOME_RADIUS_M}")
                 if abs(float(dm.get("foot_above_deck", DOME_FOOT_ABOVE_DECK_M)) - DOME_FOOT_ABOVE_DECK_M) > 0.02:
                     errors.append(f"domes.json[{di}]: foot_above_deck {dm.get('foot_above_deck')} != {DOME_FOOT_ABOVE_DECK_M}")
-                if abs(float(dm.get("axis_deg", 0)) - DOME_AXIS_DEG) > 0.1:
-                    errors.append(f"domes.json[{di}]: axis_deg {dm.get('axis_deg')} != {DOME_AXIS_DEG}")
+                yaw = math.degrees(pd["yaw"])
+                if (abs(float(dm.get("axis_deg", 0)) - (DOME_AXIS_DEG + yaw - 90)) > 0.1 or
+                        abs(float(dm.get("pad_yaw_deg", 90)) - yaw) > 0.1):
+                    errors.append(f"domes.json[{di}]: hinge or console does not follow deck yaw {yaw}")
                 if int(dm.get("initial_open", -1)) not in (0, 1):
                     errors.append(f"domes.json[{di}]: initial_open must be 0 or 1, got {dm.get('initial_open')}")
 
@@ -515,12 +561,23 @@ def audit_lunar_bank(bank: Path, reduced: bool = False) -> dict:
             "source_sha256": m["source_sha256"],
         }
 
-    # 5. Exact collar continuity across the E-W pressurized street AND South Covered Boarding Pier -> Pad 0
+    try:
+        routes, joints = _concourse(layout)
+        report["concourse"] = {
+            "routes": [r["name"] for r in routes],
+            "links": sum(len(r["nodes"]) - 1 for r in routes),
+            "junctions": len(joints),
+        }
+    except ValueError as exc:
+        errors.append(str(exc))
+
+    # 5. Only the original street and pier follow the two fixed compass axes.
+    original = [p for p in layout["instances"] if p.get("district") != "campus"]
     street_blds = sorted(
-        [p for p in layout["instances"] if p["id"] in COLLAR],
+        [p for p in original if p["id"] in COLLAR],
         key=lambda p: p["position"][0],
     )
-    all_tubes = [p for p in layout["instances"] if p["id"] == "lunar_tube"]
+    all_tubes = [p for p in original if p["id"] == "lunar_tube"]
     ew_tubes = sorted([t for t in all_tubes if abs(float(t["yaw"])) < 0.2], key=lambda p: p["position"][0])
     ns_tubes = sorted([t for t in all_tubes if abs(abs(float(t["yaw"])) - math.pi / 2.0) < 0.2], key=lambda p: -p["position"][1])
     if street_blds and ew_tubes and "lunar_tube" in by_id:
@@ -583,8 +640,21 @@ def audit_lunar_bank(bank: Path, reduced: bool = False) -> dict:
             pier_x_exp = term["position"][0] + TERMINAL_SOUTH_COLLAR_X
             pad0 = min(pads, key=lambda p: math.hypot(p["position"][0] - pier_x_exp, p["position"][1] - (term["position"][1] - 95.0)))
             plo_p, phi_p = by_id["lunar_landing_pad"]["bounds_z_up"]
-            if len(ns_tubes) != SOUTH_PIER_TUBES:
-                errors.append(f"Expected {SOUTH_PIER_TUBES} South Boarding Pier tubes, got {len(ns_tubes)}")
+            gates = layout.get("concourse", {}).get("gates")
+            expected = len(gates[0]) - 1 if gates else SOUTH_PIER_TUBES
+            if len(ns_tubes) != expected:
+                errors.append(f"Expected {expected} South Boarding Pier tubes, got {len(ns_tubes)}")
+            if gates:
+                if len(gates) != len(pads):
+                    errors.append("Missing boarding gate")
+                for gate, landing in zip(gates, pads):
+                    run = layout["instances"][gate[-2]]
+                    a = landing["yaw"]
+                    seat = phi_p[0] - PAD_COLLAR_DEPTH - PRESS_M + thi[0]
+                    target = local_to_world(landing, seat, 0., 0.)
+                    if (layout["instances"][gate[-1]] != landing or run["id"] != "lunar_tube"
+                            or math.dist(target, run["position"]) > .01 or math.cos(run["yaw"] - a) < .99999):
+                        errors.append(f"Invalid deck connection at {gate[-1]}")
             for ti, tb in enumerate(ns_tubes):
                 if abs(tb["position"][0] - pier_x_exp) > 0.015:
                     errors.append(f"South Pier Tube[{ti}] X misaligned: {tb['position'][0]:.3f} != {pier_x_exp:.3f}")
@@ -695,11 +765,42 @@ def _in_frame(source: dict, target: dict, pt: tuple[float, float, float]) -> tup
     return c * u + s * v, c * v - s * u, dz + z
 
 
+def _campus_walks(layout: dict, routes: list[dict], terminal: dict):
+    """Turn each link into one SITE route. The native walker probes both directions."""
+    stations = layout["instances"]
+    # Walk inside both single-ended modules without crossing the garden pond or tower core.
+    stops = {"lunar_biodome": 10.5, "lunar_control_tower": -3.8}
+    for route in routes:
+        name = route["name"].replace(" ", "_")
+        nodes = route["nodes"]
+        points = []
+        for i in nodes:
+            p = stations[i]
+            local = (stops.get(p["id"], 0.0), 0.0, 0.76)
+            # Use each placement's own yaw and elevation, including at a change of heading.
+            points.append(_in_frame(p, terminal, local))
+        for j, (a, b) in enumerate(zip(nodes, nodes[1:])):
+            yield f"campus_{name}_{a}_{b}", _sample_walk_points(points[j:j + 2])
+
+
 def run_lunar_walk_audit(bank: Path, out_path: Path | None = None, reduced: bool = False) -> dict:
     """Run production C++ CPU walking & interactive CITYDOR1 door checks on Moon 1 (g=1.62 m/s^2)."""
     ctx = LunarBankContext(bank)
     layout = ctx.layout
+    concourse_routes, joints = _concourse(layout)
     overrides = json.loads((bank / "overrides.json").read_text(encoding="utf8"))
+    pads = ctx.instances_of("lunar_landing_pad")
+    if len(pads) > 1 and not layout.get("concourse", {}).get("gates"):
+        # ConnectPadPiers also replaces the second tube from the terminal
+        # with the junction for the remote pads, independently of the campus.
+        pier = sorted(
+            (i for i, p in enumerate(layout["instances"])
+             if p["id"] == "lunar_tube" and p.get("district") != "campus"
+             and abs(p["yaw"] - pads[0]["yaw"]) < 0.01),
+            key=lambda i: -layout["instances"][i]["position"][1],
+        )
+        if len(pier) >= 3:
+            joints.add(pier[1])
 
     # Stage A: Per-model authored walk_spec.json (collision byte-match + barriers + door_checks + routes)
     model_lines = []
@@ -725,7 +826,9 @@ def run_lunar_walk_audit(bank: Path, out_path: Path | None = None, reduced: bool
         if "instances" in spec:
             raise ValueError(f"{mid}: walk_spec.json must omit 'instances'")
 
-        insts = ctx.instances_of(mid)
+        # The probe numbers placements per runtime model. Converted junctions have
+        # open side walls and are exercised in SITE, not as closed straight tubes.
+        insts = [p for i, p in enumerate(layout["instances"]) if p["id"] == mid and i not in joints]
         if not insts:
             continue
         authored_models.append(mid)
@@ -779,16 +882,15 @@ def run_lunar_walk_audit(bank: Path, out_path: Path | None = None, reduced: bool
             for pt in pts:
                 model_lines.append(f"{pt[0]} {pt[1]} {pt[2]}")
 
-        # Test all instances (up to 4 representative instances for lunar_tube)
-        pick = list(range(len(insts))) if len(insts) <= 4 else [0, 1, len(insts) // 2, len(insts) - 1]
-        model_lines.append(f"INSTANCES {len(pick)}")
-        for idx in pick:
+        # Include every occurrence of each authored model, even on repeated branches.
+        model_lines.append(f"INSTANCES {len(insts)}")
+        for idx in range(len(insts)):
             model_lines.append(f"{idx} 0.0 0.0 0")
 
     # Stage B: Cross-building SITE checks (E-W pressurized street + South Boarding Pier -> Domed Pad 0 deck)
     site_lines = []
     street_blds = sorted(
-        [p for p in layout["instances"] if p["id"] in COLLAR],
+        [p for p in layout["instances"] if p["id"] in COLLAR and p.get("district") != "campus"],
         key=lambda p: p["position"][0],
     )
     if len(street_blds) >= 2:
@@ -825,13 +927,14 @@ def run_lunar_walk_audit(bank: Path, out_path: Path | None = None, reduced: bool
                 f"pressurized_street_end_to_end {len(sampled_spine)} 0 0",
                 *(" ".join(f"{v:.4f}" for v in pt) for pt in sampled_spine),
                 "INSTANCES 1",
-                "0 0 0 0",
+                f"{ctx.instances_of(anchor_id).index(anchor_inst)} 0 0 0",
             ]
         )
 
     # Route B2: Continuous shirtsleeve boarding walk from lunar_terminal concourse -> South Boarding Pier -> Pad 0 2-door SAS -> Domed Deck!
     terms = ctx.instances_of("lunar_terminal")
-    pads = ctx.instances_of("lunar_landing_pad")
+    if concourse_routes and (len(terms) != 1 or not pads):
+        raise ValueError("Campus walk audit requires the original terminal and landing pier")
     if terms and pads:
         term = terms[0]
         pier_x_exp = term["position"][0] + TERMINAL_SOUTH_COLLAR_X
@@ -868,19 +971,22 @@ def run_lunar_walk_audit(bank: Path, out_path: Path | None = None, reduced: bool
             pad_local_pts = [(19.4, 0.0, 0.76), (17.0, 0.0, 0.76), (14.5, 0.0, 0.76)]
         for pl in pad_local_pts:
             pier_pts.append(_in_frame(pad0, term, pl))
-        sampled_pier = _sample_walk_points(pier_pts)
+        # Use the terminal as a stable reference for all branches. In particular,
+        # a tee's index in scene.bin is not its index among runtime tube models.
+        walks = [("terminal_pier_to_pad0_dome_deck", _sample_walk_points(pier_pts))]
+        walks.extend(_campus_walks(layout, concourse_routes, term))
         site_lines.extend(
             [
                 "SITE lunar_terminal",
                 "BARRIERS 0",
                 "DOORS 0",
-                "ROUTES 1",
-                f"terminal_pier_to_pad0_dome_deck {len(sampled_pier)} 0 0",
-                *(" ".join(f"{v:.4f}" for v in pt) for pt in sampled_pier),
-                "INSTANCES 1",
-                "0 0 0 0",
+                f"ROUTES {len(walks)}",
             ]
         )
+        for name, points in walks:
+            site_lines.append(f"{name} {len(points)} 0 0")
+            site_lines.extend(" ".join(f"{v:.4f}" for v in pt) for pt in points)
+        site_lines.extend(["INSTANCES 1", "0 0 0 0"])
 
         # Pad deck barrier check across ALL pads (civil_shuttle hull & blast berm block movement)
         site_lines.extend(

@@ -17,13 +17,33 @@ Anchor AnchorOf(const City& city) {
 
 void D3DApp::GradeMoonSurface() {
     if(!mMoonCity.Ready())return;
-    // The terrain shaders grade the moon's relief with this bank's pads (CityGrade.hlsli in AirlessRelief.hlsli); the
-    // CPU field does the same for contact, walking and the camera's ground, in the same tangent coordinates.
+    // Grading gives the ground under a manufactured deck. Placement, route guidance,
+    // swept contact and all three landing shoes need the walkable top as well.
     const City* city=&mMoonCity;const Anchor k=AnchorOf(mMoonCity);const double radius=mMoonCity.Radius();
     Airless::MoonGrades()[MoonCityBody]=[city,k,radius](const Airless::Vec& p,double natural){
         const Airless::Vec u=Airless::Unit(p);const Vec3d d={u.x-k.up.x,u.y-k.up.y,u.z-k.up.z};
-        return city->Grade(radius*Dot(d,k.east),radius*Dot(d,k.north),natural);
+        if(Dot(d,d)>1e-6)return natural; // match CityGradeCell and exclude the antipodal projection
+        const double east=Dot(d,k.east),north=Dot(d,k.north);
+        double height=city->Grade(radius*east,radius*north,natural);
+        for(const auto& deck:city->LandingDecks())
+            height=deck.Support((radius+deck.z)*east,(radius+deck.z)*north,height);
+        return height;
     };
+}
+
+// Mission, autopilot and voice queries share the physical deck. The world
+// centre need not be known yet when a test first selects its starting moon.
+Mission::Site D3DApp::ResolveBankSite(Mission::Site site) const {
+    if (site.body != int(MoonCityBody) || site.deckIndex < 0 || !mMoonCity.Ready()) return site;
+    const auto& decks = mMoonCity.LandingDecks();
+    if (size_t(site.deckIndex) >= decks.size()) return site;
+    const auto& d = decks[site.deckIndex];
+    const auto k = AnchorOf(mMoonCity);
+    const double r = mMoonCity.Radius();
+    const auto up = Normalize(k.up * (r + d.z - (d.x*d.x + d.y*d.y)/(2*r)) + k.east*d.x + k.north*d.y);
+    site.latitude = std::asin(up.y) * 180.0 / XM_PI;
+    site.longitude = std::atan2(up.z, up.x) * 180.0 / XM_PI;
+    return site;
 }
 
 bool D3DApp::CityPoint(int moon, double x, double y, double z, Vec3d& point, Vec3d& east, Vec3d& north, Vec3d& up) const {

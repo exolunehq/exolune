@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <memory>
 
 using namespace DirectX;
@@ -23,6 +24,7 @@ float Size(const XMFLOAT3& a,const XMFLOAT3& b){return std::max({b.x-a.x,b.y-a.y
 float SmoothDoor(float u){u=std::min(std::max(u,0.0f),1.0f);return u*u*(3.0f-2.0f*u);}
 bool Ground(const std::string& name){return name=="streets"||name.rfind("ground_",0)==0;}
 constexpr double WallRadius=.28;
+constexpr UINT MaxCityModels=512,MaxCityVertices=16000000,MaxCityIndices=48000000,MaxCityContacts=65536;
 }
 
 XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&mFrame->shadow)):XMMatrixIdentity(); }
@@ -37,10 +39,14 @@ XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&
 // apron. The street pass draws the same steel faces used for boot contact.
 void City::ConnectOpenCollars(const std::vector<Vertex>& vertices,const std::vector<UINT>& indices){
     std::vector<UINT> walk,walls;
+    mLandingDecks.clear();
     for(const auto& site:mPlacements){
         const auto& pad=mModels[site.model];
         if(pad.name!="lunar_landing_pad")continue;
         const auto& q=site.instance.originYaw;
+        // Keep support independent of the parked hull, which disappears for a live V9.
+        const auto deck=LandingDeck::Fit(q.x,q.y,q.z,pad.walkTris);
+        if(deck.radius>0)mLandingDecks.push_back(deck);
         const float c=std::cos(q.w),s=std::sin(q.w);
         float lip=pad.hi.x-.01f,sill=pad.lo.z,half=0;
         for(const auto& tri:pad.walkTris)for(const auto v:{tri.a,tri.b,tri.c}){
@@ -111,7 +117,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     if(folder.empty())return;
     Reader scene(folder+L"\\scene.bin");scene.magic("CITYSCN1");
     const UINT sceneVersion=scene.read<UINT>();
-    if(sceneVersion<1||sceneVersion>4)throw std::runtime_error("Unsupported city scene version.");
+    if(sceneVersion<1||sceneVersion>5)throw std::runtime_error("Unsupported city scene version.");
     if(scene.read<UINT>()!=worldSeed) {
         if(optionalForOtherSeeds)return;
         throw std::runtime_error("City scene does not match the planet seed.");
@@ -120,7 +126,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     Reader lib(folder+L"\\library.bin");lib.magic("CITYLIB1");
     const UINT version=lib.read<UINT>();if(version<1||version>5)throw std::runtime_error("Unsupported city library version.");
     const UINT count=lib.read<UINT>(),materials=lib.read<UINT>(),nv=lib.read<UINT>(),ni=lib.read<UINT>();
-    if(!count||count>512||!materials||materials>2048||!nv||nv>16000000||!ni||ni>48000000||ni%3)
+    if(!count||count>MaxCityModels||!materials||materials>2048||!nv||nv>MaxCityVertices||!ni||ni>MaxCityIndices||ni%3)
         throw std::runtime_error("City library budget invalid.");
     for(UINT i=0;i<count;++i){
         char name[64];lib.bytes(name,64);if(!memchr(name,0,64))throw std::runtime_error("Invalid city model name.");
@@ -137,7 +143,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         }
         if(version>=4){
             const UINT nWalk=lib.read<UINT>(),nWall=lib.read<UINT>();
-            if(nWalk>65536||nWall>65536)throw std::runtime_error("City collision budget exceeded.");
+            if(nWalk>MaxCityContacts||nWall>MaxCityContacts)throw std::runtime_error("City collision budget exceeded.");
             m.walkTris.resize(nWalk);if(nWalk)lib.bytes(m.walkTris.data(),nWalk*sizeof(Tri));
             m.wallTris.resize(nWall);if(nWall)lib.bytes(m.wallTris.data(),nWall*sizeof(Tri));
         }
@@ -249,6 +255,8 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
             for(UINT dy=0;dy<2;++dy)for(UINT dx=0;dx<2;++dx){UINT target=(y*2+dy)*256+x*2+dx;words[target/32]|=1u<<(target%32);}}
         mLandGrid.z*=.5f;
     }
+    // v5 joints index the serialized placements, including omitted V9 berths.
+    std::vector<UINT> scenePlacements(sceneVersion>=5?np:0,UINT(-1));
     for(UINT i=0;i<np;++i){
         Placement p={};p.model=scene.read<UINT>();p.instance.originYaw=scene.read<XMFLOAT4>();
         p.instance.detail={scene.read<float>(),1,0,0};p.instance.propLight={0,0,0,0};
@@ -263,14 +271,34 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
             mShuttleBerths.push_back(q);
             mShuttlePlacements.push_back(UINT(mPlacements.size()));
         }
+        if(sceneVersion>=5)scenePlacements[i]=UINT(mPlacements.size());
         mPlacements.push_back(p);
     }
     mRoadVertices.resize(rv);mRoadIndices.resize(ri);
     if(sceneVersion>=2)for(auto& v:mRoadVertices){scene.bytes(&v,40);v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
     else for(auto& v:mRoadVertices){scene.bytes(&v,36);v.ambient=1;v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
-    scene.bytes(mRoadIndices.data(),size_t(ri)*4);scene.end();
+    scene.bytes(mRoadIndices.data(),size_t(ri)*4);
+    std::vector<PierJoint> joints;
+    if(sceneVersion>=5){
+        const UINT n=scene.read<UINT>();
+        if(n>np)throw std::runtime_error("City pier joint count invalid.");
+        joints.reserve(n);
+        for(UINT i=0;i<n;++i){
+            const UINT id=scene.read<UINT>(),kind=scene.read<UINT>();
+            const float angle=scene.read<float>(),turn=std::abs(angle);
+            if(id>=np || scenePlacements[id]==UINT(-1))
+                throw std::runtime_error("City pier joint placement missing or repeated.");
+            if(!std::isfinite(angle) || (kind!=PierJoint::Elbow && kind!=PierJoint::Tee) ||
+               (kind==PierJoint::Elbow && (turn<XMConvertToRadians(10.f)-1e-6f || turn>XMConvertToRadians(115.f)+1e-6f)) ||
+               (kind==PierJoint::Tee && std::abs(turn-XM_PIDIV2)>1e-6f))
+                throw std::runtime_error("City pier joint angle or type invalid.");
+            joints.push_back({scenePlacements[id],kind,angle});
+            scenePlacements[id]=UINT(-1);
+        }
+    }
+    scene.end();
     for(UINT i:mRoadIndices)if(i>=rv)throw std::runtime_error("City street index invalid.");
-    ConnectPadPiers(vertices,indices);
+    ConnectPadPiers(vertices,indices,joints);
     // A single walk proxy may bridge multiple finishes. Index the upward LOD0
     // faces per model, including ramps, independently of the visible LOD.
     mFloorFinishes.resize(mModels.size());
@@ -283,7 +311,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         // staircases, parked craft) otherwise have either a box or no contact.
         // Use the actual LOD0 faces within the bank's per-model collision budget.
         const bool derive=m.walkTris.empty() && m.wallTris.empty() && !Ground(m.name) &&
-                          !m.FurnitureSize() && l.count/3<=65536;
+                          !m.FurnitureSize() && l.count/3<=MaxCityContacts;
         if(derive)m.contacts.resize(FinishGrid::Side*FinishGrid::Side);
         else if(m.walkTris.empty())continue;
         for(UINT t=l.first;t+2<l.first+l.count;t+=3){

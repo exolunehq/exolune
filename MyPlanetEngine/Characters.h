@@ -55,7 +55,8 @@ public:
         double x = 0.0, y = 0.0, z = 0.0, yaw = 0.0;
     };
     struct SequenceProgress {
-        uint32_t done = 0, total = 0;
+        uint32_t done = 0, total = 0; // Every role participates in the sequence's completion gate.
+        uint32_t passengersSeated = 0, passengers = 0;
     };
 
     Characters();
@@ -208,7 +209,7 @@ private:
     uint32_t mTotalBones = 0;
     bool mReady = false, mVisible = false, mShadowReadable = false, mSkinnedReadable = false;
     SequenceAnchor mBoardingOrigin;
-    uint32_t mBoardingActorCount = 0;
+    std::vector<size_t> mBoardingActors; // Manifest indices into mActors, excluding city bystanders.
     float mBoardingLastDelay = 0.0f; // the last boarder leaves first
 
     std::vector<std::string> mJointNames;

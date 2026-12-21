@@ -1,0 +1,6 @@
+HUD · Maison et message vocal | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche programme=releve scene=matin | -7 115
+HUD · Chemin du spatioport | 562.6534 -11.003414208387 63.679051013692 0 45 sol-fixe navette-fixe marche | -7 115
+HUD · V9 à l’aire 43 | 563.0 -11.003365 63.679099 0 45 sol-fixe navette-fixe cockpit | -7 115
+HUD · Vol de transfert | 20000000 -11.003365 63.679099 80 45 mission=retour_lune v=1200 programme=releve scene=demande | 5.003003 43.681051
+HUD · À pied près du rover | 0 -50.25619977 -69.15113432 1 -156 lune1 sol-fixe marche | -12 -32
+HUD · Approche lunaire | 240 -50.2674 -69.15342 45 0 lune1 mission=retour_lune v=0 programme=releve scene=traversee | -42 -78

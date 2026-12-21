@@ -214,7 +214,6 @@ Settings ReadSettings() {
         if (GetEnvironmentVariableW(L"MYPLANETENGINE_FLIGHT_AUDIO", take, _countof(take))) s.flightAudio = take;
     }
     if (!s.cinePath.empty()) s.vsync = false;
-    s.coordinates = !s.Automated();
     wchar_t coordinates[8] = {};
     if (GetEnvironmentVariableW(L"MYPLANETENGINE_COORDINATES", coordinates, _countof(coordinates)))
         s.coordinates = wcscmp(coordinates, L"0") != 0;

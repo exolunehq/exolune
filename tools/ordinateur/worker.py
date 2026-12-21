@@ -1,4 +1,4 @@
-"""One interactive text/voice turn at a time. Only audio capture and playback run locally."""
+"""One interactive text/voice turn at a time, with interruptible local announcements."""
 
 import asyncio
 import io
@@ -7,10 +7,12 @@ import subprocess
 import sys
 import time
 import wave
+from dataclasses import replace
 from pathlib import Path
 
 import sounddevice as sd
-from voice_audio import Listener, play_wav
+from announcement import Announcements
+from voice_audio import Listener, PlayoutMeter, play_wav
 from bridge import Bridge, data_dir
 from cloud import LABELS, OPENROUTER, configuration
 from hosted_client import HostedClient, VoiceFrames
@@ -106,6 +108,37 @@ async def synthesize(client, profile, message):
         wav.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
         wav.writeframes(data)
     return audio.getvalue()
+
+
+class VoiceIndicator:
+    """Optional window feedback. The audio path never calls the bridge."""
+
+    def __init__(self):
+        self.meter = PlayoutMeter()
+        self.sent = 0
+        self.refresh = 0.
+
+    async def update(self, console):
+        now = time.monotonic()
+        if console.microphone.stream is not None:
+            code = 1
+        elif console.listener.gain and now < self.meter.audible_until:
+            code = 3
+        elif console.voice_turn and console.turn and not console.turn.done():
+            code = 2
+        else:
+            code = 0
+        if code == self.sent and (not code or now < self.refresh):
+            return
+        try:
+            response = await asyncio.to_thread(console.link.call, f"voice_state\t{code}")
+        except ConnectionError:
+            # A timeout may happen after delivery. Resync on the next successful poll.
+            self.sent = None
+            return
+        if response == "ok":
+            self.sent = code
+            self.refresh = now + .6
 
 
 class Console:
@@ -244,20 +277,24 @@ class Console:
 
         self.turn = asyncio.create_task(run())
 
-    async def poll(self):
-        for item in reversed(self.book.recent(limit=6)):
+    async def poll(self, welcome=False):
+        # Keep the new briefing visible. Prior dialogue stays in the conversation store.
+        for item in reversed([] if welcome else self.book.recent(limit=6)):
             if item["kind"] in ("pilot", "answer"):
                 self.show("heard" if item["kind"] == "pilot" else "answer", item["entry"])
         self.ready()
-        # Older games send plain "wait". Only upgrade after the native
-        # bridge advertises listener support, and only during a live turn.
+        # Older games send plain "wait". Both a voice capability packet and
+        # a scenario announcement imply support for live listener updates.
         has_listener = False
+        indicator = None
+        announcements = Announcements(lambda: self.listener)
         while True:
             playing = self.voice_turn and self.turn and not self.turn.done()
-            request = "poll_voice" if has_listener and playing else "poll"
+            request = "poll_voice" if (has_listener and playing) or announcements.active else "poll"
             try:
                 packet = await asyncio.to_thread(self.link.call, request)
             except ConnectionError:
+                announcements.stop()
                 # The game owns our Windows job. Wait for its next frame without
                 # replaying an order that may already have reached the ship.
                 await asyncio.sleep(.25)
@@ -265,7 +302,12 @@ class Console:
             op, _, rest = packet.partition("\t")
             recording = self.microphone.stream is not None
             try:
-                if op == "event":
+                if op in ("turn", "record", "silence"):
+                    announcements.stop()
+                if op == "announcement":
+                    if rest.strip() and not recording and (not self.turn or self.turn.done()):
+                        announcements.pending.append(rest)
+                elif op == "event":
                     self.book.log("event", rest)
                 elif op == "settings":
                     if self.settings_task is None or self.settings_task.done():
@@ -308,13 +350,26 @@ class Console:
                 self.show("answer", f"Microphone : {error}")
                 self.ready()
             if op == "wait":
+                # The first response can already carry a listener for a local announcement.
+                if rest.endswith("+state"):
+                    rest = rest.removesuffix("+state")
+                    if indicator is None:
+                        indicator = VoiceIndicator()
+                        self.listener = replace(self.listener, meter=indicator.meter)
                 if rest == "voice":
                     has_listener = True
-                elif rest:
-                    self.listener = Listener.parse(rest) or self.listener
-                active = recording or (self.turn and not self.turn.done())
+                elif listener := Listener.parse(rest, self.listener.meter):
+                    self.listener = listener
+                    announcements.advance()
+            if indicator is not None:
+                await indicator.update(self)
+            if op == "wait":
+                active = recording or announcements.active or (self.turn and not self.turn.done())
                 await asyncio.sleep(0.04 if active else 0.15)
 
 
 if __name__ == "__main__":
-    asyncio.run(Console(Bridge(*sys.argv[1:])).poll())
+    welcome = sys.argv[-1:] == ["--welcome"]
+    if welcome:
+        sys.argv.pop()
+    asyncio.run(Console(Bridge(*sys.argv[1:])).poll(welcome=welcome))
