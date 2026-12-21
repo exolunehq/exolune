@@ -23,6 +23,7 @@
 #include "EmVfx.h"
 #include "Gameplay.h"
 #include "Mission.h"
+#include "../gameplay/Story.h"
 #include "Audio.h"
 #include "Glare.h"
 #include "Adaptation.h"
@@ -127,6 +128,8 @@ protected:
         double domeOpen = -1.0; // dome=<0..1> pins lunar pad domes deterministically for review captures
         // mission=<id> starts a transport mission (D3DAppMission.cpp): with v= in flight, otherwise on its departure pad.
         // depart= and vers= replace a pad: latitude,longitude[,heading[,altitude]].
+        std::string programme, storyScene;
+        bool storyResume=false;
         const Mission::Definition* mission=nullptr; bool airborne=false; int missionPadValues[2]={0,0}; double missionPad[2][4]={}; };
     std::vector<TestView> mTests;
     HWND mTestsWnd = nullptr;
@@ -211,7 +214,7 @@ protected:
         XMFLOAT4X4 reprojectShip; // the ship's pixels: face-local point -> previous frame's clip space, following the ship
         XMFLOAT4 shipSphere;      // xyz: the ship's centre, face-local from the camera (m); w: its radius, 0 without the ship
         XMFLOAT4X4 shipSunShadow; // face-local point -> the ship's map towards the sun, for its shadow on the ground
-        XMUINT4 coordinateInfo;   // lengths of two ASCII lines; zero hides the screenshot overlay
+        XMUINT4 coordinateInfo;   // two diagnostic line lengths, voice state, animation time in ms
         XMUINT4 coordinateText[8]; // two rows of 64 bytes, packed little-endian
         XMFLOAT4 reliefGradients[256]; // immutable table, shared with Noise.hlsli
         XMFLOAT4 screenRelief;         // the screen relief's texels across, its weight, pixels per texel side
@@ -822,6 +825,8 @@ protected:
     FlightComputer::Link mComputerLink;
     FlightComputer::Pilot mComputerPilot;
     bool mComputerOpen = false, mComputerRecording = false, mComputerStarted = false;
+    UINT mVoiceActivity = 0;
+    ULONGLONG mVoiceActivityUntil = 0;
     bool mComputerSettled = false, mComputerLandingHandoff = false, mComputerServo = false;
     unsigned long long mComputerEpoch = 1;
     double mComputerContactTime = 0, mComputerRetry = 0, mComputerApproachTime = 0;
@@ -845,6 +850,8 @@ protected:
     std::deque<std::string> mComputerInbox;
     std::deque<FlightComputer::Touchdown> mComputerLandings;
     void OpenComputer(bool open);
+    void StartComputer(bool ambient);
+    bool mComputerAmbient=false;
     bool ComputerInput(UINT msg, WPARAM key, LPARAM flags);
     void ComputerLine(const std::wstring& who, const std::wstring& line);
     std::string ComputerRequest(const std::string& line);
@@ -1075,16 +1082,21 @@ protected:
     void TransportToggle(TransportEquipment::Part part);
     bool TransportInView() const;
     void TransportNotice(const wchar_t* notice);
-    bool mTransportMenu = false;
+    bool mPauseOpen = false, mConfirmQuit = false;
+    int mMenuPage = 0, mMenuHover = -1, mMenuFocus = -1, mMenuPressed = -1;
     std::wstring mTransportNotice;
     double mTransportNoticeUntil = 0;
-    void SetTransportMenu(bool open);
-    void DrawTransportPanel();
-    bool TransportPanelClick(int x, int y);
-    ComPtr<ID3D12Resource> mTransportPanelBuffer;
-    RECT mTransportPanelRect = {};
-    double mTransportPanelRefresh = -1;
-    bool mTransportPanelVisible = false;
+    void SetPauseMenu(bool open);
+    bool PauseInput(UINT msg, WPARAM key, LPARAM flags);
+    void DrawInterface();
+    // The GPU may still be reading the previous frame when a click changes a page.
+    struct UiUpload {
+        ComPtr<ID3D12Resource> buffer;
+        UINT64 revision = 0;
+        UINT kind = 0, width = 0, height = 0, fps = 0;
+    } mUiUpload[InFlightCount];
+    UINT64 mUiRevision = 1;
+    RECT mPanelRect = {};
     double TransportClearance() const;
     double TransportDepth(Vec3d forward, Vec3d up, Vec3d vertical) const;
     double mTransportGround = 0;
@@ -1098,8 +1110,8 @@ protected:
     V9Station::Posture mPilotPose{};
     double mHeadYaw = 0.0, mHeadPitch = 0.0; // free look with the right button (rad): the pilot's head, the chase's orbit
     bool mHud = false;      // U: the head-up display on the canopy, off at start
-    bool mCoordinates = true; // I: camera coordinates in the final image, independent of the cockpit HUD
-    bool mShowFps = true; // Shift+I: fullscreen only
+    bool mCoordinates = false; // I opts into a diagnostic screenshot readout
+    bool mShowFps = true; // Shift+I in either window mode
     double mFpsSeconds = 0.0;
     UINT mFpsIntervals = 0, mVisibleFps = 0;
     bool mHeadFree = false; // H: the mouse turns the head until H again; the head then stays where it was left
@@ -1305,10 +1317,26 @@ protected:
         bool air = false;                              // the cast may walk to the ramp
     } mMissionPads[2];                                 // departure, arrival
     double mMissionFarUntil = 0;                       // on foot, the shuttle was out of reach: the action overlay says so
+    Mission::Site ResolveBankSite(Mission::Site site) const;
     MissionPad ResolveMissionPad(const Mission::Site& site) const;
     Mission::Place MissionPlace(const MissionPad& pad) const;
     Mission::World MissionWorld() const;
     void StartMission(const TestView& row);
+    bool TryStartTransport(const Mission::Definition& route);
+    bool AtTransportPad(const Mission::Site& site) const;
+    Story::Run mStory;
+    const Mission::Definition* mStoryRoute=nullptr;
+    std::wstring mStorySave;
+    std::string mStorySaved;
+    double mStoryLook=0, mStoryAt=0;
+    bool mStoryPending=false;
+    void BeginProgramme(const TestView& row);
+    void AdvanceProgramme(double dt);
+    void ProgrammeEntered(bool speak);
+    std::string ProgrammeSnapshot() const;
+    std::string ProgrammeObjective() const;
+    void ProgrammeButton(size_t index);
+    bool ProgrammeAutopilotAvailable() const;
     void AdvanceMission(double dt);
     bool MissionKey(WPARAM key);
     bool MissionMayBoard();

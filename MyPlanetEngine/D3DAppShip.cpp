@@ -88,7 +88,7 @@ double D3DApp::PadGap(const LandingSite& site, Vec3d origin, Vec3d forward, Vec3
 void D3DApp::TransportNotice(const wchar_t* notice) {
     mTransportNotice=notice;
     mTransportNoticeUntil=mClock+5;
-    mTransportPanelRefresh=-1;
+    ++mUiRevision;
 }
 
 void D3DApp::TransportLandingCommand() {
@@ -114,7 +114,7 @@ void D3DApp::TransportLandingCommand() {
             mThrottle=mStickX=mStickY=0; mShipRate={};
             mFlightPilot.holding=false;
             mFlightPilot.heldNotch=0;
-            mTransportPanelRefresh=-1;
+            ++mUiRevision;
             return;
         }
         break;
@@ -127,11 +127,11 @@ void D3DApp::TransportLandingCommand() {
     mFlightPilot.heldNotch=0;
     if (mTransport.phase==Phase::Flight)
         TransportNotice(mFlightPilot.holding ? L"Stationnaire. Vous avez les commandes." : L"Approche interrompue. Vous avez les commandes.");
-    mTransportPanelRefresh=-1;
+    ++mUiRevision;
 }
 
 void D3DApp::TransportToggle(TransportEquipment::Part part) {
-    if (mTransport.Toggle(part)) { mTransportNoticeUntil=0; mTransportPanelRefresh=-1; return; }
+    if (mTransport.Toggle(part)) { mTransportNoticeUntil=0; ++mUiRevision; return; }
     if (part==TransportEquipment::Hatch) TransportNotice(L"L\u2019escalier se commande une fois la navette pos\u00e9e.");
     else if (mTransport.phase!=TransportEquipment::Phase::Flight) TransportNotice(L"\u00c9quipement verrouill\u00e9 pendant la man\u0153uvre ou au sol.");
     else TransportNotice(L"Ailes prot\u00e9g\u00e9es en vol spatial ou pendant la rentr\u00e9e.");
@@ -153,7 +153,7 @@ void D3DApp::GroundTransport(const LandingSite& site) {
     mShipRate=mShipVelocity=mShipContactImpulse=mHeadSway=mHeadSwayRate=mEyeSpin={};
     mPlume=mStickX=mStickY=mThrottle=mHeadTilt=mHeadTiltRate=mFlightCues.engine=0;
     for (auto& jet:mJets) jet=0;
-    mTransportPanelRefresh=-1;
+    ++mUiRevision;
 }
 
 double D3DApp::TransportDepth(Vec3d forward, Vec3d up, Vec3d vertical) const {
@@ -561,7 +561,7 @@ void D3DApp::PlaceShipAtCamera() {
     mTransport = {};
     mTransportExhaust = {};
     mTransportGroundKnown = false;
-    mLandingSite={}; mSearchTime=mPadStallTime=0; mTransportNoticeUntil=0; mTransportPanelRefresh=-1;
+    mLandingSite={}; mSearchTime=mPadStallTime=0; mTransportNoticeUntil=0; ++mUiRevision;
     mEntryFlowPhase = 0.0;
     mFlightPilot = {};
     mFlightLoads = {};
@@ -579,7 +579,7 @@ void D3DApp::PlaceShipAtCamera() {
 
 // The ship's views hold the mouse: hidden, kept in the window, read raw.
 void D3DApp::HoldMouse(bool hold) {
-    hold = hold && !mMouseFree && !mTransportMenu && !mComputerOpen;
+    hold = hold && !mMouseFree && !mPauseOpen && !mComputerOpen;
     if (hold == mMouseHeld) return;
     mMouseHeld = hold;
     if (hold) {

@@ -10,6 +10,8 @@
 
 ## What it contains
 
+- [Transport mission history](spec-mission-transport-historique.md) records the previous arrival tolerance and launch status.
+
 - [Flight computer history](spec-ordinateur-bord-historique.md) records the startup survey and previous approach and pickup rules.
 
 - [Proximity geometry experiments](recherche-geometrie-proximite-historique.md) records the intersections, contact intervals and coastal mesh refinement of the folded bed.

@@ -1,3 +1,15 @@
+**Original six-model lunar spaceport, November 2026**
+
+- **Plan:** `tools/city/lunar_spaceport.py`, after the common cooker.
+  - One pressurized street along +x on one pad: four habitats, the terminal in the middle, two straight tube segments between facing collars. No node or elbow is needed.
+  - Tubes enter the airlock collars: the habitat's central collar, the terminal's collar on the pads' side. The terminal stands 4.58 m aside, so every collar lies on one axis.
+  - A tube end sits 5 cm past the collar's ring face, 1.04 m inside a habitat's end and 1.64 m inside the terminal's; both depths are ray-cast on the sources.
+  - Two segments overlap 1.16 m: each end band, its groove and its light strip pass inside the other segment, whose rib covers the joint. At 0.4 m a dark slit with a bright line showed between them.
+  - Two landing pads 240 to 290 m south, a shuttle on each deck; the hangar between them and the street, its office airlock towards the pads.
+  - Four pads graded into the moon's relief; a land mask keeps rocks off them. A landing pad's earthwork is round: a square one drew a terrace's corners under a grazing Sun.
+  - The planner checks that every building and landing pad stands level on its pad, within 5 cm, as the engine grades it.
+- **Bank:** `G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-04/bank`, 6 models and 18 placements. Route: `tools/tests/2026-11-14-spatioport-lunaire.txt`. `delivery-02` keeps the second pass, merged into `main`; `delivery-01` the first, with its displayed atlases.
+
 **Early neutral kit and separate walking review**
 
 - The first settlement focused on exteriors and pedestrian spaces. The walkable house had its own review bank.

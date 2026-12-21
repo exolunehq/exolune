@@ -6,6 +6,7 @@
 #include <windows.h>
 
 namespace FlightComputer {
+std::wstring DataDirectory();
 struct Waypoint {
     int body = -1;
     double latitude = 0, longitude = 0, ground = 0;
@@ -36,7 +37,7 @@ struct Pilot {
 class Link {
 public:
     ~Link();
-    bool Start(HWND game, const std::wstring& bootstrap);
+    bool Start(HWND game, const std::wstring& bootstrap, bool cachedOnly=false);
     bool Running() const;
     bool Request(const COPYDATASTRUCT& packet, std::string& command) const;
     LRESULT Reply(const std::string& line) const;

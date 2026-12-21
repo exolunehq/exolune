@@ -10,6 +10,7 @@
 namespace FlightComputer {
 namespace {
 constexpr DWORD Capacity = 32768;
+}
 std::wstring DataDirectory() {
     wchar_t overridePath[32768];
     const DWORD count = GetEnvironmentVariableW(L"EXOLUNE_COMPUTER_DATA", overridePath, _countof(overridePath));
@@ -19,7 +20,6 @@ std::wstring DataDirectory() {
     std::wstring dir = std::wstring(local) + L"\\Exolune\\computer";
     CoTaskMemFree(local);
     return dir;
-}
 }
 
 std::string Utf8(const std::wstring& value) {
@@ -45,7 +45,7 @@ void Link::Close() {
     ticket.clear();
 }
 bool Link::Running() const { return process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT; }
-bool Link::Start(HWND game, const std::wstring& bootstrap) {
+bool Link::Start(HWND game, const std::wstring& bootstrap, bool cachedOnly) {
     if (Running()) return true;
     Close();
     GUID id;
@@ -63,7 +63,7 @@ bool Link::Start(HWND game, const std::wstring& bootstrap) {
     wchar_t python[MAX_PATH];
     if (!SearchPathW(nullptr, L"py.exe", nullptr, MAX_PATH, python, nullptr)) return false;
     std::wstring args = L"\"" + std::wstring(python) + L"\" -3 -E \"" + bootstrap + L"\" " +
-                        std::to_wstring(reinterpret_cast<UINT_PTR>(game)) + L" " + guid;
+                        std::to_wstring(reinterpret_cast<UINT_PTR>(game)) + L" " + guid + (cachedOnly ? L" --cached" : L"");
     STARTUPINFOW start = {sizeof(start)};
     PROCESS_INFORMATION child = {};
     if (!CreateProcessW(python, &args[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED,

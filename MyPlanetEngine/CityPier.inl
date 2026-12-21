@@ -1,7 +1,8 @@
 // The terminal pier and every remote pressure lock mate to the same tube.
 // Build the branches from the *loaded* kit. Socket overlap, glass ranges,
 // materials, all five LODs and the authored pressure-wall proxies survive.
-void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indices){
+void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indices,
+                           const std::vector<PierJoint>& joints){
     // build_lunar_tube.py: 14 m overall, 1.16 m spigot inside the next socket.
     constexpr float pitch=12.84f,half=pitch*.5f,barrel=11.68f;
     UINT tube=UINT(-1),hub=UINT(-1);
@@ -11,7 +12,10 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
         if(m.name=="lunar_tube" && std::abs(m.hi.x-m.lo.x-14)<.01f)tube=p.model;
         if(m.name=="lunar_landing_pad")pads.push_back(p.instance.originYaw);
     }
-    if(tube==UINT(-1) || pads.size()<2)return;
+    for(const auto& joint:joints)
+        if(mPlacements[joint.placement].model!=tube)
+            throw std::runtime_error("City pier joint requires a 14 m lunar_tube.");
+    if(tube==UINT(-1) || (pads.size()<2 && joints.empty()))return;
     const auto offset=[](XMFLOAT4 q,float x,float y){
         const float c=std::cos(q.w),s=std::sin(q.w);
         return XMFLOAT2(q.x+c*x-s*y,q.y+s*x+c*y);
@@ -37,8 +41,9 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
         if(pier.size()>=3)hub=pier[pier.size()-2];
         if(pier.empty())loose.push_back(p);
     }
-    if(hub==UINT(-1)||loose.empty())return;
-    const XMFLOAT4 origin=mPlacements[hub].instance.originYaw;
+    // Explicit campus joints also work in scenes with no automatic pad routes.
+    if(hub==UINT(-1))loose.clear();
+    const XMFLOAT4 origin=hub==UINT(-1)?XMFLOAT4{}:mPlacements[hub].instance.originYaw;
     const float ca=std::cos(origin.w),sa=std::sin(origin.w);
     // Plan in the terminal pier frame: forward is away from the terminal,
     // starboard is positive. Keep the pressure shell off every other parcel.
@@ -89,22 +94,28 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
         }
         if(routes.size()==2)break;
     }
-    if(routes.empty())return;
+    if(routes.empty() && joints.empty())return;
 
     // Fit one reusable model per span pitch and rise. End fittings stay
     // level, in register with the preceding male / following female joint.
     // Corners use bisecting cuts through the tube, including its inner liner.
+    // Keep an owned copy. New variants may reallocate mModels.
     const Model source=mModels[tube];
-    struct Cut { int x,y,turn; }; // keep x*u + y*v >= 0, then quarter-turn
+    if(!joints.empty() && (source.levels.size()!=5 || source.walkTris.empty() || source.wallTris.empty() ||
+       std::any_of(source.levels.begin(),source.levels.end(),[](const Level& l){return !l.count;})))
+        throw std::runtime_error("City pier joint source missing LOD or collision data.");
+    struct Cut { float x,y; XMFLOAT2 turn={1,0}; }; // clip in tube space, then rotate by (cos,sin)
     auto build=[&](const char* name,float length,float rise,const std::vector<Cut>& cuts){
+        if(!joints.empty() && mModels.size()>=MaxCityModels)
+            throw std::runtime_error("City pier model budget exceeded.");
         Model m={};
         m.name=name;
         m.lo={1e6f,1e6f,1e6f};m.hi={-1e6f,-1e6f,-1e6f};
-        auto rotate=[](float* p,int turn){
+        auto rotate=[](float* p,XMFLOAT2 turn){
             const float u=p[0],v=p[1];
-            p[0]=-turn*v;p[1]=turn*u;
+            p[0]=turn.x*u-turn.y*v;p[1]=turn.y*u+turn.x*v;
         };
-        auto fit=[&](Vertex v,int turn){
+        auto fit=[&](Vertex v,XMFLOAT2 turn={1,0}){
             const float t=std::max(-.5f,std::min(.5f,v.p[0]/barrel));
             v.p[0]+=(length-pitch)*t;
             v.p[2]+=rise*t;
@@ -113,10 +124,12 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
             }
             const float inv=1.f/std::sqrt(std::max(1e-10f,v.n[0]*v.n[0]+v.n[1]*v.n[1]+v.n[2]*v.n[2]));
             for(auto& n:v.n)n*=inv;
-            if(turn){rotate(v.p,turn);rotate(v.n,turn);}
+            if(turn.y){rotate(v.p,turn);rotate(v.n,turn);}
             return v;
         };
         auto emit=[&](Vertex v){
+            if(!joints.empty() && (vertices.size()>=MaxCityVertices || indices.size()>=MaxCityIndices))
+                throw std::runtime_error("City pier geometry budget exceeded.");
             m.lo.x=std::min(m.lo.x,v.p[0]);m.lo.y=std::min(m.lo.y,v.p[1]);m.lo.z=std::min(m.lo.z,v.p[2]);
             m.hi.x=std::max(m.hi.x,v.p[0]);m.hi.y=std::max(m.hi.y,v.p[1]);m.hi.z=std::max(m.hi.z,v.p[2]);
             vertices.push_back(v);
@@ -140,7 +153,7 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
                 int n=3;
                 // The fourth arm of a cross requires two cuts per piece.
                 // A tee has a complete wall on the unbranched side.
-                auto slice=[&](int x,int y){
+                auto slice=[&](float x,float y){
                     int k=0;
                     for(int i=0;i<n;++i){
                         const auto& u=poly[i];const auto& v=poly[(i+1)%n];
@@ -164,12 +177,14 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
             auto range=[&](UINT first,UINT count){
                 if(!count)return;
                 if(cuts.empty()){
+                    if(!joints.empty() && indices.size()+count>MaxCityIndices)
+                        throw std::runtime_error("City pier index budget exceeded.");
                     auto bounds=std::minmax_element(indices.begin()+first,indices.begin()+first+count);
                     const UINT start=*bounds.first;
                     std::vector<UINT> ids(*bounds.second-start+1,UINT(-1));
                     for(UINT i=first;i<first+count;++i){
                         const UINT src=indices[i];auto& dest=ids[src-start];
-                        if(dest==UINT(-1))dest=emit(fit(vertices[src],0));
+                        if(dest==UINT(-1))dest=emit(fit(vertices[src]));
                         indices.push_back(dest);
                     }
                 } else for(UINT i=first;i<first+count;i+=3){
@@ -188,8 +203,12 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
         auto proxy=[&](const std::vector<Tri>& from,std::vector<Tri>& to){
             for(const auto& t:from){
                 Vertex a={{t.a.x,t.a.y,t.a.z}},b={{t.b.x,t.b.y,t.b.z}},c={{t.c.x,t.c.y,t.c.z}};
-                auto add=[&](Vertex u,Vertex v,Vertex w){to.push_back({XMFLOAT3(u.p),XMFLOAT3(v.p),XMFLOAT3(w.p)});};
-                if(cuts.empty())add(fit(a,0),fit(b,0),fit(c,0));
+                auto add=[&](Vertex u,Vertex v,Vertex w){
+                    if(!joints.empty() && to.size()>=MaxCityContacts)
+                        throw std::runtime_error("City pier collision budget exceeded.");
+                    to.push_back({XMFLOAT3(u.p),XMFLOAT3(v.p),XMFLOAT3(w.p)});
+                };
+                if(cuts.empty())add(fit(a),fit(b),fit(c));
                 else clip(a,b,c,add);
             }
         };
@@ -197,6 +216,33 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
         mModels.push_back(std::move(m));
         return UINT(mModels.size()-1);
     };
+
+    // Campus sockets face -X on entry and +X on exit. The two halves of
+    // an elbow meet on x + tan(angle/2)*y = 0 in the incoming frame.
+    // Unlike the pad routes, these branches point out along their own +X.
+    std::map<std::pair<UINT,float>,UINT> variants;
+    for(const auto& joint:joints){
+        if(!routes.empty() && joint.placement==hub)
+            throw std::runtime_error("City pier joint overlaps the automatic pad junction.");
+        const float side=joint.angle>0?1.f:-1.f;
+        const bool rightAngle=std::abs(std::abs(joint.angle)-XM_PIDIV2)<=1e-6f;
+        const float angle=rightAngle?side*XM_PIDIV2:joint.angle;
+        const auto key=std::make_pair(joint.kind,angle);
+        auto found=variants.find(key);
+        if(found==variants.end()){
+            UINT model;
+            if(joint.kind==PierJoint::Elbow){
+                const float t=rightAngle?side:std::tan(.5f*angle);
+                const XMFLOAT2 turn=rightAngle?XMFLOAT2{0,side}:XMFLOAT2{std::cos(angle),std::sin(angle)};
+                model=build("lunar_pier_elbow",pitch,0,{{-1,-t},{1,-t,turn}});
+            } else {
+                model=build("lunar_pier_junction",pitch,0,{{-1,-side},{1,-side},{1,0,{0,side}}});
+            }
+            found=variants.emplace(key,model).first;
+        }
+        mPlacements[joint.placement].model=found->second;
+    }
+    if(routes.empty())return;
 
     // One faceted pedestal under each module's steel saddle. Its shaft
     // descends past the rough regolith, leaving the space between piers
@@ -234,10 +280,10 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
         mModels.push_back(std::move(m));return UINT(mModels.size()-1);
     };
     const UINT foot=pedestal();
-    const int side=routes.front().joints[1].l>0?1:-1;
-    const int bound=routes.size()==2?0:-side;
-    std::vector<Cut> arms={{1,bound,0},{-1,bound,0},{-1,0,-side}};
-    if(routes.size()==2)arms.push_back({-1,0,side});
+    const float side=routes.front().joints[1].l>0?1.f:-1.f;
+    const float bound=routes.size()==2?0.f:-side;
+    std::vector<Cut> arms={{1,bound},{-1,bound},{-1,0,{0,-side}}};
+    if(routes.size()==2)arms.push_back({-1,0,{0,side}});
     mPlacements[hub].model=build("lunar_pier_junction",pitch,0,arms);
     UINT elbows[]={UINT(-1),UINT(-1)};
     auto place=[&](UINT model,Point p,float z,float yaw){
@@ -269,9 +315,9 @@ void City::ConnectPadPiers(std::vector<Vertex>& vertices,std::vector<UINT>& indi
             z=end;
             if(!last){
                 const auto c=path[j+1];
-                const int dir=dl*(c.f-b.f)-df*(c.l-b.l)>0?1:-1;
+                const float dir=dl*(c.f-b.f)-df*(c.l-b.l)>0?1.f:-1.f;
                 UINT& elbow=elbows[dir>0];
-                if(elbow==UINT(-1))elbow=build("lunar_pier_elbow",pitch,0,{{1,dir,0},{-1,dir,dir}});
+                if(elbow==UINT(-1))elbow=build("lunar_pier_elbow",pitch,0,{{1,dir},{-1,dir,{0,dir}}});
                 place(elbow,b,z,yaw);
             }
         }

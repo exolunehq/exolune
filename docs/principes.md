@@ -2,6 +2,13 @@
 
 Status: reference, since 2026-10-22. Any fix and any new function complies with it; the specs detail, this file is authoritative.
 
+**Authored gameplay**
+
+- Keep prose, decisions, checkpoints and event order in versioned scenario data.
+- The engine publishes observed facts and applies the same flight and crew checks for every input device. A dialogue reply alone cannot complete a physical action.
+- Bind a decision to the current offer and revision. Read progress from the game on every turn. Store pilot conversations separately.
+- A review shortcut may stage a world. A decision in a live world preserves position, equipment, crew and guidance.
+
 **Navigation and the observer**
 
 - Recall the same vehicle from its last simulated pose. Attach both endpoints to their own bodies. Keep the observer independent. Declare boarding available only after physical ground contact and full ramp extension.
@@ -458,6 +465,11 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Measure what can be measured: class islands under a minimum area or width, unwanted open borders, self-intersections, and bumps of large panels against a smooth local fit.
 - Tell a part from paint by its edge: a strap's border runs on a bevel of the draft's normal map; a painted highlight or stain has none and belongs to the surface around it. Judge a lamp by its shape, not its width. Atlas neighbours may lie on other charts: never read geometry across a chart's edge.
 
+**Plan pressurised settlements from connected routes** ([lunar spaceport](spec-ville-procedurale.md#lunar-spaceport), 2026-12-21).
+- Reserve the landing approaches, vehicle starts and open relief before adding districts.
+- Close a circulation loop from measured airlock frames. Fit branches at real sockets and lead outdoor paths to the actual pressure doors.
+- Use one cut for all visual levels, glass and contact. Walk every segment in both directions and repeat the boarding checks.
+
 **A room has its own light** (`spec-ville-procedurale.md#lunar-spaceport`, since 2026-11-14).
 - Where no sky lights a room, its lamps do; under a sky, daylight through the window lights it as before.
 - Check a lighting rule where it must not change: the hill city by day, before and after.
@@ -468,10 +480,18 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Reproject an opaque ship surface with its rigid motion. Reuse temporal colour only when the full filtered sample belongs to the current motion frame.
 - Complete missing directions with a coherent sky and planet; state which off-screen objects the fallback cannot reflect.
 - Use the world's exposure, shadows and atmospheric attenuation for the reflective surface.
+- On a moon, light the hull, glazing and cockpit from the ship's local vertical, incident sun and planetshine. Use the host surface for reflected ground light.
+
+**Keep gameplay overlays quiet** ([controls](lancement.md)).
+- Show only the optional FPS counter and active voice channel in normal play. Diagnostics require explicit activation.
+- Keep keyboard help in a single contextual pause menu. Derive hit targets from the same layout as the visible controls.
+- Dispatch modal input before gameplay actions. Pause movement, mission progression and guidance together. Preserve the active pilot on resume.
 
 **A mission leads the pilot through the cockpit's instruments, never through an overlay** (`spec-mission-transport.md`, since 2026-11-28).
 - The destination, the distance, the aim and every cue are drawn on the ship's own glass.
 - One route rule serves every body and every pad. A pad's coordinates are mission data, never conditions.
+- Resolve manufactured landing support from the walkable deck. Guidance, touchdown and ramp access use the same elevation.
+- Count passengers from the boarding cast separately from the pilot. Changing view keeps the actual flight authority and checklist state.
 - Mission state is pure and fed by the game. It acts on the ship only through the ship's own commands and automatisms.
 - Without a mission, every key, screen and automatism is unchanged. A route keeps a control row that proves it.
 

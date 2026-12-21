@@ -10,7 +10,7 @@ using namespace CharactersDetail;
 
 void Characters::LoadSequences(const std::wstring& folder, uint32_t modelCount) {
     mBoardingOrigin = {};
-    mBoardingActorCount = 0;
+    mBoardingActors.clear();
     mBoardingLastDelay = 0.0f;
 
     std::wstring seqPath = folder + L"\\sequences\\shuttle_boarding.txt";
@@ -93,7 +93,7 @@ void Characters::LoadSequences(const std::wstring& folder, uint32_t modelCount) 
             mActors.push_back(std::move(a));
             mImpl->contexts.push_back(std::make_unique<ozz::animation::SamplingJob::Context>(mModels[mdl].skeleton->num_joints()));
             mImpl->idleContexts.push_back(std::make_unique<ozz::animation::SamplingJob::Context>(mModels[mdl].skeleton->num_joints()));
-            ++mBoardingActorCount;
+            mBoardingActors.push_back(idx);
             mBoardingLastDelay = std::max(mBoardingLastDelay, delay);
         }
     }
@@ -101,7 +101,7 @@ void Characters::LoadSequences(const std::wstring& folder, uint32_t modelCount) 
 
 bool Characters::HasSequence(Gameplay::SequenceId id) const {
     return (id == Gameplay::SequenceId::ShuttleBoarding || id == Gameplay::SequenceId::ShuttleDisembark)
-        && mBoardingActorCount > 0;
+        && !mBoardingActors.empty();
 }
 
 Characters::SequenceAnchor Characters::SequenceOrigin(Gameplay::SequenceId id) const {
@@ -120,12 +120,16 @@ unsigned Characters::ReservedPassengerSeats() const {
 
 Characters::SequenceProgress Characters::SequenceState(Gameplay::SequenceId id) const {
     SequenceProgress prog = {};
-    for (const Actor& a : mActors) {
-        if (!a.isSequence || a.sequenceId != id) continue;
+    for (size_t index : mBoardingActors) {
+        const Actor& a = mActors[index];
+        if (a.sequenceId != id) continue;
+        const bool seated = a.boardPhase == 3 && a.sitBlend >= 0.99f;
         ++prog.total;
-        // The player fulfils the manifest's pilot slot. Keep the denominator
-        // and the independent boarding gates of every passenger unchanged.
-        if (a.pilotClaimed || (a.boardPhase == 3 && a.sitBlend >= 0.99f)) ++prog.done;
+        if (a.pilotClaimed || seated) ++prog.done;
+        // A player or NPC at the controls never occupies a passenger seat.
+        if (a.isPilot) continue;
+        ++prog.passengers;
+        if (seated) ++prog.passengersSeated;
     }
     return prog;
 }

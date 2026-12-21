@@ -43,9 +43,12 @@ class RecordedMic:
         self.stream = None
 
 
-async def replay_worker(window, ticket):
+async def replay_worker(window, ticket, *options):
     from worker import Console
 
+    # The welcome may bootstrap a cached runtime. Only the window and ticket
+    # identify the native bridge, even when the game adds this launch flag.
+    assert options in ((), ("--cached",))
     (data_dir() / "worker.pid").write_text(str(os.getpid()), encoding="ascii")
     book = Logbook(data_dir())
 
@@ -59,6 +62,8 @@ async def replay_worker(window, ticket):
                     book.log("test_listener", profile)
             if message == "instruments" and reply.startswith("ok\t"):
                 book.log("test_read", json.loads(reply.split("\t", 1)[1]))
+            if message == "programme" and reply.startswith("ok\t"):
+                book.log("test_programme", json.loads(reply.split("\t", 1)[1]))
             if message.startswith("map ") and reply.startswith("ok\t"):
                 book.log("test_map", {"query": message, "reading": json.loads(reply.split("\t", 1)[1])})
             if message.startswith("survey ") and reply.startswith("ok\t"):
@@ -97,6 +102,7 @@ async def replay_worker(window, ticket):
             book.log("test_audio", {"turn": last_audio_turn, "at": now})
 
     async def sample():
+        following = os.getenv("EXOLUNE_TEST_FOLLOW_WALK") == "1"
         state = {}
         while True:
             try:
@@ -127,14 +133,20 @@ async def replay_worker(window, ticket):
                     "leg",
                 )
                 fields += ("mode", "at_helm", "remote_ship", "nearby_rover", "surface_guidance", "airless")
+                if following:
+                    fields += ("mission", "mission_active", "hatch", "gear", "pitch_deg", "roll_deg", "vertical_mps",
+                               "target_body", "target_lat", "target_lon", "landing_status", "land_at_end")
                 row = {key: state[key] for key in fields if key in state}
-                if row.get("mode") == "walk":
+                if following or row.get("mode") == "walk":
                     row["sampled_at"] = time.monotonic()
                 book.log("test_sample", row)
-            await asyncio.sleep(.2 if state.get("mode") == "walk" else 1)
+            if following:
+                await asyncio.sleep(.025 if state.get("view") == "walk" else .45)
+            else:
+                await asyncio.sleep(.2 if state.get("mode") == "walk" else 1)
 
     console.hosted.audio_sink = speaker
-    await asyncio.gather(console.poll(), sample())
+    await asyncio.gather(console.poll(welcome=bool(options)), sample())
 
 
 def stage_game(directory):
@@ -147,9 +159,11 @@ def stage_game(directory):
     bootstrap = directory / "tools/ordinateur/bootstrap.py"
     bootstrap.parent.mkdir(parents=True)
     bootstrap.write_text(
-        "import subprocess, sys\n"
-        f"raise SystemExit(subprocess.call([{sys.executable!r}, '-E', {str(Path(__file__).resolve())!r}, "
-        "'--worker', *sys.argv[1:]]))\n",
+        "import os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        "with (Path(os.environ['EXOLUNE_COMPUTER_DATA']) / 'replay-worker.log').open('wb') as log:\n"
+        f"    raise SystemExit(subprocess.call([{sys.executable!r}, '-E', '-X', 'faulthandler', {str(Path(__file__).resolve())!r}, "
+        "'--worker', *sys.argv[1:]], stderr=log))\n",
         encoding="utf-8",
     )
     return directory / "MyPlanetEngine.exe"

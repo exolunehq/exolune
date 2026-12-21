@@ -77,9 +77,8 @@ float3 ReflectionFiltered(float2 uv, float distance, float travel, float roughne
     return color / weight;
 }
 
-float3 ShipReflectedEnvironment(float3 pos, float3 normal, float3 ray, float roughness)
+float3 ShipReflectedEnvironment(float3 pos, float3 normal, float3 ray, float roughness, float3 fallback)
 {
-    const float3 fallback = ReflectionPlanet(pos, ray);
     const float3 origin = pos + normal * 0.035;
     float last = 0.0, travel = 0.15;
     const float limit = max(5000.0, shipUp.w * 4000.0);

@@ -113,7 +113,9 @@ class DeckSession:
                     payload=encode(
                         {"id": request_id, "turn": self.active, "name": schema["name"], "args": raw_arguments,
                          **({"heard": self.pilot_text[:1600]}
-                            if schema["name"] in ("save_place", "adjust_guidance", "set_course") else {})}
+                             if schema["name"] in ("save_place", "adjust_guidance", "set_course", "answer_programme")
+                             or (schema["name"] == "fly_to_place" and raw_arguments.get("destination") == "@mission")
+                             else {})}
                     ),
                     response_timeout=40,
                 )
@@ -306,14 +308,23 @@ class DeckSession:
 class FlightAgent(Agent):
     async def llm_node(self, chat_ctx, tools, model_settings):
         # Rejections and standalone measured weather bulletins already supply their spoken readback.
+        bulletin = None
+        programme = False
         for item in reversed(chat_ctx.items):
             if isinstance(item, llm.ChatMessage) and item.role == "user":
                 break
-            if isinstance(item, llm.FunctionCallOutput) and (
-                item.is_error or item.name == "read_weather_bulletin"
-            ):
+            if not isinstance(item, llm.FunctionCallOutput):
+                continue
+            if item.is_error:
                 yield item.output
                 return
+            if item.name in ("read_programme", "answer_programme"):
+                programme = True
+            if item.name == "read_weather_bulletin" and bulletin is None:
+                bulletin = item.output
+        if bulletin and not programme:
+            yield bulletin
+            return
         async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
             yield chunk
 

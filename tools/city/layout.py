@@ -360,11 +360,17 @@ def write_plan(out,report,surfaces,bits,terrain,grade):
     # The engine grades its relief with the same pads (CityGrade.hlsli): one index cell per 32nd of the land grid.
     report['earthworks']['grading']=grade.write(out/'grading.bin',(-terrain.half,-terrain.half),terrain.half*2/32)
     # Version 4 appends the walkable index count: posts, beams, rails and walls follow it.
+    # Version 5 appends fittings by placement. Banks without fittings remain byte-compatible.
+    joints=report.get('concourse',{}).get('joints',[])
     with (out/'scene.bin').open('wb') as f:
-        f.write(struct.pack('<8s2I2d3I4fI',b'CITYSCN1',4,terrain.seed,terrain.lat,terrain.lon,len(report['instances']),len(vertices),len(indices),*report['land_grid'],walkable))
+        f.write(struct.pack('<8s2I2d3I4fI',b'CITYSCN1',5 if joints else 4,terrain.seed,terrain.lat,terrain.lon,len(report['instances']),len(vertices),len(indices),*report['land_grid'],walkable))
         f.write(bits.tobytes())
         for p in report['instances']:f.write(struct.pack('<I5f',p['model'],*p['position'],p['yaw'],p['tint']))
         f.write(vertices.tobytes());f.write(indices.tobytes())
+        if joints:
+            f.write(struct.pack('<I',len(joints)))
+            for joint in joints:
+                f.write(struct.pack('<IIf',joint['index'],{'bend':1,'tee':2}[joint['kind']],joint['angle']))
     report['street_triangles']=len(indices)//3;report['scene_sha256']=hashlib.sha256((out/'scene.bin').read_bytes()).hexdigest()
     report['planner_sha256']=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     report['composition_sha256']=hashlib.sha256(Path(__file__).with_name('settlement.py').read_bytes()).hexdigest()

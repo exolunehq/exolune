@@ -3,16 +3,39 @@
 // picture is the shuttle's navigation glass (ShipShuttleGuide.hlsli): no overlay leads the pilot.
 #include "D3DApp.h"
 #include "CelestialSystem.h"
+#include "V9Seats.h"
 #include <algorithm>
 
 namespace {
 constexpr double BoardingReach = 14; // on foot, the shuttle is boarded from this close to its centre (m)
 constexpr double EngineIdle = .16;   // the engines' cue once started on the pad, of full power
+
+Mission::Inputs ReadShuttle(const TransportEquipment& rig, int body, Vec3d ship, Vec3d velocity) {
+    Mission::Inputs in;
+    in.ship = ship;
+    in.velocity = velocity;
+    in.body = body;
+    in.gearDepth = TransportEquipment::PadDepth;
+    in.grounded = rig.GroundLocked();
+    in.parked = rig.phase == TransportEquipment::Phase::Parked && rig.position[TransportEquipment::Gear] == 1;
+    in.lifting = rig.phase == TransportEquipment::Phase::Takeoff;
+    in.hatch = rig.position[TransportEquipment::Hatch];
+    return in;
+}
+
+void ArmPassengers(Gameplay& gameplay, Characters& characters, bool air) {
+    const auto boarding = Gameplay::SequenceId::ShuttleBoarding;
+    if (!air || !characters.HasSequence(boarding)) return;
+    gameplay.Stop(Gameplay::SequenceId::ShuttleDisembark);
+    gameplay.Trigger(boarding, true);
+    characters.ResetSequence(boarding);
+}
 }
 
 // A site on its body. An airless ground is known everywhere: the three feet find their plane there, as a landing
 // does. On Exolune the bank's parking anchor gives the apron's exact pose; elsewhere the site's own altitude stands.
-D3DApp::MissionPad D3DApp::ResolveMissionPad(const Mission::Site& site) const {
+D3DApp::MissionPad D3DApp::ResolveMissionPad(const Mission::Site& requested) const {
+    const auto site = ResolveBankSite(requested);
     MissionPad pad;
     pad.body = site.body;
     pad.air = site.air;
@@ -72,6 +95,37 @@ Mission::World D3DApp::MissionWorld() const {
     return world;
 }
 
+// Test the physical V9, including when the player is still walking to the spaceport.
+bool D3DApp::AtTransportPad(const Mission::Site& site) const {
+    if (!mMoonFrameValid || !mShip.Ready() || !mShip.HasTransportRig() || mShip.Profile().model != ShipModel::Navette ||
+        site.body < -1 || site.body >= int(mMoonCentres.size()) || MoonAt(mShipPos) != site.body) return false;
+    if (site.cityPark && (!mCity.Ready() || !mCharacters.SequenceOrigin(Gameplay::SequenceId::ShuttleBoarding).valid))
+        return false; // no approximate catalogue coordinates for an assigned parking stand
+    const auto in = ReadShuttle(mTransport, site.body, mShipPos, mShipVelocity);
+    if (!in.Settled()) return false;
+    return in.AtPad(MissionPlace(ResolveMissionPad(site)), site.cityPark ? Mission::BoardingRadius : site.deckRadius);
+}
+
+// Hand a live, occupied shuttle to the checklist. All refusals leave the world and cast intact.
+bool D3DApp::TryStartTransport(const Mission::Definition& route) {
+    if (mMission.Active() || !mCine.empty() || mPauseOpen || V9RecallActive() ||
+        mComputerPilot.mode != FlightComputer::Mode::Manual || mComputerLandingHandoff || mComputerServo ||
+        route.destination.body < -1 || route.destination.body >= int(mMoonCentres.size())) return false;
+    if ((mView != View::Cockpit && mView != View::Chase) || !V9PilotAvailable() || mTransfer.active ||
+        mPilotGrip.leaving || mPilotGrip.progress < 1 || mStartWalking) return false;
+    if (!mTransport.CanWalk() || mTransport.manual[TransportEquipment::Hatch] == 0 ||
+        !AtTransportPad(route.origin)) return false;
+    if (route.origin.air && !mCharacters.HasSequence(Gameplay::SequenceId::ShuttleBoarding)) return false;
+
+    mMissionPads[0] = ResolveMissionPad(route.origin);
+    mMissionPads[1] = ResolveMissionPad(route.destination);
+    mMission.Start(route, false);
+    ArmPassengers(mGameplay, mCharacters, mMissionPads[0].air);
+    AdvanceMission(0); // the pilot is already seated when the first checklist query arrives
+    ++mUiRevision;
+    return true;
+}
+
 // A route row's mission, after the row's own placement (GoToTest). With v= the mission is armed in flight, where the
 // row put the ship. Otherwise the shuttle is parked on the departure pad, ramp down, and the pilot stands at the
 // ramp's foot ("cockpit": sits at the controls). Any row without a mission ends the one in progress.
@@ -87,6 +141,7 @@ void D3DApp::StartMission(const TestView& row) {
         if (values > 2) sites[i].heading = row.missionPad[i][2];
         if (values > 3) sites[i].altitude = row.missionPad[i][3];
         sites[i].cityPark = false;
+        sites[i].deckIndex = -1;
     }
     const auto boarding = Gameplay::SequenceId::ShuttleBoarding;
     mGameplay.Stop(boarding);
@@ -97,11 +152,11 @@ void D3DApp::StartMission(const TestView& row) {
             mShipVelocity = mShipForward * row.initialSpeed;
         }
         mStartWalking = false;
-        mMission.Start(*row.mission, true);
+        mMission.Start(*row.mission, true, row.missionPadValues[1] >= 2);
         return;
     }
     // The pad's own place for the camera first: it selects the body, places its centre and starts its ground afresh.
-    const Mission::Site& from = sites[0];
+    const auto from = ResolveBankSite(sites[0]);
     if (from.body >= 0) PlaceMoonCamera(from.latitude, from.longitude, 0, from.heading, 3, unsigned(from.body));
     else PlaceCamera(from.latitude, from.longitude, 0, from.heading, from.altitude + 3);
     const MissionPad& pad = mMissionPads[0];
@@ -113,12 +168,9 @@ void D3DApp::StartMission(const TestView& row) {
     mSearchTime = mPadStallTime = 0;
     UpdateShip(0); // the eye to the seat: the walk starts from the ship
     mStartWalking = !row.cockpit;
-    mMission.Start(*row.mission, false);
-    if (pad.air && mCharacters.HasSequence(boarding)) { // the cast waits by the ramp for the pilot's call
-        mGameplay.Trigger(boarding, true);
-        mCharacters.ResetSequence(boarding);
-    }
-    mTransportPanelRefresh = -1;
+    mMission.Start(*row.mission, false, row.missionPadValues[1] >= 2);
+    ArmPassengers(mGameplay, mCharacters, pad.air);
+    ++mUiRevision;
 }
 
 // The automatic landing would take its command now, or flies already.
@@ -134,22 +186,21 @@ bool D3DApp::MissionLandable() const {
 void D3DApp::AdvanceMission(double dt) {
     if (!mMission.Active()) return;
     if (!mShip.HasTransportRig() || !mMoonFrameValid) { mMission.Stop(); return; }
-    using Phase = TransportEquipment::Phase;
     const auto boarding = Gameplay::SequenceId::ShuttleBoarding;
     const auto& cast = mGameplay.State(boarding);
-    Mission::Inputs in;
+    Mission::Inputs in = ReadShuttle(mTransport, MoonAt(mShipPos), mShipPos, mShipVelocity);
     in.dt = dt;
     in.seated = TransportInView();
-    in.grounded = mTransport.GroundLocked();
-    in.lifting = mTransport.phase == Phase::Takeoff;
-    in.hatch = mTransport.position[TransportEquipment::Hatch];
     in.cast = mMissionPads[0].air && mCharacters.HasSequence(boarding);
     in.boarded = cast.phase == Gameplay::SequencePhase::Completed;
-    in.aboard = cast.done;
-    in.seats = cast.total;
+    if (in.cast && mMission.phase == Mission::Phase::Departure) {
+        const auto manifest = mCharacters.SequenceState(boarding);
+        in.aboard = manifest.passengersSeated;
+        in.seats = manifest.passengers;
+    } else if (!in.cast) {
+        in.seats = V9Seats::Count;
+    }
     in.landable = MissionLandable();
-    in.ship = mShipPos;
-    in.velocity = mShipVelocity;
     in.forward = mShipForward;
     in.right = Cross(mShipUp, mShipForward);
     in.origin = MissionPlace(mMissionPads[0]);
@@ -161,7 +212,7 @@ void D3DApp::AdvanceMission(double dt) {
         const double idle = mMission.engines < 0 ? 0 : EngineIdle * std::min(1.0, mMission.engines / Mission::EngineSeconds);
         mFlightCues.engine += (idle - mFlightCues.engine) * -std::expm1(-dt / .8);
     }
-    if (events & Mission::Landed) // the ramp stays up until the pilot lowers it: the flight ends on that command
+    if ((events & Mission::Landed) && !(events & Mission::Completed)) // hold the ramp for the pilot's command
         mTransport.manual[TransportEquipment::Hatch] = 0;
     if (!events) return;
     if (events & Mission::Boarded) TransportNotice(L"Passagers \u00e0 bord.");
@@ -172,7 +223,7 @@ void D3DApp::AdvanceMission(double dt) {
     if (events & Mission::Missed) TransportNotice(L"Pos\u00e9 hors de l\u2019aire. L red\u00e9colle : l\u2019\u00e9cran de navigation y ram\u00e8ne.");
     if (events & Mission::Landed) TransportNotice(L"Pos\u00e9 \u00e0 destination.");
     if (events & Mission::Completed) TransportNotice(L"Mission accomplie.");
-    mTransportPanelRefresh = -1;
+    ++mUiRevision;
 }
 
 // The departure checklist's commands, before the ship's own keys. True when the mission answered the key.
@@ -185,7 +236,7 @@ bool D3DApp::MissionKey(WPARAM key) {
     auto command = [&](Step step) {
         const bool starts = mMission.Request(step);
         if (!starts && mMission.refused >= 1 && MissionHint()) TransportNotice(MissionHint());
-        mTransportPanelRefresh = -1;
+        ++mUiRevision;
         return starts;
     };
     if (key == '5' && TransportInView() && mTransport.phase == TransportEquipment::Phase::Parked) {

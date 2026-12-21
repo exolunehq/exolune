@@ -2,6 +2,18 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Lunar districts, 2026-12-21**
+
+- **Manufactured overlay.** [The route solver](../tools/city/lunar_districts.py) seats existing modules on connected terraces of the Moon 1 field. Earthworks and the local rock mask follow the footprint. The natural elevation function is unchanged.
+- **Walkable geometry.** [Gallery joints](../MyPlanetEngine/CityPier.inl) trim the tube and its contact triangles against the same bisectors. EVA decking, the shared three-bay forecourt and four hangar aprons sit 45 mm above their graded supports. Flush inlays share the surface mesh.
+- **Landing support.** The active bank supplies each mission deck by index, independently of the visible V9. The original catalogue coordinates remain a fallback when a deck is absent.
+
+**Lunar landing support, 2026-12-21**
+
+- **Manufactured contact overlay.** Fit a [landing disk](../MyPlanetEngine/LandingDeck.h) inside the centre triangles of each pad's walkable deck. The disk stays with the pad when the parked shuttle leaves.
+- **Shared physical queries.** [The lunar contact field](../MyPlanetEngine/D3DAppCity.cpp) supplies the deck height to mission placement, guidance, hull sweeps and the three landing shoes. Match the city shader's angular bounds. Join the graded apron beneath the rim, clear of the steps and docking collar.
+- **Unchanged geometry.** Keep the relief generator, grading bank, walk triangles, visible surfaces and landing tolerances intact. [CPU checks](../tools/tests/check_airless.cpp) cover a raised deck, incomplete support, gear contact and the swept hull.
+
 **Port access and flight contact, 2026-12-20**
 
 - **Terrain sampling.** After consecutive paired rebuilds, a compatible anchor triggers a fresh exact grid. Later frames can reuse it within the existing displacement, orientation, coverage and scale limits. This changes where the rendered lattice samples the same field. Contact queries and terrain generation are unchanged.

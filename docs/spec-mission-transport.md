@@ -2,7 +2,7 @@
 
 **A transport mission is played from the shuttle's cockpit.** The pilot boards, runs a departure checklist, flies to a pad on another body and opens the ramp there. The cockpit's navigation glass leads the whole flight. No overlay shows a destination.
 
-**Status, 2026-11-28:** written and checked outside the engine. The Windows build and the in-flight review remain to be done. Review route: [`2026-11-28-mission-premier-vol.txt`](../tools/tests/2026-11-28-mission-premier-vol.txt).
+**Review routes** include [direct transport](../tools/tests/2026-11-28-mission-premier-vol.txt) and [La relève](spec-gameplay.md#la-releve). See [previous rules](log/spec-mission-transport-historique.md).
 
 ## Parts
 
@@ -16,10 +16,11 @@
 - **Catalogue:** `Mission::Catalogue` lists an id, a title, a departure site and an arrival site.
 - **`premier_vol` (alias `first_run`):** lunar Aire 1 to the hill city's Aire 43.
 - **`retour_lune` (alias `moon_return`):** the same flight reversed.
-- **Site:** a name, a body, a latitude, a longitude, a stand-in altitude, a parked heading and two flags.
+- **Site.** Store the name, body, coordinates, fallback altitude, parked heading, city and air flags, and optional surveyed deck radius.
 - **`cityPark`:** the city bank's parking anchor gives the exact apron pose when the bank is loaded.
 - **`air`:** passengers can walk to the ramp. Without it the cabin fills on a nine-second clock.
-- **Coordinates are data, never conditions.** A route row can replace either pad.
+- **Physical deck.** Resolve Aire 1 from deck index 1 in the active Moon 1 bank. Guidance, voice port queries, placement and the arrival check use the same point. Use catalogue coordinates only if the deck is unavailable.
+- **Coordinates are data, never conditions.** Explicit departure or destination coordinates in a route row clear the deck binding for that end.
 
 ## Pads
 
@@ -28,6 +29,8 @@
 - **Moving bodies:** a pad is stored from its body's centre. Its world place is rebuilt every frame.
 
 ## Start
+
+- **A live programme** arms transport once the pilot is settled at the controls, the ship is stationary on its departure pad, the ramp is open and the crew sequence is available. The scene keeps running while the pilot walks to the ship. Only the following direct review rows stage the world.
 
 - **`mission=<id>` on a route row** starts the mission. Any row without it ends the mission in progress.
 - **On the pad:** the shuttle is parked on the departure pad with the ramp down. The pilot stands at the ramp's foot. The row's own position is unused.
@@ -48,7 +51,7 @@
 | Clearance | Enter | The radio has answered after 4.5 s. |
 | Take-off | L | The shuttle is clear of the pad: 30 m above it or 60 m away. |
 
-- **Order:** a command out of turn is refused. The current line flashes and the transport strip names it.
+- **Order** matters. An out-of-turn command is refused. The current line flashes on the cockpit display. The pause menu shows the next step.
 - **Boarding on foot.** Follow the stair and use E at the cabin door and pilot station. The [step around the chair](recherche-poste-pilote.md#aisle-and-pilot-chair) completes before the checklist accepts the pilot. Turning back or choosing a passenger chair keeps the boarding step pending. J retains direct boarding from outside within 14 m.
 - **Cast:** the boarding sequence is armed at the start and waits for key 7. The ramp cannot close before everyone is aboard.
 - **Reopened ramp:** the cabin, engine and clearance steps start over.
@@ -84,8 +87,8 @@
 ## Arrival
 
 - **Automatic approach:** within 400 m of the pad's centre, L slides the shuttle over the centre before it descends. The ship's own landing does the rest, inside its own envelope of 5 km and 1,200 km/h.
-- **Arrived:** a touchdown within 45 m of the centre. The ramp stays closed.
-- **Complete:** key 5 opens the ramp. The page reports the flight time and the distance from the centre.
+- **Arrived.** Require the correct body, ground lock, supporting feet and less than 0.14 m/s. Check horizontal distance against the surveyed deck (12.4 m for lunar pad 1 and 14 m for pad 43) and gear offset within 1 m of its plane. Unmarked destinations retain 45 m of horizontal tolerance.
+- **Complete.** Key 5 opens the ramp. Check contact again until full deployment. Lifting early resumes guidance. The standalone mission retains its report. An authored programme can release the flight and keep its conclusion in the watch.
 - **Missed:** a touchdown elsewhere says so. L takes off again and the glass leads back.
 
 ## Without a mission
@@ -102,9 +105,6 @@
 
 ## Limits
 
-- **Not yet built or flown on Windows.** Run `tools\lance.ps1 -Build -NoLaunch` first.
-- **Lunar Aire 1 is occupied in the current bank:** a static shuttle stands on its deck. Rows F1 and F2 depart from the regolith 68 m north. Row F3 needs a bank with a free pad.
-- **Bank decks on moons are not landable:** contact uses the graded lunar surface only.
 - **Stand-in boarding on airless pads:** no suited cast walks to the ramp yet.
 - **No chaining:** a completed mission does not offer the return flight. Each mission starts from a route row.
 - **One shuttle:** the mission needs the transport rig (`-ModeleVaisseau navette`).

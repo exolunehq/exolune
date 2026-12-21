@@ -486,21 +486,21 @@
   - The yellow-and-black door frames are paint: the timber class reads the stripe pattern (`stripes`, a 12-texel window) and its kit shows the draft's colours (`paint`).
   - Regolith is one coat: a compact steel highlight on it is regolith (`islands` 30,000 texels), even against a strap; a strap, bevelled along its border in the normal map (`bevel` 0.15), stays steel. A small dark stain on a steel wall is steel (`stains` 3,000 texels). Two tests were rejected: a height test (the reduced shell keeps straps nearly flush, and atlas neighbours lie on other charts) and a grain test (it turned textured steel, the terminal's truss and lips, into regolith).
   - The rule overrides the kit: steel is matte (roughness 0.6, metal 0.2, no detail tile), regolith rough (0.95). The draft's metal-roughness map, 0.26 to 0.42 roughness and up to 0.6 metal, made the steel chrome and the regolith black under a black sky.
-- **Plan:** `tools/city/lunar_spaceport.py`, after the common cooker.
-  - One pressurized street along +x on one pad: four habitats, the terminal in the middle, two straight tube segments between facing collars. No node or elbow is needed.
-  - Tubes enter the airlock collars: the habitat's central collar, the terminal's collar on the pads' side. The terminal stands 4.58 m aside, so every collar lies on one axis.
-  - A tube end sits 5 cm past the collar's ring face, 1.04 m inside a habitat's end and 1.64 m inside the terminal's; both depths are ray-cast on the sources.
-  - Two segments overlap 1.16 m: each end band, its groove and its light strip pass inside the other segment, whose rib covers the joint. At 0.4 m a dark slit with a bright line showed between them.
-  - Two landing pads 240 to 290 m south, a shuttle on each deck; the hangar between them and the street, its office airlock towards the pads.
-  - Four pads graded into the moon's relief; a land mask keeps rocks off them. A landing pad's earthwork is round: a square one drew a terrace's corners under a grazing Sun.
-  - The planner checks that every building and landing pad stands level on its pad, within 5 cm, as the engine grades it.
+- **Site D.** The current port uses the full 19-model kit. Eight occupied buildings share a pressurised street. The terminal serves three covered landing decks. See the [earlier six-model plan](log/ville-procedurale-historique.md).
+- **Districts.** [The planner](../tools/city/lunar_districts.py) closes a northern loop between two sockets on that street. It derives the shoulder bearings from the available span and the actual collar lengths. Two segments overlap by 1.16 m. A tube seats 5 cm past a collar face.
+  - Five LODs, glass and contact surfaces share the same angled or three-way cut. Keep the two passenger rover starts. The other two rovers follow the workshops and supply depot.
+  - Fold the landing decks into the terminal forecourt. Two angled side gates branch from separate sockets on the main gallery. Three modules serve the centre. The gate frame also determines the dome axis, the console and the parked V9. Legacy banks retain automatic remote piers.
+  - Resolve the mission's assigned deck from the loaded landing surfaces. Explicit test coordinates have priority. The voice port directory, guidance and the boarding checks use the same point.
+  - Eleven branches terminate in biodomes. The three inward EVA ramps and the terminal face a shared outdoor walk. Grade the support under each link and keep the centre open.
+  - Group solar collectors in three banks beyond the gardens. Keep the two working aprons on the terminal's flight side. Reserve the +X portal and loading area of every hangar.
+  - Check each support within 5 cm and keep the lunar boulder mask local to the occupied ground.
 - **Engine:** a second bank, `MYPLANETENGINE_CITY_MOON_ASSETS` (`tools/lance.ps1 -VilleLune`), loaded with Exolune's.
   - It draws in moon 1's frame: `CityBend` takes the body's radius from `cityCamera.w`.
   - Near moon 1 it owns what Exolune's bank owns elsewhere: the earthworks in the relief (`CityGrade` in `AirlessRelief.hlsli`; `Airless::MoonGrades` for contact, walking and the camera's ground), the land mask, the terrain's shadow map and walking collision.
   - Cost: one more 4096-pixel shadow map, 64 MB. Not a measurement; no benchmark was run.
   - A room has its own light (`CityRoomLight`, `CityInteriors.hlsli`). Under a black sky in sunshine its lamps take the sky's place: 2.5 times the Sun's illuminance on the ground, warm, so a lit room reads about as bright as the sunlit steel around it. A sky giving 2 % of the sunlight is a sky: rooms under Exolune's are unchanged, by day and at night.
   - A bank's ambient, ground bounce and reflections follow its own vertical (`cityModel`), not the camera's vertical over Exolune. Over Exolune the two agree.
-- **Bank:** `G:/ExoluneAssets/spatioport-lunaire-2026-11-14/delivery-04/bank`, 6 models and 18 placements. Route: `tools/tests/2026-11-14-spatioport-lunaire.txt`. `delivery-02` keeps the second pass, merged into `main`; `delivery-01` the first, with its displayed atlases.
+- **Review.** The [district route](../tools/tests/2026-12-21-quartiers-lunaires.txt) uses the [distributed bank](../assets/banques.json) by default. See [production and checks](../tools/city/README.md#lunar-district-review).
 - **Named defects** (written inventory beside the bank, `revue/inventaire-2026-11-14.md`):
   - A pane facing between the Sun and the camera turns flat white: the Sun's reflection on room glass, 0.23 rough, covers the whole pane. A smoother glass would give a small glint, but it is shared with Exolune's city; left to the user.
   - The lower flanks of two of the hangar's domes stay partly steel under a ragged border: the atlas paints smooth steel there, in chart pieces bordered by steel.

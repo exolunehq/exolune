@@ -38,7 +38,7 @@ void D3DApp::ComputerLine(const std::wstring& who, const std::wstring& line) {
     mComputerLines.emplace_back(who, line.substr(0, 4000));
     if (who==L"Vol" && mComputerLink.Running())
         mComputerInbox.push_back("event\t"+FlightComputer::Utf8(line));
-    mTransportPanelRefresh = -1;
+    ++mUiRevision;
 }
 
 void D3DApp::FinishRecording(bool submit) {
@@ -50,33 +50,38 @@ void D3DApp::FinishRecording(bool submit) {
         [](const std::string& op){return op.rfind("record\t",0)==0;});
     if(pending!=mComputerInbox.end()){
         mComputerInbox.erase(pending);
+        mVoiceActivityUntil=0;
         if(submit)mComputerStatus=L"Micro en préparation. Maintenez Fin après la connexion.";
     }else mComputerInbox.push_back(submit?"release\t"+std::to_string(mComputerEpoch):"discard");
-    mTransportPanelRefresh=-1;
+    ++mUiRevision;
+}
+
+void D3DApp::StartComputer(bool ambient) {
+    if (mComputerLink.Running()) return;
+    mComputerInbox.clear();
+    mComputerAmbient=ambient;
+    mComputerStarted=mComputerLink.Start(mhMainWnd,FindAbove(L"tools\\ordinateur\\bootstrap.py"),ambient);
+    mComputerStatus = mComputerStarted ? L"Connexion au service de dialogue…" :
+        L"Installez Python 3.10+ avec le lanceur Windows « py », puis rouvrez la console.";
 }
 
 void D3DApp::OpenComputer(bool open) {
     mComputerOpen = open;
+    mPanelRect={}; // invalidate hit testing until the new panel has actually been painted
     if (!mComputerInput.empty()) SecureZeroMemory(&mComputerInput[0], mComputerInput.size()*sizeof(wchar_t));
     mComputerInput.clear();
     FinishRecording(false);
-    if (open && !mComputerLink.Running()) {
-        mComputerInbox.clear();
-        mComputerStarted = mComputerLink.Start(mhMainWnd, FindAbove(L"tools\\ordinateur\\bootstrap.py"));
-        mComputerStatus = mComputerStarted ? L"Connexion au service de dialogue…" :
-            L"Installez Python 3.10+ avec le lanceur Windows « py », puis rouvrez la console.";
-    }
+    if (open) StartComputer(false);
     mRawDx = mRawDy = 0;
     mLooking = false;
     HoldMouse(!open && mView != View::Free && GetForegroundWindow() == mhMainWnd);
-    mTransportPanelRefresh = -1;
+    ++mUiRevision;
 }
 
 bool D3DApp::ComputerInput(UINT msg, WPARAM key, LPARAM flags) {
     if (mSettings.Automated() || !mCine.empty() || mFlightTake.Connected()) return false;
     if (msg == WM_KEYDOWN && key == VK_INSERT) {
         if (!(flags & (1u << 30))) {
-            if (mTransportMenu) SetTransportMenu(false);
             OpenComputer(!mComputerOpen);
         }
         return true;
@@ -87,12 +92,14 @@ bool D3DApp::ComputerInput(UINT msg, WPARAM key, LPARAM flags) {
     }
     if (msg == WM_KEYDOWN && key == VK_END) {
         if (!(flags & (1u<<30))) {
-            if (!mComputerLink.Running()) {
-                if(mTransportMenu)SetTransportMenu(false);
-                OpenComputer(true);
-            }
+            // End is voice only, including the first time the worker starts.
+            if (!mComputerLink.Running()) StartComputer(false);
             if (mComputerLink.Running() && !mComputerRecording && mComputerInbox.size()<8) {
                 mComputerRecording=true;
+                mComputerAmbient=false;
+                // Pending until the audio worker confirms that the microphone is open.
+                mVoiceActivity=2;
+                mVoiceActivityUntil=GetTickCount64()+2000;
                 mComputerInbox.push_back("record\t"+std::to_string(++mComputerEpoch));
             }
         }
@@ -110,14 +117,16 @@ bool D3DApp::ComputerInput(UINT msg, WPARAM key, LPARAM flags) {
             CancelComputer("manual_control");
         return false;
     }
-    if (msg==WM_LBUTTONUP && mTransportPanelVisible){
-        const auto& r=mTransportPanelRect;
+    if (msg==WM_LBUTTONUP && !IsRectEmpty(&mPanelRect)){
+        const auto& r=mPanelRect;
         const int x=(int(short(LOWORD(flags)))-r.left)*810/std::max(1,int(r.right-r.left));
         const int y=(int(short(HIWORD(flags)))-r.top)*608/std::max(1,int(r.bottom-r.top));
         if(y>=0 && y<64 && x>=650 && x<810)OpenComputer(false);
         else if(y>=109 && y<143 && x>=24 && x<786){
             const int column=(x-24)/256;
             if((x-24)%256<248 && (!column || (mView==View::Walk && !CabinFlight())))ComputerQuickAction(column);
+        }else if(y>=150 && y<184 && x>=24 && x<786 && (x-24)%256<248){
+            ProgrammeButton((x-24)/256);
         }
         return true;
     }
@@ -125,12 +134,18 @@ bool D3DApp::ComputerInput(UINT msg, WPARAM key, LPARAM flags) {
         if (key>=VK_F1 && key<=VK_F12) return false;
         if (!(flags & (1u << 30))) {
             if (key == VK_ESCAPE) OpenComputer(false);
-            mTransportPanelRefresh = -1;
+            ++mUiRevision;
         }
         return true;
     }
     if (msg == WM_CHAR) {
         constexpr size_t limit = 1600;
+        if (mStory.Active() && mComputerInput.empty() && key>=L'1' && key<=L'3' &&
+            (size_t(key-L'1')<mStory.Current().choices.size() ||
+             (mStory.Current().choices.empty() && (key==L'1' || (key==L'2' && ProgrammeAutopilotAvailable()))))) {
+            if (!(flags & (1u<<30))) ProgrammeButton(size_t(key-L'1'));
+            return true;
+        }
         if (key == 11 && !(flags & (1u << 30))) { // Ctrl+K
             if (mComputerLink.Running() && mComputerInbox.size() < 8) {
                 FinishRecording(false);
@@ -140,10 +155,11 @@ bool D3DApp::ComputerInput(UINT msg, WPARAM key, LPARAM flags) {
             if (mComputerLink.Running() && mComputerInbox.size() < 8) {
                 ComputerLine(L"Pilote", mComputerInput);
                 FinishRecording(false);
+                mComputerAmbient=false;
                 mComputerInbox.push_back("turn\t" + std::to_string(++mComputerEpoch) + "\t" + FlightComputer::Utf8(mComputerInput));
             } else {
                 mComputerStatus = L"Service indisponible ou occupé. Réessayez après la connexion.";
-                mTransportPanelRefresh = -1;
+                ++mUiRevision;
                 return true;
             }
             mComputerInput.clear();
@@ -158,7 +174,7 @@ bool D3DApp::ComputerInput(UINT msg, WPARAM key, LPARAM flags) {
             CloseClipboard();
         } else if (key == L'\b' && !mComputerInput.empty()) mComputerInput.pop_back();
         else if (key >= 32 && key != 127 && mComputerInput.size() < limit) mComputerInput.push_back(wchar_t(key));
-        mTransportPanelRefresh = -1;
+        ++mUiRevision;
         return true;
     }
     return msg == WM_KEYUP || (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST);
@@ -333,7 +349,8 @@ std::string D3DApp::ComputerInstruments() const {
     s<<",\"observer\":"<<ComputerObserver();
     if (mMission.Active()) {
         const auto place = MissionPlace(mMissionPads[1]);
-        s << ",\"mission\":{\"name\":\"" << mMission.definition->title << "\",\"body\":" << place.body
+        s << ",\"mission\":{\"name\":\"" << mMission.definition->title
+          << "\",\"destination_name\":\"" << mMission.definition->destination.name << "\",\"body\":" << place.body
           << ",\"lat\":" << std::asin(place.up.y)*Degrees << ",\"lon\":" << std::atan2(place.up.z,place.up.x)*Degrees
           << ",\"ground_m\":" << Length(place.point-place.centre)-place.radius << ",\"checklist_step\":" << int(mMission.Current())
           << ",\"passengers_aboard\":" << mMission.aboard << "}";
@@ -347,7 +364,7 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
         // Acknowledge local playback capability on the existing idle poll.
         // Only a voice turn asks for listener updates. Commands take priority.
         if (mComputerInbox.empty()) {
-            if(line=="poll")return "wait\tvoice";
+            if(line=="poll")return "wait\tvoice+state";
             bool inside=false;
             const bool rover=Driving() && (!mDriver.direction || mDriver.progress>.55);
             const bool ship=mView==View::Cockpit || mView==View::Bare || mView==View::Chase ||
@@ -378,7 +395,7 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
             }
             auto percent=[](double value){return std::to_string(int(std::round(value*100)));};
             return std::string("wait\t")+profile+" "+percent(pan)+" "+percent(room)+" "+
-                   percent(mAudioMuted?0:mSettings.audioMaster);
+                   percent(mAudioMuted?0:mSettings.audioMaster)+"+state";
         }
         auto item = std::move(mComputerInbox.front());
         mComputerInbox.pop_front();
@@ -386,15 +403,22 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
     }
     auto separator = line.find('\t');
     const auto op = line.substr(0, separator);
+    if (op=="voice_state") {
+        if (line.size()!=op.size()+2 || line.back()<'0' || line.back()>'3') return "error\tvoice_state";
+        mVoiceActivity=UINT(line.back()-'0');
+        mVoiceActivityUntil=GetTickCount64()+2000;
+        return "ok";
+    }
     if (op=="status" || op=="answer" || op=="heard") {
         if (separator==std::string::npos) return "error\tmissing text";
         const auto content = FlightComputer::Wide(line.substr(separator+1));
         if (op=="status") mComputerStatus = content;
         else ComputerLine(op=="answer"?L"Ordinateur":L"Pilote", content);
-        mTransportPanelRefresh = -1;
+        ++mUiRevision;
         return "ok";
     }
     if (line == "instruments") return ComputerInstruments();
+    if (line == "programme") return ProgrammeSnapshot();
     if (line == "observer") {
         const auto observer=ComputerObserver();
         return observer=="null"?"error\tPosition indisponible.":"ok\t"+observer;
@@ -420,6 +444,14 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
     std::string verb;
     unsigned long long epoch;
     if (!(args >> verb >> epoch) || epoch != mComputerEpoch) return "error\tpilot intervened; request expired";
+    if(verb=="decision"){
+        std::string offer,choice;
+        uint64_t revision;
+        if(!(args>>offer>>revision>>choice) || !EndOf(args) || !mStory.Decide(offer,revision,choice))
+            return "error\tProgramme modifié ou choix indisponible. Relis le programme.";
+        ProgrammeEntered(false); // The ongoing conversation supplies its own reply.
+        return ProgrammeSnapshot();
+    }
     if(verb=="summon" || verb=="rover")return ComputerVehicle(args,verb);
     if(verb=="cancel" && EndOf(args) && mSurfacePilot.Active()){
         CancelComputer("cancelled");
@@ -427,7 +459,7 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
     }
     if(mTransfer.active || mPilotGrip.leaving || mDriver.direction)
         return "error\tAttendez la fin de l’installation ou de la descente.";
-    if (mView == View::Free || (mView == View::Walk && !CabinFlight()) || mTransportMenu || !mShip.Ready())
+    if (mView == View::Free || (mView == View::Walk && !CabinFlight()) || mPauseOpen || !mShip.Ready())
         return "error\tship controls unavailable; take the pilot seat and close the flight handbook";
     auto& pilot = mComputerPilot;
     if(CabinFlight() && verb=="throttle")return "error\tadjust course instead";
@@ -663,12 +695,12 @@ void D3DApp::AdvanceCompanion(double dt){
         ++mComputerEpoch;
         mComputerStation=station;
         if(station==Station::Rover || (aboard && !mComputerInShip)){
-            const auto name=station==Station::Rover?FlightComputer::Wide(mMoonCity.Rover(mDriver.vehicle).Name()):
-                std::wstring(mShip.Profile().name);
-            NotifyComputer(L"Bonjour à bord du "+name+L". Que fait-on maintenant ?");
+            const auto vehicle=station==Station::Rover?L" du "+FlightComputer::Wide(mMoonCity.Rover(mDriver.vehicle).Name()):
+                std::wstring(mShip.Profile().model==ShipModel::Navette?L" de la V9":L"");
+            NotifyComputer(L"Bienvenue à bord"+vehicle+L". Que fait-on maintenant ?");
         }else if(!aboard)mComputerNoticeUntil=0.;
         mComputerInShip=aboard;
-        mTransportPanelRefresh=-1;
+        ++mUiRevision;
     }
     if(!mSurfacePilot.Active())return;
     if(!mSurfacePilot.Uncrewed()){
@@ -743,7 +775,7 @@ std::string D3DApp::ComputerVehicle(std::istringstream& args,const std::string& 
     using Task=ComputerSurface::Guidance::Task;
     if(mDriver.direction || mTransfer.active || mPilotGrip.leaving)
         return "error\tAttendez la fin de l’installation ou de la descente.";
-    if(mTransportMenu || mView!=View::Walk)return "error\tCette commande demande un accès au sol.";
+    if(mPauseOpen || mView!=View::Walk)return "error\tCette commande demande un accès au sol.";
     std::string what;
     if(!(args>>what))return "error\tCommande incomplète.";
     std::ostringstream result;
@@ -911,12 +943,14 @@ void D3DApp::AdvanceComputer(double dt) {
     }
     if (mComputerStarted && !mComputerLink.Running()) {
         mComputerStarted=false;
+        mVoiceActivityUntil=0;
         FinishRecording(false);
         // Local surface buttons work even if Python setup fails during a pickup.
-        if(mSurfacePilot.Active())++mComputerEpoch;
+        if(mSurfacePilot.Active() || mComputerAmbient)++mComputerEpoch;
         else CancelComputer("service_disconnected");
-        mComputerStatus=L"Service arrêté. Inser pour fermer puis reconnecter.";
-        mTransportPanelRefresh=-1;
+        if(mComputerAmbient && mComputerOpen)StartComputer(false);
+        else mComputerStatus=L"Service arrêté. Inser pour fermer puis reconnecter.";
+        ++mUiRevision;
     }
     if (mView==View::Free || (mView==View::Walk && !CabinFlight()) || !mShip.Ready()) return;
     const bool rig=mShip.HasTransportRig();

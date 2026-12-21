@@ -1,10 +1,53 @@
 #include "../../MyPlanetEngine/AirlessTerrain.h"
+#include "../../MyPlanetEngine/LandingDeck.h"
+#include "../../MyPlanetEngine/TransportLanding.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 using namespace Airless;
 void Require(bool okay,const char* message) {if(!okay){std::fprintf(stderr,"FAIL: %s\n",message);std::exit(1);}}
+// A raised walkable pad above the bare apron, with a non-bearing step outside.
+static void CheckLandingDeck() {
+    struct Face { Vec a,b,c; };
+    constexpr double base=355.69235, rise=2.4823, top=base+rise, apron=base-.01;
+    constexpr double x=90., y=-380.;
+    std::vector<Face> faces;
+    auto edge=[=](int i) {
+        const double a=i*(2*std::acos(-1.)/64);
+        return Vec{12.72*std::cos(a),12.72*std::sin(a),rise};
+    };
+    faces.push_back({{12.,0.,.76},{14.,0.,.76},{14.,1.,.76}});
+    for(int i=0;i<64;++i)faces.push_back({{0,0,rise},edge(i),edge(i+1)});
+    const auto deck=LandingDeck::Fit(x,y,base,faces);
+    Require(std::abs(deck.z-top)<1e-6 && deck.radius>12.4 && deck.radius<12.72,"inscribed support follows the walk fan");
+    faces.pop_back();
+    Require(!LandingDeck::Fit(x,y,base,faces).radius,"an incomplete deck cannot create a landing surface");
+    Require(deck.Support(x+13,y,apron)==apron && deck.Support(x,y,top+1)==top+1,"preserve the approach steps and higher ground");
+
+    Surface moon=MoonSurface(0);
+    const double r=moon.radius;
+    moon.grade=[&](Vec p,double) {
+        const Vec u=Unit(p);
+        return deck.Support((r+top)*u.x,(r+top)*u.y,apron);
+    };
+    const Vec centre=Unit({x,y,r+top});
+    const Vec3d up={centre.x,centre.y,centre.z};
+    const Vec3d origin=up*(r+top+TransportEquipment::PadDepth);
+    for(int angle=0;angle<360;angle+=15) {
+        const double a=angle*TransportLanding::Degree;
+        const Vec3d forward=Normalize(Cross(up,{std::sin(a),std::cos(a),0}));
+        for(unsigned i=0;i<3;++i) {
+            const auto shoe=TransportLanding::Foot(i,origin,forward,up);
+            Require(std::abs(moon.Height({shoe.x,shoe.y,shoe.z})-top)<1e-6,"a landing shoe reaches the walking deck");
+        }
+    }
+    const auto end=moon.Sweep(centre*(r+top+45),centre*(r+apron),TransportEquipment::PadDepth/HullPadding);
+    const double gap=Length(end)-r-top-TransportEquipment::PadDepth;
+    Require(gap>=0 && TransportLanding::Touching(gap,gap,1,0),"swept support agrees with parked gear");
+}
+
 int main() {
+    CheckLandingDeck();
     Surface surface;
     double low=1e9,high=-1e9;
     for(unsigned i=0;i<600;++i) {

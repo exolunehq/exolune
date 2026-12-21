@@ -86,10 +86,16 @@ Output PSMain(ShipPixel input)
         n = normalize(bump.x * t + bump.y * b + bump.z * n);
     }
 
-    const float3 v = normalize(-input.pos), sun = lightDir.xyz, up = camVertical.xyz;
-    const float h = max(shipUp.w, 0.0), muS = dot(up, sun), haze = RegionalGround(PlanetDirection(up));
-    const float3 beam = SUN_ILLUMINANCE * SunTransmittance(h, muS, haze);
-    const float3 sky = SkyIrradiance(h, muS, haze);
+    // The cockpit shares the pane's incident light. The planet's radial direction
+    // can still point into daylight when the ship is on the night side of a moon.
+    const bool lunar = shipGauges.z > 0.5 && erosionMode.w != 0u;
+    const uint body = max(erosionMode.w, 1u) - 1;
+    const float3 sun = lunar ? celestialLight[body].xyz : lightDir.xyz;
+    const float3 up = lunar ? mul(float4(shipUp.xyz, 0.0), shipModel).xyz : camVertical.xyz;
+    const float3 v = normalize(-input.pos);
+    float3 transmission, sky;
+    ShipPaneLight(up, sun, lunar, body, transmission, sky);
+    const float3 beam = SUN_ILLUMINANCE * transmission;
 
     // The sun: Lambert and GGX (Smith-Schlick visibility, Schlick's Fresnel), in the ship's own shadow.
     const float nl = saturate(dot(n, sun)), nv = saturate(dot(n, v)) + 1e-4;
@@ -110,19 +116,22 @@ Output PSMain(ShipPixel input)
     // The sky: from above where the hull does not hide it, the ground's light from below, as on the objects. Under the
     // hull, a fifth of it still comes in, bounced by the cockpit itself.
     const float open = lerp(0.2, 1.0, ShipLight(1, input.local, 0.003, 5.0)), nu = dot(n, up);
-    const float3 ground = beam * saturate(muS) + sky;
-    const float3 skyE = (sky * (0.5 + 0.5 * nu) * open + GROUND_ALBEDO * ground * (0.5 - 0.5 * nu) * lerp(0.4, 1.0, open)) * occlusion;
+    const float3 soil = lunar ? celestialSurface[body].rgb : GROUND_ALBEDO.xxx;
+    const float3 ground = soil * (beam * saturate(dot(up, sun)) + sky);
+    const float3 skyE = (sky * (0.5 + 0.5 * nu) * open + ground * (0.5 - 0.5 * nu) * lerp(0.4, 1.0, open)) * occlusion;
     const float3 sheen = f0 + (max(1.0 - roughness, f0) - f0) * pow(saturate(1.0 - nv), 5.0);
     // saturate: nv carries 1e-4 more, and pow of a negative is NaN, a black disc where a panel faces the eye
     // The sky's mirror image along the reflection, as on the canopy (ShipGlass.hlsl): brighter towards the horizon, the
     // ground below it. Rough surfaces blur it into the sky's light; under the hull it dims with the sky.
     const float3 r = reflect(-v, n);
+    const float ru = dot(r, up);
+    const float3 hemisphere = lerp(ground / PI, sky / PI * (1.4 - 0.9 * saturate(ru)), smoothstep(-0.08, 0.08, ru));
 #ifdef SHIP_SCENE_REFLECTIONS
-    const float3 env = ShipReflectedEnvironment(input.pos, n, r, roughness);
+    const float3 fallback = lunar ? hemisphere : ReflectionPlanet(input.pos, r);
+    const float3 env = ShipReflectedEnvironment(input.pos, n, r, roughness, fallback);
     const float3 skyLit = diffuse * skyE + sheen * env * occlusion * (1.0 - 0.28 * roughness);
 #else
-    const float ru = dot(r, up);
-    const float3 env = lerp(GROUND_ALBEDO * ground / PI, sky / PI * (1.4 - 0.9 * saturate(ru)), smoothstep(-0.08, 0.08, ru));
+    const float3 env = hemisphere;
     const float3 skyLit = diffuse * skyE
                         + sheen * lerp(env * lerp(0.2, 1.0, open) * occlusion, skyE / PI, sqrt(roughness)) * (1.0 - 0.5 * roughness);
 #endif
@@ -171,7 +180,7 @@ Output PSMain(ShipPixel input)
     }
     o.radiance.rgb += EmDynamicLight(input.pos, n, v, albedo, roughness, metallic);
 #ifdef SHIP_SCENE_REFLECTIONS
-    o.radiance.rgb = ReflectionAerial(o.radiance.rgb, input.pos);
+    if (!lunar) o.radiance.rgb = ReflectionAerial(o.radiance.rgb, input.pos);
     o.radiance.a = -max(o.radiance.a, 1e-6); // opaque overlay, included in the ship's temporal reprojection
 #else
     // Alpha follows opaque raster coverage through the depth test, including at ground contact.

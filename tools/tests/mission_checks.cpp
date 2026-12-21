@@ -2,6 +2,8 @@
 // reaches every pad from anywhere without crossing a body, and the departure checklist holds its order.
 #include "../../MyPlanetEngine/Mission.h"
 #include "../../MyPlanetEngine/CelestialManifest.h"
+#include "../../MyPlanetEngine/FlightComputerGuidance.h"
+#include "../../MyPlanetEngine/TransportLanding.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -196,6 +198,7 @@ void checkChecklist() {
     const Definition& mission = Catalogue[0];
     Inputs in;
     in.dt = .1;
+    in.seats = 8; // This vehicle has four passenger rows of two, plus the pilot.
     in.origin = PlaceAt(mission.origin, sky);
     in.destination = PlaceAt(mission.destination, sky);
     in.ship = in.origin.point;
@@ -219,8 +222,8 @@ void checkChecklist() {
     require(s.At(Step::Passengers) == Mark::Running && s.aboard > 0 && s.aboard < s.seats && !(events & Boarded), "the cabin fills");
     Display d = Show(s);
     require(d.mode == 3 && Read(d.text[0]) == "PREMIER VOL  AIRE 43", "the page's title names the mission and its pad");
-    require(Read(d.text[2]).rfind("7 PASSAGERS", 0) == 0 && Read(d.text[2]).find("/9") != std::string::npos && d.state[2] == 3,
-            "the passengers' line counts them");
+    require(Read(d.text[2]).rfind("7 PASSAGERS", 0) == 0 && Read(d.text[2]).find("/8") != std::string::npos && d.state[2] == 3,
+            "the passengers' line excludes the pilot");
     require(d.state[1] == 4 && d.state[3] == 1, "done above, waiting below");
     events = run(StandInBoarding * .5 + .2);
     require((events & Boarded) && s.Current() == Step::Hatch && s.aboard == s.seats, "everyone aboard: the ramp is next");
@@ -274,7 +277,8 @@ void checkChecklist() {
 
     // The arrival: a touchdown elsewhere is not the mission's, one on the pad is, and the ramp ends it.
     in.velocity = {};
-    in.grounded = true;
+    in.body = in.destination.body;
+    in.grounded = in.parked = true;
     in.ship = in.destination.point + Detail::Level({1, 0, 0}, in.destination.up, {0, 0, 1}) * 300;
     events = run(.5);
     require(s.phase == Phase::Enroute && s.guide.plan && (events & Missed), "landed beside the pad: the plan still leads to it");
@@ -299,13 +303,18 @@ void checkChecklist() {
     Inputs with = in;
     with = Inputs{};
     with.dt = .1; with.origin = in.origin; with.destination = in.destination; with.ship = in.origin.point;
-    with.grounded = with.seated = true; with.hatch = 1; with.cast = true; with.seats = 9;
+    with.grounded = with.seated = true; with.hatch = 1; with.cast = true; with.seats = 6;
     cast.Advance(with, sky.world);
     require(cast.Request(Step::Passengers), "the cast is called");
+    cast.Advance(with, sky.world);
+    require(cast.seats == 6 && cast.aboard == 0, "the seated pilot does not fill a passenger seat");
     with.aboard = 4;
     for (int i = 0; i < 300; ++i) cast.Advance(with, sky.world);
     require(cast.Current() == Step::Passengers && cast.aboard == 4, "the cast boards at its own pace");
-    with.aboard = 9; with.boarded = true;
+    with.aboard = with.seats;
+    require(!(cast.Advance(with, sky.world) & Boarded) && !cast.MayMoveHatch(true),
+            "the passenger count cannot bypass the sequence's completion gate");
+    with.boarded = true;
     require((cast.Advance(with, sky.world) & Boarded) != 0, "the sequence's end is the boarding's");
 
     // Armed in flight, the mission starts en route with its screens on.
@@ -313,6 +322,136 @@ void checkChecklist() {
     airborne.Start(Catalogue[1], true);
     require(airborne.phase == Phase::Enroute && airborne.wake == 1, "armed in flight: en route at once");
     require(Find(L"premier_vol") == &Catalogue[0] && Find(L"moon_return") == &Catalogue[1] && !Find(L"nulle_part"), "missions by token");
+}
+
+void checkLiveContact() {
+    const Sky sky = SkyAt(0);
+    const Definition& route = *Find(L"retour_lune");
+    Inputs in;
+    in.dt = .1;
+    in.origin = PlaceAt(route.origin, sky);
+    in.destination = PlaceAt(route.destination, sky);
+    in.gearDepth = TransportEquipment::PadDepth;
+    in.ship = in.origin.point + in.origin.up * in.gearDepth;
+    in.body = in.origin.body;
+    in.grounded = in.parked = true;
+    require(in.AtPad(in.origin, BoardingRadius), "the V9 is on its stand before boarding");
+    in.ship = in.ship + Detail::Level({1, 0, 0}, in.origin.up, {0, 0, 1}) * (BoardingRadius + 1);
+    require(!in.AtPad(in.origin, BoardingRadius), "a neighbouring stand cannot receive the cast");
+
+    State mission;
+    mission.Start(route, true);
+    const auto step = [&]() { return mission.Advance(in, sky.world); };
+    const Place& pad = in.destination;
+    const Vec3d centre = pad.point + pad.up * in.gearDepth;
+    const Vec3d side = Detail::Level({1, 0, 0}, pad.up, {0, 0, 1});
+    const auto enroute = [&](const char* reason) {
+        require(!(step() & (Landed | Completed)) && mission.phase == Phase::Enroute && mission.guide.active, reason);
+    };
+    in.ship = centre;
+    in.hatch = 1;
+    enroute("the shuttle's body must match the named destination");
+    in.body = pad.body;
+    in.ship = pad.centre - (centre - pad.centre);
+    enroute("the opposite side of the moon misses the pad");
+    in.ship = centre + pad.up * 8;
+    enroute("a higher surface above the deck misses the pad");
+    in.ship = centre + side * (route.destination.deckRadius + 2);
+    enroute("regolith just outside the lunar deck misses the pad");
+    State custom;
+    custom.Start(route, true, true);
+    require(custom.Advance(in, sky.world) & Completed, "a custom landing zone retains the ordinary arrival tolerance");
+    in.ship = centre;
+    in.parked = false;
+    enroute("closing for take-off is not parked");
+    in.parked = true;
+    in.velocity = side * 2;
+    enroute("moving across the deck is not a stable landing");
+    in.velocity = {};
+    in.hatch = 0;
+    require((step() & Landed) && mission.phase == Phase::Arrived, "stable lunar touchdown");
+    in.hatch = .99;
+    require(!step() && mission.phase == Phase::Arrived, "wait for a fully walkable ramp");
+    in.parked = false;
+    in.hatch = 0;
+    enroute("a new take-off cancels the arrival and restores navigation");
+    in.grounded = false;
+    in.lifting = true;
+    in.ship = centre + pad.up * 10;
+    enroute("the lift is still en route");
+    in.lifting = false;
+    in.grounded = in.parked = true;
+    in.ship = centre + side * 100;
+    in.hatch = 1;
+    require((step() & Missed) && mission.phase == Phase::Enroute, "opening elsewhere cannot cash in a past touchdown");
+    in.ship = centre;
+    in.hatch = 0;
+    require(step() & Landed, "a fresh landing on the correct deck is accepted");
+    in.hatch = 1;
+    require((step() & Completed) && !step(), "completion fires once, even with the pilot away from the helm");
+}
+
+// Run the normal terminal controller, then the V9's approach and gear on a level lunar deck.
+// The moon is frozen in its local frame. Scene obstacles and the dome motor need a native pass.
+void checkLunarApproach(double dt) {
+    const Sky sky = SkyAt(0);
+    const Place pad = Resolve(LunarPad, sky.moons[0], Celestial::Moons[0].radius, 358.);
+    FlightDynamics::Field field{};
+    field.planetRadius = PlanetRadius;
+    field.moonsPlaced = true;
+    std::copy(std::begin(sky.moons), std::end(sky.moons), field.moons.begin());
+    TransportEquipment rig;
+    FlightDynamics::Controls controls{};
+    FlightDynamics::Pilot pilot;
+    FlightDynamics::Cues cues;
+    FlightComputer::Plan plan;
+    plan.land = true;
+    controls.transport = &rig;
+    controls.forward = Detail::Level({1, 0, 0}, pad.up, {0, 0, 1});
+    controls.right = Cross(pad.up, controls.forward);
+    Vec3d ship = pad.point + pad.up * 150 - controls.forward * 800 + controls.right * 90;
+    Vec3d velocity = controls.forward * 80;
+    for (double t = 0; t < 120; t += dt) {
+        const auto up = Normalize(ship - pad.centre);
+        const double clearance = Dot(ship - pad.point, pad.up);
+        controls.up = controls.localUp = up;
+        controls.terrainClearance = clearance;
+        controls.descentRate = -Dot(velocity, up);
+        if (!rig.Guided()) {
+            const auto leg = FlightComputer::FlyLeg(sky.world, pad, pad.body, ship, velocity,
+                controls.forward, controls.right, up, clearance, plan);
+            controls.wantedVelocity = leg.velocity;
+            if (leg.reached) {
+                require(clearance < 85 && Length(velocity) < 18, "the route hands off inside the landing envelope");
+                rig.SetPhase(TransportEquipment::Phase::Approach);
+            }
+        }
+        controls.velocityCommand = !rig.Guided();
+        if (rig.Guided()) {
+            const Vec3d to = pad.point - ship;
+            controls.landingDrift = FlightDynamics::Limited((to - up * Dot(to, up)) * .5, 12);
+            controls.landingSite = true;
+            const TransportLanding::Site site = {ship - pad.up * clearance, pad.up, true, true};
+            const double lowest = TransportLanding::Lowest(site, ship, controls.forward, up);
+            if (rig.position[TransportEquipment::Gear] == 1 &&
+                TransportLanding::Touching(lowest, TransportLanding::CentreGap(site, ship), Dot(up, pad.up), Length(velocity))) {
+                Inputs in;
+                in.body = pad.body;
+                in.parked = in.grounded = true;
+                in.gearDepth = TransportEquipment::PadDepth;
+                in.ship = ship;
+                if (verbose) std::printf("AIRE 1 at %.0f Hz: offset %.3f m\n", 1 / dt, in.Offset(pad));
+                require(in.AtPad(pad, LunarPad.deckRadius), "the autopilot lands inside the lunar deck");
+                for (unsigned i = 0; i < 3; ++i) {
+                    in.ship = TransportLanding::Foot(i, ship, controls.forward, up);
+                    require(in.Offset(pad) < LunarPad.deckRadius, "each landing shoe rests on the deck");
+                }
+                return;
+            }
+        }
+        FlightDynamics::Advance(dt, ship, velocity, cues, controls, pilot, field);
+    }
+    require(false, "the automatic approach reaches lunar touchdown");
 }
 
 void checkDisplay() {
@@ -355,6 +494,9 @@ int main(int argc, char** argv) {
     verbose = argc > 1 && std::string(argv[1]) == "-v";
     checkPlan();
     checkChecklist();
+    checkLiveContact();
+    checkLunarApproach(1. / 30.);
+    checkLunarApproach(1. / 60.);
     checkDisplay();
     checkRoutes();
     std::puts("mission checks: ok");

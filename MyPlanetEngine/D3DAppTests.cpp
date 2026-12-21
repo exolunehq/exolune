@@ -112,6 +112,9 @@ void D3DApp::ReadTests() {
             else if(view.compare(0,9,L"sequence=")==0 && Gameplay::ParseSequence(view.substr(9),t.sequence))t.hasSequence=true;
             else if(Gameplay::ParseSequence(view,t.sequence))t.hasSequence=true;
             else if(view==L"navette-fixe")t.keepShip=true;
+            else if(view.compare(0,10,L"programme=")==0)t.programme=FlightComputer::Utf8(view.substr(10));
+            else if(view.compare(0,10,L"reprendre=")==0){t.programme=FlightComputer::Utf8(view.substr(10));t.storyResume=true;}
+            else if(view.compare(0,6,L"scene=")==0)t.storyScene=FlightComputer::Utf8(view.substr(6));
             else if(view==L"cockpit")t.cockpit=true;
             else if(view==L"lune" || view==L"lune1")t.moon=0;
             else if(view==L"lune2")t.moon=1;
@@ -186,9 +189,9 @@ void D3DApp::GoToTest(size_t index) {
     CancelComputer("changed_location", true);
     mComputerContactTime = 0;
     mComputerSettled = false;
-    if (mTransportMenu) SetTransportMenu(false);
+    if (mPauseOpen) SetPauseMenu(false);
     const TestView& t = mTests[index];
-    if(!t.walk || t.mission || t.hasSequence)mRecall={};
+    if(!t.walk || t.mission || t.hasSequence || !t.programme.empty())mRecall={};
     mPilotGrip={};
     mTransfer={};
     mCabin={};
@@ -221,10 +224,19 @@ void D3DApp::GoToTest(size_t index) {
             ParkTransportAtSpaceport(true);
             TriggerSequence(t.sequence);
         } else {
-            if (!V9RecallActive() && (!mShip.HasTransportRig() || !mTransport.GroundLocked() || !mTransportGroundKnown))
-                ParkTransportAtSpaceport(false);
+            // Switching out of free view places the ship at the previous eye.
+            // Resolve the parked pose afterwards, before placing this row's camera.
             if (t.cockpit && mShip.Ready()) SetView(View::Cockpit);
             else if (!t.walk) SetView(View::Free);
+            if (!t.programme.empty()) {
+                // Only loading the day restores the departure setup. Accepting never moves anyone.
+                mGameplay.Stop(Gameplay::SequenceId::ShuttleBoarding);
+                mGameplay.Stop(Gameplay::SequenceId::ShuttleDisembark);
+                if(t.walk)mHelmetWorn=false;
+            }
+            if (!V9RecallActive() && (!t.programme.empty() || !mShip.HasTransportRig() ||
+                                      !mTransport.GroundLocked() || !mTransportGroundKnown))
+                ParkTransportAtSpaceport(false);
         }
     }
     if(t.moon>=0)PlaceMoonCamera(t.latitude,t.longitude,t.pitchDown,t.heading,t.altitude,unsigned(t.moon));
@@ -246,6 +258,7 @@ void D3DApp::GoToTest(size_t index) {
     mStartSeated = t.seated;
     mStartWalking = t.walk; // each route row selects its own mode, including after an inter-body teleport
     StartMission(t); // a mission row parks the shuttle on its pad, the pilot at its ramp; any other row ends the mission
+    BeginProgramme(t);
     if(t.cockpit && !t.airborne && mTransport.GroundLocked() && V9PilotAvailable())mPilotGrip.Sit();
     mSunDir = t.sun ? LatLonToDir(t.sunLatitude, t.sunLongitude) : mStartSunDir;
     mFixedDate = t.month != 0;

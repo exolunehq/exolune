@@ -24,10 +24,10 @@
                     {
                         "nom":  "spatioport",
                         "dest":  "assets/banks/spatioport",
-                        "fichier":  "spatioport-f5a4378d9436.tar",
-                        "sha256":  "f5a4378d94362612d0703ee1885b95228a0390deb7ebe3c101323a4eae2b2b66",
-                        "octets":  1006318592,
-                        "source":  "G:/ExoluneAssets/lune-aaa-2026-12-19/livraison/bank",
+                        "fichier":  "spatioport-75f4fde14080.tar",
+                        "sha256":  "75f4fde140805de573146d02c52d6a00b5f4122f2d3b5e092c2a5e8c9fb354f7",
+                        "octets":  1008480256,
+                        "source":  "E:/ExoluneAssets/lune-quartiers-2026-12-21/livraison/bank",
                         "parts":  4
                     },
                     {

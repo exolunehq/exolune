@@ -3,12 +3,25 @@
 import asyncio
 import io
 import math
+import time
 import wave
 from array import array
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import sounddevice as sd
 from livekit import rtc
+
+
+class PlayoutMeter:
+    """Local to one console. Keep only the end time of the last audible block."""
+
+    audible_until = 0.
+
+    def observe(self, pcm):
+        samples = memoryview(pcm).cast("h")
+        # Ignore codec noise below -60 dBFS and bridge gaps between syllables.
+        if max(samples, default=0) >= 33 or min(samples, default=0) <= -33:
+            self.audible_until = time.monotonic() + .18
 
 
 @dataclass(frozen=True)
@@ -17,16 +30,17 @@ class Listener:
     pan: float = 0.0
     enclosure: float = 0.0
     gain: float = 1.0
+    meter: PlayoutMeter | None = field(default=None, compare=False, repr=False)
 
     @classmethod
-    def parse(cls, packet):
+    def parse(cls, packet, meter=None):
         try:
             source, pan, room, gain = packet.split()
             if source not in PROFILES:
                 return None
             pan, room, gain = int(pan), int(room), int(gain)
             if -100 <= pan <= 100 and 0 <= room <= 100 and 0 <= gain <= 100:
-                return cls(source, pan / 100, room / 100, gain / 100)
+                return cls(source, pan / 100, room / 100, gain / 100, meter)
         except ValueError:
             pass
         return None
@@ -117,10 +131,14 @@ class VoiceOutput:
             samplerate=self.rate, channels=self.channels, dtype="int16", latency="low"
         )
         self.turn = None
+        self.transferring = False
 
     def abort(self):
         self.turn = None
-        self.stream.abort()
+        # A turn becomes inaudible at the next audio block. Never call into
+        # the same native stream while its writer is still using the buffer.
+        if not self.transferring and self.stream.active:
+            self.stream.abort()
 
     def close(self):
         self.stream.close()
@@ -143,17 +161,30 @@ class VoiceOutput:
             self.stream.start()
         samples = self.renderer.render(data, listener, self.channels)
         await self.transfer(self.stream.write, samples)
+        if self.turn is not None and listener.meter is not None and listener.gain:
+            listener.meter.observe(samples)
 
     async def transfer(self, operation, *args):
         # A cancelled turn must release its pending PortAudio operation
         # before the device can be closed or reused.
+        self.transferring = True
         pending = asyncio.create_task(asyncio.to_thread(operation, *args))
         try:
             await asyncio.shield(pending)
         except asyncio.CancelledError:
-            self.abort()
-            await asyncio.gather(pending, return_exceptions=True)
+            self.turn = None
+            while not pending.done():
+                try:
+                    await asyncio.shield(asyncio.gather(pending, return_exceptions=True))
+                except asyncio.CancelledError:
+                    continue
+            if not pending.cancelled():
+                pending.exception()
             raise
+        finally:
+            self.transferring = False
+            if self.turn is None:
+                self.abort()
 
 
 def mono_samples(data, width, channels):
