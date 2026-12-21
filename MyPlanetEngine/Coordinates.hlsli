@@ -154,9 +154,10 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     if (!hint && (p.y==top || p.y==top+20 || p.x==left || p.x==left+101))
         return float3(0.3,0.42,0.45);
     if (any(q<0) || q.y>=7) return background;
-    const uint walk[12] = {74,32,32,77,65,82,67,72,69,82,32,32};
-    const uint ship[12] = {74,32,32,86,65,73,83,83,69,65,85,32};
-    const uint turnBack[12] = {74,32,32,73,78,86,69,82,83,69,82,32}; // J  INVERSER
+    const uint debug[12] = {74,32,32,68,69,66,85,71,32,32,32,32}; // J  DEBUG
+    const uint stand[12] = {69,32,32,83,69,32,76,69,86,69,82,32}; // E  SE LEVER
+    const uint interact[12] = {69,32,32,65,67,84,73,79,78,32,32,32}; // E  ACTION
+    const uint turnBack[12] = {69,32,32,73,78,86,69,82,83,69,82,32}; // E  INVERSER
     const uint sound[12] = {89,32,32,83,79,78,32,65,67,84,73,70};
     const uint mute[12] = {89,32,32,83,79,78,32,67,79,85,80,69};
     const uint radio[12] = {69,78,84,82,69,69,32,82,65,68,73,79};
@@ -174,7 +175,7 @@ float3 ActionOverlay(float3 color, int2 pixel, int2 size)
     if (c >= (hint?18u:12u) || q.x%6>=5) return background;
     const uint ch = hint ? ((flags&8u)!=0u?blocked[c]:(flags&256u)!=0u?distant[c]:(flags&2u)!=0u?ContactCharacter(coordinateInfo.w,c):
                             cameraMode==3u?fixedCam[c]:cameraMode==2u?horizonCam[c]:cameraMode==1u?freeCam[c]:cursor[c])
-        : button0 ? ((flags&65536u)!=0u?turnBack[c]:(flags&2u)!=0u?ship[c]:walk[c]) : button2 ? radio[c]
+        : button0 ? ((flags&65536u)!=0u?turnBack[c]:(flags&1048576u)==0u?debug[c]:(flags&2u)!=0u?interact[c]:stand[c]) : button2 ? radio[c]
         : button3 ? ((flags&4096u)!=0u ? helmetOn[c]:helmetOff[c]) : computer ? assistant[c] : ((flags&4u)!=0u?mute[c]:sound[c]);
     const uint glyph = ch>=65u && ch<=90u ? ch-65u+10u : ch==45u ? 37u : ch==48u ? 0u : 38u;
     const uint bit = uint(q.y*5+q.x%6);

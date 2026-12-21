@@ -53,6 +53,13 @@ void CSMain()
     // D3DApp supplies a weather frame centred on the ship, even for a distant exterior camera.
     const float altitudeKm = shipUp.w;
     const float reliefSun = ShipReliefSun();
+    const bool lunar = shipGauges.z > 0.5 && erosionMode.w != 0u;
+    const uint body = max(erosionMode.w, 1u) - 1;
+    const float3 up = mul(float4(shipUp.xyz, 0.0), shipModel).xyz;
+    float3 transmission, sky;
+    ShipPaneLight(up, lunar ? celestialLight[body].xyz : lightDir.xyz, lunar, body, transmission, sky);
+    weatherState[5] = float4(transmission, 0);
+    weatherState[6] = float4(sky, 0);
     const uint liveWord = shipDropGroups * 64u;
     const bool hadDrops = shipResetWater == 0 && gathered[liveWord] != 0u;
     gathered[liveWord] = 0u;

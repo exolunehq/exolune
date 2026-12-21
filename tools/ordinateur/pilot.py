@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Literal
 from agents import Agent, ModelSettings, RunConfig, RunContextWrapper, Runner, SQLiteSession, function_tool
 from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 from agents.models.openai_responses import OpenAIResponsesModel
-from cartography import KINDS, Landscape, landscapes, named_place
-from logbook import Logbook
+from cartography import Backdrop, KINDS, Landscape, distance, landscapes, matches, named_place
+from logbook import Logbook, quoted_by_pilot
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
@@ -27,6 +27,10 @@ def flight_error(context, error):
             "already landed": "Le vaisseau est déjà posé.",
             "already parked": "Le vaisseau est déjà au sol.",
             "manoeuvre in progress": "Une manœuvre est déjà en cours.",
+            "adjust course instead": "Le guidage est actif. Utilisez la consigne de vitesse plutôt que les gaz.",
+            "no active course": "Aucun cap ni itinéraire en cours.",
+            "arrival requires route": "Il faut une destination pour programmer le posé à l’arrivée.",
+            "speed override required": "Cette consigne dépasse la limite de confort. Voulez-vous lever cette limite ?",
             "throttle interlock": "Le réglage des gaz est verrouillé dans cette phase de vol.",
             "equipment interlock": "Cet équipement est verrouillé dans cette phase de vol.",
             "pilot intervened; request expired": "Votre intervention a annulé cet ordre en attente.",
@@ -48,6 +52,7 @@ class Cockpit:
     wire: "Bridge"
     book: Logbook
     epoch: int
+    pilot_text: str = ""
 
     def instruments(self):
         return self.request("instruments")
@@ -97,7 +102,7 @@ class Cockpit:
 
 @flight_tool
 def read_instruments(ctx: RunContextWrapper[Cockpit]) -> dict:
-    """Read the current station and its instruments. The observer is the player. A remote_ship is elsewhere. Only at_helm permits flight manoeuvres."""
+    """Read the current station and instruments. The observer is the player. A remote_ship is elsewhere. In shuttle_cabin with a running autopilot, guidance remains available away from the helm."""
     return ctx.context.instruments()
 
 
@@ -108,8 +113,13 @@ def read_surroundings(ctx: RunContextWrapper[Cockpit]) -> dict:
 
 
 @flight_tool
-def summon_vehicle(ctx: RunContextWrapper[Cockpit], vehicle: Literal["rover", "shuttle"]) -> dict:
-    """Only on explicit request while standing outdoors. Call a lunar rover to the current rendezvous or station the selected V9 on its nearest verified berth. Report the returned status, bearing and distance. This does not board the player."""
+def summon_vehicle(ctx: RunContextWrapper[Cockpit], vehicle: Literal["rover", "shuttle"],
+                   landing: Literal["auto", "terrain", "pad"] = "auto") -> dict:
+    """On explicit request while on foot, call a rover or the V9 to Exolune or a moon. Select terrain for off-pad V9 pickup or pad for a berth. An en_route vehicle is moving. Verify remote_ship.ramp_open in fresh instruments before announcing V9 boarding."""
+    if vehicle == "rover" and landing != "auto":
+        raise ValueError("Le choix du lieu de posé concerne la navette.")
+    if landing != "auto":
+        return ctx.context.fly("summon", vehicle, landing)
     return ctx.context.fly("summon", vehicle)
 
 
@@ -255,25 +265,55 @@ def manoeuvre(ctx: RunContextWrapper[Cockpit], action: Literal["takeoff", "land"
 
 @flight_tool
 def set_throttle(ctx: RunContextWrapper[Cockpit], percent: float) -> dict:
-    """Set the ship's absolute throttle, from 0 to 100 percent. This disengages route guidance."""
+    """Set explicit manual throttle from 0 to 100 percent. During guidance use adjust_guidance."""
     if not math.isfinite(percent) or not 0 <= percent <= 100:
         raise ValueError("Gaz attendus entre 0 et 100 %.")
     return ctx.context.fly("throttle", percent)
 
 
 @flight_tool
-def save_place(ctx: RunContextWrapper[Cockpit], name: str) -> dict:
-    """Bookmark the current location. On foot or in free camera it uses the observer's position."""
+def save_place(ctx: RunContextWrapper[Cockpit], name: str = "", use_pending: bool = False) -> dict:
+    """Only on an explicit request to remember a location. Use the pilot's exact name or empty string to pin the current position and ask for a name. On the naming reply use_pending=true stores the original position."""
     state = ctx.context.instruments()
-    return ctx.context.book.bookmark(name, state.get("observer", state))
+    return ctx.context.book.mark(state.get("observer", state), name, ctx.context.pilot_text, use_pending)
+
+
+def lift_requested(cockpit, quote):
+    # A speed or a heading by itself never authorises a change of policy.
+    return bool(quote and any(c.isalpha() for c in quote)
+                and quoted_by_pilot(quote, cockpit.pilot_text))
 
 
 @flight_tool
 def set_course(
-    ctx: RunContextWrapper[Cockpit], heading_deg: float, clearance_m: float, speed_mps: float
+    ctx: RunContextWrapper[Cockpit], heading_deg: float, clearance_m: float, speed_mps: float,
+    lift_limit_quote: str | None = None,
 ) -> dict:
-    """Track a compass heading, terrain clearance and horizontal ground speed until a new order or takeover."""
-    return ctx.context.fly("heading", heading_deg, clearance_m, speed_mps)
+    """Start a new compass heading. This discards the destination. For normal flight pass null lift_limit_quote, including when given a speed. Only to remove a limit, quote the pilot's explicit waiver verbatim, e.g. 'sans limite'. Use adjust_guidance to change an active flight."""
+    args = [heading_deg, clearance_m, speed_mps]
+    if lift_requested(ctx.context, lift_limit_quote):
+        args.append(1)
+    return ctx.context.fly("heading", *args)
+
+
+@flight_tool
+def adjust_guidance(
+    ctx: RunContextWrapper[Cockpit], clearance_m: float | None = None, speed_mps: float | None = None,
+    land_at_end: bool | None = None, speed_override: bool | None = None, lift_limit_quote: str | None = None,
+) -> dict:
+    """Adjust a route or heading in place. Keep unspecified settings null. Clearance is metres above ground. Set land_at_end only for a route. To lift a comfort limit pass speed_override=true and the pilot's exact words waiving it in lift_limit_quote. A speed alone leaves both null. False restores normal limits."""
+    if speed_override and not lift_requested(ctx.context, lift_limit_quote):
+        raise ValueError("Voulez-vous lever la limite de confort ?")
+    if all(value is None for value in (clearance_m, speed_mps, land_at_end, speed_override)):
+        raise ValueError("Précisez la modification souhaitée.")
+    if clearance_m is not None and not 15 <= clearance_m <= 1e6:
+        raise ValueError("La garde au sol doit être comprise entre 15 et 1 000 000 m.")
+    if speed_mps is not None and not (math.isfinite(speed_mps) and speed_mps >= 1):
+        raise ValueError("Pour arrêter la navette, demandez un vol stationnaire.")
+    return ctx.context.fly("adjust", -1 if clearance_m is None else clearance_m,
+                           -1 if speed_mps is None else speed_mps,
+                           -1 if land_at_end is None else int(land_at_end),
+                           -1 if speed_override is None else int(speed_override))
 
 
 @flight_tool
@@ -322,9 +362,9 @@ def list_spaceports(ctx: RunContextWrapper[Cockpit]) -> list:
 
 
 @flight_tool
-def list_places(ctx: RunContextWrapper[Cockpit], query: str = "", offset: int = 0) -> list:
-    """Find named bookmarks and automatic touchdowns on this seed. Each visit-N is a usable waypoint."""
-    return ctx.context.book.places(ctx.context.instruments()["seed"], query, offset)
+def list_places(ctx: RunContextWrapper[Cockpit], query: str = "", offset: int = 0, include_visits: bool = False) -> list:
+    """List only the pilot's named places. Include the separate touchdown history only if explicitly requested."""
+    return ctx.context.book.places(ctx.context.instruments()["seed"], query, offset, include_visits)
 
 
 class Waypoint(BaseModel):
@@ -356,7 +396,7 @@ class Waypoint(BaseModel):
 
 @flight_tool
 def create_route(ctx: RunContextWrapper[Cockpit], name: str, waypoints: list[Waypoint]) -> dict:
-    """Store 1..32 ordered waypoints without engaging flight. Each is a saved place name, a chart name returned by search_landscapes, or explicit coordinates. Body -1 is Exolune, 0..2 are its moons."""
+    """Store 1..32 waypoints without engaging flight. Use a saved name, an exact internal reference from search_landscapes or explicit coordinates. Body -1 is Exolune, 0..2 are its moons."""
     if not 1 <= len(waypoints) <= 32:
         raise ValueError("Un itinéraire contient entre 1 et 32 étapes.")
     state = ctx.context.instruments()
@@ -380,11 +420,25 @@ def follow_route(ctx: RunContextWrapper[Cockpit], name: str, land_at_end: bool) 
 
 @flight_tool
 def search_landscapes(
-    ctx: RunContextWrapper[Cockpit], landscape: Landscape, only_unvisited: bool = True
+    ctx: RunContextWrapper[Cockpit], landscape: Landscape, only_unvisited: bool = True,
+    backdrop: Backdrop = "any", min_rise_m: float = 0, radius_km: Literal[1, 3, 8] = 3,
+    max_distance_km: float | None = None,
+    latitude: float | None = None, longitude: float | None = None,
+    suggestions: Literal[1, 2, 3] = 1,
 ) -> list:
-    """Consult Exolune's terrain chart for up to three real destinations. Works before the first visit. Read-only. Each result includes a spoken catalogue name (e.g. Massif 12), coordinates, measurements and touchdown history. Use its exact name to return or plan a route."""
-    sites = landscapes(ctx.context.book, ctx.context.instruments(), landscape, only_unvisited)
-    return [{key: value for key, value in site.items() if key != "id"} for site in sites]
+    """Scan terrain without flying. Return ONE suggestion unless asked for several. Zoom by setting max_distance_km around the observer or an explicit latitude and longitude. Set only_unvisited=false to inspect here. Beaches are probable. Use mountainside for steep land directly behind a beach, mountains for nearby peaks. Optional rise within 1, 3 or 8 km inland. Never speak temporary references."""
+    state = ctx.context.instruments()
+    options = landscapes(ctx.context, state, landscape, only_unvisited,
+                         backdrop, min_rise_m, radius_km, max_distance_km, latitude, longitude)[:suggestions]
+    ctx.context.book.last_survey = (state.get("chart"), options)
+    return options
+
+
+@flight_tool
+def previous_survey(ctx: RunContextWrapper[Cockpit]) -> list:
+    """Retrieve the suggestions of the last search in this session in their original order, for a follow-up order. No new scan or flight."""
+    chart, options = ctx.context.book.last_survey
+    return options if chart == ctx.context.instruments().get("chart") else []
 
 
 @flight_tool
@@ -393,29 +447,35 @@ def fly_to_place(
     destination: str = "",
     land_at_end: bool = False,
     landscape: Landscape = "scenic",
+    backdrop: Backdrop = "any",
+    min_rise_m: float = 0,
+    radius_km: Literal[1, 3, 8] = 3,
+    max_distance_km: float | None = None,
 ) -> dict:
-    """Fly to a landscape on Exolune: leave destination empty and set landscape (e.g. tropical_beach, coast, mountain). This discovers actual unvisited terrain, including on a fresh log. For a specific chart site, bookmark, visit-N or port, supply its exact name. Hover unless asked to land."""
+    """Fly to a saved place, port, explicit visit or exact search reference. For discovery leave destination empty and combine landscape with backdrop (tropical_beach + mountainside for a tropical beach backed by mountains). Keep every requested constraint. Hover unless asked to land."""
     cockpit = ctx.context
     state = cockpit.instruments()
     destination = destination.strip()
     if destination:
         target = cockpit.destination(state, destination)
+        if max_distance_km is not None:
+            if (state["body"] != -1 or target["body"] != -1 or not 0 < max_distance_km <= 20040 or
+                    distance(state["lat"], state["lon"], target["lat"], target["lon"]) > max_distance_km):
+                raise ValueError("La destination ne se situe pas dans le rayon demandé sur Exolune.")
     else:
-        sites = landscapes(cockpit.book, state, landscape)
+        sites = landscapes(cockpit, state, landscape, True,
+                           backdrop, min_rise_m, radius_km, max_distance_km)
         if not sites:
-            raise ValueError("La carte ne contient aucun autre site inexploré répondant à cette demande.")
+            raise ValueError("Aucun point du relevé ne satisfait tous ces critères. Voulez-vous élargir la recherche ?")
         target = sites[0]
-    if landscape != "scenic" and target.get("kind") not in KINDS[landscape]:
+    if ((landscape != "scenic" and target.get("kind") not in KINDS[landscape])
+            or not matches(target, backdrop, min_rise_m, radius_km)):
         raise ValueError("La carte ne confirme pas ce paysage à la destination indiquée.")
     point = [target["body"], target["lat"], target["lon"], target["ground_m"]]
     result = cockpit.fly_route([point], land_at_end)
     if target.get("source") == "terrain_survey":
-        with cockpit.book.connect() as db:
-            db.execute(
-                "INSERT INTO charted_courses(chart,site,lat,lon) VALUES(?,?,?,?)",
-                (state["chart"], target["id"], target["lat"], target["lon"]),
-            )
-    spoken_name = target.get("description", target["name"])
+        cockpit.book.recent_courses.append((state["chart"], target))
+    spoken_name = target.get("description") or target["name"]
     if target.get("source") == "touchdown":
         spoken_name = "la visite " + spoken_name.removeprefix("visit-")
     confirmation = (
@@ -425,7 +485,9 @@ def fly_to_place(
     )
     return {
         "confirmation": confirmation,
-        "destination": target["name"],
+        "destination": spoken_name,
+        "coordinates": {"latitude": target["lat"], "longitude": target["lon"]},
+        "survey": target if target.get("source") == "terrain_survey" else None,
         "landscape": target.get("kind"),
         "destination_body": target["body"],
         "land_at_end": land_at_end,
@@ -461,6 +523,7 @@ TOOLS = [
     manoeuvre,
     set_throttle,
     set_course,
+    adjust_guidance,
     wait_for_phase,
     set_equipment,
     call_radio,
@@ -468,6 +531,7 @@ TOOLS = [
     list_places,
     list_spaceports,
     search_landscapes,
+    previous_survey,
     fly_to_place,
     create_route,
     list_routes,

@@ -2,6 +2,22 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Port access and flight contact, 2026-12-20**
+
+- **Terrain sampling.** After consecutive paired rebuilds, a compatible anchor triggers a fresh exact grid. Later frames can reuse it within the existing displacement, orientation, coverage and scale limits. This changes where the rendered lattice samples the same field. Contact queries and terrain generation are unchanged.
+
+- **Rendering only.** Batch the existing V9 shadow triangles in source order. The vegetation depth table references the same plant slots. The diagnostic hull controls affect drawing alone.
+
+- **Rendering only.** City visibility uses bounds on the bent placements. The shadow stream can share identical positions within an articulated part. Keep triangle order, all surface meshes, all collision volumes and the planetary field unchanged. Camera and light volumes select skinned actors independently.
+
+- **Rendering only.** Project both old and current ship shadows into the terrain history test. This changes shading reuse alone. Preserve terrain topology, depth, contact tests and water.
+
+- **Mobile overlay.** [V9 recall](../MyPlanetEngine/D3DAppRecall.cpp) moves the existing hull, rig and light sources between body-relative poses. Reserve the destination in both the city draw list and its collision list. Keep the vacated berth empty in view. The exterior pilot uses the existing articulated body. No terrain field or bank mesh changes.
+
+- **Read-only terrain queries.** [Shore profiles](../MyPlanetEngine/AtlasSurvey.hlsl), route lookahead and pickup probes sample existing ground. Keep generation, grading, erosion and bank sources unchanged.
+- **Manufactured overlay.** [Lunar piers](../MyPlanetEngine/CityPier.inl) reuse protected port sections and branch from the terminal path. Test continuous support, headroom and both doors on every path to the rear stair.
+- **Collision and occupants.** Fit [three dry contacts](../MyPlanetEngine/TransportLanding.h) independently of the swept hull. Apply the same frame to the V9 deck, feet, camera, door and passenger seats. The mobile cabin adds no landscape geometry.
+
 **Lunar port and surface transport, 2026-12-20**
 
 - **Parked craft.** Fit a [closed transport](../MyPlanetEngine/ParkedV9.h) to each existing shuttle berth. Use the approved VSX4 packet, gear pose, support plane and five city LODs. Release the static hull and all draw passes together when a live ship occupies the berth.

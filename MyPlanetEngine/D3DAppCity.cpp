@@ -64,9 +64,14 @@ void D3DApp::UpdateCityFrame(const Vec3d& faceX,const Vec3d& faceY,const Vec3d& 
         };
         const auto camera=site(mCamPos),ship=site(mShipPos),traffic=site(mTwinPos);
         const bool present=mShip.Ready() && mView!=View::Bare && (mView!=View::Free || mTransport.GroundLocked());
-        city.UpdateShuttleBerths(camera,present?&ship:nullptr,mTwinDrawn?&traffic:nullptr);
+        XMFLOAT3 reserved={};
+        const bool incoming=V9RecallActive() && !mRecall.offPad &&
+            mRecall.body==(&city==&mMoonCity?int(MoonCityBody):-1);
+        if(incoming)reserved=site(centre+mRecall.deck);
+        city.UpdateShuttleBerths(camera,present?&ship:nullptr,mTwinDrawn?&traffic:nullptr,incoming?&reserved:nullptr);
         const XMFLOAT3 sun={float(Dot(mSunDir,k.east)),float(Dot(mSunDir,k.north)),float(Dot(mSunDir,k.up))};
-        city.Update(model,viewProj,camera,sun,mClientHeight,&city==&mMoonCity?MoonCityBody+1:0);
+        city.Update(model,viewProj,camera,sun,mClientHeight,&city==&mMoonCity?MoonCityBody+1:0,
+                    SimulatedRoute() && mBatch[mBatchIndex].hideParked);
         if(owns){owner=&city;here=k;ownerModel=model;}
     };
     frame(mCity,{},!NearMoon(mCamPos));
@@ -232,7 +237,7 @@ void D3DApp::UpdateCityDoors(float dt) {
     mDoorTargetOpen = false;
     mDoorSliding = false;
     mDomeConsoleIndex = -1;
-    mDriver.nearby=NearbyRover();
+    mDriver.nearby=OnShuttle()?-1:NearbyRover();
     if(Driving() || mDriver.nearby>=0)return;
     if (UpdateCabin(dt)) return;
     if (mView != View::Walk) return;
@@ -310,7 +315,7 @@ void D3DApp::UpdateCityDoors(float dt) {
 bool D3DApp::ToggleSeat() {
     if(mSeated){mSeated=false;return true;}
     if(!mSeatAvailable||!mWalker.grounded||mSeatBlend>0)return false;
-    const Vec3d up=SurfaceUp(mWalkFoot);
+    const Vec3d up=CabinFlight()?mShipUp:SurfaceUp(mWalkFoot);
     mSeatPitch=SeatMotion::Pitch(mCamForward,up);
     mSeatYaw=std::atan2(Dot(Cross(mCamForward,mSeatForward),up),
                         Dot(mCamForward,mSeatForward)-Dot(mCamForward,up)*Dot(mSeatForward,up));

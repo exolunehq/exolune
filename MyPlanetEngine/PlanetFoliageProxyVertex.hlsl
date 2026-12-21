@@ -27,11 +27,18 @@ VOut VSMain(uint vertex:SV_VertexID,uint id:SV_InstanceID) {
     const float2 corners[4]={float2(-1,-1),float2(-1,1),float2(1,-1),float2(1,1)};
     const bool reflection=camForward.w<0.0;
     if (reflection) id = id<normalCount ? normalFirst+id : reflectionFirst+(id-normalCount);
-    ObjectInstance o=plants[id];
-    uint visibilityBit=PlanetFoliageVisibilityHash(o.seed);
-    if ((flags&16u)!=0 && (foliageVisibility.Load((visibilityBit>>5)*4)&(1u<<(visibilityBit&31)))==0) {
-        VOut empty=(VOut)0; empty.position=float4(0,0,0,1); empty.instance=id; return empty;
+    const bool cached=(flags&16u)!=0;
+    float nearestDepth=1.0;
+    [branch] if (cached) {
+        // The indirect draw binds plants at the model's first slot. Use the
+        // same origin for this draw-local SV_InstanceID in the depth table.
+        const uint baseByte=foliageVisibility.Load(uint(lodForm.w)*4u);
+        nearestDepth=asfloat(foliageVisibility.Load(baseByte+id*4u));
+        if (nearestDepth==0.0) {
+            VOut empty=(VOut)0; empty.position=float4(0,0,0,1); empty.instance=id; return empty;
+        }
     }
+    ObjectInstance o=plants[id];
     if (o.size < 1e-4) { VOut empty=(VOut)0; empty.position=float4(0,0,0,1); empty.instance=id; return empty; }
 
     float3 up=PlantUp(o), side=o.axisX, axisZ=cross(side,up), scale=Scale(o);
@@ -102,14 +109,17 @@ VOut VSMain(uint vertex:SV_VertexID,uint id:SV_InstanceID) {
     // Le quad à la profondeur la plus proche que l'imposteur puisse reconstruire, la borne du HiZ : le pixel la déclare
     // au plus aussi proche (SV_DepthLessEqual), et le test de profondeur rejette avant son shader ce qui est déjà caché.
     // Sans borne, le plan proche : aucun rejet.
-    CullModel model;
-    model.width=width; model.height=height; model.viewsX=viewsX; model.viewsY=viewsY;
-    model.boundsMin=boundsMin; model.radius=radius; model.boundsMax=boundsMax; model.crown=crown;
-    model.species=species; model.reserved=reserved; model.materialCount=materialCount; model.flags=flags;
-    model.volumeParams=volumeParams; model.depthBounds=depthBounds; model.rootForm=rootForm;
-    float nearestDepth; float2 boundLo, boundHi;
-    if (oldNear) nearestDepth=1.0;
-    else if (!ImpostorDepthBound(o,model,nearestDepth,boundLo,boundHi)) nearestDepth=1.0;
+    // Reflections use a different camera. Diagnostics may bypass HiZ.
+    // Only those uncached draws still need to reconstruct their own bound.
+    [branch] if (!cached && !oldNear) {
+        CullModel model;
+        model.width=width; model.height=height; model.viewsX=viewsX; model.viewsY=viewsY;
+        model.boundsMin=boundsMin; model.radius=radius; model.boundsMax=boundsMax; model.crown=crown;
+        model.species=species; model.reserved=reserved; model.materialCount=materialCount; model.flags=flags;
+        model.volumeParams=volumeParams; model.depthBounds=depthBounds; model.rootForm=rootForm; model.lodForm=lodForm;
+        float2 boundLo,boundHi;
+        if (!ImpostorDepthBound(o,model,nearestDepth,boundLo,boundHi)) nearestDepth=1.0;
+    }
     VOut result; result.position=float4(ndc,nearestDepth,1);
     result.ray=camForward.xyz+ndc.x*camRight.w*camRight.xyz+ndc.y*camUp.w*camUp.xyz;
     result.azTrig=azTrig; result.elTrig=elTrig; // Both states share the same camera directions and draw command. Only the atlas slice changes.

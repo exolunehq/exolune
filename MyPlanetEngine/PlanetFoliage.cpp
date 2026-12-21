@@ -300,7 +300,7 @@ void PlanetFoliage::Reset() {
     mClassifyPso.Reset(); mFinalizePso.Reset(); mScatterPso.Reset(); mProxyPso.Reset();
     mMeshDepthPso.Reset(); mMeshShadePso.Reset(); mMeshShadowPso.Reset();
     mIndirect.Reset(); mDispatch.Reset(); mMeshIndirect.Reset(); mReflectionIndirect.Reset();
-    mCullRoot.Reset(); mCullClearPso.Reset(); mCullPso.Reset(); mCullCountPso.Reset();
+    mCullRoot.Reset(); mCullClearPso.Reset(); mCullPso.Reset();
     mUploads.clear();
 }
 
@@ -947,22 +947,17 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
     Check(device->CreateComputePipelineState(&c,IID_PPV_ARGS(&mFinalizePso)),"Planetary foliage finalizer failed.");
     c.CS=CD3DX12_SHADER_BYTECODE(scatter.Get());
     Check(device->CreateComputePipelineState(&c,IID_PPV_ARGS(&mScatterPso)),"Planetary foliage scatter failed.");
-    // La SRV du vertex reste valide aussi sans le HiZ (vues de diagnostic).
-    constexpr UINT visibilityBytes=(1u<<20)/8;
-    mVisibility=CreateBuffer(device,visibilityBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    Resource visibilityUpload=CreateBuffer(device,visibilityBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-    void* visibilityData=nullptr; CD3DX12_RANGE noRead(0,0);
-    Check(visibilityUpload->Map(0,&noRead,&visibilityData),"Foliage visibility initialization failed.");
-    memset(visibilityData,0,visibilityBytes); visibilityUpload->Unmap(0,nullptr);
-    list->CopyResource(mVisibility.Get(),visibilityUpload.Get());
-    auto visibilityReady=CD3DX12_RESOURCE_BARRIER::Transition(mVisibility.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    list->ResourceBarrier(1,&visibilityReady); mUploads.push_back(visibilityUpload);
+    // Per-model offsets followed by the exact reversed depth of each proxy.
+    // HiZ overwrites all active words. Diagnostics and reflections skip the table.
+    constexpr UINT visibilityBytes=(MaxModels+(Queues/2)*QueueCapacity)*sizeof(UINT);
+    mVisibility=CreateBuffer(device,visibilityBytes,D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     {
         Settings models[MaxModels]={};
         for (UINT id=0;id<MaxModels;++id) models[id]=mModel[id].proxySettings; // la borne de profondeur comprise
         upload(mCullModels,models,sizeof(models));
-        mCullStats=CreateBuffer(device,12,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        for (UINT s=0;s<2;++s) mCullReadback[s]=CreateBuffer(device,12,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+        mCullStats=CreateBuffer(device,8,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        for (UINT s=0;s<2;++s) mCullReadback[s]=CreateBuffer(device,8,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         CD3DX12_DESCRIPTOR_RANGE hizRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,2);
         CD3DX12_ROOT_PARAMETER hp[7]; hp[0].InitAsConstantBufferView(0); hp[1].InitAsShaderResourceView(0);
         hp[2].InitAsShaderResourceView(1); hp[3].InitAsShaderResourceView(3);
@@ -970,13 +965,11 @@ void PlanetFoliage::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* 
         hp[6].InitAsDescriptorTable(1,&hizRange);
         CD3DX12_ROOT_PARAMETER params[8]; for (UINT i=0;i<7;++i) params[i]=hp[i]; params[7].InitAsConstants(5,1);
         mCullRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(8,params));
-        auto clear=LoadShader(L"PlanetFoliageHiZClear.cso"), cull=LoadShader(L"PlanetFoliageHiZCull.cso"), count=LoadShader(L"PlanetFoliageHiZCount.cso");
+        auto clear=LoadShader(L"PlanetFoliageHiZClear.cso"), cull=LoadShader(L"PlanetFoliageHiZCull.cso");
         D3D12_COMPUTE_PIPELINE_STATE_DESC h={}; h.pRootSignature=mCullRoot.Get(); h.CS=CD3DX12_SHADER_BYTECODE(clear.Get());
         Check(device->CreateComputePipelineState(&h,IID_PPV_ARGS(&mCullClearPso)),"Foliage HiZ clear failed.");
         h.CS=CD3DX12_SHADER_BYTECODE(cull.Get());
         Check(device->CreateComputePipelineState(&h,IID_PPV_ARGS(&mCullPso)),"Foliage HiZ culling pipeline failed.");
-        h.CS=CD3DX12_SHADER_BYTECODE(count.Get());
-        Check(device->CreateComputePipelineState(&h,IID_PPV_ARGS(&mCullCountPso)),"Foliage HiZ count pipeline failed.");
     }
     // The draws: the frame, the plants, the mesh's vertices, the model's settings, the atmosphere's tables, the planet map,
     // the model's textures, its vertices' precomputed light, the impostors left visible by the HiZ.
@@ -1178,7 +1171,10 @@ void PlanetFoliage::DrawRepresentation(ID3D12GraphicsCommandList* list, D3D12_GP
             const D3D12_GPU_DESCRIPTOR_HANDLE tbl=mImpostorTables[modelId][0];
             if (tbl.ptr!=lastTable) { list->SetGraphicsRootDescriptorTable(6,tbl); lastTable=tbl.ptr; }
             Settings settings=mModel[modelId].proxySettings;
-            if (masked) settings.flags|=16u;
+            if (masked) {
+                settings.flags|=16u;
+                settings.lodForm[3]=float(modelId); // HiZ offset table, main proxies only
+            }
             list->SetGraphicsRoot32BitConstants(3,sizeof(Settings)/4,&settings,0);
             const UINT64 offset=UINT64(modelId*FOLIAGE_REPRESENTATIONS+FOLIAGE_MESH_LODS)*ArgStride;
             list->ExecuteIndirect(mIndirect.Get(),1,mArguments.Get(),offset,mArguments.Get(),offset+12);
@@ -1255,14 +1251,10 @@ void PlanetFoliage::CullOccluded(ID3D12GraphicsCommandList* list,D3D12_GPU_VIRTU
     list->SetComputeRootDescriptorTable(6,hiz);
     const UINT constants[5]={width,height,mips,viewportWidth,viewportHeight};
     list->SetComputeRoot32BitConstants(7,5,constants,0);
-    list->SetPipelineState(mCullClearPso.Get()); list->Dispatch(512,1,1);
+    list->SetPipelineState(mCullClearPso.Get()); list->Dispatch((MaxModels+63u)/64u,1,1);
     const D3D12_RESOURCE_BARRIER cleared[2]={CD3DX12_RESOURCE_BARRIER::UAV(mVisibility.Get()),CD3DX12_RESOURCE_BARRIER::UAV(mCullStats.Get())};
     list->ResourceBarrier(2,cleared);
     list->SetPipelineState(mCullPso.Get());
-    list->ExecuteIndirect(mDispatch.Get(),1,mArguments.Get(),FOLIAGE_HIZ_DISPATCH,nullptr,0);
-    const D3D12_RESOURCE_BARRIER masked[2]={CD3DX12_RESOURCE_BARRIER::UAV(mVisibility.Get()),CD3DX12_RESOURCE_BARRIER::UAV(mCullStats.Get())};
-    list->ResourceBarrier(2,masked);
-    list->SetPipelineState(mCullCountPso.Get());
     list->ExecuteIndirect(mDispatch.Get(),1,mArguments.Get(),FOLIAGE_HIZ_DISPATCH,nullptr,0);
     const D3D12_RESOURCE_BARRIER after[3]={
         CD3DX12_RESOURCE_BARRIER::Transition(mVisibility.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -1307,9 +1299,9 @@ void PlanetFoliage::ReadStats(UINT slot) {
     mTested=mRejectedCandidates=mRejected=0;
     mHiZFrame=mHiZSlot[slot];
     if (mHiZFrame) {
-        UINT* h=nullptr; CD3DX12_RANGE cullRange(0,12);
+        UINT* h=nullptr; CD3DX12_RANGE cullRange(0,8);
         if (SUCCEEDED(mCullReadback[slot]->Map(0,&cullRange,reinterpret_cast<void**>(&h)))) {
-            mTested=h[0]; mRejectedCandidates=h[1]; mRejected=h[2];
+            mTested=h[0]; mRejectedCandidates=mRejected=h[1]; // exact slots, no hash collisions
             const CD3DX12_RANGE none(0,0); mCullReadback[slot]->Unmap(0,&none);
         }
     }

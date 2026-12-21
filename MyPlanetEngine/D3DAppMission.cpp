@@ -32,7 +32,7 @@ D3DApp::MissionPad D3DApp::ResolveMissionPad(const Mission::Site& site) const {
         const Vec3d feet[3] = {ground(TransportPad(0, origin, pad.forward, up)), ground(TransportPad(1, origin, pad.forward, up)),
                                ground(TransportPad(2, origin, pad.forward, up))};
         const LandingSite fit = SiteFromPads(feet, true, up);
-        if (fit.sampled && Dot(fit.normal, up) >= std::cos(12 * XM_PI / 180)) {
+        if (fit.sampled && Dot(fit.normal, up) >= std::cos(TransportLanding::MaxSlope)) {
             pad.normal = fit.normal;
             origin = origin - fit.normal * (Dot(origin - fit.point, fit.normal) - TransportEquipment::PadDepth);
         }
@@ -110,7 +110,7 @@ void D3DApp::StartMission(const TestView& row) {
     mTransportGroundKnown = pad.body < 0;
     if (pad.body < 0) mTransportGround = mGroundHeight = pad.surface;
     mLandingSite = {};
-    mSearchTime = 0;
+    mSearchTime = mPadStallTime = 0;
     UpdateShip(0); // the eye to the seat: the walk starts from the ship
     mStartWalking = !row.cockpit;
     mMission.Start(*row.mission, false);
@@ -254,7 +254,7 @@ const wchar_t* D3DApp::MissionHint() const {
     const Step step = mMission.Current();
     const bool running = step != Step::Count && mMission.At(step) == Mark::Running;
     switch (step) {
-    case Step::Board: return L"Check-list  \u00b7  J  Monter \u00e0 bord";
+    case Step::Board: return L"Check-list  \u00b7  Monter par la rampe, puis E au poste pilote";
     case Step::Passengers: return running ? L"Check-list  \u00b7  Embarquement des passagers" : L"Check-list  \u00b7  7  Appeler les passagers";
     case Step::Hatch: return L"Check-list  \u00b7  5  Fermer la rampe";
     case Step::Cabin: return running ? L"Check-list  \u00b7  Annonce en cabine" : L"Check-list  \u00b7  8  Pr\u00e9parer la cabine";

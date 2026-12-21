@@ -6,7 +6,7 @@
 #include <cstring>
 
 namespace {
-    constexpr UINT ContactBytes=(FlightContact::MaxGroups+4)*sizeof(XMFLOAT4);
+    constexpr UINT ContactBytes=(FlightContact::MaxGroups+4+FlightContact::AheadCount)*sizeof(XMFLOAT4);
     FlightContact::Vec ContactVec(Vec3d p) { return {p.x,p.y,p.z}; }
 }
 
@@ -23,7 +23,7 @@ void D3DApp::ResetFlightContact() {
     mFlightPending=mFlightQueued=false; mFlightRecovery=true; mFlightSlideNormal={};
 }
 void D3DApp::InitializeFlightContact() {
-    if (mSettings.Automated()) return;
+    if (mSettings.Automated() && std::none_of(mBatch.begin(),mBatch.end(),[](const BatchJob& job){return job.simulate;})) return;
     for (unsigned i=0;i<2;++i) {
         // The probe, then the city's earthworks: the contact meets the graded ground the terrain draws.
         mFlightPoints[i]=CreateBuffer(md3dDevice.Get(),(sizeof(FlightContact::Probe)+sizeof(CityGradeConstants)+255)&~size_t(255),
@@ -36,7 +36,8 @@ void D3DApp::InitializeFlightContact() {
 void D3DApp::PrepareFlightContact(const FlightPose& before) {
     MoonFlightContact(before);
     if(NearMoon(mCamPos) || NearMoon(before.camera)) {mFlightPending=mFlightQueued=false;return;}
-    if (!mFlightPoints[0] || mView==View::Walk || !mCine.empty()) return;
+    if (!mFlightPoints[0] || (mSettings.Automated() && !SimulatedRoute()) ||
+        (mView==View::Walk && !CabinFlight()) || !mCine.empty()) return;
     mFlightBefore=before; mFlightAfter=FlightPoseNow(); mFlightView=mView;
     const bool ship=mView!=View::Free && !(mShip.HasTransportRig() && mTransport.GroundLocked());
     // The last contact's tangent carries sliding. Its influence ends after separation or a short tangential move;
@@ -72,7 +73,10 @@ void D3DApp::PrepareFlightContact(const FlightPose& before) {
         // Chase still checks the eye if it moves around an otherwise stationary hull.
         const Vec3d travel=ends[i]-starts[i];
         const bool samplePads=i==1 && transport && TransportClearance()<600;
-        if (!mFlightRecovery && Dot(travel,travel)==0.0 && !(samplePads && !mLandingSite.sampled)) { mFlightActive[i]=false; continue; }
+        const bool fitChanged=samplePads && (!mLandingSite.sampled ||
+            Dot(before.shipUp,mFlightAfter.shipUp)<1.-1.e-10 ||
+            Dot(before.shipForward,mFlightAfter.shipForward)<1.-1.e-10);
+        if (!mFlightRecovery && Dot(travel,travel)==0.0 && !fitChanged) { mFlightActive[i]=false; continue; }
         double depth=radii[i];
         if (i==1 && transport && Length(starts[i])-PlanetRadius<FlightContact::MaximumHeight+100) {
             const Vec3d vertical=Normalize(starts[i]);
@@ -98,7 +102,37 @@ void D3DApp::PrepareFlightContact(const FlightPose& before) {
                 for (unsigned pad=0; pad<3; ++pad) {
                     const Vec3d d=Normalize(TransportPad(pad, ends[i], mFlightAfter.shipForward, mFlightAfter.shipUp));
                     auto& out=mFlightProbes[i].padDirections[pad];
-                    out[0]=d.x; out[1]=d.y; out[2]=d.z; out[3]=1;
+                    out[0]=d.x; out[1]=d.y; out[2]=d.z;
+                }
+                auto& probe=mFlightProbes[i];
+                probe.padDirections[0][3]=1.;
+                if (!mFlightRecovery && TransportLanding::Final(mLandingSite,before.ship,mFlightAfter.shipUp,
+                        Normalize(before.ship),Length(mShipVelocity),TransportClearance(),
+                        mTransport.position[TransportEquipment::Gear])) {
+                    // The soles have their own measured stops. Sweep the
+                    // articulated belly against the full triangle corridor
+                    // in the foot plane, retaining its original plan width.
+                    const auto n=mLandingSite.normal;
+                    TransportEquipment belly=mTransport;
+                    belly.position[TransportEquipment::Gear]=0.;
+                    auto depthAt=[&](const FlightPose& pose){
+                        return mShip.TransportDepth({float(Dot(Cross(pose.shipForward,pose.shipUp),n)),
+                            -float(Dot(pose.shipForward,n)),float(Dot(pose.shipUp,n))},belly);
+                    };
+                    probe.across[3]=std::max(depthAt(before),depthAt(mFlightAfter));
+                    const auto component=[&](const double* axis){return Dot(n,{axis[0],axis[1],axis[2]});};
+                    probe.padDirections[0][3]=component(probe.up);
+                    probe.padDirections[1][3]=component(probe.across);
+                    probe.padDirections[2][3]=component(probe.along);
+                }
+            }
+            // Reuse the terrain dispatch and the normal flight fence. The
+            // look-ahead does not change the collision corridor or its hits.
+            if(i==1 && !mFlightRecovery && mComputerPilot.requestedScan.points[0].distance>0.) {
+                for(unsigned j=0;j<FlightContact::AheadCount;j++){
+                    const auto& sample=mComputerPilot.requestedScan.points[j];
+                    auto& out=mFlightProbes[i].aheadDirections[j];
+                    out[0]=sample.up.x; out[1]=sample.up.y; out[2]=sample.up.z; out[3]=sample.distance;
                 }
             }
             mFlightQueued=true;
@@ -159,9 +193,11 @@ void D3DApp::QueueFlightContact() {
 }
 
 void D3DApp::ReadFlightContact() {
+    // Missing or discarded frames must not certify the old route.
+    if(mComputerPilot.requestedScan.points[0].distance>0.)mComputerPilot.scan.valid=false;
     if (!mFlightPending) return;
     mFlightPending=false;
-    if (mView!=mFlightView || mView==View::Walk) return;
+    if (mView!=mFlightView || (mView==View::Walk && !CabinFlight())) return;
     double fraction=1.0,certified=1.0,cameraGround=mGroundHeight;
     FlightContact::AirInterval recovery={-1e20,1e20};
     double exterior=-1e20;
@@ -189,6 +225,16 @@ void D3DApp::ReadFlightContact() {
             }
         }
         const XMFLOAT4 support=values[FlightContact::MaxGroups];
+        if(i==1 && mFlightProbes[i].aheadDirections[0][3]>0. && mComputerPilot.requestedScan.points[0].distance>0.) {
+            auto& scan=mComputerPilot.scan;
+            scan.valid=true;
+            for(unsigned j=0;j<FlightContact::AheadCount;j++){
+                const auto h=values[FlightContact::MaxGroups+4+j];
+                const auto& d=mFlightProbes[i].aheadDirections[j];
+                if(!std::isfinite(h.x) || !std::isfinite(h.y)){scan.valid=false; break;}
+                scan.points[j]={{d[0],d[1],d[2]},d[3],std::max(h.x,h.y)};
+            }
+        }
         valid=valid&&std::isfinite(support.x)&&std::isfinite(support.y)&&std::isfinite(support.z)&&std::isfinite(support.w);
         if (mFlightRecovery) {
             FlightContact::AirInterval layer={0};

@@ -26,15 +26,20 @@ float3 OutletSample(Jet jet, float2 uv, float lod)
 float3 TurbineGas(Jet jet, float3 q, float3 rayStep, float clock, float seed, float3 hot)
 {
     const float2 section = q.xy / jet.radii;
+    // The turbulence can move a streamline by at most .075 radii. Outside the widest
+    // flare the edge factor below is identically zero. Keep the march and its phase intact.
+    const float across = max(abs(section.x),abs(section.y));
+    [branch] if (across > 1.256) return 0.0;
     const float source = OutletSample(jet, .5 + .5*section, 0).r * jet.rake;
     const float run = saturate((q.z-source)/jet.length);
     const float mixing = shipAutomation.y > .5 ? smoothstep(.16, .84, run) : smoothstep(.055, .70, run);
-    const float3 p = float3(section.x*2.1, section.y*3.0, q.z*1.6-clock*9.5+seed);
-    const float eddy = PlumeNoise(p), streak = PlumeNoise(p*2.7 + float3(7,2,clock*6));
     // Streamlines join gently downstream. At the physical mouth the mapping
     // is exactly the surveyed cross-section, including its curved jambs.
     const float flare = lerp(.18,.075,saturate(shipOptions.w)) * sin(3.14159*run);
     const float2 scale = 1.0 + flare - float2(.52,.69)*smoothstep(.10,1.0,run);
+    [branch] if (any(abs(section) > scale + (.075*mixing + .0001))) return 0.0;
+    const float3 p = float3(section.x*2.1, section.y*3.0, q.z*1.6-clock*9.5+seed);
+    const float eddy = PlumeNoise(p), streak = PlumeNoise(p*2.7 + float3(7,2,clock*6));
     const float2 uv = (section - mixing*float2(eddy-.5,streak-.5)*.15) / scale;
     // Filter a marching interval in the fitted 192 x 96 chart. At full deflection
     // several slots can cross one ray step even with an almost horizontal view.
@@ -54,6 +59,7 @@ float3 TurbineGas(Jet jet, float3 q, float3 rayStep, float clock, float seed, fl
 
 float4 PSMain(PlumePixel input) : SV_Target
 {
+    ShipCoverage(input.position.xy);
     const Jet jet = JetOf(input.jet);
     float3 u, v;
     JetFrame(input.jet, jet, u, v);
@@ -75,14 +81,17 @@ float4 PSMain(PlumePixel input) : SV_Target
     if (end <= start)
         discard;
 
-    const float3 sun = lightDir.xyz, up = camVertical.xyz;
-    const float h = max(shipUp.w, 0.0), muS = dot(up, sun), haze = RegionalGround(PlanetDirection(up));
     const float3 white = SUN_ILLUMINANCE * float3(1.0, 1.0, 1.0);
-    const float3 vapourLight = 0.9 * (white * SunTransmittance(h, muS, haze) * shipWeather[2].y * 0.6
-                                      + SkyIrradiance(h, muS, haze)) / PI;
     const bool transport = shipAutomation.y > .5;
     const bool retro = transport && input.jet >= 2u && input.jet < 4u;
     const bool engine = transport ? input.jet < 4u : (input.jet < MAIN_JETS || input.jet >= LEGACY_JETS);
+    float3 vapourLight = 0.0;
+    [branch] if (!engine && !(transport && shipGauges.z > .5)) {
+        const float h = max(shipUp.w, 0.0), muS = dot(camVertical.xyz, lightDir.xyz);
+        const float haze = RegionalGround(PlanetDirection(camVertical.xyz));
+        vapourLight = 0.9 * (white * SunTransmittance(h, muS, haze) * shipWeather[2].y * 0.6
+                           + SkyIrradiance(h, muS, haze)) / PI;
+    }
     const bool shuttleMain = ShipShuttle() && input.jet < MAIN_JETS;
     const float radius = sqrt(jet.radii.x * jet.radii.y);
     const uint steps = transport && shuttleMain ? 48u : engine ? 32u : 24u;
@@ -158,6 +167,16 @@ float4 PSMain(PlumePixel input) : SV_Target
             rgb += through * (1.0 - kept) * light;
             through *= kept;
         }
+    }
+    // Spill from a down-vectoring grille onto the first actual surface
+    // inside its cone. No projected disk above the ground or in open sky.
+    if (transport && shuttleMain && end < leave) {
+        const float3 hit = o + d * end;
+        const float2 xy = hit.xy / hi.xy;
+        const float down = smoothstep(.60,.95,-dot(jet.to,shipUp.xyz));
+        const float pool = (1.0 - smoothstep(.06,1.0,dot(xy,xy))) * down
+            * smoothstep(.10,.42,hit.z-jet.rake) * (1.0-smoothstep(.50,1.0,hit.z/hi.z));
+        rgb += pool * flicker * ExhaustRadiance(jet.power,.048) * white / PI;
     }
     return float4(rgb, through);
 }

@@ -5,8 +5,10 @@
 #include "GpuHelpers.h"
 #include <algorithm>
 #include <cmath>
+#include <cfloat>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -57,6 +59,28 @@ std::unique_ptr<T> LoadOzz(const std::wstring& path) {
 
 inline float ClampF(float v, float lo, float hi) { return std::min(std::max(v, lo), hi); }
 
+// Keep the original skin shader's branch order, column convention and normalisation.
+// The same joint can be referenced by thousands of vertices in both frame palettes.
+inline XMVECTOR BoneRotation(const float* c) {
+    const float trace = c[0] + c[5] + c[10];
+    auto scale = [](float t) { return 2.f * std::sqrt(std::max(t, 1.e-12f)); };
+    XMVECTOR q;
+    if (trace > 0.f) {
+        const float s = scale(trace + 1.f);
+        q = XMVectorSet((c[6]-c[9])/s, (c[8]-c[2])/s, (c[1]-c[4])/s, .25f*s);
+    } else if (c[0] > c[5] && c[0] > c[10]) {
+        const float s = scale(1.f + c[0] - c[5] - c[10]);
+        q = XMVectorSet(.25f*s, (c[4]+c[1])/s, (c[8]+c[2])/s, (c[6]-c[9])/s);
+    } else if (c[5] > c[10]) {
+        const float s = scale(1.f + c[5] - c[0] - c[10]);
+        q = XMVectorSet((c[4]+c[1])/s, .25f*s, (c[9]+c[6])/s, (c[8]-c[2])/s);
+    } else {
+        const float s = scale(1.f + c[10] - c[0] - c[5]);
+        q = XMVectorSet((c[8]+c[2])/s, (c[9]+c[6])/s, .25f*s, (c[1]-c[4])/s);
+    }
+    return XMVector4Normalize(q);
+}
+
 inline Vec3d CityBendDouble(double x, double y, double z) {
     const double R = Characters::PlanetRadiusM;
     const double u = (x * x + y * y) / (R * R);
@@ -88,6 +112,17 @@ Characters::~Characters() = default;
 
 XMMATRIX Characters::Shadow() const {
     return mFramePtr ? XMMatrixTranspose(XMLoadFloat4x4(&mFramePtr->shadow)) : XMMatrixIdentity();
+}
+
+XMFLOAT4 Characters::ShadowInfo() const {
+    constexpr float texel = 1.f / ShadowSize;
+    if (!HasShadow()) return { 0.f, texel, 0.f, 0.f };
+    // The transposed orthographic map gives clip units per metre on each axis.
+    // Cover a 10 cm reconstruction guard and two texels around the 3x3 filter.
+    const XMMATRIX map = XMLoadFloat4x4(&mFramePtr->shadow);
+    const float xy = XMVectorGetX(XMVector3Length(map.r[0]));
+    const float z = XMVectorGetX(XMVector3Length(map.r[2]));
+    return { 1.f, texel, .10f * xy + 4.f * texel, .10f * z };
 }
 
 void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, ID3D12DescriptorHeap* heap,
@@ -313,7 +348,48 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
     chr.end();
 
     // Convert global vertex indices to model-local (0..vertexCount-1) so DrawIndexedInstanced BaseVertexLocation is exact.
-    for (const auto& m : mModels) {
+    for (auto& m : mModels) {
+        float radiusSq = 0.f;
+        if (m.firstVertex > totalVerts || m.vertexCount > totalVerts - m.firstVertex)
+            throw std::runtime_error("CHR1 model vertex range invalid.");
+        // Vertices with the same dominant joint and active neighbours share a rest sphere.
+        // Sort only the key. The shader receives the original joint order and weights.
+        struct Range {
+            XMFLOAT3 lo{FLT_MAX,FLT_MAX,FLT_MAX}, hi{-FLT_MAX,-FLT_MAX,-FLT_MAX};
+            float ratio = 0.f;
+        };
+        std::map<std::array<uint16_t,4>,Range> ranges;
+        for (uint32_t j = 0; j < m.vertexCount; ++j) {
+            const auto& v = restVerts[m.firstVertex + j];
+            const auto& p = v.pos;
+            radiusSq = std::max(radiusSq, p[0]*p[0] + p[1]*p[1] + p[2]*p[2]);
+            const int lead = int(std::max_element(v.weights, v.weights+4) - v.weights);
+            std::array<uint16_t,4> key{{v.joints[lead], UINT16_MAX, UINT16_MAX, UINT16_MAX}};
+            if (!(v.weights[lead] > 0.f)) throw std::runtime_error("CHR1 missing joint weights.");
+            int count = 1;
+            float other = 0.f;
+            for (int k = 0; k < 4; ++k) {
+                if (!std::isfinite(v.weights[k]) || v.weights[k] < 0.f || (v.weights[k] > 0.f && v.joints[k] >= mJointCount))
+                    throw std::runtime_error("CHR1 skin influence invalid.");
+                if (k == lead || v.weights[k] == 0.f) continue;
+                key[count++] = v.joints[k];
+                other += v.weights[k];
+            }
+            std::sort(key.begin()+1, key.end());
+            auto& g = ranges[key];
+            const XMVECTOR point = XMVectorSet(p[0],p[1],p[2],1.f);
+            XMStoreFloat3(&g.lo, XMVectorMin(XMLoadFloat3(&g.lo), point));
+            XMStoreFloat3(&g.hi, XMVectorMax(XMLoadFloat3(&g.hi), point));
+            g.ratio = std::max(g.ratio, other / v.weights[lead]);
+        }
+        for (const auto& entry : ranges) {
+            const auto& g = entry.second;
+            const XMVECTOR lo = XMLoadFloat3(&g.lo), hi = XMLoadFloat3(&g.hi);
+            XMFLOAT3 centre;
+            XMStoreFloat3(&centre, XMVectorScale(XMVectorAdd(lo,hi), .5f));
+            m.groups.push_back({entry.first, centre, .5f * XMVectorGetX(XMVector3Length(XMVectorSubtract(hi,lo))), g.ratio});
+        }
+        m.restRadius = std::sqrt(radiusSq);
         for (uint32_t k = 0; k < m.indexCount; ++k) {
             uint32_t& idx = indices[m.firstIndex + k];
             if (idx < m.firstVertex || idx >= m.firstVertex + m.vertexCount)
@@ -463,7 +539,7 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
                                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mSkinnedReadable = false;
 
-    mBoneSlotBytes = (std::max<size_t>(size_t(mTotalBones) * sizeof(BoneMatrix), 256) + 255) & ~size_t(255);
+    mBoneSlotBytes = (std::max<size_t>(size_t(mTotalBones) * sizeof(BonePose), 256) + 255) & ~size_t(255);
     mInstanceSlotBytes = (std::max<size_t>((totalActors + (mLocalCount?1:0)) * sizeof(InstanceGpu), 256) + 255) & ~size_t(255);
     mBonesCurr = CreateBuffer(device, mBoneSlotBytes * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     mBonesPrev = CreateBuffer(device, mBoneSlotBytes * 2, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -567,16 +643,25 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
 void Characters::UploadPose(Actor& a,size_t i,bool historyValid,FXMMATRIX currModel,CXMMATRIX viewProj) {
     const auto& m=mModels[a.model];
     // Build current bone palette (modelMatrix * invBindMatrix) and upload curr + prev palettes.
-    BoneMatrix* dstCurr = mBonesCurrPtr + a.boneBaseOffset;
-    BoneMatrix* dstPrev = mBonesPrevPtr + a.boneBaseOffset;
+    float maxTranslationSq = 0.f;
+    BonePose* dstCurr = mBonesCurrPtr + a.boneBaseOffset;
+    BonePose* dstPrev = mBonesPrevPtr + a.boneBaseOffset;
     for (uint32_t j = 0; j < mJointCount; ++j) {
         const ozz::math::Float4x4 ibm = LoadColumnMajor(m.invBind[j].c);
         const ozz::math::Float4x4 skinMat = mImpl->models[size_t(m.meshToOzz[j])] * ibm;
         BoneMatrix bm;
         StoreColumnMajor(skinMat, bm.c);
-        dstCurr[j] = bm;
-        dstPrev[j] = (a.hasPrev && historyValid) ? a.prevBones[j] : bm;
-        a.prevBones[j] = bm;
+        const float* t = bm.c + 12;
+        maxTranslationSq = std::max(maxTranslationSq, t[0]*t[0] + t[1]*t[1] + t[2]*t[2]);
+        const XMVECTOR q = BoneRotation(bm.c);
+        const XMVECTOR translation = XMVectorSet(t[0], t[1], t[2], 0.f);
+        BonePose pose;
+        XMStoreFloat4(&pose.real, q);
+        // XMQuaternionMultiply(a,b) returns b*a. The dual part is 0.5 * (t,0) * q.
+        XMStoreFloat4(&pose.dual, XMVectorScale(XMQuaternionMultiply(q, translation), .5f));
+        dstCurr[j] = pose;
+        dstPrev[j] = (a.hasPrev && historyValid) ? a.prevBones[j] : pose;
+        a.prevBones[j] = pose;
     }
 
     const XMMATRIX currClip = currModel * viewProj;
@@ -586,6 +671,14 @@ void Characters::UploadPose(Actor& a,size_t i,bool historyValid,FXMMATRIX currMo
     XMStoreFloat4x4(&mInstancePtr[i].prevClipModel, XMMatrixTranspose(prevClip));
     mInstancePtr[i].tint = a.tint;
     const bool owner = &a == &mPlayer;
+    if (!owner) {
+        // CharBlendDualQuats aligns all four rotations with the largest weight.
+        // The real part's length is at least that weight (>= 1/4 of the sum).
+        // Normalisation can therefore amplify translation by at most four.
+        // Rotation preserves the rest radius. Pad for rounding at clip edges.
+        a.poseRadius = m.restRadius + 4.f * std::sqrt(maxTranslationSq) + .1f;
+        XMStoreFloat4x4(&a.modelToFace, currModel);
+    }
     mInstancePtr[i].meta = { owner ? mLocalVertex : m.firstVertex, owner ? mLocalVertices : m.vertexCount,
                              a.dstVertexOffset, a.boneBaseOffset };
 
@@ -1098,12 +1191,105 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
         XMStoreFloat4x4(&mFramePtr->shadow, XMMatrixIdentity());
         mFramePtr->shadowBox = { 0, 0, 0, 0.0f };
     }
+    // Keep CPU animation, boarding clocks and previous poses advancing even
+    // off screen. Only the GPU work depends on the two independent frusta.
+    SelectActors(viewProj);
+}
+
+void Characters::PoseBounds(const Actor& actor, XMVECTOR& lo, XMVECTOR& hi) const {
+    // UploadPose has already advanced this CPU palette to the current frame.
+    // Invert the dual encoding so the bounds follow exactly the rotations used for skinning.
+    XMMATRIX bones[256]; // CHR1 joint limit
+    for (uint32_t j = 0; j < mJointCount; ++j) {
+        const auto& pose = actor.prevBones[j];
+        const XMVECTOR q = XMLoadFloat4(&pose.real);
+        const XMVECTOR t = XMQuaternionMultiply(XMQuaternionConjugate(q), XMLoadFloat4(&pose.dual));
+        bones[j] = XMMatrixRotationQuaternion(q);
+        bones[j].r[3] = XMVectorSetW(XMVectorScale(t, 2.f), 1.f);
+    }
+
+    lo = XMVectorReplicate(FLT_MAX);
+    hi = XMVectorReplicate(-FLT_MAX);
+    for (const auto& group : mModels[actor.model].groups) {
+        const auto& ids = group.joints;
+        const XMVECTOR p = XMLoadFloat3(&group.centre);
+        const XMVECTOR anchor = XMVector3Transform(p, bones[ids[0]]);
+        float spreadSq = 0.f;
+        for (size_t k = 1; k < ids.size() && ids[k] != UINT16_MAX; ++k) {
+            const XMVECTOR delta = XMVectorSubtract(XMVector3Transform(p, bones[ids[k]]), anchor);
+            spreadSq = std::max(spreadSq, XMVectorGetX(XMVector3LengthSq(delta)));
+        }
+        // In coordinates centred on p and its dominant transformed position, that joint's
+        // translation is zero. The other translations are bounded by the spread above.
+        // Hemisphere alignment keeps |sum(w*q)| >= dominant weight. The resulting offset
+        // is at most spread * sum(other weights) / dominant weight. Rotation preserves radius.
+        const float radius = group.radius + group.blendRatio * std::sqrt(spreadSq) + .025f;
+        const XMVECTOR pad = XMVectorReplicate(radius);
+        lo = XMVectorMin(lo, XMVectorSubtract(anchor,pad));
+        hi = XMVectorMax(hi, XMVectorAdd(anchor,pad));
+    }
+}
+
+void Characters::SelectActors(FXMMATRIX viewProj) {
+    mSkinActors.clear();
+    mCameraActors.clear();
+    mShadowActors.clear();
+    const bool shadows = HasShadow();
+    const XMMATRIX light = Shadow();
+    // The light map is orthographic. A caster can reach any receiver along the direction
+    // of increasing map depth, up to the entire depth span. Never clip to a ground plane.
+    XMFLOAT4 ray = {};
+    if (shadows) {
+        const XMVECTOR axis = XMVector3Normalize(XMMatrixTranspose(light).r[2]);
+        const XMVECTOR travel = XMVectorSetW(XMVectorScale(axis,ShadowFarM),0.f);
+        XMStoreFloat4(&ray, XMVector4Transform(travel,viewProj));
+    }
+    // Keep an actor unless a single clip plane excludes the box at both ends of the sweep.
+    auto overlaps = [&ray](FXMMATRIX modelToClip, FXMVECTOR lo, FXMVECTOR hi, bool sweep) {
+        const XMMATRIX t = XMMatrixTranspose(modelToClip);
+        auto outside = [&](FXMVECTOR plane, float motion) {
+            const XMVECTOR corner = XMVectorSelect(lo,hi,XMVectorGreater(plane,XMVectorZero()));
+            const float distance = XMVectorGetX(XMVector4Dot(plane,XMVectorSetW(corner,1.f)));
+            return distance + (sweep ? std::max(0.f,motion) : 0.f) < 0.f;
+        };
+        return !outside(XMVectorAdd(t.r[3],t.r[0]),ray.w+ray.x) && !outside(XMVectorSubtract(t.r[3],t.r[0]),ray.w-ray.x)
+            && !outside(XMVectorAdd(t.r[3],t.r[1]),ray.w+ray.y) && !outside(XMVectorSubtract(t.r[3],t.r[1]),ray.w-ray.y)
+            && !outside(t.r[2],ray.z) && !outside(XMVectorSubtract(t.r[3],t.r[2]),ray.w-ray.z);
+    };
+    for (uint32_t i = DrawBegin(); i < DrawEnd(); ++i) {
+        // Keep the entire owner, including tailored hands, helmet and held gear.
+        bool camera = true, caster = shadows;
+        if (i < mActors.size()) {
+            const auto& actor = mActors[i];
+            if (!actor.hasPrev || actor.poseRadius == 0.f) continue; // inactive or hidden sequence
+            const XMMATRIX model = XMLoadFloat4x4(&actor.modelToFace);
+            const XMMATRIX eye = model * viewProj, sun = model * light;
+            // The coarse bound is cheap for distant actors. Only refine possible contributors.
+            XMVECTOR hi = XMVectorReplicate(actor.poseRadius), lo = XMVectorNegate(hi);
+            camera = overlaps(eye,lo,hi,false);
+            caster = shadows && overlaps(sun,lo,hi,false);
+            if (!camera && !caster) continue;
+            PoseBounds(actor,lo,hi);
+            camera = camera && overlaps(eye,lo,hi,false);
+            caster = caster && overlaps(sun,lo,hi,false);
+            if (caster && !camera) {
+                // Include receiver reconstruction, normal bias and the full 3x3 PCF footprint.
+                const XMVECTOR pad = XMVectorReplicate(.25f / std::max(std::fabs(actor.tint.w),1.e-6f));
+                caster = overlaps(eye,XMVectorSubtract(lo,pad),XMVectorAdd(hi,pad),true);
+            }
+        }
+        if (camera) mCameraActors.push_back(i);
+        if (caster) mShadowActors.push_back(i);
+        if (camera || caster) mSkinActors.push_back({i, camera ? 0u : 1u});
+    }
+    if (mShadowActors.empty()) mFramePtr->shadowBox.w = 0.f;
+    mVisible = !mSkinActors.empty();
 }
 
 void Characters::SetFrameSlot(UINT slot) {
     mFrameSlot = slot & 1u;
-    if (mBonesCurrBase) mBonesCurrPtr = reinterpret_cast<BoneMatrix*>(mBonesCurrBase + size_t(mFrameSlot) * mBoneSlotBytes);
-    if (mBonesPrevBase) mBonesPrevPtr = reinterpret_cast<BoneMatrix*>(mBonesPrevBase + size_t(mFrameSlot) * mBoneSlotBytes);
+    if (mBonesCurrBase) mBonesCurrPtr = reinterpret_cast<BonePose*>(mBonesCurrBase + size_t(mFrameSlot) * mBoneSlotBytes);
+    if (mBonesPrevBase) mBonesPrevPtr = reinterpret_cast<BonePose*>(mBonesPrevBase + size_t(mFrameSlot) * mBoneSlotBytes);
     if (mInstanceBase) mInstancePtr = reinterpret_cast<InstanceGpu*>(mInstanceBase + size_t(mFrameSlot) * mInstanceSlotBytes);
     if (mFrameBase) mFramePtr = reinterpret_cast<FrameConstants*>(mFrameBase + size_t(mFrameSlot) * FrameSlotBytes);
 }
@@ -1123,10 +1309,10 @@ void Characters::Skin(ID3D12GraphicsCommandList* cmd) {
     cmd->SetComputeRootShaderResourceView(3, mBonesPrev->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mBoneSlotBytes);
     cmd->SetComputeRootShaderResourceView(4, mInstances->GetGPUVirtualAddress() + UINT64(mFrameSlot) * mInstanceSlotBytes);
     cmd->SetComputeRootUnorderedAccessView(5, mSkinnedVertices->GetGPUVirtualAddress());
-    for (uint32_t i = DrawBegin(); i < DrawEnd(); ++i) {
-        if (RenderActor(i).pilotClaimed) continue;
+    for (const auto& job : mSkinActors) {
+        const uint32_t i = job.actor;
         const uint32_t vc = i == mActors.size() ? mLocalVertices : mModels[RenderActor(i).model].vertexCount;
-        const uint32_t c[4] = { i, vc, 0u, 0u };
+        const uint32_t c[4] = { i, vc, job.positionOnly, 0u };
         cmd->SetComputeRoot32BitConstants(0, 4, c, 0);
         cmd->Dispatch((vc + 63u) / 64u, 1, 1);
     }
@@ -1138,7 +1324,7 @@ void Characters::Skin(ID3D12GraphicsCommandList* cmd) {
 
 void Characters::DrawShadows(ID3D12GraphicsCommandList* cmd,
                              const std::function<void(ID3D12GraphicsCommandList*, DirectX::FXMMATRIX)>& extra) {
-    if (!mReady || !mVisible || mFramePtr->shadowBox.w < 0.5f) return;
+    if (!HasShadow()) return;
     if (mShadowReadable) {
         auto b = CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -1158,8 +1344,7 @@ void Characters::DrawShadows(ID3D12GraphicsCommandList* cmd,
     cmd->SetGraphicsRootShaderResourceView(2, mSkinnedVertices->GetGPUVirtualAddress());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetIndexBuffer(&mIndexView);
-    for (uint32_t i = DrawBegin(); i < DrawEnd(); ++i) {
-        if (RenderActor(i).pilotClaimed) continue;
+    for (uint32_t i : mShadowActors) {
         const auto& a = RenderActor(i);
         const auto& m = mModels[a.model];
         const uint32_t c[4] = { a.dstVertexOffset, i, 0u, 0u };
@@ -1201,8 +1386,7 @@ void Characters::Draw(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS 
     cmd->SetGraphicsRootDescriptorTable(10, mTextureTable);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetIndexBuffer(&mIndexView);
-    for (uint32_t i = DrawBegin(); i < DrawEnd(); ++i) {
-        if (RenderActor(i).pilotClaimed) continue;
+    for (uint32_t i : mCameraActors) {
         const auto& a = RenderActor(i);
         const auto& m = mModels[a.model];
         const bool local = i == mActors.size();

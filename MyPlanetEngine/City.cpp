@@ -30,6 +30,7 @@ XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&
 #include "CityRovers.inl"
 #include "CityShuttle.inl"
 #include "V9Cabin.h"
+#include "CityPier.inl"
 
 // The +X docking collar on a pressurised pad is level with the tube floor.
 // Where the tube is absent, connect that exact floor to the pad's graded
@@ -192,9 +193,6 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         mFootMaterials.push_back(materialContact(materialData[3*i+1]));
         mImpactMaterials.push_back(materialImpact(materialData[3*i+1]));
     }
-    // A single walk proxy may bridge multiple finishes. Index the upward LOD0
-    // faces per model, including ramps, independently of the visible LOD.
-    mFloorFinishes.resize(mModels.size());
     for(size_t id=0;id<mModels.size();++id){
         auto& m=mModels[id];
         // Keep only the berth of a legacy shuttle. The replacement V9
@@ -232,8 +230,53 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
                 if(j+1==sizeof(hull)/sizeof(*hull))
                     quad(left[1],right[1],nextRight[2],nextLeft[2]);
             }
-            continue;
         }
+    }
+    mLatitude=scene.read<double>();mLongitude=scene.read<double>();
+    if(!std::isfinite(mLatitude)||!std::isfinite(mLongitude)||std::abs(mLatitude)>89.9||std::abs(mLongitude)>180)throw std::runtime_error("Invalid city anchor.");
+    const UINT np=scene.read<UINT>();
+    UINT rv=scene.read<UINT>(),ri=scene.read<UINT>();
+    if(np>8192||rv>2000000||ri>6000000||ri%3)throw std::runtime_error("City scene capacity exceeded.");
+    mLandGrid=scene.read<XMFLOAT4>();
+    // Version 4: posts, beams, rails and walls follow the walkable triangles.
+    mWalkIndices=sceneVersion>=4?scene.read<UINT>():ri;
+    if(mWalkIndices>ri||mWalkIndices%3)throw std::runtime_error("City walkable range invalid.");
+    if(sceneVersion>=3)scene.bytes(mLandBits.data(),sizeof(mLandBits));
+    else {
+        std::array<UINT,512> oldBits;scene.bytes(oldBits.data(),sizeof(oldBits));
+        auto words=reinterpret_cast<UINT*>(mLandBits.data());
+        for(UINT y=0;y<128;++y)for(UINT x=0;x<128;++x){UINT bit=y*128+x;if(!(oldBits[bit/32]&(1u<<(bit%32))))continue;
+            for(UINT dy=0;dy<2;++dy)for(UINT dx=0;dx<2;++dx){UINT target=(y*2+dy)*256+x*2+dx;words[target/32]|=1u<<(target%32);}}
+        mLandGrid.z*=.5f;
+    }
+    for(UINT i=0;i<np;++i){
+        Placement p={};p.model=scene.read<UINT>();p.instance.originYaw=scene.read<XMFLOAT4>();
+        p.instance.detail={scene.read<float>(),1,0,0};p.instance.propLight={0,0,0,0};
+        if(p.model>=count)throw std::runtime_error("City placement model invalid.");
+        const auto& q=p.instance.originYaw;
+        if(!std::isfinite(q.x+q.y+q.z+q.w+p.instance.detail.x)||std::abs(q.x)>12000||std::abs(q.y)>12000)
+            throw std::runtime_error("City placement invalid.");
+        if(mModels[p.model].parkedShuttle){
+            // A live renderer with no optional V9 pack leaves the berth empty.
+            // CPU walking probes still need the same parked hulls without a GPU.
+            if(device && (!fleet || fleet->levels.empty()))continue;
+            mShuttleBerths.push_back(q);
+            mShuttlePlacements.push_back(UINT(mPlacements.size()));
+        }
+        mPlacements.push_back(p);
+    }
+    mRoadVertices.resize(rv);mRoadIndices.resize(ri);
+    if(sceneVersion>=2)for(auto& v:mRoadVertices){scene.bytes(&v,40);v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
+    else for(auto& v:mRoadVertices){scene.bytes(&v,36);v.ambient=1;v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
+    scene.bytes(mRoadIndices.data(),size_t(ri)*4);scene.end();
+    for(UINT i:mRoadIndices)if(i>=rv)throw std::runtime_error("City street index invalid.");
+    ConnectPadPiers(vertices,indices);
+    // A single walk proxy may bridge multiple finishes. Index the upward LOD0
+    // faces per model, including ramps, independently of the visible LOD.
+    mFloorFinishes.resize(mModels.size());
+    for(size_t id=0;id<mModels.size();++id){
+        auto& m=mModels[id];
+        if(m.parkedShuttle)continue;
         auto& grid=mFloorFinishes[id];
         const auto& l=m.levels.front();
         // Keep authored proxies intact. Large unproxied structures (decks,
@@ -282,44 +325,6 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
             if(finish)grid.faces.push_back({face,material});
         }
     }
-    mLatitude=scene.read<double>();mLongitude=scene.read<double>();
-    if(!std::isfinite(mLatitude)||!std::isfinite(mLongitude)||std::abs(mLatitude)>89.9||std::abs(mLongitude)>180)throw std::runtime_error("Invalid city anchor.");
-    const UINT np=scene.read<UINT>();
-    UINT rv=scene.read<UINT>(),ri=scene.read<UINT>();
-    if(np>8192||rv>2000000||ri>6000000||ri%3)throw std::runtime_error("City scene capacity exceeded.");
-    mLandGrid=scene.read<XMFLOAT4>();
-    // Version 4: posts, beams, rails and walls follow the walkable triangles.
-    mWalkIndices=sceneVersion>=4?scene.read<UINT>():ri;
-    if(mWalkIndices>ri||mWalkIndices%3)throw std::runtime_error("City walkable range invalid.");
-    if(sceneVersion>=3)scene.bytes(mLandBits.data(),sizeof(mLandBits));
-    else {
-        std::array<UINT,512> oldBits;scene.bytes(oldBits.data(),sizeof(oldBits));
-        auto words=reinterpret_cast<UINT*>(mLandBits.data());
-        for(UINT y=0;y<128;++y)for(UINT x=0;x<128;++x){UINT bit=y*128+x;if(!(oldBits[bit/32]&(1u<<(bit%32))))continue;
-            for(UINT dy=0;dy<2;++dy)for(UINT dx=0;dx<2;++dx){UINT target=(y*2+dy)*256+x*2+dx;words[target/32]|=1u<<(target%32);}}
-        mLandGrid.z*=.5f;
-    }
-    for(UINT i=0;i<np;++i){
-        Placement p={};p.model=scene.read<UINT>();p.instance.originYaw=scene.read<XMFLOAT4>();
-        p.instance.detail={scene.read<float>(),1,0,0};p.instance.propLight={0,0,0,0};
-        if(p.model>=count)throw std::runtime_error("City placement model invalid.");
-        const auto& q=p.instance.originYaw;
-        if(!std::isfinite(q.x+q.y+q.z+q.w+p.instance.detail.x)||std::abs(q.x)>12000||std::abs(q.y)>12000)
-            throw std::runtime_error("City placement invalid.");
-        if(mModels[p.model].parkedShuttle){
-            // A live renderer with no optional V9 pack leaves the berth empty.
-            // CPU walking probes still need the same parked hulls without a GPU.
-            if(device && (!fleet || fleet->levels.empty()))continue;
-            mShuttleBerths.push_back(q);
-            mShuttlePlacements.push_back(UINT(mPlacements.size()));
-        }
-        mPlacements.push_back(p);
-    }
-    mRoadVertices.resize(rv);mRoadIndices.resize(ri);
-    if(sceneVersion>=2)for(auto& v:mRoadVertices){scene.bytes(&v,40);v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
-    else for(auto& v:mRoadVertices){scene.bytes(&v,36);v.ambient=1;v.uv2[0]=v.uv[0];v.uv2[1]=v.uv[1];}
-    scene.bytes(mRoadIndices.data(),size_t(ri)*4);scene.end();
-    for(UINT i:mRoadIndices)if(i>=rv)throw std::runtime_error("City street index invalid.");
     ConnectOpenCollars(vertices,indices);
     rv=UINT(mRoadVertices.size());ri=UINT(mRoadIndices.size());
     BuildRovers(vertices,indices,materialData);
@@ -401,6 +406,25 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     }
     BuildCover(vertices,indices);
     mCapacity=UINT(mPlacements.size())*4+8192;mBatches.reserve(mModels.size()*7);
+    // Placement metadata also drives LOD and collision. Keep actual draw
+    // bounds separate, including glass and simplification at every level.
+    for(auto& m:mModels){
+        XMFLOAT3 lo={FLT_MAX,FLT_MAX,FLT_MAX},hi={-FLT_MAX,-FLT_MAX,-FLT_MAX};
+        auto include=[&](UINT first,UINT count){
+            for(UINT i=first;i<first+count;++i){
+                const auto& p=vertices[indices[i]].p;
+                lo.x=std::min(lo.x,p[0]);lo.y=std::min(lo.y,p[1]);lo.z=std::min(lo.z,p[2]);
+                hi.x=std::max(hi.x,p[0]);hi.y=std::max(hi.y,p[1]);hi.z=std::max(hi.z,p[2]);
+            }
+        };
+        for(const auto& l:m.levels){include(l.first,l.count);include(l.glassFirst,l.glassCount);}
+        if(lo.x<=hi.x)m.geometry={{.5f*(lo.x+hi.x),.5f*(lo.y+hi.y),.5f*(lo.z+hi.z)},
+                                {.5f*(hi.x-lo.x),.5f*(hi.y-lo.y),.5f*(hi.z-lo.z)}};
+    }
+    mPlacementBounds.reserve(mPlacements.size());
+    for(const auto& p:mPlacements)mPlacementBounds.push_back(WorldBounds(mModels[p.model],p.instance));
+    mShadowInstances.resize(mCapacity);
+    mFrame.reset(new Frame{});
     auto upload=[&](const void* data,size_t bytes,D3D12_RESOURCE_STATES state){
         auto buffer=CreateBuffer(device,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
         auto stage=CreateBuffer(device,bytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -413,6 +437,11 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     mIndices=upload(indices.data(),indices.size()*4,D3D12_RESOURCE_STATE_INDEX_BUFFER);
     mMaterials=upload(materialData.data(),materialData.size()*16,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     mIndexView={mIndices->GetGPUVirtualAddress(),UINT(indices.size()*4),DXGI_FORMAT_R32_UINT};
+    {
+        const auto depth=BuildShadowIndices(vertices,indices);
+        mShadowIndexBytes=UINT(depth.size()*sizeof(UINT));
+        if(mShadowIndexBytes)mShadowIndices=upload(depth.data(),mShadowIndexBytes,D3D12_RESOURCE_STATE_INDEX_BUFFER);
+    }
     flushStage();
     {std::vector<Vertex>().swap(vertices);std::vector<UINT>().swap(indices);}
     mInstances=CreateBuffer(device,size_t(mCapacity)*sizeof(Instance)*2,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -445,7 +474,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     D3D12_RESOURCE_BARRIER shadowsReady[]={
         CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(mNearShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
-    cmd->ResourceBarrier(2,shadowsReady);mShadowReadable=true;mNearShadowReadable=true;
+    cmd->ResourceBarrier(2,shadowsReady);
     D3D12_SHADER_RESOURCE_VIEW_DESC srv={};srv.Format=DXGI_FORMAT_R32_FLOAT;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
     srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;
     device->CreateShaderResourceView(mShadow.Get(),&srv,cpu);
@@ -539,16 +568,26 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         device->CreateShaderResourceView(mAtlases[channel].Get(),&image,handle);
     }
     CD3DX12_DESCRIPTOR_RANGE luts(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,3,1),planet(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,29),shadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,33),images(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,34),charShadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,40),nearShadow(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,41),sceneHdr(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0);
-    CD3DX12_ROOT_PARAMETER params[13];params[0].InitAsConstantBufferView(0);params[1].InitAsConstantBufferView(2);
+    CD3DX12_ROOT_PARAMETER params[15];params[0].InitAsConstantBufferView(0);params[1].InitAsConstantBufferView(2);
     params[2].InitAsShaderResourceView(30);params[3].InitAsShaderResourceView(31);params[4].InitAsShaderResourceView(32);
     params[5].InitAsDescriptorTable(1,&luts);params[6].InitAsDescriptorTable(1,&planet);params[7].InitAsDescriptorTable(1,&shadow);
     params[8].InitAsDescriptorTable(1,&images);params[9].InitAsDescriptorTable(1,&charShadow);
     params[10].InitAsDescriptorTable(1,&nearShadow);params[11].InitAsDescriptorTable(1,&sceneHdr);
     params[12].InitAsShaderResourceView(42,0,D3D12_SHADER_VISIBILITY_PIXEL);
+    params[13].InitAsConstantBufferView(3,0,D3D12_SHADER_VISIBILITY_PIXEL);
+    params[14].InitAsUnorderedAccessView(0);
     CD3DX12_STATIC_SAMPLER_DESC samplers[]={CD3DX12_STATIC_SAMPLER_DESC(0,D3D12_FILTER_MIN_MAG_MIP_LINEAR,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP,D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
         CD3DX12_STATIC_SAMPLER_DESC(4,D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,D3D12_TEXTURE_ADDRESS_MODE_BORDER,D3D12_TEXTURE_ADDRESS_MODE_BORDER,D3D12_TEXTURE_ADDRESS_MODE_BORDER,0,1,D3D12_COMPARISON_FUNC_LESS_EQUAL,D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE),
         CD3DX12_STATIC_SAMPLER_DESC(5,D3D12_FILTER_ANISOTROPIC)};
     mRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(_countof(params),params,3,samplers));
+    InitializeCulling(device);
+    auto lighting=LoadShader(L"CityIllumination.cso");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC lightingDesc={};
+    lightingDesc.pRootSignature=mRoot.Get();
+    lightingDesc.CS=CD3DX12_SHADER_BYTECODE(lighting.Get());
+    Check(device->CreateComputePipelineState(&lightingDesc,IID_PPV_ARGS(&mLightingPso)),"City illumination PSO failed.");
+    mIllumination=CreateBuffer(device,256,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                               D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mImageTable=mTable;mImageTable.ptr+=stride;
     auto vs=LoadShader(L"CityVertex.cso"),ps=LoadShader(L"CityPixel.cso"),sv=LoadShader(L"CityShadow.cso"),gp=LoadShader(L"CityGlass.cso");
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso={};pso.pRootSignature=mRoot.Get();pso.VS=CD3DX12_SHADER_BYTECODE(vs.Get());pso.PS=CD3DX12_SHADER_BYTECODE(ps.Get());
@@ -557,6 +596,10 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     pso.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_GREATER;pso.SampleMask=UINT_MAX;pso.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pso.NumRenderTargets=2;pso.RTVFormats[0]=hdr;pso.RTVFormats[1]=sunFormat;pso.DSVFormat=DXGI_FORMAT_D32_FLOAT;pso.SampleDesc.Count=1;
     Check(device->CreateGraphicsPipelineState(&pso,IID_PPV_ARGS(&mDrawPso)),"City drawing PSO failed.");
+    auto solid=LoadShader(L"CitySolid.cso");
+    auto solidPso=pso;
+    solidPso.PS=CD3DX12_SHADER_BYTECODE(solid.Get());
+    Check(device->CreateGraphicsPipelineState(&solidPso,IID_PPV_ARGS(&mSolidPso)),"City early depth PSO failed.");
     D3D12_GRAPHICS_PIPELINE_STATE_DESC glassPso=pso;glassPso.PS=CD3DX12_SHADER_BYTECODE(gp.Get());
     glassPso.NumRenderTargets=1;glassPso.RTVFormats[0]=hdr;glassPso.RTVFormats[1]=DXGI_FORMAT_UNKNOWN;
     glassPso.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
@@ -620,12 +663,26 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
             SetAllDoorsOpen(true,true);
     }
     mReady=true;
+    SetBankPriority(false);
+}
+
+// Keep the dormant body's static bank pageable first. Hints never remove a
+// resource or require an explicit fence during takeoff, teleport or landing.
+void City::SetBankPriority(bool active) const {
+    Microsoft::WRL::ComPtr<ID3D12Device1> device;
+    if(!mVertices || FAILED(mVertices->GetDevice(IID_PPV_ARGS(&device))))return;
+    ID3D12Pageable* resources[]={mVertices.Get(),mIndices.Get(),mShadowIndices.Get(),mShadow.Get(),mNearShadow.Get(),
+        mTextures[0].Get(),mTextures[1].Get(),mTextures[2].Get(),mAtlases[0].Get(),mAtlases[1].Get(),mAtlases[2].Get()};
+    const UINT count=UINT(std::remove(std::begin(resources),std::end(resources),nullptr)-std::begin(resources));
+    D3D12_RESIDENCY_PRIORITY priorities[_countof(resources)];
+    std::fill_n(priorities,count,active?D3D12_RESIDENCY_PRIORITY_HIGH:D3D12_RESIDENCY_PRIORITY_MINIMUM);
+    (void)device->SetResidencyPriority(count,resources,priorities);
 }
 
 // The parked V9s in either bank represent stationary traffic. Make room for
 // an actual arriving craft, including its access stairs. Keep the berth clear
 // during liftoff, but release it when the live ship moves to another berth.
-void City::UpdateShuttleBerths(const XMFLOAT3& camera,const XMFLOAT3* ship,const XMFLOAT3* traffic){
+void City::UpdateShuttleBerths(const XMFLOAT3& camera,const XMFLOAT3* ship,const XMFLOAT3* traffic,const XMFLOAT3* reserved){
     for(UINT index:mShuttlePlacements){
         auto& p=mPlacements[index];
         const auto& q=p.instance.originYaw;
@@ -637,10 +694,11 @@ void City::UpdateShuttleBerths(const XMFLOAT3& camera,const XMFLOAT3* ship,const
             if(!craft)return false;
             const float altitude=craft->z-deck;
             const float distance=std::hypot(craft->x-q.x,craft->y-q.y);
-            return (std::abs(altitude)<reach && distance<reach)
-                || (p.replaced && nearby && altitude>model.hi.z && altitude<250.f && distance<250.f);
+            return std::abs(altitude)<reach && distance<reach;
         };
-        const bool replaced=present(ship) || present(traffic);
+        // A live departure leaves an empty berth until the observer leaves.
+        // Reserve the destination before descent, including all walk contacts.
+        const bool replaced=present(ship) || present(traffic) || present(reserved) || (p.replaced && nearby);
         if(replaced==p.replaced)continue;
         p.replaced=replaced;
         if(p.walkEntry!=UINT(-1))mWalkPlacements[p.walkEntry].replaced=replaced;
@@ -722,15 +780,22 @@ void City::RecenterCover(float x,float y) {
 
 XMFLOAT2 City::UpdateWeather(const XMFLOAT3& eye,float wetness) {
     mWetGlass=wetness;
+    const auto shelter=Shelter(eye);
+    if(mRoofGrid.z>0 && mRoofDirty[mFrameSlot]) {
+        memcpy(mMappedRoof+RoofCount*mFrameSlot,mRoof.data(),RoofCount*sizeof(float));
+        mRoofDirty[mFrameSlot]=false;
+    }
+    return shelter;
+}
+
+// The lunar station has no rain pass. Reuse the same CPU enclosure
+// measurement for its acoustics without touching a GPU frame in flight.
+XMFLOAT2 City::Shelter(const XMFLOAT3& eye) {
     if(!mReady || eye.z>mBoundsHi.z+48 || eye.z<mBoundsLo.z-48 ||
        eye.x<mBoundsLo.x-48 || eye.x>mBoundsHi.x+48 || eye.y<mBoundsLo.y-48 || eye.y>mBoundsHi.y+48) {
         mRoofGrid={};return {};
     }
     RecenterCover(eye.x,eye.y);
-    if(mRoofDirty[mFrameSlot]) {
-        memcpy(mMappedRoof+RoofCount*mFrameSlot,mRoof.data(),RoofCount*sizeof(float));
-        mRoofDirty[mFrameSlot]=false;
-    }
     // A small head footprint softens the transition across the lip of an eave.
     const int ix=int((eye.x-mRoofGrid.x)/RoofCell),iy=int((eye.y-mRoofGrid.y)/RoofCell);
     float cover=0;
@@ -792,7 +857,45 @@ XMFLOAT2 City::UpdateWeather(const XMFLOAT3& eye,float wetness) {
     return {cover,room};
 }
 
-void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,const XMFLOAT3& sun,UINT screenHeight,UINT moon){
+// Bound CityPoint, including the nonlinear CityBend correction, in bank
+// coordinates. Animated rover parts bypass this extra static-box test.
+City::Bounds City::WorldBounds(const Model& model,const Instance& instance) const {
+    const auto& q=instance.originYaw;
+    const auto& p=model.geometry.centre;
+    const auto& h=model.geometry.extent;
+    const float c=std::cos(q.w),s=std::sin(q.w),scale=instance.propLight.w>0?instance.propLight.w:1.f;
+    Bounds b={{q.x+scale*(c*p.x-s*p.y),q.y+scale*(s*p.x+c*p.y),q.z+scale*p.z},
+              {scale*(std::abs(c)*h.x+std::abs(s)*h.y),scale*(std::abs(s)*h.x+std::abs(c)*h.y),scale*h.z}};
+    // Use maximum |x|, |y| and |z| over the whole box, not just its
+    // corners after bending. Leave room for shader and clip roundoff.
+    const float x=std::abs(b.centre.x)+b.extent.x,y=std::abs(b.centre.y)+b.extent.y;
+    const float z=std::abs(b.centre.z)+b.extent.z;
+    const float curve=(x*x+y*y)/(2.f*mRadius*mRadius);
+    b.extent.x+=.10f+x*(z/mRadius+curve);
+    b.extent.y+=.10f+y*(z/mRadius+curve);
+    b.extent.z+=.10f+(mRadius+z)*curve;
+    return b;
+}
+
+struct City::Clip {
+    XMFLOAT4 planes[4];
+    explicit Clip(FXMMATRIX matrix){
+        const auto m=XMMatrixTranspose(matrix);
+        XMStoreFloat4(planes+0,m.r[3]+m.r[0]);XMStoreFloat4(planes+1,m.r[3]-m.r[0]);
+        XMStoreFloat4(planes+2,m.r[3]+m.r[1]);XMStoreFloat4(planes+3,m.r[3]-m.r[1]);
+    }
+    bool Outside(const Bounds& b) const {
+        const auto& p=b.centre;const auto& h=b.extent;
+        for(const auto& n:planes){
+            const float distance=n.x*p.x+n.y*p.y+n.z*p.z+n.w;
+            const float reach=std::abs(n.x)*h.x+std::abs(n.y)*h.y+std::abs(n.z)*h.z;
+            if(distance < -reach)return true;
+        }
+        return false;
+    }
+};
+
+void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,const XMFLOAT3& sun,UINT screenHeight,UINT moon,bool hideParked){
     if(!mReady)return;
     // camera.w carries the body's radius to CityBend (City.hlsli).
     XMStoreFloat4x4(&mFrame->model,XMMatrixTranspose(model));mFrame->sun={sun.x,sun.y,sun.z,float(moon)};mFrame->camera={camera.x,camera.y,camera.z,mRadius};
@@ -839,12 +942,25 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     XMStoreFloat4x4(&mFrame->nearShadow,XMMatrixTranspose(XMLoadFloat4x4(&nearStable)));
     mFrame->shadowInfo={nearActive?1.0f:0.0f,nearSpan*.5f,1.0f/NearShadowSize,mWetGlass};
     mFrame->roofGrid=mRoofGrid;
-    memcpy(mNearFrame,mFrame,offsetof(Frame,roverParts)+mRovers.size()*sizeof(mFrame->roverParts[0]));
-    mNearFrame->shadow=mFrame->nearShadow;
-    mVisible=std::hypot(camera.x,camera.y)<18000&&std::abs(camera.z)<18000;
+    char* const base=mFrameBase+size_t(mFrameSlot)*SlotBytes;
+    const auto prefix=offsetof(Frame,roverParts)+mRovers.size()*sizeof(mFrame->roverParts[0]);
+    memcpy(base,mFrame.get(),prefix);
+    if(moon)memcpy(base+offsetof(Frame,tracks),&mFrame->tracks,sizeof(mFrame->tracks));
+    const bool visible=std::hypot(camera.x,camera.y)<18000&&std::abs(camera.z)<18000;
+    if(visible!=mVisible)SetBankPriority(visible);
+    mVisible=visible;
     mBatches.clear();mShadowBatches.clear();mNearShadowBatches.clear();mVisibleCount=0;mTriangles=0;mShadowTriangles=0;
+    mFarReused=mNearReused=false;
+    mCullCount=0;mCullRuns.clear();
     if(!mVisible)return;
-    // Offscreen casters inside the local light volume batch by shared mesh.
+    const Clip farLight(XMLoadFloat4x4(&stable)),nearLight(XMLoadFloat4x4(&nearStable));
+    // Paired views omit the parked fleet from submissions only. Leave its
+    // collisions, reservations, population and ground cover untouched.
+    const std::vector<UINT> empty;
+    auto placements=[&](UINT i) -> const std::vector<UINT>& {
+        return hideParked && mModels[i].parkedShuttle ? empty : mByModel[i];
+    };
+    // Test only against the light. Offscreen buildings can still shadow a visible street.
     auto doorTransform=[&](const Placement& p,const DoorDef& d,UINT di,float& wx,float& wy,float& wz,float& yaw){
         const auto& q=p.instance.originYaw;const float c=cosf(q.w),sn=sinf(q.w);
         const float u=SmoothDoor(mDoorStates[p.firstDoor+di].open);
@@ -859,18 +975,19 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(Ground(m.name))continue;
         const float extent=Size(m.lo,m.hi),mx=.5f*(m.lo.x+m.hi.x),my=.5f*(m.lo.y+m.hi.y);
         Batch batch={i,UINT(std::min<size_t>(2,m.levels.size()-1)),at,0};
-        for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+        for(UINT index:placements(i)){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
             const float c=cosf(q.w),sn=sinf(q.w),bx=q.x+c*mx-sn*my,by=q.y+sn*mx+c*my;
             if(std::hypot(bx-sx,by-sy)>(moon?span*.724f:550.f)+extent*.5f)continue;
             if(extent<5&&std::hypot(bx-camera.x,by-camera.y)>230)continue;
+            if(!p.instance.detail.w && farLight.Outside(mPlacementBounds[index]))continue;
             if(at>=mCapacity)throw std::runtime_error("City shadow capacity exceeded.");
-            mInstanceData[at++]=p.instance;++batch.count;}
+            mShadowInstances[at++]=p.instance;++batch.count;}
         if(batch.count){mShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*m.levels[batch.level].count/3;}
     }
     if(!mDoorStates.empty()){
         std::map<std::pair<UINT,UINT>,std::vector<Instance>> doorFarShadows;
         for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(m.doors.empty())continue;
-            for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+            for(UINT index:placements(i)){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
                 if(std::hypot(q.x-camera.x,q.y-camera.y)>220.0f)continue;
                 for(UINT di=0;di<p.doorCount;++di){const auto& d=m.doors[di];const auto& pm=mModels[d.leafModel];
                     const UINT pLod=UINT(std::min<size_t>(1,pm.levels.size()-1));
@@ -878,32 +995,34 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
                     float wx,wy,wz,yaw;doorTransform(p,d,di,wx,wy,wz,yaw);
                     Instance inst={};inst.originYaw={wx,wy,wz,yaw};inst.detail={1,1,0,0};
                     inst.propLight={d.skyVis,d.warmLamp,d.ao,1.0f};
-                    doorFarShadows[{d.leafModel,pLod}].push_back(inst);
+                    if(!farLight.Outside(WorldBounds(pm,inst)))doorFarShadows[{d.leafModel,pLod}].push_back(inst);
                 }
             }
         }
         for(const auto& kv:doorFarShadows){const UINT pm=kv.first.first,pl=kv.first.second;const auto& vec=kv.second;
             if(at+vec.size()>mCapacity)break;
             Batch batch={pm,pl,at,UINT(vec.size())};
-            for(const auto& inst:vec)mInstanceData[at++]=inst;
+            for(const auto& inst:vec)mShadowInstances[at++]=inst;
             mShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*mModels[pm].levels[pl].count/3;
         }
     }
+    mFarCount=at;
     if(nearActive){
         for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(Ground(m.name))continue;
             const float extent=Size(m.lo,m.hi),mx=.5f*(m.lo.x+m.hi.x),my=.5f*(m.lo.y+m.hi.y);
             Batch batch={i,0,at,0};
-            for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+            for(UINT index:placements(i)){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
                 const float c=cosf(q.w),sn=sinf(q.w),bx=q.x+c*mx-sn*my,by=q.y+sn*mx+c*my;
                 if(std::hypot(bx-camera.x,by-camera.y)>48.0f+extent*.6f)continue;
+                if(!p.instance.detail.w && nearLight.Outside(mPlacementBounds[index]))continue;
                 if(at>=mCapacity)throw std::runtime_error("City near shadow capacity exceeded.");
-                mInstanceData[at++]=p.instance;++batch.count;}
+                mShadowInstances[at++]=p.instance;++batch.count;}
             if(batch.count){mNearShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*m.levels[0].count/3;}
         }
         // Near-range instanced props & interactive doors cast crisp 2048^2 shadows inside rooms & terraces.
         std::map<std::pair<UINT,UINT>,std::vector<Instance>> propShadows;
         for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(m.props.empty()&&m.doors.empty())continue;
-            for(UINT index:mByModel[i]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+            for(UINT index:placements(i)){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
                 const float dist=std::hypot(q.x-camera.x,q.y-camera.y);
                 if(!m.props.empty()&&dist<=34.0f){
                     const float c=cosf(q.w),s=sinf(q.w);
@@ -912,7 +1031,7 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
                         Instance inst={};
                         inst.originYaw={q.x+c*pr.pos.x-s*pr.pos.y,q.y+s*pr.pos.x+c*pr.pos.y,q.z+pr.pos.z,q.w+pr.yaw};
                         inst.detail={1,1,0,0};inst.propLight={pr.skyVis,pr.warmLamp,pr.ao,pr.scale};
-                        propShadows[{pr.model,pLod}].push_back(inst);
+                        if(!nearLight.Outside(WorldBounds(pm,inst)))propShadows[{pr.model,pLod}].push_back(inst);
                     }
                 }
                 if(p.doorCount&&dist<=48.0f){
@@ -921,7 +1040,7 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
                         float wx,wy,wz,yaw;doorTransform(p,d,di,wx,wy,wz,yaw);
                         Instance inst={};inst.originYaw={wx,wy,wz,yaw};inst.detail={1,1,0,0};
                         inst.propLight={d.skyVis,d.warmLamp,d.ao,1.0f};
-                        propShadows[{d.leafModel,0}].push_back(inst);
+                        if(!nearLight.Outside(WorldBounds(pm,inst)))propShadows[{d.leafModel,0}].push_back(inst);
                     }
                 }
             }
@@ -929,45 +1048,66 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
         for(const auto& kv:propShadows){const UINT pm=kv.first.first,pl=kv.first.second;const auto& vec=kv.second;
             if(at+vec.size()>mCapacity)break;
             Batch batch={pm,pl,at,UINT(vec.size())};
-            for(const auto& inst:vec)mInstanceData[at++]=inst;
+            for(const auto& inst:vec)mShadowInstances[at++]=inst;
             mNearShadowBatches.push_back(batch);mShadowTriangles+=UINT64(batch.count)*mModels[pm].levels[pl].count/3;
         }
     }
+    mNearCount=at-mFarCount;
     const UINT shadowCount=at;
     const XMMATRIX cityClip=model*viewProj;
+    const Clip view(cityClip);
+    // Classify each placement once. Emit in the original model/level/
+    // placement order, including both halves of a dithered transition.
     for(UINT modelIndex=0;modelIndex<mModels.size();++modelIndex){const auto& m=mModels[modelIndex];
+        if(placements(modelIndex).empty())continue;
+        for(auto& list:mVisibleLevels)list.clear();
         const float extent=Size(m.lo,m.hi),radius=.5f*sqrtf(powf(m.hi.x-m.lo.x,2)+powf(m.hi.y-m.lo.y,2)+powf(m.hi.z-m.lo.z,2));
         const float mx=.5f*(m.lo.x+m.hi.x),my=.5f*(m.lo.y+m.hi.y),mz=.5f*(m.lo.z+m.hi.z);
         const bool isGround=Ground(m.name);
-        for(UINT level=0;level<m.levels.size();++level){Batch batch={modelIndex,level,at,0};
-            for(UINT index:mByModel[modelIndex]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
-                const float c=cosf(q.w),sn=sinf(q.w),bx=q.x+c*mx-sn*my,by=q.y+sn*mx+c*my;
-                const float bz=q.z+mz-(bx*bx+by*by)/(2*mRadius); // instances stand on their body (City.hlsli CityBend)
-                const float distance=std::max(1.0f,sqrtf(powf(bx-camera.x,2)+powf(by-camera.y,2)+powf(bz-camera.z,2))-radius*.3f);
-                XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(bx,by,bz,1),cityClip));
-                if(clip.w+radius<=0||std::abs(clip.x)>clip.w+radius*2.5f||std::abs(clip.y)>clip.w+radius*2.5f)continue;
-                const float pixels=extent*screenHeight/distance;
-                if(!isGround&&(pixels<.7f||(extent<5&&distance>650)))continue;
-                if(isGround&&pixels<.35f)continue;
-                const float thresholds[4]={520,260,115,42};UINT desired=0;
-                while(desired+1<m.levels.size()&&desired<4&&pixels<thresholds[desired])++desired;
-                // A complementary screen-space dither relays adjacent levels.
-                float fine=1;UINT coarse=desired;
-                if(desired+1<m.levels.size()&&desired<4&&pixels<thresholds[desired]*1.2f){coarse=desired+1;fine=std::min(std::max((pixels/thresholds[desired]-1)/.2f,0.0f),1.0f);}
-                if(level!=desired&&level!=coarse)continue;
-                Instance instance=p.instance;
-                instance.detail.y=(level==coarse&&coarse!=desired)?-fine:fine;
-                instance.detail.z=(level==coarse&&coarse!=desired)?1.0f:0.0f;
-                if(at>=mCapacity)throw std::runtime_error("City visible capacity exceeded.");
-                mInstanceData[at++]=instance;++batch.count;mTriangles+=m.levels[level].count/3;
+        for(UINT index:placements(modelIndex)){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+            if(!p.instance.detail.w && view.Outside(mPlacementBounds[index]))continue;
+            const float c=cosf(q.w),sn=sinf(q.w),bx=q.x+c*mx-sn*my,by=q.y+sn*mx+c*my;
+            const float bz=q.z+mz-(bx*bx+by*by)/(2*mRadius); // instances stand on their body (City.hlsli CityBend)
+            const float distance=std::max(1.0f,sqrtf(powf(bx-camera.x,2)+powf(by-camera.y,2)+powf(bz-camera.z,2))-radius*.3f);
+            XMFLOAT4 clip;XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(bx,by,bz,1),cityClip));
+            if(clip.w+radius<=0||std::abs(clip.x)>clip.w+radius*2.5f||std::abs(clip.y)>clip.w+radius*2.5f)continue;
+            const float pixels=extent*screenHeight/distance;
+            if(!isGround&&(pixels<.7f||(extent<5&&distance>650)))continue;
+            if(isGround&&pixels<.35f)continue;
+            const float thresholds[4]={520,260,115,42};UINT desired=0;
+            while(desired+1<m.levels.size()&&desired<4&&pixels<thresholds[desired])++desired;
+            // A complementary screen-space dither relays adjacent levels.
+            float fine=1;UINT coarse=desired;
+            if(desired+1<m.levels.size()&&desired<4&&pixels<thresholds[desired]*1.2f){coarse=desired+1;fine=std::min(std::max((pixels/thresholds[desired]-1)/.2f,0.0f),1.0f);}
+            Instance instance=p.instance;
+            instance.detail.y=fine;
+            instance.detail.z=0;
+            mVisibleLevels[desired].push_back(instance);
+            if(coarse!=desired){
+                instance.detail.y=-fine;
+                instance.detail.z=1;
+                mVisibleLevels[coarse].push_back(instance);
             }
-            if(batch.count)mBatches.push_back(batch);
+        }
+        for(UINT level=0;level<mVisibleLevels.size();++level){
+            const auto& list=mVisibleLevels[level];
+            if(list.empty())continue;
+            if(at+list.size()>mCapacity)throw std::runtime_error("City visible capacity exceeded.");
+            // Read the CPU list, never the write-combined upload heap. Keep draw
+            // order for coplanar interfaces and the later glass pass.
+            const bool fading=std::any_of(list.begin(),list.end(),[](const Instance& i){
+                return i.detail.y!=1.f || i.detail.z!=0.f;
+            });
+            mBatches.push_back({modelIndex,level,at,UINT(list.size()),fading});
+            std::copy(list.begin(),list.end(),mInstanceData+at);
+            at+=UINT(list.size());
+            mTriangles+=UINT64(list.size())*m.levels[level].count/3;
         }
     }
     // Dynamic near-range expansion of shared AAA interior/garden props (< 56 m) & interactive doors (< 240 m).
     std::map<std::pair<UINT,UINT>,std::vector<Instance>> propVisible;
     for(UINT modelIndex=0;modelIndex<mModels.size();++modelIndex){const auto& m=mModels[modelIndex];if(m.props.empty()&&m.doors.empty())continue;
-        for(UINT index:mByModel[modelIndex]){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
+        for(UINT index:placements(modelIndex)){const auto& p=mPlacements[index];const auto& q=p.instance.originYaw;
             const float bDist=std::hypot(q.x-camera.x,q.y-camera.y);
             if(!m.props.empty()&&bDist<=56.0f){
                 const float c=cosf(q.w),s=sinf(q.w);
@@ -987,7 +1127,7 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
                     inst.originYaw={wx,wy,wz,q.w+pr.yaw};
                     inst.detail={p.instance.detail.x,fade,0.0f,0.0f};
                     inst.propLight={pr.skyVis,pr.warmLamp,pr.ao,pr.scale};
-                    propVisible[{pr.model,pLod}].push_back(inst);
+                    if(!view.Outside(WorldBounds(pm,inst)))propVisible[{pr.model,pLod}].push_back(inst);
                 }
             }
             if(p.doorCount&&bDist<=240.0f){
@@ -1004,7 +1144,7 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
                     inst.originYaw={wx,wy,wz,yaw};
                     inst.detail={p.instance.detail.x,1.0f,0.0f,0.0f};
                     inst.propLight={d.skyVis,d.warmLamp,d.ao,1.0f};
-                    propVisible[{d.leafModel,pLod}].push_back(inst);
+                    if(!view.Outside(WorldBounds(pm,inst)))propVisible[{d.leafModel,pLod}].push_back(inst);
                 }
             }
         }
@@ -1012,10 +1152,70 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
     for(const auto& kv:propVisible){const UINT pm=kv.first.first,pl=kv.first.second;const auto& vec=kv.second;
         if(at+vec.size()>mCapacity)break;
         Batch batch={pm,pl,at,UINT(vec.size())};
-        for(const auto& inst:vec)mInstanceData[at++]=inst;
+        for(const auto& inst:vec){
+            batch.fading|=inst.detail.y!=1.f || inst.detail.z!=0.f;
+            mInstanceData[at++]=inst;
+        }
         mBatches.push_back(batch);mTriangles+=UINT64(batch.count)*mModels[pm].levels[pl].count/3;
     }
     mVisibleCount=at-shadowCount;
+}
+
+// CityShadow needs only position and, on articulated vehicles, a joint.
+// Reuse a previous vertex with exactly those inputs across UV, normal and
+// material seams. Never merge by distance. A hash collision only misses a
+// reuse opportunity. Keep the original primitive order, winding and count.
+std::vector<UINT> City::BuildShadowIndices(const std::vector<Vertex>& vertices,const std::vector<UINT>& indices){
+    mShadowRanges.resize(mModels.size());
+    std::vector<UINT> used(mModels.size(),0);
+    for(size_t i=0;i<mModels.size();++i){
+        const auto& m=mModels[i];
+        if(mByModel[i].empty() || Ground(m.name))continue;
+        const UINT farLevel=UINT(std::min<size_t>(2,m.levels.size()-1));
+        used[i]|=1u|(1u<<farLevel);
+        for(const auto& prop:m.props)used[prop.model]|=3u;
+    }
+    // Both banks remain bounded. Favour the far pass, which covers most
+    // placements. Doors or levels with no compact stream keep the normal IB.
+    constexpr size_t budget=(24u<<20)/sizeof(UINT);
+    std::vector<UINT> words,remapped,recent(1u<<15);
+    for(UINT level:{2u,0u,1u})for(size_t i=0;i<mModels.size();++i){
+        const auto& m=mModels[i];
+        if(!(used[i]&(1u<<level)) || level>=m.levels.size())continue;
+        const auto& lod=m.levels[level];
+        if(!lod.count || words.size()+(lod.count+1)/2>budget)continue;
+        remapped.resize(lod.count);
+        std::fill(recent.begin(),recent.end(),UINT_MAX);
+        const bool articulated=m.vehicle && !m.parkedShuttle;
+        UINT lo=UINT_MAX,hi=0;
+        bool shared=false;
+        for(UINT n=0;n<lod.count;++n){
+            const auto id=indices[lod.first+n];
+            const auto& v=vertices[id];
+            UINT bits[3];
+            memcpy(bits,v.p,sizeof(bits));
+            const UINT h=bits[0]*0x8da6b343u ^ bits[1]*0xd8163841u ^ bits[2]*0xcb1ab31fu;
+            auto& match=recent[(h^(h>>16))&(recent.size()-1)];
+            if(match==UINT_MAX || memcmp(vertices[match].p,v.p,sizeof(bits))
+                || (articulated && vertices[match].uv2[0]!=v.uv2[0]))match=id;
+            remapped[n]=match;
+            shared|=match!=id;
+            lo=std::min(lo,match);hi=std::max(hi,match);
+        }
+        if(!shared)continue;
+        auto& range=mShadowRanges[i][level];
+        if(hi-lo<=65535u){
+            range.first=UINT(words.size()*2);range.base=lo;range.format=DXGI_FORMAT_R16_UINT;
+            for(UINT n=0;n<lod.count;n+=2){
+                const UINT second=n+1<lod.count?remapped[n+1]-lo:0;
+                words.push_back((remapped[n]-lo)|(second<<16));
+            }
+        }else if(words.size()+lod.count<=budget){
+            range.first=UINT(words.size());range.format=DXGI_FORMAT_R32_UINT;
+            words.insert(words.end(),remapped.begin(),remapped.end());
+        }
+    }
+    return words;
 }
 
 void City::Bind(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame){
@@ -1026,47 +1226,216 @@ void City::Bind(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame){
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);cmd->IASetIndexBuffer(&mIndexView);
 }
 
-void City::DrawShadows(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame){
-    if(!mReady||!mVisible)return;
-    D3D12_RESOURCE_BARRIER toWrite[2];UINT wc=0;
-    if(mShadowReadable)toWrite[wc++]=CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    if(mNearShadowReadable)toWrite[wc++]=CD3DX12_RESOURCE_BARRIER::Transition(mNearShadow.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    if(wc)cmd->ResourceBarrier(wc,toWrite);
-    auto dsvFar=mDsv->GetCPUDescriptorHandleForHeapStart(),dsvNear=dsvFar;dsvNear.ptr+=mDsvStride;
-    cmd->OMSetRenderTargets(0,nullptr,FALSE,&dsvFar);cmd->ClearDepthStencilView(dsvFar,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
-    CD3DX12_VIEWPORT viewport(0.0f,0.0f,float(ShadowSize),float(ShadowSize));CD3DX12_RECT rect(0,0,ShadowSize,ShadowSize);
-    cmd->RSSetViewports(1,&viewport);cmd->RSSetScissorRects(1,&rect);Bind(cmd,frame);cmd->SetPipelineState(mShadowPso.Get());
-    const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
-    for(const auto& batch:mShadowBatches){const auto& lod=mModels[batch.model].levels[batch.level];
-        if(!lod.count)continue;
-        cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(batch.first)*sizeof(Instance));
-        cmd->DrawIndexedInstanced(lod.count,batch.count,lod.first,0,0);}
-    cmd->OMSetRenderTargets(0,nullptr,FALSE,&dsvNear);cmd->ClearDepthStencilView(dsvNear,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
-    if(!mNearShadowBatches.empty()){
-        CD3DX12_VIEWPORT nearVp(0.0f,0.0f,float(NearShadowSize),float(NearShadowSize));CD3DX12_RECT nearRect(0,0,NearShadowSize,NearShadowSize);
-        cmd->RSSetViewports(1,&nearVp);cmd->RSSetScissorRects(1,&nearRect);
-        cmd->SetGraphicsRootConstantBufferView(1,mConstants->GetGPUVirtualAddress()+UINT64(mFrameSlot)*SlotBytes+FrameStride);
-        for(const auto& batch:mNearShadowBatches){const auto& lod=mModels[batch.model].levels[batch.level];
-            if(!lod.count)continue;
-            cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(batch.first)*sizeof(Instance));
-            cmd->DrawIndexedInstanced(lod.count,batch.count,lod.first,0,0);}
-    }
-    D3D12_RESOURCE_BARRIER toRead[2]={
-        CD3DX12_RESOURCE_BARRIER::Transition(mShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-        CD3DX12_RESOURCE_BARRIER::Transition(mNearShadow.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
-    cmd->ResourceBarrier(2,toRead);mShadowReadable=true;mNearShadowReadable=true;
+// The depth-only shader sees the light projection, body radius, instance
+// transforms and articulated joints. Keep the two maps independently. The
+// previous image is already in SRV state, including the initial clear.
+bool City::ShadowCache::Reuse(const XMFLOAT4X4& projection,const std::vector<Batch>& draws,
+                              const Instance* data,UINT count,const Frame& frame,size_t roverCount){
+    if(!count && instances.empty())return true;
+    const size_t parts=roverCount*RoverParts;
+    // Draws are contiguous. Their absolute offsets in this frame's upload
+    // are immaterial when comparing the contents of the two depth maps.
+    if(radius==frame.camera.w && count==instances.size() && draws.size()==batches.size()
+        && !memcmp(&matrix,&projection,sizeof(matrix))
+        && std::equal(draws.begin(),draws.end(),batches.begin(),[](const Batch& a,const Batch& b){
+            return a.model==b.model && a.level==b.level && a.count==b.count;
+        })
+        && (!count || !memcmp(instances.data(),data,count*sizeof(Instance)))
+        && parts==roverParts.size() && (!parts || !memcmp(roverParts.data(),frame.roverParts,parts*sizeof(XMFLOAT4X4))))
+        return true;
+    matrix=projection;radius=frame.camera.w;
+    instances.assign(data,data+count);
+    batches=draws;
+    roverParts.resize(parts);
+    if(parts)memcpy(roverParts.data(),frame.roverParts,parts*sizeof(XMFLOAT4X4));
+    return false;
 }
 
-void City::Draw(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame,D3D12_GPU_DESCRIPTOR_HANDLE luts,D3D12_GPU_DESCRIPTOR_HANDLE planet,D3D12_GPU_DESCRIPTOR_HANDLE charShadow){
-    if(!mReady||!mVisible)return;Bind(cmd,frame);cmd->SetPipelineState(mDrawPso.Get());
+void City::DrawShadows(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame){
+    if(!mReady||!mVisible)return;
+    const auto* data=mShadowInstances.data();
+    mFarReused=mFarCache.Reuse(mFrame->shadow,mShadowBatches,data,mFarCount,*mFrame,mRovers.size());
+    mNearReused=mNearCache.Reuse(mFrame->nearShadow,mNearShadowBatches,data+mFarCount,mNearCount,*mFrame,mRovers.size());
+    if(mFarReused && mNearReused)return;
+
+    D3D12_RESOURCE_BARRIER barriers[2];UINT wc=0;
+    for(auto* texture:{mFarReused?nullptr:mShadow.Get(),mNearReused?nullptr:mNearShadow.Get()}){
+        if(texture)barriers[wc++]=CD3DX12_RESOURCE_BARRIER::Transition(texture,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    }
+    cmd->ResourceBarrier(wc,barriers);
+    Bind(cmd,frame);cmd->SetPipelineState(mShadowPso.Get());
+    const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
+    DXGI_FORMAT active=DXGI_FORMAT_UNKNOWN;
+    UINT vertexBase=0;
+    auto render=[&](UINT size,const std::vector<Batch>& batches,UINT offset,UINT count,bool nearMap){
+        auto dsv=mDsv->GetCPUDescriptorHandleForHeapStart();
+        if(nearMap)dsv.ptr+=mDsvStride;
+        cmd->OMSetRenderTargets(0,nullptr,FALSE,&dsv);
+        cmd->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
+        if(!count)return;
+        if(nearMap){
+            auto* dst=mFrameBase+size_t(mFrameSlot)*SlotBytes+FrameStride;
+            memcpy(dst,mFrame.get(),offsetof(Frame,roverParts)+mRovers.size()*sizeof(mFrame->roverParts[0]));
+            memcpy(dst+offsetof(Frame,shadow),&mFrame->nearShadow,sizeof(mFrame->nearShadow));
+            cmd->SetGraphicsRootConstantBufferView(1,FrameAddress()+FrameStride);
+        }
+        memcpy(mInstanceData+offset,data+offset,count*sizeof(Instance));
+        const CD3DX12_VIEWPORT viewport(0.0f,0.0f,float(size),float(size));const CD3DX12_RECT rect(0,0,LONG(size),LONG(size));
+        cmd->RSSetViewports(1,&viewport);cmd->RSSetScissorRects(1,&rect);
+        for(const auto& batch:batches){
+            const auto& lod=mModels[batch.model].levels[batch.level];
+            if(!lod.count)continue;
+            const auto& range=mShadowRanges[batch.model][batch.level];
+            if(active!=range.format){
+                active=range.format;
+                if(active==DXGI_FORMAT_UNKNOWN)cmd->IASetIndexBuffer(&mIndexView);
+                else {
+                    const D3D12_INDEX_BUFFER_VIEW view={mShadowIndices->GetGPUVirtualAddress(),mShadowIndexBytes,active};
+                    cmd->IASetIndexBuffer(&view);
+                }
+            }
+            if(vertexBase!=range.base){
+                vertexBase=range.base;
+                cmd->SetGraphicsRootShaderResourceView(2,mVertices->GetGPUVirtualAddress()+UINT64(vertexBase)*sizeof(Vertex));
+            }
+            cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(batch.first)*sizeof(Instance));
+            cmd->DrawIndexedInstanced(lod.count,batch.count,active==DXGI_FORMAT_UNKNOWN?lod.first:range.first,0,0);
+        }
+    };
+    if(!mFarReused)render(ShadowSize,mShadowBatches,0,mFarCount,false);
+    if(!mNearReused)render(NearShadowSize,mNearShadowBatches,mFarCount,mNearCount,true);
+    for(UINT i=0;i<wc;++i)std::swap(barriers[i].Transition.StateBefore,barriers[i].Transition.StateAfter);
+    cmd->ResourceBarrier(wc,barriers);
+}
+
+void City::InitializeCulling(ID3D12Device* device){
+    static_assert(sizeof(CullPacket)==48 && offsetof(CullPacket,destination)==40,"CityCull packet layout");
+    static_assert(sizeof(Instance)==48,"CityCull instance layout");
+    CD3DX12_DESCRIPTOR_RANGE pyramid(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,1);
+    CD3DX12_ROOT_PARAMETER params[8];
+    params[0].InitAsConstantBufferView(0);
+    params[1].InitAsConstantBufferView(2);
+    params[2].InitAsConstants(5,1);
+    params[3].InitAsDescriptorTable(1,&pyramid);
+    params[4].InitAsShaderResourceView(0);
+    params[5].InitAsShaderResourceView(31);
+    params[6].InitAsUnorderedAccessView(0);
+    params[7].InitAsUnorderedAccessView(1);
+    mCullRoot=CreateRootSignature(device,CD3DX12_ROOT_SIGNATURE_DESC(_countof(params),params));
+    const auto shader=LoadShader(L"CityCull.cso");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso={};
+    pso.pRootSignature=mCullRoot.Get();
+    pso.CS=CD3DX12_SHADER_BYTECODE(shader.Get());
+    Check(device->CreateComputePipelineState(&pso,IID_PPV_ARGS(&mCullPso)),"City Hi-Z pipeline failed.");
+    D3D12_INDIRECT_ARGUMENT_DESC args[2]={};
+    args[0].Type=D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW;
+    args[0].ShaderResourceView.RootParameterIndex=3;
+    args[1].Type=D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+    const D3D12_COMMAND_SIGNATURE_DESC signature={CullStride,2,args,0};
+    Check(device->CreateCommandSignature(&signature,mRoot.Get(),IID_PPV_ARGS(&mCullSignature)),"City indirect drawing failed.");
+    // Two upload slices, one GPU-only output pair sequenced by the direct queue.
+    // Reuse the current depth hierarchy. No extra depth allocation or readback.
+    mCullUpload=CreateBuffer(device,2*CullCapacity*sizeof(CullPacket),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+    const CD3DX12_RANGE noRead(0,0);
+    Check(mCullUpload->Map(0,&noRead,reinterpret_cast<void**>(&mCullMapped)),"City packet mapping failed.");
+    mCullInstances=CreateBuffer(device,mCapacity*sizeof(Instance),D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mCullCommands=CreateBuffer(device,CullCapacity*CullStride,D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    mCullRuns.reserve(64);
+}
+
+void City::BindOpaque(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame,D3D12_GPU_DESCRIPTOR_HANDLE luts,D3D12_GPU_DESCRIPTOR_HANDLE planet,D3D12_GPU_DESCRIPTOR_HANDLE charShadow){
+    D3D12_RESOURCE_BARRIER light=CD3DX12_RESOURCE_BARRIER::Transition(mIllumination.Get(),D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    cmd->ResourceBarrier(1,&light);
+    cmd->SetComputeRootSignature(mRoot.Get());
+    cmd->SetPipelineState(mLightingPso.Get());
+    cmd->SetComputeRootConstantBufferView(0,frame);
+    cmd->SetComputeRootConstantBufferView(1,FrameAddress());
+    cmd->SetComputeRootDescriptorTable(5,luts);
+    cmd->SetComputeRootDescriptorTable(6,planet);
+    cmd->SetComputeRootUnorderedAccessView(14,mIllumination->GetGPUVirtualAddress());
+    cmd->Dispatch(1,1,1);
+    std::swap(light.Transition.StateBefore,light.Transition.StateAfter);
+    cmd->ResourceBarrier(1,&light);
+    Bind(cmd,frame);
+    cmd->SetGraphicsRootConstantBufferView(13,mIllumination->GetGPUVirtualAddress());
     cmd->SetGraphicsRootDescriptorTable(5,luts);cmd->SetGraphicsRootDescriptorTable(6,planet);cmd->SetGraphicsRootDescriptorTable(7,mTable);
     cmd->SetGraphicsRootDescriptorTable(8,mImageTable);cmd->SetGraphicsRootDescriptorTable(9,charShadow);
     cmd->SetGraphicsRootDescriptorTable(10,mNearShadowTable);cmd->SetGraphicsRootDescriptorTable(11,mTable);
+}
+
+void City::DrawOccluded(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame,
+                        D3D12_GPU_DESCRIPTOR_HANDLE luts,D3D12_GPU_DESCRIPTOR_HANDLE planet,D3D12_GPU_DESCRIPTOR_HANDLE charShadow,
+                        D3D12_GPU_DESCRIPTOR_HANDLE hiZ,UINT width,UINT height,UINT mips,UINT viewportWidth,UINT viewportHeight){
+    if(!mReady || !mVisible || mBatches.empty())return;
+    mCullCount=0;mCullRuns.clear();
+    if(!hiZ.ptr || !mips || !viewportWidth || !viewportHeight || width<viewportWidth || height<viewportHeight){
+        Draw(cmd,frame,luts,planet,charShadow);
+        return;
+    }
+    const UINT slice=mFrameSlot*CullCapacity;
+    const auto destination=mCullInstances->GetGPUVirtualAddress();
+    for(const auto& b:mBatches){
+        const auto& model=mModels[b.model];
+        const auto& lod=model.levels[b.level];
+        if(!lod.count)continue;
+        const UINT packets=(b.count+31)/32;
+        if(packets>CullCapacity-mCullCount){
+            // The input remains untouched, including the original glass list.
+            mCullCount=0;mCullRuns.clear();
+            Draw(cmd,frame,luts,planet,charShadow);
+            return;
+        }
+        if(mCullRuns.empty() || mCullRuns.back().fading!=b.fading)
+            mCullRuns.push_back({mCullCount,0,b.fading});
+        mCullRuns.back().count+=packets;
+        for(UINT i=0;i<b.count;i+=32){
+            const UINT first=b.first+i;
+            mCullMapped[slice+mCullCount++]={model.geometry.centre,first,model.geometry.extent,std::min(32u,b.count-i),
+                lod.first,lod.count,destination+UINT64(first)*sizeof(Instance)};
+        }
+    }
+    if(!mCullCount)return;
+    D3D12_RESOURCE_BARRIER barriers[]={
+        CD3DX12_RESOURCE_BARRIER::Transition(mCullInstances.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(mCullCommands.Get(),D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+    };
+    cmd->ResourceBarrier(2,barriers);
+    cmd->SetComputeRootSignature(mCullRoot.Get());
+    cmd->SetComputeRootConstantBufferView(0,frame);
+    cmd->SetComputeRootConstantBufferView(1,FrameAddress());
+    const UINT dimensions[]={width,height,mips,viewportWidth,viewportHeight};
+    cmd->SetComputeRoot32BitConstants(2,5,dimensions,0);
+    cmd->SetComputeRootDescriptorTable(3,hiZ);
+    cmd->SetComputeRootShaderResourceView(4,mCullUpload->GetGPUVirtualAddress()+UINT64(slice)*sizeof(CullPacket));
+    cmd->SetComputeRootShaderResourceView(5,mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance));
+    cmd->SetComputeRootUnorderedAccessView(6,destination);
+    cmd->SetComputeRootUnorderedAccessView(7,mCullCommands->GetGPUVirtualAddress());
+    cmd->SetPipelineState(mCullPso.Get());
+    cmd->Dispatch(mCullCount,1,1);
+    for(auto& barrier:barriers)std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
+    cmd->ResourceBarrier(2,barriers);
+    BindOpaque(cmd,frame,luts,planet,charShadow);
+    for(const auto& run:mCullRuns){
+        cmd->SetPipelineState(run.fading?mDrawPso.Get():mSolidPso.Get());
+        cmd->ExecuteIndirect(mCullSignature.Get(),run.count,mCullCommands.Get(),UINT64(run.first)*CullStride,nullptr,0);
+    }
+}
+
+void City::Draw(ID3D12GraphicsCommandList* cmd,D3D12_GPU_VIRTUAL_ADDRESS frame,D3D12_GPU_DESCRIPTOR_HANDLE luts,D3D12_GPU_DESCRIPTOR_HANDLE planet,D3D12_GPU_DESCRIPTOR_HANDLE charShadow){
+    if(!mReady||!mVisible)return;
+    BindOpaque(cmd,frame,luts,planet,charShadow);
+    ID3D12PipelineState* current=nullptr;
     // SV_InstanceID starts at zero in Direct3D even with StartInstanceLocation.
     // Vertex pulling therefore offsets the SRV, not the input-assembler stream.
     const UINT64 instBase=mInstances->GetGPUVirtualAddress()+UINT64(mFrameSlot)*mCapacity*sizeof(Instance);
     for(const auto& b:mBatches){const auto& l=mModels[b.model].levels[b.level];
         if(!l.count)continue;
+        auto* next=b.fading?mDrawPso.Get():mSolidPso.Get();
+        if(current!=next){cmd->SetPipelineState(next);current=next;}
         cmd->SetGraphicsRootShaderResourceView(3,instBase+UINT64(b.first)*sizeof(Instance));
         cmd->DrawIndexedInstanced(l.count,b.count,l.first,0,0);}
 }
@@ -1408,9 +1777,22 @@ void City::SetAllDoorsOpen(bool open,bool instant){
 
 void City::SaveStats(const std::wstring& path) const {
     if(!mReady)return;std::ofstream file(path+L".city.json");
+    UINT submitted=0;UINT64 triangles=0;
+    auto count=[&](const std::vector<Batch>& batches){
+        for(const auto& b:batches){
+            const auto indices=mModels[b.model].levels[b.level].count;
+            if(indices){++submitted;triangles+=UINT64(b.count)*indices/3;}
+        }
+    };
+    if(!mFarReused)count(mShadowBatches);
+    if(!mNearReused)count(mNearShadowBatches);
     file<<"{\"functional_only\":true,\"placements\":"<<mPlacements.size()<<",\"visible_representations\":"<<mVisibleCount
         <<",\"draw_calls\":"<<mBatches.size()<<",\"triangles_one_pass\":"<<mTriangles<<",\"geometry_bytes\":"<<mBytes
-        <<",\"shadow_draw_calls\":"<<mShadowBatches.size()<<",\"shadow_triangles\":"<<mShadowTriangles<<"}\n";
+        <<",\"shadow_draw_calls\":"<<mShadowBatches.size()<<",\"shadow_triangles\":"<<mShadowTriangles
+        <<",\"far_reused\":"<<(mFarReused?"true":"false")<<",\"near_reused\":"<<(mNearReused?"true":"false")
+        <<",\"shadow_submitted_draws\":"<<submitted<<",\"shadow_submitted_triangles\":"<<triangles
+        <<",\"shadow_index_bytes\":"<<mShadowIndexBytes<<",\"hiz_packets\":"<<mCullCount
+        <<",\"hiz_runs\":"<<mCullRuns.size()<<",\"hiz_upload_bytes\":"<<mCullCount*sizeof(CullPacket)<<"}\n";
 }
 
 bool City::Raycast(const XMFLOAT3& origin, const XMFLOAT3& rawDir, float maxDist, RayHit& out) const {

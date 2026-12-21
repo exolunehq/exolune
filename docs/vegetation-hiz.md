@@ -24,14 +24,13 @@
 - Digital guards are conservative and verified by image comparisons; they do not constitute formal proof of any hardware implementation.
 - A impostor keeps its integral drawing when this bound is not eligible.
 
-**The mask GPU:**
-- Sources, classification, drawing arguments and their prefixes remain intact.
-- A visibility mask of 128 KiB is rebuilt at each frame; any visible or uncertain plant writes its bit by an OR operation.
-- A hash collision keeps a plant hidden; it cannot remove a visible plant.
-- The proxy vertex shader rejects the absent ones before calculating the rectangle and working the pixels.
-- All meshes and all proxies keep the initial drawing order, including cases of equal depth.
-- `hiz_rejected_candidates` counts occlusion decisions; `hiz_rejected` counts mask collisions.
-- histories and model accounts always describe the population source.
+**GPU visibility and depth**
+
+- Choose the finest level that covers the padded rectangle with at most two texels per axis. Test every overlapped texel.
+- Each active proxy owns one 32-bit word in its family queue. The table uses 6 MiB plus a model header. Zero rejects the proxy. One keeps uncertain bounds visible.
+- The vertex shader reuses the computed depth. Reflection and diagnostic paths that lack this frame's main-view data keep their own bound.
+- Count rejections during culling. Both `hiz_rejected_candidates` and `hiz_rejected` now count the same exact slots.
+- Preserve source populations, model prefixes, draw order and depth ties. See the [previous mask](log/vegetation-hiz-historique.md#hashed-visibility).
 
 **The measure:**
 - The 2026-10-27, HiZ cut against active, in the same executable: the protocol is in `log/vegetation-hiz-historique.md`.

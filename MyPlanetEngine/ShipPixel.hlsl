@@ -52,6 +52,7 @@ struct Output
 
 Output PSMain(ShipPixel input)
 {
+    ShipCoverage(input.position.xy);
     const ShipMaterial m = shipMaterials[shipMaterial];
     // The dashboard's screens and dials show the flight (ShipScreens.hlsli), in their colour and their light alike.
     const bool screen = ShipIsScreen(m.role);

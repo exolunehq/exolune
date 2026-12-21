@@ -227,16 +227,20 @@ void D3DApp::UpdateRoverAccess(double dt){
 // Read the completed slot only. Its origin is body-relative so the moon's
 // intervening orbital motion does not move the contacts under the wheels.
 void D3DApp::ReadRoverBoulders(const UINT* counters,Vec3d camera){
-    const auto k=AnchorOf(mMoonCity);
+    const bool wheels=(Driving() || mSurfacePilot.Uncrewed()) && mMoonCity.Ready() && mActiveMoon==int(MoonCityBody);
+    const auto k=wheels?AnchorOf(mMoonCity):Anchor{};
     const double r=mMoonCity.Radius();
     auto& rocks=mDriver.boulders;
-    rocks.clear();
+    if(wheels)rocks.clear();
+    mPickupRocks.clear();
     const UINT count=std::min(counters[ROVER_ROCK_COUNT],ROVER_ROCK_CAPACITY);
     for(UINT i=0;i<count;++i){
         const UINT* data=counters+ROVER_ROCK_COUNT+1+i*ROVER_ROCK_STRIDE;
         XMFLOAT4 record;
         std::memcpy(&record,data,sizeof(record));
         const auto p=camera+Vec3d{record.x,record.y,record.z};
+        mPickupRocks.push_back({p,.65*record.w});
+        if(!wheels)continue;
         const auto n=Normalize(p);
         // Match the eight BuildRocks profiles, burial and ObjectVertex
         // seed stretch. A disc approximates each irregular footprint.

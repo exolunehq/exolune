@@ -1,0 +1,12 @@
+Plage en pente · poser et vérifier les patins · E se lever | 34 7.9942799555 -117.7515512192 0 218.26885 sol-fixe cockpit v=0 | 10 -110
+Bord de mer · seconde approche depuis le large | 68 8.0031568452 -117.7428140230 0 51.08 sol-fixe cockpit v=0 | 10 -110
+Relief · cap 147° à 200 m/s et 60 m demandés | 100 8.12227 -117.823655 0 147 sol-fixe cockpit v=0 | 10 -110
+Plage tropicale au pied des montagnes · côte vers le sommet | 190 -1.31257667 -112.44483298 8 120 sol-fixe cockpit v=0 | 6 -105
+Plage et contreforts · second versant | 280 -2.67020591 -47.28376153 12 297.5 sol-fixe cockpit v=0 | 8 -40
+Traversée · route avec deux étapes · E pour la cabine | 2100 8.03 -117.68 0 180 sol-fixe cockpit v=0 | 10 -110
+Pleine mer · vitesse et garde indépendantes | 2000 8.5 -117.8 0 0 sol-fixe cockpit v=0 | 10 -110
+À pied sur Exolune · appeler la V9 hors aire | 0 -5.56752360 -111.86890619 0 0 sol-fixe marche | 5 -108
+Lune 1 · appeler la V9 en terrain libre | 0 -49.4 -69.12 5 16 lune1 sol-fixe marche | -60 51
+Lune 2 · appel de la navette | 0 -10 14 2 0 lune2 sol-fixe marche | -60 51
+Lune 1 · départ depuis une aire | 42 -50.264431 -69.153418 0 16 lune1 cockpit v=0 | -59.7664 51.5299
+Aire 43 · E se lever et rejoindre les sièges passagers | 563.312 -11.0033393916 63.6791251489 0.895 45.000 navette-fixe cockpit | 5.003003 43.681051

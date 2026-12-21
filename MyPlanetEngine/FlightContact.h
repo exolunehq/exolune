@@ -21,7 +21,8 @@ inline Vec Unit(Vec p) { return p*(1.0/Length(p)); }
 constexpr unsigned RowsPerGroup=32, MaxColumns=33, MaxRows=8192, MaxGroups=MaxRows/RowsPerGroup;
 constexpr double Cell=0.5, CameraRadius=0.25, PlanetRadius=6378000.0, MaximumHeight=10000.0;
 constexpr unsigned MaxFoldColumns=257;
-constexpr unsigned MaxSourceEntries=(RowsPerGroup+1)*(MaxRows+1)+4;
+constexpr unsigned AheadCount=12;
+constexpr unsigned MaxSourceEntries=(RowsPerGroup+1)*(MaxRows+1)+4+AheadCount;
 
 // Radial heights admissible for the centre of this body. Floor and ceiling
 // already include its radius. The exterior interval is open above the terrain.
@@ -130,6 +131,7 @@ struct Probe {
     float movement[4]={};
     uint32_t count[4]={};
     double padDirections[3][4]={};
+    double aheadDirections[AheadCount][4]={}; // unit direction and distance in metres
 
     Vec WorldNormal(float x,float y,float z) const {
         return Vec{across[0],across[1],across[2]}*x+Vec{along[0],along[1],along[2]}*y+Vec{up[0],up[1],up[2]}*z;
@@ -138,12 +140,12 @@ struct Probe {
     unsigned ColumnGroups() const { return (count[0]-2)/RowsPerGroup+1; }
     unsigned Groups() const { return RowGroups()*ColumnGroups(); }
     unsigned SourceGroups() const {
-        const unsigned entries=count[0]*(count[1]+1)+4;
+        const unsigned entries=count[0]*(count[1]+1)+4+(aheadDirections[0][3]>0?AheadCount:0);
         const unsigned perGroup=TERRAIN_FOLD_REVIEW ? 8 : 64;
         return (entries+perGroup-1)/perGroup;
     }
 };
-static_assert(sizeof(Probe)==288,"FlightGround constants must match the HLSL layout.");
+static_assert(sizeof(Probe)==288+12*32,"FlightGround constants must match the HLSL layout.");
 
 // Only the portion returned by Clip belongs in this tangent chart; an arbitrary planet-spanning chord does not.
 inline Probe Corridor(const Span& span,double bodyRadius,double verticalRadius=0,bool folded=TERRAIN_FOLD_REVIEW!=0) {

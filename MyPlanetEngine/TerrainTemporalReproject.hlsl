@@ -5,6 +5,8 @@
 // frame (100% active lanes, exact ddx/ddy derivatives); water, coasts, disocclusions, high parallax,
 // and drifted pixels always shade fresh.
 #include "Planet.hlsli"
+#define SHIP_SHADOW_REGION_ONLY
+#include "TerrainShipShadow.hlsli"
 
 cbuffer TerrainTemporalConstants : register(b1)
 {
@@ -13,7 +15,8 @@ cbuffer TerrainTemporalConstants : register(b1)
     float  maxDrift;       // accumulated resampling + parallax budget before forcing fresh shade
     float  turnLimit;      // max single-frame transverse view-angle turn (rad)
     float  zoomLimit;      // max single-frame log-distance change
-    float  flags;          // bit 0: enabled
+    uint   previousCasters; // bit 0: ship, bit 1: actor mask in prevMeta, bit 2: unchanged ship shadow
+    float4x4 previousShadow; // current camera frame to previous ship sunlight map
 };
 
 Texture2D<float>  currVisibleDepth : register(t0); // mDepthStencilBuffer (terrain + objects + foliage)
@@ -22,7 +25,8 @@ Texture2D<float>  prevVisibleDepth : register(t2); // mPrevVisibleDepth (prev fr
 Texture2D<float>  prevTerrainDepth : register(t3); // mTerrainDepthCopy[read] (prev frame terrain-only depth)
 Texture2D<float4> prevHdr          : register(t4); // mTerrainHistoryHdr (linear RGB + dist km)
 Texture2D<float4> prevSun          : register(t5); // mTerrainHistorySun (linear solar RGB + waterMeta/ship)
-Texture2D<float>  prevMeta         : register(t6); // mTerrainHistoryMeta[read] (accumulated drift)
+Texture2D<float>  prevMeta         : register(t6); // drift, or -1 for an untrusted pixel
+Texture2D<float>  actorDepth       : register(t7); // current actor shadow map
 SamplerState      linearClamp      : register(s0);
 
 struct Output
@@ -34,6 +38,52 @@ struct Output
 };
 
 static const float DEPTH_NEAR_Z = 0.05;
+
+// Four gathers at +/-1 cover texels floor(uv * side) + [-1,+1] on both
+// axes, plus the nearest outer row and column. The guard is at least half
+// a texel at either edge. Count any caster, regardless of receiver depth,
+// bias or PCF weight. This also covers long shadows at grazing incidence.
+bool ActorShadowFootprint(float3 pos)
+{
+    const float4 c = mul(float4(pos, 1.0), charSunShadow);
+    if (!all(isfinite(c)) || c.w <= 0.0 || !all(isfinite(charShadowInfo.zw)))
+        return true;
+    const float3 q = c.xyz / c.w;
+    [branch] if (any(abs(q.xy) > 1.0 + charShadowInfo.z)
+                 || q.z < -charShadowInfo.w || q.z > 1.0 + charShadowInfo.w)
+        return false;
+    const float2 uv = saturate(q.xy * float2(0.5,-0.5) + 0.5);
+    const float4 a = actorDepth.GatherRed(linearClamp, uv, int2(-1,-1));
+    const float4 b = actorDepth.GatherRed(linearClamp, uv, int2( 1,-1));
+    const float4 d = actorDepth.GatherRed(linearClamp, uv, int2(-1, 1));
+    const float4 e = actorDepth.GatherRed(linearClamp, uv, int2( 1, 1));
+    return any(min(min(a,b), min(d,e)) < 1.0);
+}
+
+// A discard leaves the clear value (-1) and the original depth intact. With
+// an active actor map, distinguish clean, freshly shaded pixels from shadows,
+// occluders and unclassified pixels. Preserve the exact D32 depth so EQUAL
+// overwrites both colour targets and the clean history starts at zero drift.
+Output FreshTerrain(float td)
+{
+    if (charShadowInfo.x < 0.5)
+        discard;
+    Output fresh = (Output)0;
+    fresh.depth = td;
+    return fresh;
+}
+
+// The five bilinear Catmull-Rom samples fit in the 4x4 square centred
+// on base + 1. Never pull an old silhouette through the outer taps.
+bool CleanCubicFootprint(int2 base, float2 size)
+{
+    const float2 corner = float2(base) / size;
+    const float4 a = prevMeta.GatherRed(linearClamp, corner);
+    const float4 b = prevMeta.GatherRed(linearClamp, corner, int2(2, 0));
+    const float4 c = prevMeta.GatherRed(linearClamp, corner, int2(0, 2));
+    const float4 d = prevMeta.GatherRed(linearClamp, corner, int2(2, 2));
+    return all(min(min(a,b), min(c,d)) >= 0.0);
+}
 
 Output PSMain(float4 position : SV_POSITION)
 {
@@ -54,8 +104,6 @@ Output PSMain(float4 position : SV_POSITION)
     };
     const uint2 blk = (uint2(pixel) >> 3u) & 3u;
     const uint bayerId = kBayer4x4[(blk.y << 2u) | blk.x];
-    if (bayerId == (temporalFrame & 15u))
-        discard;
 
     float2 size;
     currTerrainDepth.GetDimensions(size.x, size.y);
@@ -66,25 +114,40 @@ Output PSMain(float4 position : SV_POSITION)
     if (!all(isfinite(pos)) || !(currDist > 0.0 && currDist < 1e9))
         discard;
 
+    // Classify before Bayer rejection so even periodic refreshes have a mask.
+    [branch] if (charShadowInfo.x > 0.5)
+    {
+        if (ActorShadowFootprint(pos))
+            discard;
+    }
+    if (bayerId == (temporalFrame & 15u))
+        return FreshTerrain(td);
+    const bool previousActors = (previousCasters & 2u) != 0u;
     const float4 prevClip = mul(float4(pos, 1.0), reproject);
     if (!(prevClip.w > DEPTH_NEAR_Z))
-        discard;
+        return FreshTerrain(td);
     const float2 prevUv = (prevClip.xy / prevClip.w) * float2(0.5, -0.5) + 0.5;
     const float2 prevPixel = prevUv * size;
     if (!all(isfinite(prevPixel)) || any(prevPixel < 1.5) || any(prevPixel >= size - 1.5))
-        discard;
+        return FreshTerrain(td);
     const float expectedPrevDepth = prevClip.z / prevClip.w;
 
     const float3 vDir = pos / max(currDist, 1e-4);
     const float turn = length(camMoveFace - dot(camMoveFace, vDir) * vDir) / max(currDist, 0.1);
     const float prevDist = length(pos + camMoveFace);
-    // A walking player always casts a local shadow. Refresh both its old
-    // and its new footprint, keeping distant static terrain reusable.
-    if (min(currDist, prevDist) < charShadowInfo.z)
-        discard;
+    // Respect both ends of a moving shadow, including the first frame after
+    // the hull leaves the view. Refresh the penumbra and a two-pixel border.
+    const float pixelSlope = max(abs(camRight.w) / size.x, abs(camUp.w) / size.y);
+    const float margin = 0.10 + 4.0 * pixelSlope * max(currDist, prevDist);
+    if ((previousCasters & 4u) == 0u) {
+        if (shipSphere.w > 0.0 && ShipShadowRegion(mul(float4(pos, 1.0), shipSunShadow), margin))
+            return FreshTerrain(td);
+        if ((previousCasters & 1u) != 0u && ShipShadowRegion(mul(float4(pos, 1.0), previousShadow), margin))
+            return FreshTerrain(td);
+    }
     const float zoom = abs(log(max(prevDist, 0.1) / max(currDist, 0.1)));
     if (!(turn <= turnLimit) || !(zoom <= zoomLimit))
-        discard;
+        return FreshTerrain(td);
 
     const bool ssrActive = camForward.w > 0.5;
     const bool still = all(abs(prevPixel - position.xy) < 0.01);
@@ -96,18 +159,21 @@ Output PSMain(float4 position : SV_POSITION)
         const float pvd = prevVisibleDepth.Load(int3(pixel, 0));
         const float ptd = prevTerrainDepth.Load(int3(pixel, 0));
         if (ptd <= 0.0 || pvd != ptd)
-            discard;
+            return FreshTerrain(td);
         if (abs(ptd - expectedPrevDepth) > 0.015 * expectedPrevDepth)
-            discard;
+            return FreshTerrain(td);
+        const float meta = prevMeta.Load(int3(pixel, 0));
+        if (previousActors && meta < 0.0)
+            return FreshTerrain(td);
         outHdr = prevHdr.Load(int3(pixel, 0));
         outSun = prevSun.Load(int3(pixel, 0));
         // Reject moving ocean (hdr.a <= 0), close water SSR (sun.a < 0 when SSR active), ship (sun.a > 0.5), or non-finite FP16 glint.
         if (outHdr.a <= 0.0 || (ssrActive && outSun.a < 0.0) || outSun.a > 0.5
             || !all(isfinite(outHdr)) || !all(isfinite(outSun)))
-            discard;
-        outDrift = prevMeta.Load(int3(pixel, 0)) + turn * 5.0 + zoom * 3.5;
+            return FreshTerrain(td);
+        outDrift = max(meta, 0.0) + turn * 5.0 + zoom * 3.5;
         if (outDrift > maxDrift)
-            discard;
+            return FreshTerrain(td);
     }
     else
     {
@@ -162,11 +228,14 @@ Output PSMain(float4 position : SV_POSITION)
             hiHdr = max(hiHdr, h);
             loSun = min(loSun, s);
             hiSun = max(hiSun, s);
-            driftBilin += wk * prevMeta.Load(int3(t, 0));
+            const float meta = prevMeta.Load(int3(t, 0));
+            if (previousActors && meta < 0.0)
+                return FreshTerrain(td);
+            driftBilin += wk * max(meta, 0.0);
         }
 
         if (validWeight < 0.35)
-            discard;
+            return FreshTerrain(td);
         const float invValid = rcp(validWeight);
         depthBilin *= invValid;
         hdrBilin *= invValid;
@@ -174,9 +243,9 @@ Output PSMain(float4 position : SV_POSITION)
         driftBilin *= invValid;
 
         if (abs(depthBilin - expectedPrevDepth) > max(0.014 * expectedPrevDepth, 1.5 * gradD))
-            discard;
+            return FreshTerrain(td);
         if (validCount > 1u && dMax - dMin > max(0.030 * expectedPrevDepth, 3.0 * gradD))
-            discard;
+            return FreshTerrain(td);
 
         const float2 nearestCenter = round(prevPixel - 0.5) + 0.5;
         const float fracShift = length(prevPixel - nearestCenter);
@@ -189,13 +258,16 @@ Output PSMain(float4 position : SV_POSITION)
         //   outDrift >= 1.8: 1/4  (every 4 frames, solid 8x8 block)
         //   outDrift >= 3.2: immediate fallback on extreme parallax
         if (outDrift >= 3.2)
-            discard;
+            return FreshTerrain(td);
         if (outDrift >= 1.8 && (bayerId & 3u) == (temporalFrame & 3u))
-            discard;
+            return FreshTerrain(td);
         if (outDrift >= 1.0 && (bayerId & 7u) == (temporalFrame & 7u))
-            discard;
+            return FreshTerrain(td);
 
-        if (validCount == 4u)
+        bool cubic = validCount == 4u;
+        [branch] if (cubic && previousActors)
+            cubic = CleanCubicFootprint(base, size);
+        [branch] if (cubic)
         {
             // 5-tap Catmull-Rom clamped to the verified 2x2 terrain neighborhood (crisp detail, zero bleed/ringing).
             const float2 texPos1 = float2(base) + 0.5;

@@ -10,6 +10,7 @@ import wave
 from pathlib import Path
 
 import sounddevice as sd
+from voice_audio import Listener, play_wav
 from bridge import Bridge, data_dir
 from cloud import LABELS, OPENROUTER, configuration
 from hosted_client import HostedClient, VoiceFrames
@@ -107,35 +108,15 @@ async def synthesize(client, profile, message):
     return audio.getvalue()
 
 
-async def play_wav(data):
-    # WinMM serializes synchronous PlaySound calls in one process. Give this in-memory WAV
-    # its own playback process so a new pilot turn can stop it immediately.
-    player = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-I",
-        "-S",
-        "-c",
-        "import sys, winsound\nwinsound.PlaySound(sys.stdin.buffer.read(), winsound.SND_MEMORY)",
-        stdin=asyncio.subprocess.PIPE,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    try:
-        await player.communicate(data)
-        if player.returncode:
-            raise ValueError("Lecture de la réponse vocale impossible.")
-    finally:
-        if player.returncode is None:
-            player.kill()
-            await player.wait()
-
-
 class Console:
     def __init__(self, link):
         self.link = link
         self.book = Logbook(data_dir())
         self.session = CockpitSession("pilot", str(data_dir() / "conversations.sqlite3"))
         self.microphone = Microphone()
-        self.hosted = HostedClient(link, self.book, self.session, self.show)
+        self.listener = Listener()
+        self.voice_turn = False
+        self.hosted = HostedClient(link, self.book, self.session, self.show, listener=lambda: self.listener)
         self.live_voice = None
         self.turn = None
         self.turn_lock = asyncio.Lock()
@@ -204,14 +185,14 @@ class Console:
                 self.book.log("pilot", text)
                 self.show("status", "Consultation du bord…")
                 answer = await respond(
-                    client, profile, Cockpit(self.link, self.book, epoch), self.session, text
+                    client, profile, Cockpit(self.link, self.book, epoch, text), self.session, text
                 )
                 self.book.log("answer", answer)
                 self.show("answer", answer)
                 if audio is not None:
                     self.show("status", "Réponse vocale…")
                     speech = await synthesize(client, profile, answer)
-                    await play_wav(speech)
+                    await play_wav(speech, lambda: self.listener)
         except asyncio.CancelledError:
             interrupted = True
             raise
@@ -254,6 +235,8 @@ class Console:
                 self.live_voice = None
 
     def start_turn(self, epoch, **inputs):
+        self.voice_turn = inputs.get("voice") is not None or inputs.get("audio") is not None
+
         async def run():
             # The replacement microphone already captures while the old SDK turn finishes cancelling.
             async with self.turn_lock:
@@ -266,8 +249,19 @@ class Console:
             if item["kind"] in ("pilot", "answer"):
                 self.show("heard" if item["kind"] == "pilot" else "answer", item["entry"])
         self.ready()
+        # Older games send plain "wait". Only upgrade after the native
+        # bridge advertises listener support, and only during a live turn.
+        has_listener = False
         while True:
-            packet = await asyncio.to_thread(self.link.call, "poll")
+            playing = self.voice_turn and self.turn and not self.turn.done()
+            request = "poll_voice" if has_listener and playing else "poll"
+            try:
+                packet = await asyncio.to_thread(self.link.call, request)
+            except ConnectionError:
+                # The game owns our Windows job. Wait for its next frame without
+                # replaying an order that may already have reached the ship.
+                await asyncio.sleep(.25)
+                continue
             op, _, rest = packet.partition("\t")
             recording = self.microphone.stream is not None
             try:
@@ -314,6 +308,10 @@ class Console:
                 self.show("answer", f"Microphone : {error}")
                 self.ready()
             if op == "wait":
+                if rest == "voice":
+                    has_listener = True
+                elif rest:
+                    self.listener = Listener.parse(rest) or self.listener
                 active = recording or (self.turn and not self.turn.done())
                 await asyncio.sleep(0.04 if active else 0.15)
 

@@ -8,7 +8,9 @@ ShadowVertex VSMain(uint id : SV_VertexID)
 {
     const ShipVertex v = ShipSkinnedVertex(id);
     ShadowVertex result;
-    result.position = mul(mul(float4(v.pos, 1.0), ShipPose(v.pose)), shipShadow[shipShadowMap]);
+    float4 local = float4(v.pos, 1.0);
+    [branch] if (v.pose > 0.0) local = mul(local, ShipPose(v.pose));
+    result.position = mul(local, shipShadow[shipShadowMap]);
     result.uv = float4(v.uv0, v.uv1);
     return result;
 }

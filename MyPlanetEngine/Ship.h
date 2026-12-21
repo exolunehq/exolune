@@ -143,7 +143,9 @@ private:
     std::vector<uint32_t> mRoles; // VSX3 role 10: late reflective hull; 11: the Navigator's lit interior
     bool VisibleInView(const Draw& draw, bool twin = false) const {
         constexpr uint32_t pilotOccupant = 13; // VSX3, the seated pilot visible through the exterior glass
-        return (!twin && mConstants->options.y < .5f) || mRoles[draw.material] != pilotOccupant; // a parked twin is empty
+        // The V9 pilot is the live seated character. A static copy would
+        // remain aboard when the player walks out or recalls an empty V9.
+        return mRoles[draw.material]!=pilotOccupant || (!twin && !HasTransportRig() && mConstants->options.y<.5f);
     }
     void ReadShuttleControls(const std::vector<uint8_t>& data, size_t& at);
     struct RigidKey { DirectX::XMFLOAT3 translation; DirectX::XMFLOAT4 rotation; };

@@ -24,7 +24,10 @@ void CSMain(uint3 group : SV_GroupID,uint lane : SV_GroupIndex) {
     const uint gridCount=probeCount.x*(probeCount.y+1);
     const bool grid=id<gridCount, end=id==gridCount;
     const uint pad=min(id-gridCount-1,2u);
-    const bool samplePad=id>gridCount && id<gridCount+4 && padDirections[pad].w>0;
+    const bool samplePad=id>gridCount && id<gridCount+4 && padDirections[0].w>0;
+    const uint entries=gridCount+4+(aheadDirections[0].w>0 ? 12 : 0);
+    const bool ahead=id>=gridCount+4 && id<entries;
+    const bool samplePoint=samplePad||ahead;
     const double radius=probeShape.x;
     double3 local=double3(0,0,1), direction=probeUp.xyz;
     if (grid || end) {
@@ -34,14 +37,15 @@ void CSMain(uint3 group : SV_GroupID,uint lane : SV_GroupIndex) {
         local=SurfaceProbeDirection(double3(x,y,z));
         direction=probeAcross.xyz*local.x+probeAlong.xyz*local.y+probeUp.xyz*local.z;
     } else if (samplePad) direction=padDirections[pad].xyz;
+    else if (ahead) direction=aheadDirections[min(id-gridCount-4,11u)].xyz;
     float elevation=0,stage=0;
     float3 shift=0;
 #if TERRAIN_FOLD_REVIEW
     TerrainFoldTap value=(TerrainFoldTap)0;
-    [branch] if (grid || ((end || samplePad) && tap==0)) value=TerrainFoldRead(direction,tap);
+    [branch] if (grid || ((end || samplePoint) && tap==0)) value=TerrainFoldRead(direction,tap);
     heights[lane]=value.height;
     GroupMemoryBarrierWithGroupSync();
-    if (tap!=0 || id>=gridCount+4) return;
+    if (tap!=0 || id>=entries) return;
     elevation=value.height; stage=value.waterLevel;
     if (grid && value.grade>0 && value.layer>0) {
         const TerrainFoldSample folded=TerrainFoldFinish(direction,value,heights[lane+1],
@@ -50,10 +54,10 @@ void CSMain(uint3 group : SV_GroupID,uint lane : SV_GroupIndex) {
         shift=folded.offset;
     }
 #else
-    if (id>=gridCount+4) return;
+    if (id>=entries) return;
     gExactLattice=true; gMaxFrequency=NO_LIMIT;
     gCreaseMaxFrequency=PLANET_RADIUS_KM*1000.0/(MESH_BAND_LIMIT*CREASE_MIN_CELL);
-    if (grid || end || samplePad) {
+    if (grid || end || samplePoint) {
         elevation=ReliefElevation(direction); stage=gWaterLevel;
     }
 #endif
@@ -64,5 +68,5 @@ void CSMain(uint3 group : SV_GroupID,uint lane : SV_GroupIndex) {
         if (elevation>=level) p+=float3(dot(shift,(float3)probeAcross.xyz),dot(shift,(float3)probeAlong.xyz),dot(shift,(float3)probeUp.xyz));
         vertices[id]=float4(p,level);
     } else if (end) vertices[id]=float4(0,0,0,level);
-    else vertices[id]=samplePad ? float4(elevation,max(stage,0),0,0) : 0;
+    else vertices[id]=samplePoint ? float4(elevation,max(stage,0),0,0) : 0;
 }

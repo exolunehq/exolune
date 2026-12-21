@@ -71,17 +71,24 @@ void Audio::Shutdown() {
 
 void Audio::Update(const WorldSound& s,float dt) {
     mWorld.Update(s,dt);
-    if(s.listener!=SoundListener::Cockpit && s.listener!=SoundListener::Chase) {
+    const bool remote=s.arrival.gain>0;
+    if(!remote && s.listener!=SoundListener::Cockpit && s.listener!=SoundListener::Chase) {
         mLastUpdate=0;
         return;
     }
-    mThrust = std::min(std::max(s.engine, 0.0f), 1.0f);
-    mRoll = s.rollJet;
-    mStrafe = s.sideJet;
-    mLift = s.liftJet;
-    mDensity = std::min(std::max(s.flightDensity, 0.0f), 1.0f);
+    // The same engine changes perspective without putting an observer
+    // inside the cockpit. Remote coupling already accounts for the medium.
+    mRangeGain=remote?s.arrival.gain:1.f;
+    mRangePan=remote?s.arrival.pan:0.f;
+    mRangePitch=remote?s.arrival.pitch:1.f;
+    mRangeCutoff=remote?s.arrival.cutoff:16000.f;
+    mThrust = remote?s.arrival.power:std::min(std::max(s.engine, 0.0f), 1.0f);
+    mRoll = remote?0.f:s.rollJet;
+    mStrafe = remote?0.f:s.sideJet;
+    mLift = remote?0.f:s.liftJet;
+    mDensity = remote?1.f:std::min(std::max(s.flightDensity, 0.0f), 1.0f);
     mCockpit = s.listener==SoundListener::Cockpit ? 1.0f : 0.0f;
-    mNavigator = s.navigator;
+    mNavigator = s.navigator && !remote;
     mLastUpdate = GetTickCount64();
 }
 
@@ -118,6 +125,11 @@ void Audio::Render(float* out, UINT frames) {
     constexpr double Tau = 6.283185307179586, Dt = 1.0 / 48000.0;
     float low, band, high;
     const bool navigator = mNavigator.load();
+    const float gain=mRangeGain.load(), sourcePan=mRangePan.load(), pitch=mRangePitch.load(), cutoff=mRangeCutoff.load();
+    static const float kSource=Smoothing(.048f);
+    if(mOn<1.e-5f){
+        mSourceGain=gain;mSourcePan=sourcePan;mSourcePitch=pitch;mSourceCutoff=cutoff;
+    }
     const float shipGain = MasterGain * mShipGain.load(std::memory_order_relaxed);
     if (navigator) {
         if (alive || mNavigatorSound.Audible()) {
@@ -132,6 +144,10 @@ void Audio::Render(float* out, UINT frames) {
         mPower += (thrust - mPower) * (thrust > mPower ? kRise : kFall);
         mThin += (density - mThin) * kAir;
         mInside += (cockpit - mInside) * kInside;
+        mSourceGain+=(gain-mSourceGain)*kSource;
+        mSourcePan+=(sourcePan-mSourcePan)*kSource;
+        mSourcePitch+=(pitch-mSourcePitch)*kSource;
+        mSourceCutoff+=(cutoff-mSourceCutoff)*kSource;
         const float p = mPower;
 
         // The engine: a rumble that throbs, a hum of a few harmonics that wavers, a roar rising with the power.
@@ -141,22 +157,23 @@ void Audio::Render(float* out, UINT frames) {
         mThrob = std::fmod(mThrob + Tau * (3.0 + 5.0 * p) * Dt, Tau);
         const float throb = 1.0f + 0.15f * float(std::sin(mThrob));
         const float rumble = low / LowRms(fc) * RumbleGain * (0.06f + 0.94f * p) * throb;
-        const double f0 = (34.0 + 40.0 * p) * (1.0 + 0.01 * std::sin(mWobble));
+        const double f0 = (34.0 + 40.0 * p) * (1.0 + 0.01 * std::sin(mWobble)) * mSourcePitch;
         mPhase = std::fmod(mPhase + Tau * f0 * Dt, Tau);
         mPhase2 = std::fmod(mPhase2 + Tau * f0 * 1.006 * Dt, Tau);
         float hum = 0.0f;
         for (int h = 1; h <= 6; ++h) hum += float(std::sin(h * mPhase) + std::sin(h * mPhase2)) / float(h);
         mHumFilter.Run(hum * 0.5f, 200.0f + 300.0f * p, 0.7f, low, band, high);
         hum = low * HumGain * (0.15f + 0.85f * p);
-        mWhine = std::fmod(mWhine + Tau * (500.0 + 1300.0 * p) * Dt, Tau);
+        mWhine = std::fmod(mWhine + Tau * (500.0 + 1300.0 * p) * mSourcePitch * Dt, Tau);
         const float whine = float(std::sin(mWhine)) * WhineGain * p;
         const float roarFc = 180.0f + 2200.0f * p * p, roarLevel = RoarGain * std::pow(p, 1.4f) / BandRms(roarFc, 0.7f);
         float engine[2];
         for (int c = 0; c < 2; ++c) {
             mRoar[c].Run(Noise(), roarFc, 0.7f, low, band, high);
             const float raw = rumble + hum + whine + band / 0.7f * roarLevel;
-            mEngineHull[c].Run(raw, HullEngine + (16000.0f - HullEngine) * (1.0f - mInside), 0.7f, low, band, high);
-            engine[c] = low;
+            const float hz=std::min(mSourceCutoff,HullEngine + (16000.0f - HullEngine) * (1.0f - mInside));
+            mEngineHull[c].Run(raw, hz, 0.7f, low, band, high);
+            engine[c] = low*mSourceGain*std::sqrt(1.f+(c?mSourcePan:-mSourcePan));
         }
 
         // The thrusters: a puff at each press, a lower hiss while the key is held, a short tail when let go.

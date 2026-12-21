@@ -110,7 +110,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> mIndirect, mDispatch;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> mMeshIndirect, mReflectionIndirect;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mCullRoot;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> mCullClearPso, mCullPso, mCullCountPso;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> mCullClearPso, mCullPso;
     void DrawRepresentation(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS,
                             D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE,
                             D3D12_GPU_DESCRIPTOR_HANDLE, UINT rep, bool masked,

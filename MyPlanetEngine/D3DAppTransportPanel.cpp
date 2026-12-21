@@ -108,7 +108,8 @@ void D3DApp::DrawTransportPanel() {
         Canvas c(w,h);
         if (c.pixels && mComputerOpen) {
             c.fill(0,0,w,64,Band);
-            c.line(24,12,w-180,Driving()?L"Exolune   /   "+FlightComputer::Wide(mMoonCity.Rover(mDriver.vehicle).Name()):mView==View::Walk?L"Exolune   /   Exploration":
+            c.line(24,12,w-180,Driving()?L"Exolune   /   "+FlightComputer::Wide(mMoonCity.Rover(mDriver.vehicle).Name()):
+                CabinFlight()?L"Exolune   /   Cabine V9":mView==View::Walk?L"Exolune   /   Exploration":
                 mView==View::Free?L"Exolune   /   Carte":L"Exolune   /   Vol",3);
             c.line(w-155,22,145,L"Échap · Fermer",0,Accent);
             c.line(24,76,w-48,mComputerStatus,1,Accent);
@@ -117,7 +118,7 @@ void D3DApp::DrawTransportPanel() {
                 c.line(36+256*i,116,226,label,1,Accent);
             };
             shortcut(0,L"Position et conditions");
-            if(mView==View::Walk){
+            if(mView==View::Walk && !CabinFlight()){
                 shortcut(1,Driving()?L"Retour au stationnement":L"Appeler un rover");
                 shortcut(2,Driving()?L"Freiner le rover":L"Appeler la V9");
             }
@@ -157,7 +158,9 @@ void D3DApp::DrawTransportPanel() {
         } else if (c.pixels) {
             const auto& rig=mTransport;
             const bool inAir=mFlightCues.density >= Rig::AtmosphericControlDensity;
-            const double feet=std::max(0.0,TransportClearance()-Rig::PadDepth);
+            const auto landing=TransportLandingReport();
+            const double feet=std::max(0.,landing.sampled && rig.position[Rig::Gear]==1 ?
+                landing.gap : TransportClearance()-Rig::PadDepth);
             const double groundSpeed=Length(mShipVelocity);
             const auto up=SurfaceUp(mShipPos);
             const double verticalSpeed=Dot(mShipVelocity,up);
@@ -180,11 +183,12 @@ void D3DApp::DrawTransportPanel() {
             if (rig.phase==Phase::Approach) {
                 phase=horizontalSpeed>3 ? L"Approche auto · freinage" : L"Approche auto · descente";
                 if (rig.position[Rig::Gear]<1) phase=L"Approche auto · sortie du train";
-                if (feet<9 && !Landable(CurrentLandingSite())) phase=L"Recherche d’un sol praticable";
+                if (feet<9 && (!Landable(CurrentLandingSite()) || mPadStallTime>=1. || (mSearchTime>0 && mSearchTime<3.)))
+                    phase=L"Recherche d’un sol praticable";
                 action=L"L  Reprendre le pilotage";
             } else if (rig.phase==Phase::Parked) {
                 phase=L"Posée · moteurs coupés";
-                action=rig.CanWalk() ? L"J  Descendre à pied    •    L  Décoller" :
+                action=rig.CanWalk() ? L"E  Se lever    •    L  Décoller" :
                     rig.target[Rig::Hatch] ? L"Escalier en mouvement    •    L  Décoller" : L"5  Ouvrir l’escalier    •    L  Décoller";
                 if (!mTransportMenu && mGameplay.Active(Gameplay::SequenceId::ShuttleBoarding)) {
                     const auto& seq=mGameplay.State(Gameplay::SequenceId::ShuttleBoarding);
@@ -193,7 +197,7 @@ void D3DApp::DrawTransportPanel() {
                         swprintf_s(seqPhase,L"Embarquement en cours · %u/%u",seq.done,seq.total);
                         phase=seqPhase;
                     } else if (seq.phase==Gameplay::SequencePhase::Completed && rig.CanWalk()) {
-                        action=L"Équipage à bord  ·  J Descendre  •  L Décoller";
+                        action=L"Équipage à bord  ·  E Se lever  •  L Décoller";
                     }
                 }
             } else if (rig.phase==Phase::Closing) {
@@ -205,6 +209,10 @@ void D3DApp::DrawTransportPanel() {
                 phase=mFlightPilot.holding ? L"Vol stationnaire" : L"Freinage vers le stationnaire";
                 action=mFlightPilot.holding ? L"Espace / Ctrl  Hauteur    •    Molette ↑  Repartir" :
                     L"Freinage engagé    •    Molette ↑  Reprendre les gaz";
+            }
+            if (mView==View::Cockpit && V9PilotAvailable() && CanLeavePilot() && !rig.GroundLocked()) {
+                if (rig.phase==Phase::Flight) phase=L"Pilote automatique";
+                action=mPilotGrip.leaving ? L"E  Reprendre les commandes" : L"E  Se lever    •    Inser  Ordinateur de bord";
             }
             // A mission's checklist names its own next command: the ship's hint would offer a refused take-off.
             if (const wchar_t* step=MissionHint()) {
@@ -218,6 +226,13 @@ void D3DApp::DrawTransportPanel() {
                 rig.manual[Rig::Wings]>=0 ? L"manuel" : L"auto";
             wchar_t air[128];
             swprintf_s(air,L"Ailes %ls (%ls)    ·    %d km/h indiqués",wing,wingMode.c_str(),int(std::lround(mFlightCues.equivalentAirspeed*3.6)));
+            if (landing.sampled && feet<10 && (manualApproach || rig.phase==Phase::Approach)) {
+                const std::string status=landing.status;
+                const auto warning=status=="water" ? L"Eau sous le train" : status=="slope" ? L"Pente trop forte" :
+                    status=="gear" ? L"Train non verrouillé" : status=="obstacle" ? L"Relief sous la coque" :
+                    status=="braking" ? L"Freinage" : status=="aligning" ? L"Alignement" : L"Approche";
+                swprintf_s(air,L"%ls · Patins %.2f m · Pente %.1f°",warning,feet,landing.slope);
+            }
             const bool notice=mClock<mTransportNoticeUntil;
             if (!mTransportMenu) {
                 c.fill(0,0,3,h,Accent);
@@ -248,7 +263,7 @@ void D3DApp::DrawTransportPanel() {
                 if (guided) c.row(24,332,L"Suppr",L"Reprendre le pilotage");
                 else c.row(24,332,L"Clic droit",L"Regarder autour (R recentre)");
                 c.row(415,116,L"L",L"Atterrir, annuler ou décoller");
-                c.row(415,143,L"J",L"Sortir à pied / remonter à bord");
+                c.row(415,143,L"E",L"Se lever au sol ou en vol automatique");
                 c.row(415,170,L"2",L"Sortir / rentrer les ailes");
                 c.row(415,197,L"3",L"Sortir / rentrer le train");
                 c.row(415,224,L"4",L"Ouvrir / fermer l’aérofrein");
@@ -280,7 +295,7 @@ void D3DApp::DrawTransportPanel() {
                 c.line(24,510,w-48,L"Auto sous 5 km et 1 200 km/h sol. En manuel, gaz à zéro, Ctrl descend et relâcher stabilise.",1);
                 c.line(24,537,w-48,L"Inser  Ordinateur IA     ·     H  Regard libre     ·     U  Viseur     ·     I  Coordonnées     ·     7  8  9  Entrée  Mission",0,Muted);
                 wchar_t readings[180];
-                swprintf_s(readings,L"Vol en pause    ·    Hauteur des patins %.0f m    ·    Vitesse sol %.0f km/h    ·    Verticale %+.1f m/s",
+                swprintf_s(readings,L"Vol en pause    ·    Hauteur des patins %.2f m    ·    Vitesse sol %.0f km/h    ·    Verticale %+.1f m/s",
                     feet,horizontalSpeed*3.6,verticalSpeed);
                 c.line(24,577,w-48,readings,0,Muted);
             }

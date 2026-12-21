@@ -37,7 +37,11 @@ class Bridge:
         # A single outstanding call owns the reply slot until the game thread acknowledges it.
         with self.lock:
             length = C.c_size_t()
-            sent = self.send(self.window, 0x004A, 0, C.addressof(packet), 2, 5000, C.byref(length))
+            # Loading a new surface can stop the render thread pumping messages for
+            # several seconds. Keep the listener connected through a cold load.
+            polling = message in ("poll", "poll_voice")
+            sent = self.send(self.window, 0x004A, 0, C.addressof(packet),
+                             0 if polling else 2, 30000 if polling else 5000, C.byref(length))
             if not sent or not 0 < length.value < len(self.mapping):
                 raise ConnectionError("Exolune ne répond plus.")
             return self.mapping[: length.value].decode("utf-8")

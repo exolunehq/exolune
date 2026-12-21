@@ -117,7 +117,7 @@ bool D3DApp::ComputerInput(UINT msg, WPARAM key, LPARAM flags) {
         if(y>=0 && y<64 && x>=650 && x<810)OpenComputer(false);
         else if(y>=109 && y<143 && x>=24 && x<786){
             const int column=(x-24)/256;
-            if((x-24)%256<248 && (!column || mView==View::Walk))ComputerQuickAction(column);
+            if((x-24)%256<248 && (!column || (mView==View::Walk && !CabinFlight())))ComputerQuickAction(column);
         }
         return true;
     }
@@ -172,7 +172,7 @@ FlightComputer::Waypoint D3DApp::ComputerSite() const {
 
 std::string D3DApp::ComputerObserver() const {
     // Surface coordinates follow the player, even while the ship is on a different body.
-    const bool walk=mView==View::Walk, free=mView==View::Free;
+    const bool walk=mView==View::Walk && !CabinFlight(), free=mView==View::Free;
     const auto position=walk?mWalkFoot:free?mCamPos:mShipPos;
     if(Length(position)<1.)return "null";
     const auto up=SurfaceUp(position);
@@ -180,7 +180,7 @@ std::string D3DApp::ComputerObserver() const {
     const double altitude=SurfaceAltitude(position);
     const auto* rover=Driving()?&mMoonCity.Rover(mDriver.vehicle):nullptr;
     const auto mode=mTransfer.active || mDriver.direction?"boarding":rover?"rover":free?"free":
-        !walk?"ship":OnShuttle()?"shuttle_cabin":"walk";
+        CabinFlight()?"shuttle_cabin":!walk?"ship":OnShuttle()?"shuttle_cabin":"walk";
     const double speed=rover?std::hypot(rover->speed,rover->lateral):walk?Length(mWalkVelocity):Length(mShipVelocity);
     const double ground=walk?mWalker.elevation:free?mGroundHeight:altitude-TransportClearance();
     const auto bearing=rover?mDriver.forward:walk || free?mCamForward:mShipForward;
@@ -237,7 +237,7 @@ std::string D3DApp::ComputerObserver() const {
 }
 
 std::string D3DApp::ComputerInstruments() const {
-    if(mView==View::Walk || mView==View::Free){
+    if((mView==View::Walk && !CabinFlight()) || mView==View::Free){
         const auto observer=ComputerObserver();
         if(observer=="null")return "error\tposition unavailable";
         std::ostringstream result;
@@ -254,6 +254,7 @@ std::string D3DApp::ComputerInstruments() const {
                   <<"\",\"phase\":\""<<(rig?Phases[int(mTransport.phase)]:(mComputerSettled?"parked":"flight"))
                   <<"\",\"altitude_m\":"<<SurfaceAltitude(mShipPos)<<",\"speed_mps\":"<<Length(mShipVelocity)
                   <<",\"distance_m\":"<<Length(delta)<<",\"ramp_open\":"<<(rig && mTransport.CanWalk());
+            if(rig)WriteV9Recall(result);
             if(site.body==MoonAt(position)){
                 result<<",\"bearing_deg\":"<<Bearing(Dot(delta,Cross(up,north)),Dot(delta,north));
                 if(rig && mTransport.CanWalk()){
@@ -286,7 +287,7 @@ std::string D3DApp::ComputerInstruments() const {
       << ",\"dynamic_pressure_pa\":" << mFlightCues.dynamicPressurePa << ",\"heat_ratio\":" << mFlightCues.heat
       << ",\"engine_ratio\":" << mFlightCues.engine << ",\"throttle_percent\":" << 100*mThrottle/FlightDynamics::ThrottleNotches
       << ",\"seat_load_mps2\":" << Length(mFlightLoads.seatAcceleration) << ",\"ship\":\""
-      << FlightComputer::Utf8(mShip.Profile().name) << "\",\"at_helm\":" << (!mTransfer.active && !mPilotGrip.leaving)
+      << FlightComputer::Utf8(mShip.Profile().name) << "\",\"at_helm\":" << (!CabinFlight() && !mTransfer.active && !mPilotGrip.leaving)
       << ",\"phase\":\"" << (mShip.HasTransportRig() ? Phases[int(rig.phase)] : (mComputerSettled ? "parked" : "flight"))
       << "\",\"autopilot\":\"" << Modes[int(mComputerPilot.mode)] << "\",\"outcome\":\"" << mComputerPilot.outcome
       << "\",\"leg\":" << (mComputerPilot.route.empty()?0:mComputerPilot.leg+1) << ",\"legs\":" << mComputerPilot.route.size()
@@ -305,9 +306,30 @@ std::string D3DApp::ComputerInstruments() const {
         s << ",\"equipment_targets\":{\"wings\":" << rig.target[0] << ",\"gear\":" << rig.target[1]
           << ",\"airbrake\":" << rig.target[2] << ",\"hatch\":" << rig.target[3] << "},\"wing_protected\":" << rig.wingProtected
           << ",\"equipment_switches\":[" << rig.manual[0] << "," << rig.manual[1] << "," << rig.manual[2] << "," << rig.manual[3] << "]";
-    if (mComputerPilot.mode==Mode::Heading)
-        s << ",\"target_heading_deg\":" << mComputerPilot.heading << ",\"target_clearance_m\":" << mComputerPilot.height
-          << ",\"target_speed_mps\":" << mComputerPilot.speed;
+    if (mShip.HasTransportRig()) {
+        const auto report=TransportLandingReport();
+        s << ",\"landing_status\":\"" << report.status << "\"";
+        if(report.sampled)s << ",\"pad_gap_m\":" << report.gap << ",\"slope_deg\":" << report.slope;
+        else s << ",\"pad_gap_m\":null,\"slope_deg\":null";
+    }
+    const auto& pilot=mComputerPilot;
+    if(pilot.mode==Mode::Heading || !pilot.route.empty()){
+        if(pilot.mode==Mode::Heading)s << ",\"target_heading_deg\":" << pilot.heading;
+        else {
+            const auto& fix=pilot.route[pilot.leg];
+            s << ",\"land_at_end\":" << pilot.land << ",\"target_body\":" << fix.body
+              << ",\"target_lat\":" << fix.latitude << ",\"target_lon\":" << fix.longitude;
+        }
+        s << ",\"target_clearance_m\":" << (pilot.height>0?pilot.height:FlightComputer::RouteHeight)
+          << ",\"speed_override\":" << pilot.unlocked;
+        if(pilot.speed>0 || pilot.mode==Mode::Heading)s << ",\"target_speed_mps\":" << pilot.speed;
+        if(pilot.mode==Mode::Heading || pilot.mode==Mode::Route) {
+            const auto guide=ComputerGuidance();
+            s << ",\"guidance_clearance_m\":" << guide.clearance << ",\"guidance_speed_mps\":" << Length(guide.velocity)
+              << ",\"speed_limit_mps\":" << guide.speedLimit << ",\"physical_speed_limit_mps\":" << guide.physicalLimit
+              << ",\"speed_limit_reason\":\"" << guide.limiting << "\"";
+        }
+    }
     s<<",\"observer\":"<<ComputerObserver();
     if (mMission.Active()) {
         const auto place = MissionPlace(mMissionPads[1]);
@@ -321,8 +343,43 @@ std::string D3DApp::ComputerInstruments() const {
 }
 
 std::string D3DApp::ComputerRequest(const std::string& line) {
-    if (line == "poll") {
-        if (mComputerInbox.empty()) return "wait";
+    if (line == "poll" || line == "poll_voice") {
+        // Acknowledge local playback capability on the existing idle poll.
+        // Only a voice turn asks for listener updates. Commands take priority.
+        if (mComputerInbox.empty()) {
+            if(line=="poll")return "wait\tvoice";
+            bool inside=false;
+            const bool rover=Driving() && (!mDriver.direction || mDriver.progress>.55);
+            const bool ship=mView==View::Cockpit || mView==View::Bare || mView==View::Chase ||
+                            mTransfer.active || (OnShuttle(&inside) && inside);
+            const bool helmet=mView==View::Walk && mHelmetWorn;
+            const char* profile=rover?"rover":ship?"shuttle":helmet?"helmet":mView==View::Walk?"watch":"neutral";
+            double pan=0,room=0;
+            const Vec3d lateral=Cross(mCamUp,mCamForward);
+            const Vec3d right=Length(lateral)>.001?Normalize(lateral):Vec3d{};
+            if(rover || ship){
+                // A fixed dashboard emitter moves across the stereo field
+                // when the listener turns, even at a V9 passenger seat.
+                Vec3d source=rover?mDriver.forward:mShipForward;
+                if(!rover && mShip.HasTransportRig() && mView!=View::Chase)
+                    source=CabinPoint({0,V9Cabin::PilotBack-.68,V9Cabin::Deck+1.00})-mCamPos;
+                if(Length(source)>.001)pan=.45*Dot(right,Normalize(source));
+            } else if(!helmet && mView==View::Walk){
+                // The watch follows the left forearm. The seated torso
+                // stays put while the head can turn independently.
+                pan=-.29;
+                if(mSeated)pan=Dot(right,mSeatForward*.20-Cross(mCamUp,mSeatForward)*.29);
+                room=mCityShelter.y;
+                double x,y;
+                if(NearMoon(mCamPos)){
+                    room=SurfaceTarget(mCamPos,x,y)?
+                        mMoonCity.Shelter({float(x),float(y),float(SurfaceAltitude(mCamPos))}).y:0.;
+                }
+            }
+            auto percent=[](double value){return std::to_string(int(std::round(value*100)));};
+            return std::string("wait\t")+profile+" "+percent(pan)+" "+percent(room)+" "+
+                   percent(mAudioMuted?0:mSettings.audioMaster);
+        }
         auto item = std::move(mComputerInbox.front());
         mComputerInbox.pop_front();
         return item;
@@ -343,6 +400,7 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
         return observer=="null"?"error\tPosition indisponible.":"ok\t"+observer;
     }
     if (line.rfind("map ", 0) == 0) return ReadComputerMap(line.substr(4));
+    if (line.rfind("survey ", 0) == 0) return SurveyTerrain(line.substr(7));
     if (line == "ports") {
         std::ostringstream result;
         result << std::setprecision(15) << "ok\t[";
@@ -369,20 +427,44 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
     }
     if(mTransfer.active || mPilotGrip.leaving || mDriver.direction)
         return "error\tAttendez la fin de l’installation ou de la descente.";
-    if (mView == View::Free || mView == View::Walk || mTransportMenu || !mShip.Ready())
+    if (mView == View::Free || (mView == View::Walk && !CabinFlight()) || mTransportMenu || !mShip.Ready())
         return "error\tship controls unavailable; take the pilot seat and close the flight handbook";
     auto& pilot = mComputerPilot;
+    if(CabinFlight() && verb=="throttle")return "error\tadjust course instead";
     const bool rig = mShip.HasTransportRig();
     const bool parked = rig ? mTransport.phase==Phase::Parked : mComputerSettled;
     if (verb=="cancel" && EndOf(args)) {
+        if(rig && mTransport.phase==Phase::Approach)TransportLandingCommand();
         CancelComputer("cancelled");
     } else if (verb=="heading") {
         double course, height, speed;
-        if (!(args>>course>>height>>speed) || !EndOf(args) || !(course>=0 && course<=360 && height>=15 && height<=1e6 &&
-            speed>=0 && speed<=5000)) return "error\tcourse 0..360 degrees, clearance 15..1000000 m, speed 0..5000 m/s";
+        int unlock=0;
+        if (!(args>>course>>height>>speed) || (!EndOf(args) && (!(args>>unlock) || !EndOf(args))) ||
+            !(course>=0 && course<=360 && height>=15 && height<=1e6 && speed>=0 &&
+              speed<=FlightComputer::MaxGuidedSpeed && (unlock==0 || unlock==1))) return "error\tinvalid course";
         if (parked || (rig && mTransport.phase!=Phase::Flight)) return "error\ttake off before setting course";
+        if(!unlock && speed>FlightComputer::HeadingCruise)return "error\tspeed override required";
         pilot.End("tracking_course",Mode::Heading);
-        pilot.heading=course; pilot.height=height; pilot.speed=speed;
+        pilot.heading=course; pilot.height=height; pilot.speed=speed; pilot.unlocked=unlock!=0;
+    } else if (verb=="adjust") {
+        double height, speed;
+        int land, unlock=-1;
+        if (!(args>>height>>speed>>land) || (!EndOf(args) && (!(args>>unlock) || !EndOf(args))) ||
+            !(height==-1 || (height>=15 && height<=1e6)) ||
+            !(speed==-1 || (speed>0 && speed<=FlightComputer::MaxGuidedSpeed)) ||
+            land< -1 || land>1 || unlock< -1 || unlock>1 ||
+            (height==-1 && speed==-1 && land==-1 && unlock==-1))return "error\tinvalid adjustment";
+        if(pilot.mode!=Mode::Heading && pilot.mode!=Mode::Route &&
+           !(pilot.mode==Mode::Departure && !pilot.route.empty()))return "error\tno active course";
+        if(pilot.mode==Mode::Heading && land>=0)return "error\tarrival requires route";
+        const bool unlocked=unlock<0?pilot.unlocked:unlock!=0;
+        if(!unlocked && pilot.mode==Mode::Heading && speed>FlightComputer::HeadingCruise)
+            return "error\tspeed override required";
+        if(height>0)pilot.height=height;
+        if(speed>0)pilot.speed=speed;
+        if(land>=0)pilot.land=land!=0;
+        pilot.unlocked=unlocked;
+        pilot.outcome="adjusted";
     } else if (verb=="equipment") {
         int index, state;
         if (!(args>>index>>state) || !EndOf(args) || index<0 || index>=TransportEquipment::Count ||
@@ -402,10 +484,12 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
         double pct;
         if (!(args>>pct) || !EndOf(args) || !std::isfinite(pct) || pct<0 || pct>100) return "error\tpercent outside 0..100";
         if (rig && mTransport.phase!=Phase::Flight) return "error\tthrottle interlock";
+        if (pilot.mode==Mode::Route || pilot.mode==Mode::Heading) return "error\tadjust course instead";
         pilot.End("throttle_set");
         mComputerServo = false;
         MoveShipThrottle(pct * FlightDynamics::ThrottleNotches / 100 - mThrottle);
     } else if ((verb=="hold" || verb=="land" || verb=="takeoff") && EndOf(args)) {
+        if (verb=="hold" && rig && mTransport.phase==Phase::Approach)TransportLandingCommand();
         if (rig && mTransport.phase!=Phase::Flight && !parked) return "error\tmanoeuvre in progress";
         if (verb=="takeoff" && !parked) return "error\talready airborne";
         if (verb=="land" && parked) return "error\talready landed";
@@ -427,6 +511,7 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
         pilot.End("accepted", parked?Mode::Departure:Mode::Route);
         pilot.route=std::move(points);
         pilot.land=land!=0;
+        pilot.range=ComputerGuidance().range;
         mComputerLandingHandoff=false;
         mComputerApproachTime=0;
     } else return "error\tunknown or malformed flight command";
@@ -454,8 +539,9 @@ void D3DApp::CancelComputer(const char* reason, bool discardVoice) {
             mTransport.brakeToHover=true;
         }
         mThrottle=0;
-        mComputerPilot.End(reason);
-        ComputerLine(L"Vol",L"Pilotage automatique interrompu.");
+        mComputerPilot.End(reason,CabinFlight()?Mode::Hold:Mode::Manual);
+        ComputerLine(L"Vol",CabinFlight()?L"Vol stationnaire en attendant votre retour aux commandes.":
+                    L"Pilotage automatique interrompu.");
     }
     mComputerServo=mComputerLandingHandoff=false;
 }
@@ -487,7 +573,13 @@ Mission::Place D3DApp::ComputerTarget() const {
     Mission::Site site={"",p.body,p.latitude,p.longitude,p.ground,0,false,false};
     Vec3d centre={};
     double radius=PlanetRadius, ground=p.ground;
-    if (p.body>=0) {
+    if(p.body<0 && ground==0. && mComputerElevation.size()==PlanetMap::Cells){
+        const auto up=Mission::Direction(p.latitude,p.longitude);
+        const double axis[]={up.x,up.y,up.z};
+        // A coordinate-only fix carries no surveyed elevation. Use the
+        // planetary map for the distant gate, then fly by local clearance.
+        ground=std::max(0.,PlanetMap::SurfaceAt(mComputerElevation,axis).elevation);
+    }else if (p.body>=0) {
         const auto& c=mMoonCentres[p.body]; centre={c.x,c.y,c.z};
         const auto surface=Airless::MoonSurface(p.body);
         const Vec3d up=Mission::Direction(p.latitude,p.longitude);
@@ -495,6 +587,19 @@ Mission::Place D3DApp::ComputerTarget() const {
         ground=surface.Height({up.x,up.y,up.z});
     }
     return Mission::Resolve(site,centre,radius,ground);
+}
+
+FlightComputer::Guidance D3DApp::ComputerGuidance() const {
+    const auto& p=mComputerPilot;
+    const Vec3d up=SurfaceUp(mShipPos);
+    const double clearance=TransportClearance();
+    if(p.mode==Mode::Heading)
+        return FlightComputer::HeadingTrack(p.heading,p.height,p.speed,up,clearance,
+                                            SurfaceAltitude(mShipPos)-clearance,p.unlocked,p.scan);
+    if(p.route.empty())return {};
+    const FlightComputer::Plan plan={p.height,p.speed,p.unlocked,p.leg+1==p.route.size(),p.land};
+    return FlightComputer::FlyLeg(MissionWorld(),ComputerTarget(),MoonAt(mShipPos),mShipPos,mShipVelocity,
+        mShipForward,Cross(mShipUp,mShipForward),up,clearance,plan,p.scan);
 }
 
 void D3DApp::ComputerDeparture() {
@@ -550,7 +655,7 @@ RoverDynamics::Input D3DApp::ComputerRoverInput(double dt,RoverDynamics::Input c
 void D3DApp::AdvanceCompanion(double dt){
     using Station=ComputerSurface::Station;
     const auto station=mTransfer.active || mDriver.direction ? Station::Transfer :
-        Driving()?Station::Rover:mView==View::Walk || mView==View::Free || !mShip.Ready()?Station::Outside:Station::Ship;
+        Driving()?Station::Rover:(mView==View::Walk && !CabinFlight()) || mView==View::Free || !mShip.Ready()?Station::Outside:Station::Ship;
     bool inside=false;
     const bool aboard=station==Station::Ship || (mTransfer.active && mComputerInShip)
         || (station==Station::Outside && OnShuttle(&inside) && inside);
@@ -592,6 +697,48 @@ void D3DApp::AdvanceCompanion(double dt){
 
 // The same authenticated request path serves both tool calls and local
 // console buttons. Entering a different station invalidates pending orders.
+bool D3DApp::FindV9Pickup(int body,V9Pickup::Pose& pose){
+    if(body<0 && !SurveyPickupGround())return false;
+    const auto centre=SurfaceCentre(mWalkFoot),vertical=SurfaceUp(mWalkFoot);
+    const double radius=SurfaceRadius(mWalkFoot);
+    const auto ahead=Mission::Detail::Level(mCamForward,vertical,kNorth);
+    const auto moon=body>=0?Airless::MoonSurface(unsigned(body)):Airless::Surface{};
+    Vec3d origin,east,north,localUp;
+    const City* city=nullptr;
+    if(CityPoint(body,0.,0.,0.,origin,east,north,localUp) && Dot(vertical,localUp)>.9999)
+        city=body<0?&mCity:&mMoonCity;
+    auto probe=[&](Vec3d& point){
+        const auto n=Normalize(point-centre);
+        const auto base=centre+n*radius;
+        double height=0.;
+        if(body>=0)height=moon.Height({n.x,n.y,n.z});
+        else if(!mPickupSurvey.Read(base,height))return false;
+        if(city){
+            const double x=Dot(base-origin,east),y=Dot(base-origin,north);
+            if(body<0)height=city->Grade(x,y,height);
+            double street;
+            if(city->StreetSurface(x,y,street))return false;
+        }
+        point=base+n*height;
+        return std::isfinite(height);
+    };
+    auto occupied=[&](Vec3d point,double extent){
+        if(mTwinDrawn && Length(point-mTwinPos)<extent+V9Pickup::Footprint)return true;
+        for(const auto& rock:mPickupRocks){
+            const auto delta=point-centre-rock.point;
+            if(Length(delta-vertical*Dot(delta,vertical))<extent+rock.radius)return true;
+        }
+        if(!city)return false;
+        const double x=Dot(point-origin,east),y=Dot(point-origin,north);
+        if(city->PickupOccupied(x,y,extent))return true;
+        if(body>=0)for(const auto& dome:mDomes)
+            if(std::hypot(x-dome.spec[0],y-dome.spec[1])<extent+dome.spec[3])return true;
+        return false;
+    };
+    const double belly=TransportEquipment::PadDepth-mShip.TransportDepth({0,0,1},{})-.08;
+    return V9Pickup::Find(pose,mWalkFoot,vertical,ahead,belly,probe,occupied);
+}
+
 std::string D3DApp::ComputerVehicle(std::istringstream& args,const std::string& verb){
     using Task=ComputerSurface::Guidance::Task;
     if(mDriver.direction || mTransfer.active || mPilotGrip.leaving)
@@ -602,8 +749,11 @@ std::string D3DApp::ComputerVehicle(std::istringstream& args,const std::string& 
     std::ostringstream result;
     result<<std::setprecision(12);
     if(verb=="summon"){
-        if(!EndOf(args) || (what!="rover" && what!="shuttle"))return "error\tVéhicule inconnu.";
-        if(Driving() || OnShuttle() || mSeated || mSeatBlend>0 || !mWalker.grounded)
+        std::string place;
+        if(what!="rover" && what!="shuttle")return "error\tVéhicule inconnu.";
+        if(!EndOf(args) && (what!="shuttle" || !(args>>place) || !EndOf(args) ||
+            (place!="terrain" && place!="pad")))return "error\tLieu de rappel inconnu.";
+        if(Driving() || CabinFlight() || OnShuttle() || mSeated || mSeatBlend>0 || !mWalker.grounded)
             return "error\tSortez du véhicule et placez-vous debout sur le sol.";
         if(mSurfacePilot.Active())return "error\tUn déplacement est déjà en cours. Suppr pour l’annuler.";
         if(what=="rover"){
@@ -624,8 +774,8 @@ std::string D3DApp::ComputerVehicle(std::istringstream& args,const std::string& 
                   <<"\",\"distance_m\":"<<closest<<",\"bearing_deg\":"<<bearing<<"}";
             return result.str();
         }
-        // The player ship is unique. Dispatch only onto an authored berth
-        // on this body. Preserve the walking camera and the active mission.
+        // The unique player ship stays put until a local site is verified.
+        if(V9RecallActive())return V9RecallReply();
         if(!mShip.Ready() || !mShip.HasTransportRig())return "error\tLa navette V9 n’est pas chargée dans cette partie.";
         if(mMission.Active() || mTransport.Guided() || mTransport.phase==Phase::Closing)
             return "error\tNavette indisponible pendant une mission ou une manœuvre.";
@@ -669,6 +819,16 @@ std::string D3DApp::ComputerVehicle(std::istringstream& args,const std::string& 
                 }))berth(pad.spec[0],pad.spec[1],pad.spec[2],pad.padYawDeg/Degrees);
             }
         }
+        bool offPad=false;
+        if(place=="terrain" || (place.empty() && distance>V9Pickup::AutoPad)){
+            V9Pickup::Pose field;
+            if(FindV9Pickup(body,field)){
+                deck=field.deck;forward=field.forward;up=field.up;
+                distance=Length(deck-mWalkFoot);
+                offPad=true;
+            }else if(place=="terrain" || distance>5000.)
+                return "error\tPas de terrain sec et dégagé avec accès à la rampe près de vous. Rejoignez un espace plus plat et ouvert.";
+        }
         if(distance>5000.)return "error\tAucune aire d’accueil vérifiée dans un rayon de cinq kilomètres.";
         if(distance<12.){
             const auto delta=mWalkFoot-deck;
@@ -677,21 +837,7 @@ std::string D3DApp::ComputerVehicle(std::istringstream& args,const std::string& 
             if(sample.blocked || sample.support || sample.ceiling<V9Cabin::Ground+Walker::Eye)
                 return "error\tÉloignez-vous du vaisseau pour libérer la rampe.";
         }
-        ParkTransport(deck,up,forward,false);
-        // The normal cabin interaction assigns the helm once the player
-        // reaches the pilot seat. Keep the current walking camera intact.
-        if(mWalkPatchValid)BindCabinFloor(SurfaceCentre(mWalkFoot),SurfaceRadius(mWalkFoot));
-        mTransportGroundKnown=true;
-        mTransportGround=SurfaceAltitude(deck);
-        mComputerSettled=true;
-        mComputerGroundOrigin=mShipPos-SurfaceCentre(mShipPos);
-        const auto axis=SurfaceUp(mWalkFoot);
-        const auto north=Mission::Detail::Level(kNorth,axis,{1,0,0});
-        const auto delta=deck-mWalkFoot;
-        result<<"ok\t{\"vehicle\":\"V9\",\"status\":\"parked_at_pad\",\"distance_m\":"<<distance
-              <<",\"bearing_deg\":"<<std::fmod(360.+Degrees*std::atan2(Dot(delta,Cross(axis,north)),Dot(delta,north)),360.)
-              <<",\"ramp_open\":"<<(mTransport.CanWalk()?"true":"false")<<"}";
-        return result.str();
+        return RequestV9Recall(body,deck,up,forward,offPad);
     }
     if(!Driving() || mSurfacePilot.Uncrewed())return "error\tPrenez le volant du rover pour lancer ce guidage.";
     const auto index=mDriver.vehicle;
@@ -713,7 +859,7 @@ std::string D3DApp::ComputerVehicle(std::istringstream& args,const std::string& 
 
 void D3DApp::ComputerQuickAction(int button){
     if(button==0){
-        const auto pos=mView==View::Walk?mWalkFoot:mView==View::Free?mCamPos:mShipPos;
+        const auto pos=mView==View::Walk && !CabinFlight()?mWalkFoot:mView==View::Free?mCamPos:mShipPos;
         if(Length(pos)<1.){NotifyComputer(L"Position indisponible.");return;}
         const auto up=SurfaceUp(pos);
         const int body=MoonAt(pos);
@@ -748,11 +894,10 @@ void D3DApp::ComputerQuickAction(int button){
     if(result.rfind("error\t",0)==0)ComputerLine(L"Exolune",FlightComputer::Wide(result.substr(6)));
     else if(Driving())NotifyComputer(FlightComputer::Wide(mMoonCity.Rover(mDriver.vehicle).Name())+
         (button==1?L" en retour vers sa place de départ.":L" en cours de freinage."));
-    else if(button==2)NotifyComputer(L"Navette stationnée sur l’aire, rampe ouverte à "+
-            std::to_wstring(int(std::lround(Length(mShipPos-mWalkFoot))))+L" m.");
 }
 
 void D3DApp::AdvanceComputer(double dt) {
+    if(V9RecallActive())AdvanceV9Recall(dt);
     AdvanceCompanion(dt);
     auto& p=mComputerPilot;
     mComputerServo=false;
@@ -773,7 +918,7 @@ void D3DApp::AdvanceComputer(double dt) {
         mComputerStatus=L"Service arrêté. Inser pour fermer puis reconnecter.";
         mTransportPanelRefresh=-1;
     }
-    if (mView==View::Free || mView==View::Walk || !mShip.Ready()) return;
+    if (mView==View::Free || (mView==View::Walk && !CabinFlight()) || !mShip.Ready()) return;
     const bool rig=mShip.HasTransportRig();
     if (rig) {
         if (mTransport.phase==Phase::Takeoff || mTransport.phase==Phase::Flight) mComputerSettled=false;
@@ -806,19 +951,32 @@ void D3DApp::AdvanceComputer(double dt) {
         if (speed<.25 && p.outcome=="accepted") p.outcome="holding";
         return;
     }
-    if (p.mode==Mode::Route) {
-        const auto target=ComputerTarget();
-        const auto guide=FlightComputer::FlyLeg(MissionWorld(),target,MoonAt(mShipPos),mShipPos,mShipVelocity,
-            mShipForward,Cross(mShipUp,mShipForward),up,clearance);
+    if (p.mode==Mode::Route || p.mode==Mode::Heading) {
+        const auto guide=ComputerGuidance();
         p.range=guide.range;
         mComputerVelocity=guide.velocity;
+        // Keep the last complete survey for instrument queries while the
+        // next asynchronous contact frame is in flight.
+        p.requestedScan={};
+        if(clearance<FlightContact::MaximumHeight && !guide.reached){
+            // Exolune reads the next scan from the GPU contact corridor.
+            // Airless bodies expose the same physical surface on the CPU.
+            const int moon=MoonAt(mShipPos);
+            auto& survey=moon>=0?p.scan:p.requestedScan;
+            survey.Aim(up,SurfaceRadius(mShipPos),mShipVelocity,guide.velocity,guide.trackRemaining);
+            if(moon>=0 && survey.points[0].distance>0.){
+                const auto surface=Airless::MoonSurface(moon);
+                for(auto& q:survey.points)q.elevation=surface.Height({q.up.x,q.up.y,q.up.z});
+                survey.valid=true;
+            }
+            if(survey.points[0].distance==0.)p.scan={};
+        }else p.scan={};
         if (guide.reached) {
-            if (p.leg+1<p.route.size()) { ++p.leg; p.outcome="next_waypoint"; }
+            if (p.leg+1<p.route.size()) { ++p.leg; p.outcome="next_waypoint"; p.range=ComputerGuidance().range; }
             else if (p.land) { p.mode=Mode::Landing; p.outcome="approaching"; }
             else { p.End("arrived",Mode::Hold); ComputerLine(L"Vol",L"Dernière étape atteinte. Stationnaire."); }
         }
     }
-    if (p.mode==Mode::Heading) mComputerVelocity=FlightComputer::FlyHeading(p.heading,p.height,p.speed,up,clearance);
     if (p.mode==Mode::Landing) {
         if (mComputerLandingHandoff) {
             mComputerServo=false;

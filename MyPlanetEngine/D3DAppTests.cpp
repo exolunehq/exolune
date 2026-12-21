@@ -188,6 +188,7 @@ void D3DApp::GoToTest(size_t index) {
     mComputerSettled = false;
     if (mTransportMenu) SetTransportMenu(false);
     const TestView& t = mTests[index];
+    if(!t.walk || t.mission || t.hasSequence)mRecall={};
     mPilotGrip={};
     mTransfer={};
     mCabin={};
@@ -200,7 +201,7 @@ void D3DApp::GoToTest(size_t index) {
     }
     // A fixed walking row names the standing point, even when the previous
     // test was a cockpit. Preserve the normal exit for parked ship missions.
-    if(t.walk&&t.fixedLocation&&!t.mission&&!t.keepShip&&!t.hasSequence&&mView!=View::Free)
+    if(t.walk&&t.fixedLocation&&!t.mission&&!t.hasSequence&&mView!=View::Free)
         SetView(View::Free);
     if(t.cockpit&&!t.keepShip&&!t.hasSequence&&mView!=View::Cockpit&&mShip.Ready())
         SetView(View::Cockpit);
@@ -220,7 +221,7 @@ void D3DApp::GoToTest(size_t index) {
             ParkTransportAtSpaceport(true);
             TriggerSequence(t.sequence);
         } else {
-            if (!mShip.HasTransportRig() || !mTransport.GroundLocked() || !mTransportGroundKnown)
+            if (!V9RecallActive() && (!mShip.HasTransportRig() || !mTransport.GroundLocked() || !mTransportGroundKnown))
                 ParkTransportAtSpaceport(false);
             if (t.cockpit && mShip.Ready()) SetView(View::Cockpit);
             else if (!t.walk) SetView(View::Free);

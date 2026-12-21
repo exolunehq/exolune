@@ -16,7 +16,7 @@
 - Press 0 or use the helmet button to remove or replace the helmet. This also controls the suit breath and personal radio.
 - Only free, supported seats within reach accept the player. Keep the standing approach clear for the return.
 - E operates a door or sits on the indicated seat. E, a movement key or Space returns the player to the grounded approach point. Mouse look remains available while sitting.
-- J or the upper-left Marcher/Vaisseau button leaves the controls or boards from outside. Inside the parked V9, return to the pilot station first.
+- Use E at the pilot station. Reserve J for the direct debug shortcut.
 - Hold Alt or toggle M to release the cursor and click a button.
 - WASD/ZQSD follows physical key positions; arrow keys also work.
 - Shift runs; Ctrl crouches; Space jumps; H toggles the small walking bob.
@@ -33,8 +33,8 @@
 
 **V9 on foot**
 
-- Mission departures on foot begin facing the stair. J releases the cockpit controls into the forward aisle, facing aft. The pilot station accepts E when approached from behind. A passenger seat never advances the pilot checklist.
-- Follow the [pilot chair](recherche-poste-pilote.md#aisle-and-pilot-chair) around the raised left armrest. Alternate the approach steps. Plant the right heel below the panel. Sit on both supports. Bring the left leg in after the hips settle. Keep the hands moving towards the controls. Both feet return to the deck before the hips rise. E or J reverses the sidestep and carrier motion. J also reverses the hand gesture. The mission takes the seat when the hips settle. Keep the original standing point available if the player turns back.
+- Mission departures on foot begin facing the stair. E releases the cockpit controls into the forward aisle. During automatic flight, retain the cabin frame until the hull locks and the stair opens. J is the direct debug shortcut. The pilot station accepts E when approached from behind. A passenger seat never advances the pilot checklist.
+- Follow the [pilot chair](recherche-poste-pilote.md#aisle-and-pilot-chair) around the raised left armrest. Alternate the approach steps. Plant the right heel below the panel. Sit on both supports. Bring the left leg in after the hips settle. Keep the hands moving towards the controls. Both feet return to the deck before the hips rise. E reverses the sidestep, body motion and hand gesture. The mission takes the seat when the hips settle. Keep the original standing point available if the player turns back.
 - Keep metal footfalls in step with the guided gait. Resume the ordinary walking solver at the supported aisle point. Refresh its floor patch during the rise.
 - [Sample the parked hull](../MyPlanetEngine/D3DAppCabin.cpp) in its own frame after the underlying apron or terrain. Each walker substep resolves a tread, the landing or the deck. Check headroom against the lower of the terrain roof and liner. Reserve the full capsule radius at the hull, seat shells and jambs.
 - E moves the two leaves from either side. Use the clear width at the current pose. Protect a crossing and keep the passage open for the boarding cast. A closed door blocks walking and chair selection across it.

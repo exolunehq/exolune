@@ -41,19 +41,11 @@ double D3DApp::TransportClearance() const {
 }
 
 Vec3d D3DApp::TransportPad(unsigned i, Vec3d origin, Vec3d forward, Vec3d up) const {
-    const Vec3d left=Cross(forward,up);
-    return origin+left*(i==0 ? -1.64 : i==1 ? 1.64 : 0.0)+forward*(i==2 ? 3.37 : -1.18)
-        -up*TransportEquipment::PadDepth;
+    return TransportLanding::Foot(i,origin,forward,up);
 }
 
 D3DApp::LandingSite D3DApp::SiteFromPads(const Vec3d (&points)[3], bool dry, Vec3d vertical) const {
-    LandingSite site;
-    const Vec3d n=Cross(points[1]-points[0],points[2]-points[0]);
-    if (!(Length(n)>1e-5)) return site;
-    site.normal=Normalize(n)*(Dot(n,vertical)<0 ? -1.0 : 1.0);
-    site.point=(points[0]+points[1]+points[2])*(1./3);
-    site.sampled=true; site.dry=dry;
-    return site;
+    return TransportLanding::Fit(points,dry,vertical);
 }
 
 D3DApp::LandingSite D3DApp::CurrentLandingSite() const {
@@ -71,9 +63,18 @@ D3DApp::LandingSite D3DApp::CurrentLandingSite() const {
 }
 
 bool D3DApp::Landable(const LandingSite& site) const {
-    if (!site.sampled || !site.dry) return false;
-    const Vec3d up=SurfaceUp(mShipPos), delta=mShipPos-site.point;
-    return Dot(up,site.normal)>=std::cos(12*XM_PI/180) && Length(delta-up*Dot(up,delta))<5;
+    return TransportLanding::Supported(site,mShipPos,SurfaceUp(mShipPos));
+}
+
+D3DApp::LandingReport D3DApp::TransportLandingReport() const {
+    const auto vertical=SurfaceUp(mShipPos);
+    if (mTransport.GroundLocked())
+        return {"parked",0.,std::acos(FlightDynamics::Clamp(Dot(vertical,mShipUp),-1.,1.))/TransportLanding::Degree,true};
+    if (TransportClearance()>=600) return {};
+    const bool stoppedByHull=mFlightSlideBody==1 && Length(mFlightSlideNormal)>.5 &&
+        Length(mShipPos-mFlightSlideOrigin)<.1 && Length(mShipVelocity)<.14;
+    return TransportLanding::Measure(CurrentLandingSite(),mShipPos,mShipForward,mShipUp,vertical,
+        Length(mShipVelocity),mTransport.position[TransportEquipment::Gear],mPadStallTime>=1. || stoppedByHull);
 }
 
 bool D3DApp::TransportInView() const {
@@ -81,10 +82,7 @@ bool D3DApp::TransportInView() const {
 }
 
 double D3DApp::PadGap(const LandingSite& site, Vec3d origin, Vec3d forward, Vec3d up) const {
-    double gap=1e9;
-    for (unsigned i=0;i<3;++i)
-        gap=std::min(gap,Dot(TransportPad(i,origin,forward,up)-site.point,site.normal));
-    return gap;
+    return TransportLanding::Lowest(site,origin,forward,up);
 }
 
 void D3DApp::TransportNotice(const wchar_t* notice) {
@@ -103,11 +101,11 @@ void D3DApp::TransportLandingCommand() {
             return;
         }
         mTransport.SetPhase(Phase::Approach);
-        mSearchTime=0;
+        mSearchTime=mPadStallTime=0;
         break;
     case Phase::Approach:
         mTransport.SetPhase(Phase::Flight);
-        mSearchTime=0;
+        mSearchTime=mPadStallTime=0;
         break;
     case Phase::Parked:
         if (!MissionMayTakeOff()) return; // a mission's departure checklist comes first
@@ -140,16 +138,16 @@ void D3DApp::TransportToggle(TransportEquipment::Part part) {
 }
 
 void D3DApp::GroundTransport(const LandingSite& site) {
-    if (!Landable(site) || mTransport.position[TransportEquipment::Gear]!=1 ||
-        Dot(mShipUp,site.normal)<.97 || Length(mShipVelocity)>1.6) return;
-    const double gap=Dot(mShipPos-site.point,site.normal)-TransportEquipment::PadDepth;
+    if (!Landable(site) || mTransport.position[TransportEquipment::Gear]!=1) return;
+    const double gap=TransportLanding::CentreGap(site,mShipPos);
     const double lowest=PadGap(site,mShipPos,mShipForward,mShipUp);
-    if (lowest<-.25 || lowest>.10) return;
+    if (!TransportLanding::Touching(lowest,gap,Dot(mShipUp,site.normal),Length(mShipVelocity))) return;
     mShipPos=mShipPos-site.normal*gap;
     mShipUp=site.normal;
     mShipForward=Normalize(mShipForward-mShipUp*Dot(mShipForward,mShipUp));
     ShipSound(ShipCue::Touchdown,float(std::min(.55+Length(mShipVelocity)*.35,1.2)));
     mTransport.SetPhase(TransportEquipment::Phase::Parked);
+    mSearchTime=mPadStallTime=0;
     ComputerTouchdown();
     mTransportExhaust={}; mFlightLoads={}; mFlightPilot={};
     mShipRate=mShipVelocity=mShipContactImpulse=mHeadSway=mHeadSwayRate=mEyeSpin={};
@@ -187,11 +185,12 @@ void D3DApp::MoveShipThrottle(double detents) {
 // The wheel selects cruise speed, then sustained thrust. Atmospheric transports latch full power and the stop.
 // In vacuum a stick turn carries the inertial course. Atmospheric lift curves a banked ship's heading.
 void D3DApp::UpdateShip(float dt) {
+    const bool passenger=CabinFlight();
     const double eyeAhead = mShip.Profile().eyeAhead;
     const bool focused = !mComputerOpen && GetForegroundWindow() == mhMainWnd;
     // A remote pilot sends the same raw mouse counts, wheel detents and buttons as the window.
     const auto& input = mFlightTake.input;
-    if (mFlightTake.Connected()) {
+    if (!passenger && mFlightTake.Connected()) {
         mRawDx = input[FlightTake::MouseX];
         mRawDy = input[FlightTake::MouseY];
         MoveShipThrottle(input[FlightTake::Wheel]);
@@ -201,6 +200,9 @@ void D3DApp::UpdateShip(float dt) {
         if (input[FlightTake::CentreHead] != 0) mHeadKept = false;
     }
     auto held = [&](UINT vk) -> double {
+        if (passenger) return 0.;
+        if (vk=='E' && mView==View::Cockpit && V9PilotAvailable() &&
+            (mTransport.GroundLocked() || CanLeavePilot())) return 0.;
         if (!mFlightTake.Connected()) return focused && (GetAsyncKeyState(vk) & 0x8000) ? 1.0 : 0.0;
         if (vk == 'X') return input[FlightTake::Brake] != 0;
         if (vk == VK_UP) return input[FlightTake::Burn] != 0;
@@ -210,12 +212,12 @@ void D3DApp::UpdateShip(float dt) {
         if (vk == mMoveKeys[4]) return std::min(std::max(-input[FlightTake::Roll], 0.0), 1.0);
         return 0.0;
     };
-    const double dx = mRawDx, dy = mRawDy;
-    mRawDx = mRawDy = 0.0;
-    const bool transport=TransportInView();
+    const double dx = passenger ? 0. : mRawDx, dy = passenger ? 0. : mRawDy;
+    if (!passenger) mRawDx = mRawDy = 0.0;
+    const bool transport=TransportInView() || passenger;
     const bool automatic = mComputerPilot.mode != FlightComputer::Mode::Manual;
     const bool mouseLooks = automatic || mLooking || mHeadFree || (transport && mTransport.phase!=TransportEquipment::Phase::Flight);
-    if ((mComputerStarted || automatic) && !mComputerOpen &&
+    if (!passenger && (mComputerStarted || automatic) && !mComputerOpen &&
         ((!mouseLooks && std::abs(dx) + std::abs(dy) > 2) || held(VK_UP) || held(VK_DOWN) || held('X') || held(VK_SHIFT) ||
          held(VK_SPACE) || held(VK_CONTROL) || std::any_of(std::begin(mMoveKeys), std::end(mMoveKeys),
              [&](UINT key) { return held(key) != 0; }))) CancelComputer("manual_control");
@@ -235,8 +237,13 @@ void D3DApp::UpdateShip(float dt) {
         mHeadPitch=mPilotGrip.Pitch(RestingHeadPitch());
     } else if (!mHeadKept && (!mouseLooks || (stationLook && !mHeadFree && !mLooking))) {
         const double back = 1.0 - std::exp(-dt / 0.15);
+        const double rest = RestingHeadPitch();
         mHeadYaw -= mHeadYaw * back;
-        mHeadPitch += (RestingHeadPitch() - mHeadPitch) * back;
+        mHeadPitch += (rest - mHeadPitch) * back;
+        // End the automatic return at subpixel precision. Its exponential
+        // tail otherwise invalidates placement on an already stationary ship.
+        if (std::abs(mHeadYaw) < 1.e-6) mHeadYaw = 0;
+        if (std::abs(mHeadPitch - rest) < 1.e-6) mHeadPitch = rest;
     }
     if (mouseLooks) {
         if (mView == View::Chase) { // all around the ship, from below to above
@@ -275,8 +282,8 @@ void D3DApp::UpdateShip(float dt) {
     // The rates follow the stick and the keys within a tenth of a second.
     const bool guided=transport && mTransport.Guided();
     const double roll = guided ? 0 : held(mMoveKeys[5]) - held(mMoveKeys[4]);
-    const double strafe = mFlightTake.Connected() ? mFlightTake.strafe : held(mMoveKeys[3]) - held(mMoveKeys[2]);
-    const double lift = mFlightTake.Connected() ? mFlightTake.lift :
+    const double strafe = !passenger && mFlightTake.Connected() ? mFlightTake.strafe : held(mMoveKeys[3]) - held(mMoveKeys[2]);
+    const double lift = !passenger && mFlightTake.Connected() ? mFlightTake.lift :
         std::min(std::max(held(mMoveKeys[0]) + held(VK_SPACE) - held(mMoveKeys[1]) - held(VK_CONTROL), -1.0), 1.0);
     TransportEquipment::Helm helm={-mStickY,mStickX,roll};
     if (transport) helm=mTransport.Steer(helm,lift,strafe);
@@ -291,10 +298,14 @@ void D3DApp::UpdateShip(float dt) {
 
     const bool levelHover = transport && mTransport.brakeToHover && Length(mShipVelocity) < 18 &&
         std::abs(mStickY) < .05 && std::abs(roll) < .05;
-    if (guided || levelHover) {
+    const bool manualSettle=transport && !guided && !mComputerServo && mTransport.position[TransportEquipment::Gear]==1
+        && (mTransport.precisionHover || lift<0) && clearance<TransportLanding::FinalHeight
+        && Length(mShipVelocity)<TransportLanding::FinalSpeed && std::abs(roll)<.05 && std::abs(mStickY)<.05;
+    if (guided || levelHover || manualSettle) {
         const Vec3d vertical=SurfaceUp(mShipPos);
         Vec3d targetUp=vertical;
-        if (mTransport.phase==Phase::Approach && clearance<10 && Landable(site)) targetUp=site.normal;
+        if ((mTransport.phase==Phase::Approach || manualSettle) &&
+            clearance<TransportLanding::FinalHeight && Landable(site)) targetUp=site.normal;
         const Vec3d axis=Cross(mShipUp,targetUp);
         const double angle=std::atan2(Length(axis),Dot(mShipUp,targetUp));
         if (angle>1e-7) {
@@ -319,22 +330,33 @@ void D3DApp::UpdateShip(float dt) {
             controls.throttle=controls.lift=controls.strafe=0;
             controls.brake=controls.boost=controls.fullThrust=false;
             controls.landingSite=Landable(site);
-            if (mTransport.phase==Phase::Approach) {
+            if (mTransport.phase==Phase::Approach && mSearchTime==0) {
                 if (mComputerLandingHandoff && !mComputerPilot.route.empty()) {
                     const Vec3d delta=ComputerTarget().point-mShipPos;
                     controls.landingDrift=FlightDynamics::Limited((delta-controls.localUp*Dot(delta,controls.localUp))*.5,12);
                 } else if (!mComputerLandingHandoff) controls.landingDrift=MissionPadDrift(controls.localUp);
             }
-            if (mTransport.phase==Phase::Approach && !controls.landingSite && controls.terrainClearance<12 &&
-                Length(mShipVelocity)<9 && site.sampled) {
+            if (mTransport.phase==Phase::Approach) {
+                // A ledge near a wing may block descent even though all
+                // three pads see dry ground. Search once the sink has stalled.
+                const bool low=clearance<12 && Length(mShipVelocity)<9;
+                const bool stalled=low && controls.landingSite && Length(mShipVelocity)<.14 &&
+                    mTransport.position[TransportEquipment::Gear]==1;
+                mPadStallTime=stalled ? mPadStallTime+dt : 0.;
                 const Vec3d relative=mShipPos-SurfaceCentre(mShipPos);
-                if (mSearchTime==0) mSearchOrigin=relative;
-                mSearchTime+=dt;
-                const double angle=std::sqrt(1+1.3*mSearchTime)-1, radius=2.8*angle;
-                const Vec3d target=mSearchOrigin+(mShipForward*std::cos(angle)+controls.right*std::sin(angle))*radius;
-                const Vec3d offset=target-relative;
-                controls.landingDrift=FlightDynamics::Limited(offset-controls.localUp*Dot(offset,controls.localUp),2);
-                if (mSearchTime>=90) {
+                const bool seek=low && (!controls.landingSite || mPadStallTime>1.5);
+                if (seek && mSearchTime==0) mSearchOrigin=relative;
+                if (seek || mSearchTime>0) mSearchTime+=dt;
+                // Stay clear long enough to leave the obstructed footprint.
+                // After finding a dry site, stop drifting back to the original waypoint.
+                if (seek || (mSearchTime>0 && mSearchTime<3.)) {
+                    controls.landingSite=false;
+                    const double angle=std::sqrt(1+1.3*mSearchTime)-1, radius=2.8*angle;
+                    const Vec3d target=mSearchOrigin+(mShipForward*std::cos(angle)+controls.right*std::sin(angle))*radius;
+                    const Vec3d offset=target-relative;
+                    controls.landingDrift=FlightDynamics::Limited(offset-controls.localUp*Dot(offset,controls.localUp),2);
+                }
+                if (mSearchTime>=TransportLanding::SearchLimit) {
                     mTransport.SetPhase(Phase::Flight);
                     mFlightPilot.holding=true; mFlightPilot.heldNotch=0;
                     TransportNotice(L"Aucun sol praticable proche. Stationnaire, pilotage manuel.");
@@ -359,7 +381,12 @@ void D3DApp::UpdateShip(float dt) {
         FlightFrame::Orthonormalize(controls.forward, controls.up);
         controls.right = Normalize(Cross(controls.up, controls.forward));
     }
-    mFlightLoads = FlightDynamics::Advance(mSettings.Automated() ? 0 : dt, newPos, mShipVelocity,
+    // A cached slide from the gear-wide envelope must not survive the
+    // switch to measured feet. The contact pass still sweeps every move.
+    if (transport && mFlightSlideBody==1 && TransportLanding::Final(site,mShipPos,mShipUp,controls.localUp,
+            Length(mShipVelocity),clearance,mTransport.position[TransportEquipment::Gear]))
+        mFlightSlideNormal={};
+    mFlightLoads = FlightDynamics::Advance(mSettings.Automated() && !SimulatedRoute() ? 0 : dt, newPos, mShipVelocity,
                                            mFlightCues, controls, mFlightPilot, ShipField());
     AdvanceEntryFlow(dt);
     const auto& loads = mFlightLoads;
@@ -381,9 +408,18 @@ void D3DApp::UpdateShip(float dt) {
     // The flight corridor sweeps the hull before this candidate pose is accepted. Keep only the sea floor here.
     const double keel=mShip.HasTransportRig() && TransportClearance()<10000
         ? TransportDepth(mShipForward,mShipUp,SurfaceUp(mShipPos)) : 2.5;
-    const bool resting = mShip.HasTransportRig() && mTransportGroundKnown && Length(mShipVelocity)<6 && TransportClearance()<10;
+    const bool resting = mShip.HasTransportRig() && mTransportGroundKnown &&
+        Length(mShipVelocity)<TransportLanding::FinalSpeed && TransportClearance()<TransportLanding::FinalHeight;
     const double groundFloor = resting ? mTransportGround : (mFlightContactPSO ? 0.0 : mGroundHeight);
     double minRadius = PlanetRadius + groundFloor + keel;
+    if (resting && MoonAt(mShipPos)<0 && TransportLanding::Final(site,mShipPos,mShipUp,controls.localUp,
+            Length(mShipVelocity),clearance,mTransport.position[TransportEquipment::Gear])) {
+        // The leg tips have their own radial stop. The corridor separately
+        // tests the swept belly. Preserve sea and wave clearance at all times.
+        const auto axis=Normalize(newPos);
+        const double gap=PadGap(site,newPos,mShipForward,mShipUp);
+        minRadius=std::max(PlanetRadius+keel,Length(newPos)-gap/Dot(axis,site.normal));
+    }
     if (mOcean && !mWaveReset && mGroundHeight <= 0.0)
         minRadius = std::max(minRadius, PlanetRadius + double(mOcean->SurfaceHeight()) + keel);
     const double newRadius = Length(newPos);
@@ -482,6 +518,7 @@ PlayerBodyFrame D3DApp::PilotFrame() const {
 }
 
 void D3DApp::UpdateShipCamera(float dt) {
+    if (CabinFlight()) return; // the deck animates the eye after the ship has moved
     const double eyeAhead=mShip.Profile().eyeAhead;
     Vec3d look = Rotate(mShipForward, mShipUp, mHeadYaw);
     const Vec3d headRight = Normalize(Cross(mShipUp, look));
@@ -524,7 +561,7 @@ void D3DApp::PlaceShipAtCamera() {
     mTransport = {};
     mTransportExhaust = {};
     mTransportGroundKnown = false;
-    mLandingSite={}; mSearchTime=0; mTransportNoticeUntil=0; mTransportPanelRefresh=-1;
+    mLandingSite={}; mSearchTime=mPadStallTime=0; mTransportNoticeUntil=0; mTransportPanelRefresh=-1;
     mEntryFlowPhase = 0.0;
     mFlightPilot = {};
     mFlightLoads = {};
@@ -565,8 +602,12 @@ void D3DApp::HoldMouse(bool hold) {
 void D3DApp::SetView(View view,bool continuous) {
     ParkRover();
     mTransfer={};
-    if (view == View::Free || view == View::Walk) CancelComputer("left_helm", true);
-    ResetFlightContact();
+    const bool aboard=continuous && mCabin.attached;
+    mCabin.attached=aboard && view==View::Walk;
+    if (!aboard) {
+        if (view == View::Free || view == View::Walk) CancelComputer("left_helm", true);
+        ResetFlightContact();
+    }
     mCameraBody = -1;
     if (view == View::Cockpit && !mShip.Profile().cockpit) view = View::Chase;
     mSeatAvailable=mSeated=false; mSeatBlend=mSeatYaw=0;
@@ -583,8 +624,10 @@ void D3DApp::SetView(View view,bool continuous) {
         mVisorWater = mVisorCondensation = 0;
         mVisorBreathPhase = 0;
         mVisorRainReset = true;
-        mFlightPilot = {};
-        mFlightLoads = {};
+        if (!aboard) {
+            mFlightPilot = {};
+            mFlightLoads = {};
+        }
     }
     if (view != View::Free && view != View::Walk && mView == View::Free) PlaceShipAtCamera(); // the ship comes to the free camera
     const bool boarding=mView==View::Walk && view==View::Cockpit;
@@ -805,7 +848,10 @@ void D3DApp::UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, c
     // The ground's points into that map, through the ship's frame: its shadow on the ground (PixelShader.hlsl).
     XMStoreFloat4x4(&mConstants->shipSunShadow, XMMatrixTranspose(XMMatrixInverse(nullptr, model)
                                                 * XMMatrixTranspose(XMLoadFloat4x4(&ship.shadow[0]))));
-    ship.sun = { sunInShip.x, sunInShip.y, sunInShip.z, 0.0f };
+    const bool recall=V9RecallActive();
+    const float fade=mView==View::Walk && mShip.HasTransportRig()?
+        V9Arrival::Fade(Length(mShipPos-mCamPos),mShip.EnvelopeRadius(),ViewFov()*XM_PI/180.,mClientHeight):0.f;
+    ship.sun = { sunInShip.x, sunInShip.y, sunInShip.z, fade };
     ship.up = { upInShip.x, upInShip.y, upInShip.z, (float)((Length(mShipPos) - PlanetRadius) / 1000.0) };
     const double speed = Length(mShipVelocity);
     ship.air = { float(mFlightCues.equivalentAirspeed), dt, (float)std::fmod(mClock, 3600.0), mSettings.glassTest };
@@ -886,7 +932,7 @@ void D3DApp::UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, c
     ship.equipment = ship.automation = {};
     WriteMissionGlass(ship, shipLeft, shipBack);
     if (mShip.HasTransportRig()) {
-        if (!mCine.empty() || mView == View::Walk || (mView == View::Free && mTransport.GroundLocked()))
+        if (!recall && (!mCine.empty() || (mView == View::Walk && !CabinFlight()) || (mView == View::Free && mTransport.GroundLocked())))
             mTransport.Advance(dt, TransportClearance(), -Dot(mShipVelocity,vertical), speed, mFlightCues.density,
                 mFlightCues.equivalentAirspeed, mFlightCues.dynamicPressurePa, mFlightCues.heat, 0, false);
         const auto& p=mTransport.position;
@@ -898,6 +944,15 @@ void D3DApp::UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, c
         ship.thrust.w = float(mTransportExhaust.side);
         ship.supportExhaust.w = float(1-mTransport.airAuthority);
         ship.airframe.z = float(std::max(0.0, -mTransportExhaust.ahead));
+        if(recall){
+            // The station is empty. Do not reuse the last pilot's RCS keys
+            // or re-entry heating when rendering a remotely flown approach.
+            ship.turn.x=ship.turn.y=ship.thrust.y=0.f;
+            ship.airflow.w=0.f;
+            ship.options.w=NearMoon(mShipPos)?0.f:float(FlightDynamics::DensityAtAltitude(SurfaceAltitude(mShipPos)));
+            ship.air.x=float(speed*std::sqrt(ship.options.w));
+            ship.gauges.w=ship.thrust.x;
+        }
         mShip.SetTransportPose(mTransport);
         static_assert(SHIP_POSE_COUNT>=V9Armrest::Slot);
         if(mTransfer.active && mShip.HasTransportPose(V9Armrest::Slot))

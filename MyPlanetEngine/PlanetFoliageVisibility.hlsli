@@ -1,7 +1,11 @@
 #ifndef PLANET_FOLIAGE_VISIBILITY_HLSLI
 #define PLANET_FOLIAGE_VISIBILITY_HLSLI
-uint PlanetFoliageVisibilityHash(uint seed) {
-    uint h=seed ^ 0x9e3779b9u; h^=h>>16; h*=0x7feb352du; h^=h>>15; h*=0x846ca68bu; h^=h>>16;
-    return h & ((1u<<20)-1u);
+#include "FoliageCatalog.hlsli"
+// The header maps each indirect draw to its first proxy. The remaining
+// words contain one conservative reversed depth per normal queue slot.
+// Zero means occluded. One is the safe fallback at the near plane.
+static const uint PROXY_QUEUE_CAPACITY = 524288u;
+uint ProxyDepthAddress(uint family, uint slot) {
+    return (FOLIAGE_MAX_MODELS + family * PROXY_QUEUE_CAPACITY + slot) * 4u;
 }
 #endif

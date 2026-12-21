@@ -8,11 +8,11 @@
 
 - The pilot can fly to contact or engage automatic landing with L. Automatic guidance brakes, levels the hull and slows its descent as the extended pads approach the ground.
 - At low altitude, manual precision hover holds height when the pilot releases the vertical control. Automatic site search over unsuitable ground ends in a manual hover after 90 seconds.
-- All three deployed feet sample the local terrain. Each must be dry. The support plane accepts slopes up to 12°. A slow contact seats the hull on that plane.
+- All three deployed feet sample the local terrain. Each must be dry. The support plane accepts slopes up to 18°. The hull must clear the terrain. A slow contact seats the hull on that plane.
 - The parked state fixes position and attitude relative to the body during camera motion, stair travel, disembarkation and boarding.
 - Departure completes stair closure before lifting. The shuttle hands back control in a stationary hover.
 - P displays the current phase, controls, throttle setting, main engine output and automatic wing thresholds in all ship views. [Transport controls](lancement.md#transport-shuttle)
-- J releases the pilot into the aisle when the stair is fully open. E operates the cabin door, the passenger seats and the pilot station. [Walking controls and audio](spec-marche-ambiances.md#v9-on-foot)
+- E releases the pilot into the aisle during automatic flight or when the stair is fully open. E operates the cabin door, the passenger seats and the pilot station. [Walking controls and audio](spec-marche-ambiances.md#v9-on-foot)
 - The [pilot armrest](../MyPlanetEngine/V9Armrest.h) lifts around the port hinge during access. VSX slots 95 and 2 share the swing. Only the local shuttle follows the player's transfer.
 
 **Try, in the game (`AGENTS.md`, `lancement.md`):** from the root of the worktree,

@@ -10,6 +10,11 @@
 #include "PortLighting.hlsli"
 #include "RoverPanel.hlsli"
 
+cbuffer CityIllumination : register(b3) {
+    float4 cityBeamExposure;
+    float4 citySkyElevation;
+};
+
 float CityCharShadowVisibility(float3 pos,float3 normal){
     if(charShadowInfo.x<.5)return 1;
     float4 p=mul(float4(pos+normal*.02,1),charSunShadow);p.xyz/=max(p.w,1e-6);
@@ -37,7 +42,7 @@ float CityLine(float q,float width){
 // or changes the sun, the sky, the surroundings or global exposure.
 float CityLampDrive(){
     const float nominal=.265;
-    float level=nominal*Exposure();
+    float level=nominal*cityBeamExposure.w;
     return nominal*rsqrt(1+level*level);
 }
 
@@ -92,12 +97,17 @@ float2 CityGroundMacro(float2 p){
 }
 
 struct Output {float4 radiance:SV_TARGET0;float4 sunPart:SV_TARGET1;};
+#ifdef CITY_SOLID
+[earlydepthstencil]
+#endif
 Output PSMain(CityPixel input){
+#ifndef CITY_SOLID
     uint2 pixel=uint2(input.position.xy);uint hash=pixel.x*0x8da6b343u^pixel.y*0xd8163841u;
     hash^=hash>>16;hash*=0x7feb352du;hash^=hash>>15;hash*=0x846ca68bu;hash^=hash>>16;
     uint flags=(uint)(taa.z+.5);uint phase=(flags&4096u)!=0?((flags>>3)&63u):0;
     const float noise=FoliageSequence(phase,1,hash);
     if(input.detail.z>.5){if(noise<abs(input.detail.y))discard;}else if(noise>=input.detail.y)discard;
+#endif
     const CityMaterial m=cityMaterials[input.material];uint role=(uint)m.properties.w;
     // Model-space gradients stay outside branches: baked rooms filter with them.
     const float3 modelDx=ddx(input.model),modelDy=ddy(input.model);
@@ -317,16 +327,12 @@ Output PSMain(CityPixel input){
         albedo*=lerp(float3(0.76,0.74,0.69),1.0,splash);
         rough=lerp(saturate(rough+0.15),rough,splash);
     }
-    const float altitude=max(camVertical.w,0),mu=dot(up,lightDir.xyz),haze=RegionalGround(PlanetDirection(up));
+    const float mu=citySkyElevation.w;
     // The air is Exolune's, seen from the camera; the ground is the city's own. A bank on a moon is lit from the
     // moon's vertical, which the camera's vertical over Exolune is not. Over Exolune the two agree.
     const float3 vertical=normalize(mul(float4(0,0,1,0),cityModel).xyz);
     const float muGround=dot(vertical,lightDir.xyz);
-    float3 beam=0,sky=0,ground;
-    if(citySun.w<.5){
-        beam=SUN_ILLUMINANCE*SunTransmittance(altitude,mu,haze);
-        sky=SkyIrradiance(altitude,mu,haze);
-    }
+    float3 beam=cityBeamExposure.rgb,sky=citySkyElevation.rgb,ground;
     PortLighting((uint)citySun.w,vertical,n,beam,sky,ground);
     const float nl=saturate(dot(n,lightDir.xyz)),nv=clamp(dot(n,v),.001,1);
     float3 halfv=normalize(lightDir.xyz+v);float nh=saturate(dot(n,halfv)),vh=saturate(dot(v,halfv));
@@ -440,12 +446,12 @@ Output PSMain(CityPixel input){
         const float glint=pow(saturate(dot(reflect(-eye,localNormal),task)),lerp(36,5,rough));
         const float3 spill=float3(.049,.112,.13)*saturate(.25+.75*localNormal.x)/(1+5*dot(panelDelta,panelDelta));
         const float3 white=float3(.129,.142,.149);
-        const float gain=PracticalGain(Exposure());
+        const float gain=PracticalGain(cityBeamExposure.w);
         ambient+=gain*room*(albedo*(spill+white*(.21+.79*saturate(facing)))+white*f0*glint*(1-rough));
         emission*=gain;
     }
     if(citySun.w>.5 && (role==20 || role==22 || (role==6 && !furnished)))
-        emission*=PracticalGain(Exposure());
+        emission*=PracticalGain(cityBeamExposure.w);
     const float3 emLight=EmDynamicLight(input.pos,n,v,albedo,rough,metal);
     Output o;o.radiance=float4(direct+ambient+emission+emLight,length(input.pos)/1000);
     o.sunPart=float4(direct,0);return o;

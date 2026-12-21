@@ -129,8 +129,8 @@ void D3DApp::PlaceMoonCamera(double latitude,double longitude,double pitchDown,d
     ResetFlightContact();
 }
 void D3DApp::MoonFlightContact(const FlightPose& before) {
-    const bool ship=mView!=View::Free && mView!=View::Walk && !(mShip.HasTransportRig() && mTransport.GroundLocked());
-    if(mView==View::Walk || !mCine.empty())return;
+    if((mView==View::Walk && !CabinFlight()) || !mCine.empty())return;
+    const bool ship=mView!=View::Free && !(mShip.HasTransportRig() && mTransport.GroundLocked());
     const Vec3d from=ship?before.ship:before.camera;
     double hull=ship?double(Ship::Radius)+std::hypot(double(mShip.Profile().centreY),double(mShip.Profile().centreZ)):.25;
     unsigned samples=Airless::ContactSamples;

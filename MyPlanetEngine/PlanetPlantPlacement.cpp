@@ -59,8 +59,8 @@ void PlanetPlantPlacement::Scan(ID3D12GraphicsCommandList* list,UINT length) {
     list->SetPipelineState(mAdd.Get());
     list->SetComputeRootUnorderedAccessView(0,mSuperOffsets->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(1,mBlockOffsets->GetGPUVirtualAddress());
     list->SetComputeRoot32BitConstant(3,blocks,0); list->Dispatch((blocks+ScanGroup-1)/ScanGroup,1,1); Barrier(list);
-    list->SetComputeRootUnorderedAccessView(0,mBlockOffsets->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(1,mOffsets->GetGPUVirtualAddress());
-    list->SetComputeRoot32BitConstant(3,length,0); list->Dispatch((length+ScanGroup-1)/ScanGroup,1,1); Barrier(list);
+    // CompactTiles and ScatterPlants add the block prefix only for live
+    // entries. No full-size read/modify/write through the empty tiles.
 }
 
 void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignature* objectRoot,ID3D12CommandSignature* dispatchSignature,
@@ -141,14 +141,14 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     stamp(1);
     Scan(list,tileCount);
     stamp(2);
-    auto bindCompact=[&](UINT length,UINT capacity) {
+    auto bindCompact=[&](UINT length,UINT capacity,ID3D12Resource* auxiliary) {
         list->SetComputeRootSignature(mCompactRoot.Get());
-        ID3D12Resource* resources[8]={mRecords.Get(),mValues.Get(),mOffsets.Get(),mTotals.Get(),mTiles.Get(),mTileDispatch.Get(),counters,mMasks.Get()};
+        ID3D12Resource* resources[8]={mRecords.Get(),mValues.Get(),mOffsets.Get(),mTotals.Get(),mTiles.Get(),mTileDispatch.Get(),counters,auxiliary};
         for(UINT i=0;i<8;++i) list->SetComputeRootUnorderedAccessView(i,resources[i]->GetGPUVirtualAddress());
         const UINT data[2]={length,capacity}; list->SetComputeRoot32BitConstants(8,2,data,0);
     };
-    bindCompact(tileCount,TileCapacity); list->SetPipelineState(mCompact.Get()); list->Dispatch((tileCount+255)/256,1,1); Barrier(list);
-    bindCompact(TileCapacity,SourceCapacity); list->SetPipelineState(mClear.Get()); list->Dispatch((TileCapacity+255)/256,1,1); Barrier(list);
+    bindCompact(tileCount,TileCapacity,mBlockOffsets.Get()); list->SetPipelineState(mCompact.Get()); list->Dispatch((tileCount+255)/256,1,1); Barrier(list);
+    bindCompact(TileCapacity,SourceCapacity,mMasks.Get()); list->SetPipelineState(mClear.Get()); list->Dispatch((TileCapacity+255)/256,1,1); Barrier(list);
     stamp(3);
     const D3D12_RESOURCE_BARRIER beforeHeavy[2]={
         CD3DX12_RESOURCE_BARRIER::Transition(mTiles.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -206,8 +206,8 @@ void PlanetPlantPlacement::Run(ID3D12GraphicsCommandList* list,ID3D12RootSignatu
     list->ResourceBarrier(3,afterHeavy);
     Scan(list,TileCapacity);
     list->SetComputeRootSignature(mCompactRoot.Get());
-    ID3D12Resource* scatterResources[6]={mMasks.Get(),mScratch.Get(),instances,mOffsets.Get(),mTotals.Get(),counters};
-    for (UINT i=0;i<6;++i) list->SetComputeRootUnorderedAccessView(i,scatterResources[i]->GetGPUVirtualAddress());
+    ID3D12Resource* scatterResources[7]={mMasks.Get(),mScratch.Get(),instances,mOffsets.Get(),mTotals.Get(),counters,mBlockOffsets.Get()};
+    for (UINT i=0;i<7;++i) list->SetComputeRootUnorderedAccessView(i,scatterResources[i]->GetGPUVirtualAddress());
     const UINT scatterSettings[2]={ScratchCapacity,SourceCapacity}; list->SetComputeRoot32BitConstants(8,2,scatterSettings,0);
     list->SetPipelineState(mScatter.Get()); list->Dispatch((ScratchCapacity+255)/256,1,1); Barrier(list);
     ++mCacheFrame;

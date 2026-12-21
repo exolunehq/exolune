@@ -10,6 +10,8 @@
 
 ## What it contains
 
+- [Flight computer history](spec-ordinateur-bord-historique.md) records the startup survey and previous approach and pickup rules.
+
 - [Proximity geometry experiments](recherche-geometrie-proximite-historique.md) records the intersections, contact intervals and coastal mesh refinement of the folded bed.
 
 - [Inland water history](spec-eaux-interieures-historique.md) records the river and lake tests of screen-edge extrapolation, shallow foam and stationary shoreline flicker.
@@ -131,4 +133,4 @@
 |  `arbustes-climatiques-historique.md`  | First collection too related, selection of families replaced and development of sub-range GPU; the flight of judgment of then. |
 |  `vegetation-hiz-historique.md`  | The witnesses of the HiZ, historical depth and interlaced modes, removed the 2026-10-30; the interlaced comparison and its flight. |
 |  `optimisation-vegetation-historique.md`  | Compacting and displacement tests of the impostors calculations; limits of measurements on GPU shared; the flight of comparison, removed the 2026-10-30. |
-|  `optimisation-historique.md`  | The initial analysis of each round of `../optimisation.md` : the cost of each part, measured by variants. |
+| [Optimization history](optimisation-historique.md) | Initial shader cost analysis and the [December W2, W3 and W4 flight comparison](optimisation-historique.md#december-flight-rendering-comparison). |

@@ -1,5 +1,5 @@
 #pragma once
-#include "Mission.h"
+#include "FlightComputerGuidance.h"
 #include <deque>
 #include <string>
 #include <vector>
@@ -15,7 +15,8 @@ struct Pilot {
     Mode mode = Mode::Manual;
     std::vector<Waypoint> route;
     size_t leg = 0;
-    bool land = false;
+    bool land = false, unlocked = false;
+    TerrainScan scan,requestedScan;
     double range = 0;
     double heading = 0, height = 0, speed = 0;
     std::string outcome = "idle";
@@ -24,7 +25,9 @@ struct Pilot {
         outcome = result;
         route.clear();
         leg = 0;
-        range = 0;
+        range = heading = height = speed = 0;
+        land = unlocked = false;
+        scan = requestedScan = {};
     }
 };
 
@@ -52,12 +55,6 @@ struct Touchdown {
     long long utc;
 };
 bool RecordTouchdown(const Touchdown& landing, int busyTimeoutMs = 0);
-struct ChartSite {
-    std::string id, kind;
-    double latitude, longitude, ground, seaTemperature, annualRain, relief, slope;
-};
-bool ChartExists(const std::string& chart);
-bool StoreChart(const std::string& chart, const std::vector<ChartSite>& sites);
 std::string Utf8(const std::wstring& value);
 std::wstring Wide(const std::string& value);
 }
