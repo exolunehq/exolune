@@ -1,5 +1,7 @@
 ﻿# Cooked game banks, hosted on Cloudflare R2. Git holds only assets/banques.json: name, destination, file, SHA-256, size.
-#   Download what is missing:  powershell -File tools\banques.ps1
+#   Attach shared banks:       powershell -File tools\banques.ps1
+#   Detach managed links:      powershell -File tools\banques.ps1 -Detacher
+#   Work on a private copy:    powershell -File tools\banques.ps1 -Nom ville -Prive
 #   Stage a bank:             powershell -File tools\banques.ps1 -Publier -Nom ville -Source <bank folder> [-Inclure '*.bin']
 #   Send staged banks to R2:  powershell -File tools\banques.ps1 -Envoyer   (wrangler, signed in to the Cloudflare account)
 param(
@@ -9,6 +11,10 @@ param(
     [string]$Source = '',
     [string[]]$Inclure = @('*'),
     [string]$Depot = $(if ($env:EXOLUNE_BANQUES) { $env:EXOLUNE_BANQUES } else { 'G:\ExoluneAssets\banques' }),
+    [string]$Cache = $(if ($env:EXOLUNE_CACHE_BANQUES) { $env:EXOLUNE_CACHE_BANQUES } else { Join-Path $env:LOCALAPPDATA 'Exolune\Banques' }),
+    [string[]]$Exclure = @(),
+    [switch]$Prive,
+    [switch]$Detacher,
     [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
@@ -18,7 +24,12 @@ $root = Split-Path $PSScriptRoot
 $manifestPath = Join-Path $root 'assets\banques.json'
 $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
 
-function Get-Sha([string]$path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant() }
+function Get-Sha([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
 
 if ($Publier) {
     $bank = $manifest.banques | Where-Object { $_.nom -eq $Nom }
@@ -28,7 +39,7 @@ if ($Publier) {
     # Relative list of the files to ship; cook caches never leave the machine.
     $list = Join-Path $Depot "$Nom.list"
     $files = Get-ChildItem -LiteralPath $src -Recurse -File |
-        Where-Object { $_.FullName -notmatch '\\cook-cache\\' } |
+        Where-Object { $_.FullName -notmatch '\\cook-cache\\' -and $_.Name -notin '.banque.sha256', '.banque.json' } |
         Where-Object { $n = $_.Name; @($Inclure | Where-Object { $n -like $_ }).Count -gt 0 } |
         ForEach-Object { $_.FullName.Substring($src.Length + 1).Replace('\', '/') }
     if (!$files) { throw "Aucun fichier à publier dans $src" }
@@ -72,30 +83,25 @@ if ($Envoyer) {
     return
 }
 
-foreach ($bank in $manifest.banques) {
-    if (!$bank.fichier) { Write-Host "Pas encore publiée : $($bank.nom)"; continue }
-    $dest = Join-Path $root $bank.dest
-    $mark = Join-Path $dest '.banque.sha256'
-    if (!$Force -and (Test-Path -LiteralPath $mark) -and ((Get-Content -Raw -LiteralPath $mark).Trim() -eq $bank.sha256)) { continue }
-    $tmp = Join-Path $Depot $bank.fichier
-    $downloaded = !(Test-Path -LiteralPath $tmp)
-    if ($downloaded) {
-        $tmp = Join-Path ([IO.Path]::GetTempPath()) $bank.fichier
-        Write-Host "$($manifest.url)/$($bank.fichier)  ($([math]::Round($bank.octets / 1MB)) Mo, $($bank.parts) parties)"
-        $out = [IO.File]::Create($tmp)
-        try {
-            for ($i = 0; $i -lt $bank.parts; $i++) {
-                $part = '{0}.{1:D3}' -f $tmp, $i
-                Invoke-WebRequest -Uri ('{0}/{1}.{2:D3}' -f $manifest.url, $bank.fichier, $i) -OutFile $part -UseBasicParsing
-                $bytes = [IO.File]::ReadAllBytes($part); $out.Write($bytes, 0, $bytes.Length); Remove-Item -LiteralPath $part
-            }
-        } finally { $out.Close() }
+$selected = @($manifest.banques | Where-Object { !$Nom -or $_.nom -eq $Nom })
+if (!$selected) { throw "Banque inconnue : $Nom" }
+$selected = @($selected | Where-Object { $_.nom -notin $Exclure })
+if (!$selected) { return }
+. (Join-Path $PSScriptRoot 'cache_banques.ps1')
+if ($Detacher -and ($Force -or $Prive)) { throw '-Detacher ne peut pas être combiné avec -Prive ou -Force.' }
+$Cache = [IO.Path]::GetFullPath($Cache).TrimEnd('\')
+$views = Join-Path $root 'assets\banks'
+foreach ($parent in @((Join-Path $root 'assets'), $views)) {
+    if ([IO.Directory]::Exists($parent) -and ([IO.File]::GetAttributes($parent) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Dossier parent externe protégé : $parent"
     }
-    if ((Get-Sha $tmp) -ne $bank.sha256) { if ($downloaded) { Remove-Item -LiteralPath $tmp }; throw "Hash invalide : $($bank.fichier)" }
-    New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    & tar.exe -xf $tmp -C $dest
-    if ($LASTEXITCODE -ne 0) { throw "Échec de l'extraction : $($bank.fichier)" }
-    if ($downloaded) { Remove-Item -LiteralPath $tmp }
-    Set-Content -LiteralPath $mark -Value $bank.sha256 -Encoding ascii
-    Write-Host "$($bank.nom) -> $($bank.dest)"
 }
+if (!$Detacher) { [void][IO.Directory]::CreateDirectory($Cache) }
+[void][IO.Directory]::CreateDirectory($views)
+$viewLock = Open-BankLock (Join-Path $views '.installation.lock')
+try {
+    foreach ($bank in $selected) {
+        if (!$bank.fichier) { Write-Host "Pas encore publiée : $($bank.nom)"; continue }
+        Install-Bank $bank
+    }
+} finally { $viewLock.Dispose() }

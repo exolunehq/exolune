@@ -57,7 +57,14 @@ try {
 } catch {
     Write-Warning "Scans incomplets. Les matières manquantes seront procédurales. $($_.Exception.Message)"
 }
-try { & (Join-Path $PSScriptRoot 'banques.ps1') } catch { Write-Warning "Banques non téléchargées : $_" }
+# Explicit development banks already take precedence in the engine.
+$overrides = @{ vegetation = $Plantes; ville = $Ville; spatioport = $VilleLune; personnages = $Personnages }
+$skipBanks = @($overrides.Keys | Where-Object { $overrides[$_] })
+try {
+    & (Join-Path $PSScriptRoot 'banques.ps1') -Exclure $skipBanks
+} catch {
+    Write-Warning "Installation des banques incomplète : $_"
+}
 $tests = (Resolve-Path -LiteralPath $Parcours).Path
 $nextTests = if ($ParcoursSuivant) { (Resolve-Path -LiteralPath $ParcoursSuivant).Path }
 

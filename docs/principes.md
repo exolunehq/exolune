@@ -2,6 +2,12 @@
 
 Status: reference, since 2026-10-22. Any fix and any new function complies with it; the specs detail, this file is authoritative.
 
+**Shared game banks**
+
+- Identify a cooked bank by the full SHA-256 of its published archive. Pin each worktree to its own manifest.
+- Share immutable data outside Git worktrees. Never extract into an existing link. Keep editable variants private.
+- Validate a new bank before switching its local path. Keep the previous version accessible to other checkouts.
+
 **Authored gameplay**
 
 - Keep the title outside live play. Start a session through the same world entry path for the menu, saves and review routes.
