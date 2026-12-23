@@ -1,5 +1,0 @@
-# Choose free play, then F1 to F4. The staged scenes never write the mission checkpoint.
-Lia · Bonjour à la maison | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche programme=releve scene=matin | -7 115
-Lia · L’équipe au spatioport | 562.6534 -11.003414208387 63.679051013692 0 45 sol-fixe navette-fixe marche programme=releve scene=quai | -7 115
-Lia · La demande de la botaniste | 20000000 -11.003365 63.679099 80 45 mission=retour_lune v=1200 programme=releve scene=demande | 5.003003 43.681051
-Lia · Le souvenir au hublot | 20000000 -11.003365 63.679099 80 45 mission=retour_lune v=1200 programme=releve scene=souvenir | 5.003003 43.681051

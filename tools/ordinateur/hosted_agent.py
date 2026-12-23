@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from livekit import rtc
 from livekit.agents import (
+    NOT_GIVEN,
     Agent,
     AgentServer,
     AgentSession,
@@ -43,7 +44,7 @@ def chart_keyterms(names, language):
     language = language.split("-")[0].lower()
     prefix = {"fr": "visite", "en": "visit"}.get(language)
     # Names used even on the first flight, before the pilot has saved a place.
-    terms = ["Lia", "Exolune"]
+    terms = ["Exolune"]
     if prefix:
         terms.append(prefix)
     length = sum(map(len, terms))
@@ -62,23 +63,38 @@ def chart_keyterms(names, language):
 
 
 # The personal voice in the authored French lines and in real-time dialogue.
-LIA_VOICE = "qaBJ6hBx6hjpiLFDX16U"  # Aurélie, Lively and Natural
-LIA_MODEL = "eleven_v4_turbo"
+ELEVEN_VOICE = "02DaS408zmMep4JDZM4b"
+ELEVEN_VOICE_NAME = "EXO-Voice 3 FR"
+ELEVEN_MODEL = "eleven_v4_turbo"
 INWORLD_MODEL = "inworld/inworld-tts-2-flash"
+
+
+def eleven_voice_id():
+    return os.getenv("EXOLUNE_VOICE") or ELEVEN_VOICE
+
+
+def speech_attributes(tts):
+    # Report the public preset name only. Custom provider IDs stay on the worker.
+    attrs = {"exolune.tts": tts.model}
+    if tts.model in ("eleven_v4", ELEVEN_MODEL) and eleven_voice_id() == ELEVEN_VOICE:
+        attrs["exolune.voice"] = ELEVEN_VOICE_NAME
+    return attrs
 
 
 def speech_engine():
     """Choose one voice for the whole room. Never forward provider keys to the cockpit."""
     key = (os.getenv("ELEVEN_API_KEY") or os.getenv("ELEVENLABS_API_KEY") or "").strip()
-    model = os.getenv("EXOLUNE_TTS") or (LIA_MODEL if key else INWORLD_MODEL)
-    if model in ("eleven_v4", LIA_MODEL):
+    model = os.getenv("EXOLUNE_TTS") or (ELEVEN_MODEL if key else INWORLD_MODEL)
+    if model in ("eleven_v4", ELEVEN_MODEL):
         if not key:
             raise ValueError("ElevenLabs synthesis requires ELEVEN_API_KEY on the agent")
         from livekit.plugins import elevenlabs
 
+        language = (os.getenv("EXOLUNE_LANGUAGE") or "fr").strip()
         return elevenlabs.TTS(
             model=model,
-            voice_id=os.getenv("EXOLUNE_VOICE") or LIA_VOICE,
+            language=NOT_GIVEN if language.lower() in ("multi", "auto") else language,
+            voice_id=eleven_voice_id(),
             api_key=key,
             voice_settings=elevenlabs.VoiceSettings(stability=0.42, similarity_boost=0.78),
         )
@@ -331,7 +347,7 @@ class DeckSession:
         self.session.input.set_audio_enabled(False)
         await self.room.local_participant.set_attributes({
             AGENT_ATTRIBUTE: VERSION,
-            "exolune.tts": self.session.tts.model,
+            **speech_attributes(self.session.tts),
         })
 
 

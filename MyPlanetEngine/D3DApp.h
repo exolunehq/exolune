@@ -1076,7 +1076,7 @@ protected:
     double mSeatBlend=0,mSeatYaw=0,mSeatPitch=0;
     City* mDoorCity = nullptr;
     UINT mDoorState = UINT(-1);
-    bool mDoorTargetOpen = false, mDoorSliding = false;
+    bool mDoorTargetOpen = false, mDoorSliding = false, mDoorReverse = false;
     Vec3d mDoorWorldPos = {};
     Audio mAudio; // ship, habitat and headset share one listener
     Vec3d mShipPos = {}, mShipForward = {}, mShipUp = {}, mShipVelocity = {}; // planet frame; velocity in m/s

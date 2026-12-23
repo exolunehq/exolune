@@ -5,11 +5,14 @@ python tools/tests/check_furnished_walk.py path/to/bank path/to/collision.json
 import argparse
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "city"))
+from check_batch_walk import capture_authored_walls, pick_instances
 
 
 def compile_probe(folder):
@@ -23,7 +26,7 @@ def compile_probe(folder):
     env = dict(os.environ,
                INCLUDE=os.pathsep.join(map(str, [vc/"include", kit/"ucrt", kit/"shared", kit/"um", kit/"winrt"])),
                LIB=os.pathsep.join(map(str, [vc/"lib/x64", lib/"ucrt/x64", lib/"um/x64"])))
-    city = (root / "City.cpp").read_text(encoding="utf-8-sig")
+    city = capture_authored_walls((root / "City.cpp").read_text(encoding="utf-8-sig"))
     app = (root / "D3DAppCity.cpp").read_text(encoding="utf-8-sig")
     # Reuse the production bank reader and motion methods. Omit render chunks,
     # GPU initialization and unrelated city code in this temporary translation unit.
@@ -93,7 +96,7 @@ std::vector<Vec3d> Route(Vec3d start,double r){
     return pts;
 }
 
-int wmain(int argc,wchar_t** argv) {
+int wmain(int argc,wchar_t** argv) try {
     if(argc!=3)return 2;
     D3DApp app;
     City& city=app.mCity;
@@ -115,14 +118,15 @@ int wmain(int argc,wchar_t** argv) {
     std::vector<City::Placement> houses;
     for(const auto& p:city.mPlacements)if(city.mModels[p.model].name=="shell_house")houses.push_back(p);
     const auto& m=city.mModels[houses.at(0).model];
-    for(auto* mesh : {&m.walkTris,&m.wallTris}){
+    const auto& walls=authoredHouseWalls;
+    for(auto* mesh : {&m.walkTris,&walls}){
         unsigned n; std::cin>>n;
         std::vector<City::Tri> reference(n);
         for(auto& t : reference)for(auto* p:{&t.a,&t.b,&t.c})std::cin>>p->x>>p->y>>p->z;
         if(!std::cin||n!=mesh->size()||memcmp(reference.data(),mesh->data(),n*sizeof(City::Tri)))
             throw std::runtime_error("Collision differs from the native bank");
     }
-    printf("Verified %zu floor and %zu wall triangles.\n",m.walkTris.size(),m.wallTris.size());
+    printf("Verified %zu floor and %zu wall triangles.\n",m.walkTris.size(),walls.size());
     const auto all=city.mPlacements;
     const double radius=city.Radius();
     const Anchor k=AnchorOf(city);
@@ -196,6 +200,9 @@ int wmain(int argc,wchar_t** argv) {
         }
     }
     return ok?0:1;
+} catch(const std::exception& e) {
+    fprintf(stderr,"Walk probe: %s\n",e.what());
+    return 3;
 }
 """
 
@@ -205,14 +212,8 @@ def inputs(data, layout):
         yield str(len(data[key]))
         for tri in data[key]:
             yield " ".join(str(c) for p in tri for c in p)
-    houses = [p for p in layout["instances"] if p["id"] == "shell_house"]
-    for i in (0, 10, len(houses)-1):
-        h = houses[i]
-        p, q, *_ = min(layout["access_lines"], key=lambda a: math.dist(a[0], h["entrance"]))
-        # Begin two metres along each house's own path to the common garden.
-        x, y = [a+(b-a)*2/math.dist(p, q)-d for a, b, d in zip(p, q, h["position"])]
-        c, s = math.cos(h["yaw"]), math.sin(h["yaw"])
-        yield f"{i} {x*c+y*s} {-x*s+y*c}"
+    for i, x, y in pick_instances(layout, "shell_house", [0, 10, -1]):
+        yield f"{i} {x} {y}"
 
 
 if __name__ == "__main__":
@@ -220,10 +221,13 @@ if __name__ == "__main__":
     parser.add_argument("bank", type=Path)
     parser.add_argument("collision", type=Path)
     parser.add_argument("--scratch", type=Path)
+    parser.add_argument("--layout", type=Path, help="Exact layout of the installed scene")
     args = parser.parse_args()
     mesh = args.collision.read_bytes()
     print("Collision SHA-256", hashlib.sha256(mesh).hexdigest(), flush=True)
-    layout = json.loads((args.bank/"layout.json").read_text(encoding="utf-8"))
+    layout = json.loads((args.layout or args.bank/"layout.json").read_text(encoding="utf-8"))
+    if hashlib.sha256((args.bank/"scene.bin").read_bytes()).hexdigest() != layout["scene_sha256"]:
+        raise ValueError("Mismatched placement file. Pass --layout for this scene.bin.")
     terrain = Path(layout["terrain_source"])
     if hashlib.sha256(terrain.read_bytes()).hexdigest() != layout["terrain_sha256"]:
         raise ValueError("Different terrain")
