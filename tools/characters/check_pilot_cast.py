@@ -31,6 +31,13 @@ CHECK = r"""
 Characters::Characters() : mImpl(std::make_unique<Impl>()) {}
 Characters::~Characters() = default;
 
+// Capture placement and motion history without mapping the GPU skinning buffers.
+void Characters::UploadPose(Actor& a, size_t i, bool, FXMMATRIX model, CXMMATRIX viewProj) {
+    XMStoreFloat4x4(&mInstancePtr[i].currModel, XMMatrixTranspose(model));
+    XMStoreFloat4x4(&a.prevClipModel, model * viewProj);
+    a.hasPrev = true;
+}
+
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
@@ -75,8 +82,6 @@ int wmain(int argc, wchar_t** argv) try {
     // Keep the real animation and placement paths. No skin palette is required.
     std::vector<Characters::InstanceGpu> instances(n);
     cast.mInstancePtr = instances.data();
-    Characters::BoneMatrix unused{};
-    cast.mBonesCurrPtr = cast.mBonesPrevPtr = &unused;
     constexpr double dt = 1. / 30.;
     for (int take : {-1, 0, 60}) {
         cast.ResetSequence(id);

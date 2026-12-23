@@ -2,6 +2,11 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-23 · Shared game banks · baseline `piste/banques-partagees-2026-12-23-base`**
+
+- Cache each verified archive once per user and SHA-256. Mount read-only junctions in new worktrees. Keep editable copies separate. See [game banks](lancement.md#game-banks).
+- Check all 352 asset file identities in a second worktree at `faf4294`. Its four junctions reuse 6,755,424,289 bytes of payload. Keep the R2 manifest and runtime paths unchanged.
+
 **2026-12-21 · French copilot · baseline `piste/voix-france-2026-12-21-base`**
 
 - Keep EXO-Voice 3 intact. Save preview 2 of the Eleven Voice Design v4 remix as EXO-Voice 3 FR. Use strength 0.60 for contemporary French as spoken in France.

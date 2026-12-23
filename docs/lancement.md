@@ -109,8 +109,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours to
 
 **Cooked banks are hosted on Cloudflare R2; Git holds only their manifest, `assets/banques.json`.** Each entry gives the file, its SHA-256 and its destination.
 
-- **Download:** `tools/lance.ps1` runs `tools/banques.ps1`, which fetches and verifies every missing bank. Run it directly in a new worktree.
-- The executable finds vegetation, the city, the lunar spaceport and characters under `assets/banks/<name>`. The vegetation catalogue includes 91 habitat roles and 43 distinct models. The launcher accepts explicit banks with `-Plantes`, `-Ville`, `-VilleLune` and `-Personnages`.
+- **First launch.** `tools/lance.ps1` calls `tools/banques.ps1`. Run the latter directly to prepare a new checkout before launching the executable on its own.
+- **Shared storage.** Each archive is verified and extracted once into `%LOCALAPPDATA%\Exolune\Banques\<sha256>`. Use `EXOLUNE_CACHE_BANQUES` for another local NTFS directory outside all worktrees. This directory is separate from the TAR depot (`EXOLUNE_BANQUES`).
+- **Isolation.** Each worktree has its own directory junctions. A manifest update switches only the affected junction after the new version is ready. Concurrent installers share a lock per hash. The launcher checks file sizes on reuse. `-Force` also verifies each shared file by SHA-256. A damaged entry is kept under `.invalid-<id>` after a verified replacement is ready.
+- **Local edits.** Use `tools/banques.ps1 -Nom ville -Prive` to create a writable copy of one bank. Existing local directories with a matching marker remain local. To return to the shared version, use `tools/banques.ps1 -Nom ville -Force`. The previous directory is preserved next to it with a `.local-<id>` suffix. Unmanaged junctions are never replaced.
+- **Retiring a worktree.** Run `tools/banques.ps1 -Detacher` to remove managed junctions only. Shared versions stay available offline. The launcher's next run recreates the links.
+- **Check.** Run `python tools/tests/check_shared_banks.py` for isolated NTFS checks. Use the [four-scene route](../tools/tests/2026-12-23-banques.txt) for an in-game review.
+- The executable finds vegetation, the city, the lunar spaceport and characters under `assets/banks/<name>`. The vegetation catalogue includes 91 habitat roles and 43 distinct models. The launcher skips the corresponding installation when given an explicit `-Plantes`, `-Ville`, `-VilleLune` or `-Personnages` path.
 - **Publish:** `tools/banques.ps1 -Publier -Nom <name> -Source <bank>` archives a bank in `G:\ExoluneAssets\banques` and updates the manifest. `-Envoyer` uploads staged archives in 256 MiB parts with wrangler, signed in to the Cloudflare account. Commit the manifest afterwards.
 - **A local staged archive wins over the network.** The public bucket is `exolune-assets`.
 

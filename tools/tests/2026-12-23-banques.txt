@@ -1,0 +1,5 @@
+# Choose Jeu libre. Check the Earth city, crew, tropical vegetation and Moon 1 from the same installation.
+Maison · Chambre et jardin | 543.7689 -11.0030073023 63.6779718607 16.456 65.542 sol-fixe navette-fixe marche | -7 115
+Quai · Équipe de relève | 562.6534 -11.003414208387 63.679051013692 0 45 sol-fixe navette-fixe marche programme=releve scene=quai | -7 115
+Survol · Végétation du littoral | 190 -1.31257667 -112.44483298 8 120 sol-fixe cockpit v=0 | 6 -105
+Lune · Sortie du terminal | 0.000 -50.25670883 -69.15041409 0.00 0.00 lune1 marche | -59.7664 51.5299
