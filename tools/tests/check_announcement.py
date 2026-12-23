@@ -30,7 +30,7 @@ async def check_bank():
             assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
             assert wav.getframerate() == 24000 and wav.getnframes() > wav.getframerate()
             assert any(wav.readframes(wav.getnframes()))
-    print(f"Lia: {len(lines)} lines, {len(set(lines))} distinct recordings.")
+    print(f"Story voice: {len(lines)} lines, {len(set(lines))} distinct recordings.")
     audio = announcement.french_wav(lines[0])
     speaker = Device(samplerate=48000, channels=2)
     endpoint = {"default_samplerate": speaker.rate, "max_output_channels": speaker.channels}

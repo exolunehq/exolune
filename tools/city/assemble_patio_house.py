@@ -205,7 +205,9 @@ def build_prop_placements(shell_bvh: BVHTree):
     # =====================================================================
     # 3. RIGHT WING — STUDY / ATELIER (1:1 desk, chairs, reading nook!)
     # =====================================================================
-    study_tbl = frame(6.05 * S, -2.55 * S, fl, -86.0)
+    # Keep the near chair out of the sliding opening and the far chair
+    # clear of the bookcase return. All attachments follow the same frame.
+    study_tbl = frame(6.05 * S + .51, -2.55 * S - .357, fl, -86.0)
     place("custom_dining_table", study_tbl(), -86.0, 0.98)
     stbl_z = 0.752 * 0.98
     for dx, dy, yaw in [

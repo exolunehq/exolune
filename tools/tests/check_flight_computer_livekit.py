@@ -136,10 +136,13 @@ async def check(options, directory):
         )
         assert "instruments" in deck.orders and any(k == "answer" for k, _ in events), events
         room, agent = client.room, client.agent
-        model = room.remote_participants[agent].attributes.get("exolune.tts", "")
+        attrs = room.remote_participants[agent].attributes
+        model = attrs.get("exolune.tts", "")
+        if options.expect_voice:
+            assert attrs.get("exolune.voice") == options.expect_voice, attrs.get("exolune.voice")
         if options.expect_tts:
             assert model == options.expect_tts, (model, options.expect_tts)
-        print("Hosted synthesis:", model or "unreported")
+        print("Hosted synthesis:", model or "unreported", attrs.get("exolune.voice", ""))
         voice = VoiceFrames()
         with wave.open(str(options.wav), "rb") as wav:
             assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
@@ -164,6 +167,7 @@ async def check(options, directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", required=True, help="Cockpit token endpoint or linked project's wss address")
+    parser.add_argument("--expect-voice", help="Require this named voice on the connected worker")
     parser.add_argument("--expect-tts", help="Require this synthesis model on the connected worker")
     parser.add_argument("--wav", type=Path, help="Mono 16-bit WAV asking for 27 percent throttle")
     parser.add_argument(

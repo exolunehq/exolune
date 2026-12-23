@@ -95,6 +95,14 @@ int wmain(int argc, wchar_t** argv) {
         };
         // Open infrastructure now has mesh-derived walk surfaces too. Its
         // local top may carry another structure, e.g. a parked shuttle.
+        // A parked craft exposes only a roof contact in City. The occupied
+        // cabin uses OnShuttle inside D3DApp::UpdateCityShelter.
+        if(m.parkedShuttle) {
+            ++structures;
+            const auto roof=at(0,0,m.hi.z+1.68f);
+            if(roof.x>.05f || roof.y>.05f)throw std::runtime_error("Parked roof sounds indoors");
+            continue;
+        }
         if(!m.contacts.empty()) {
             ++structures;
             const auto sky=at(0,0,city.mBoundsHi.z-q.z+2);
@@ -153,10 +161,11 @@ def main():
     # Keep the native readers, placement transform, shelter and door code. Skip GPU and street draws.
     source = (
         PREFIX + "#include <algorithm>\n"
-        + city[city.index("using namespace DirectX;"):city.index("    mRoadVertices.resize(rv);")]
+        + city[city.index("using namespace DirectX;"):city.index("    if(rv&&ri){")]
+        + city[city.index("    mPads.clear()"):city.index("    mCorridorInfo=")]
         + city[city.index("    mBoundsLo={"):city.index("    mCapacity=")]
-        + city[city.index("    mDoorStates.clear();"):city.index("void City::Update(")]
-        + city[city.index("void City::SetDoorOpen("):city.index("void City::SaveStats(")]
+        + city[city.index("    mRoadCells.resize("):city.index("void City::Update(")]
+        + city[city.index("double City::Grade("):city.index("void City::SaveStats(")]
         + CHECK
     )
     with tempfile.TemporaryDirectory() as work:

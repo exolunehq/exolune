@@ -2,12 +2,29 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-21 · French copilot · baseline `piste/voix-france-2026-12-21-base`**
+
+- Keep EXO-Voice 3 intact. Save preview 2 of the Eleven Voice Design v4 remix as EXO-Voice 3 FR. Use strength 0.60 for contemporary French as spoken in France.
+- Record all 13 distinct lines of La relève with that preset in v4. Request French by default on v4 Turbo. Keep the explicit language override.
+- Deploy `GJDWmn2Fpqxo` after `WUXMaGkBAA8T`. Verify the voice and spoken reply on LiveKit. Check the 27 percent throttle order on isolated instruments. Compare the [four local scenes](../tools/tests/2026-12-21-voix.txt) with live speech.
+
+**2026-12-21 · Home access · baseline `piste/maison-sortie-2026-12-21-base`**
+
+- Fit the V10 entrance and stair to the existing city library `7be946a5f61a5ba6147727c36e4614615d25fdfc1928f9dab4d7d4d98a653ea3` at load time. Preserve authored collision checks before fitting. Reserve both approaches at the patio study.
+- Change 18 rises to 20 at 166.75 mm. Add a return, nosing markers and spindle contact. Lift the low roof over the well. Restore exposed floor irradiance from the surrounding UV2 ring. Keep tangential walking speed along walls.
+- Verify 1,000 directional door cases across 137 placements. Walk the bedroom and porch both ways on three plots. Use the [native route](../tools/tests/2026-12-21-maison.txt) to review both sides, the upper room and the patio.
+
+**2026-12-21 · Companion voice · baseline `piste/lia-exo-voice-3-2026-12-21-base`**
+
+- Use the private EXO-Voice 3 preset for all 13 French recordings in La relève and Eleven v4 Turbo for live dialogue. Keep the masculine copilot unnamed. Retain the old deployment switch as an alias.
+- Deploy `WUXMaGkBAA8T` on LiveKit after the short-lived naming trial `XExQnKQaWPCC`. The previous voice revision was `K8jBMwbZY8v7`. Check the reported voice and model, a spoken introduction and a 27 percent throttle command on isolated instruments.
+
 **2026-12-21 · Lia · baseline `piste/lia-v4-2026-12-21-base`**
 
 - Replace French Windows narration in La relève with 13 offline Aurélie clips made with Eleven v4. Two arrival scenes share their line. Keep the existing watch, helmet and vehicle acoustics.
 - Use Eleven v4 Turbo for the same French voice on LiveKit. Set stability to 0.42 and similarity to 0.78. Retain the dialogue model and the flight contract. Add Lia and Exolune to recognition hints.
 - Deploy `K8jBMwbZY8v7` to the shared cockpit. The prior production worker before this work was `xm9mHiXnLYyj`. Use `EXOLUNE_TTS=inworld/inworld-tts-2-flash` to restore Hélène independently.
-- Verify manual speech interruption and recording coverage offline. Test WebRTC audio, recognition, a 27 percent throttle command on test instruments and the native home briefing, deferral and acceptance on an isolated pilot. [Listening route](../tools/tests/2026-12-21-lia.txt)
+- Verify manual speech interruption and recording coverage offline. Test WebRTC audio, recognition, a 27 percent throttle command on test instruments and the native home briefing, deferral and acceptance on an isolated pilot. [Listening route](../tools/tests/2026-12-21-voix.txt)
 
 **2026-12-21 · Game sessions · baseline `piste/accueil-parties-2026-12-21-base`**
 

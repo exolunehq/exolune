@@ -1,4 +1,4 @@
-param([string]$Region = 'eu-central', [string]$Subdomain, [string]$UserProject, [string]$SecretsFile, [string]$Python, [string]$Lk, [switch]$Lia)
+param([string]$Region = 'eu-central', [string]$Subdomain, [string]$UserProject, [string]$SecretsFile, [string]$Python, [string]$Lk, [Alias('Lia')][switch]$ElevenLabsKey)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (!$Lk) {
@@ -11,8 +11,8 @@ if (!$Python) {
 }
 if ($SecretsFile) { $SecretsFile = (Resolve-Path -LiteralPath $SecretsFile).Path }
 $config = Join-Path $root 'livekit.toml'
-if ($Lia -and ($SecretsFile -or !(Test-Path -LiteralPath $config))) {
-    throw 'Use -Lia only with an existing agent and without -SecretsFile.'
+if ($ElevenLabsKey -and ($SecretsFile -or !(Test-Path -LiteralPath $config))) {
+    throw 'Use -ElevenLabsKey only with an existing agent and without -SecretsFile.'
 }
 $voiceFile = $null
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -33,7 +33,7 @@ try {
     $options = @('--yes')
     if ($UserProject) { $options += @('--user-auth', '--project', $UserProject) }
     elseif ($Subdomain) { $options += @('--subdomain', $Subdomain) }
-    if ($Lia) {
+    if ($ElevenLabsKey) {
         # The CLI consumes a dotenv file. Keep this temporary file outside its build context.
         Add-Type -AssemblyName System.Security
         $vault = Join-Path $env:LOCALAPPDATA 'Exolune\credentials\elevenlabs.dpapi'

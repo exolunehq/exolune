@@ -186,7 +186,12 @@ void D3DApp::ConstrainCityWalking(Vec3d& next) {
         next=Normalize(k.up*std::sqrt(radius*radius-x*x-y*y)+k.east*x+k.north*y);
         const Vec3d foot=next*radius-(mWalkPatchCentre-centre);
         mWalker.x=Dot(foot,mWalkPatchX);mWalker.y=Dot(foot,mWalkPatchY);
-        mWalker.vx=mWalker.vy=0;
+        // Keep only velocity along the accepted displacement. Walking
+        // beside a rail must not restart acceleration on every frame.
+        const Vec3d moved=(next-footUp)*radius;
+        const double dx=Dot(moved,mWalkPatchX),dy=Dot(moved,mWalkPatchY),d2=dx*dx+dy*dy;
+        const double scale=d2>1e-12?std::max(0.,(mWalker.vx*dx+mWalker.vy*dy)/d2):0.;
+        mWalker.vx=scale*dx;mWalker.vy=scale*dy;
     }
     // Exact per-step multi-storey floor & stair seating so climbing curved stairs never waits for a walk-patch rebuild.
     double exactZ=mWalker.elevation;
@@ -267,9 +272,11 @@ void D3DApp::UpdateCityDoors(float dt) {
     const Anchor k = AnchorOf(*city);
     if (Dot(Normalize(mCamPos - centre), k.up) < 0.9999) return;
     const double radius = city->Radius();
-    const Vec3d origin = centre + k.up * radius;
-    const Vec3d offset = mCamPos - origin;
-    const XMFLOAT3 camera = { float(Dot(offset, k.east)), float(Dot(offset, k.north)), float(Dot(offset, k.up)) };
+    // Door definitions, floor queries and shelter use height above the
+    // sphere. A tangent-plane height loses reach on outlying streets.
+    const Vec3d up = Normalize(mCamPos - centre);
+    const XMFLOAT3 camera = { float(Dot(up,k.east)*radius), float(Dot(up,k.north)*radius),
+                              float(Length(mCamPos-centre)-radius) };
     const XMFLOAT3 forward = { float(Dot(mCamForward, k.east)), float(Dot(mCamForward, k.north)), float(Dot(mCamForward, k.up)) };
     if(mSeated||mSeatBlend>0)return;
     const City::DoorQuery q = city->FindDoor(camera, forward);
@@ -328,6 +335,7 @@ void D3DApp::UpdateCityDoors(float dt) {
     mDoorState = q.stateIndex;
     mDoorTargetOpen = q.targetOpen;
     mDoorSliding = q.sliding;
+    mDoorReverse = q.reverse;
     const double bend = (double(q.pos.x) * q.pos.x + double(q.pos.y) * q.pos.y) / (2.0 * radius);
     mDoorWorldPos = centre + k.up * (radius + double(q.pos.z) - bend) + k.east * double(q.pos.x) + k.north * double(q.pos.y);
 }
@@ -355,7 +363,7 @@ bool D3DApp::ToggleNearbyDoor() {
         return TogglePadDome(size_t(mDomeConsoleIndex));
     }
     if (!mDoorCity || mDoorState == UINT(-1)) return false;
-    const bool nowOpen = mDoorCity->ToggleDoor(mDoorState);
+    const bool nowOpen = mDoorCity->ToggleDoor(mDoorState,mDoorReverse);
     mDoorTargetOpen = nowOpen;
     if (mAudioReady && !mSettings.Automated()) {
         const double at[] = { mDoorWorldPos.x, mDoorWorldPos.y, mDoorWorldPos.z };

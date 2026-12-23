@@ -2,6 +2,12 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Residential access, 2026-12-21**
+
+- **Manufactured overlay.** [The V10 fitting](../MyPlanetEngine/CityHome.inl) follows the generated shell in local coordinates. It lifts the loft roof, lining and solar skin together over the well. It brings the lower vault below the finish floor. The original ground, terrace, storey and threshold elevations stay fixed.
+- **Walkable geometry.** Twenty oak steps follow the original continuous walking helix. The spindle and upper return use body-height barriers. The moving cedar panel replaces its fixed wall contact. Door queries use radial eye altitude and the full opening.
+- **Furnishings.** A bedside table and lamp move together. The patio study table, seating and tabletop objects share an offset away from the door. Contact volumes follow each assembly.
+
 **Lunar districts, 2026-12-21**
 
 - **Manufactured overlay.** [The route solver](../tools/city/lunar_districts.py) seats existing modules on connected terraces of the Moon 1 field. Earthworks and the local rock mask follow the footprint. The natural elevation function is unchanged.

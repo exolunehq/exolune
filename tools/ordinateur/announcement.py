@@ -10,7 +10,7 @@ from pathlib import Path
 from voice_audio import play_wav
 
 
-BANK = Path(__file__).resolve().parents[2] / "assets" / "lia"
+BANK = Path(__file__).resolve().parents[2] / "assets" / "companion" / "fr"
 
 
 @lru_cache(maxsize=1)

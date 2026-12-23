@@ -117,10 +117,11 @@ public:
         bool found=false,targetOpen=false,sliding=false;
         UINT stateIndex=UINT(-1);
         DirectX::XMFLOAT3 pos{};
+        bool reverse=false;
     };
     void AdvanceDoors(float dt);
     DoorQuery FindDoor(const DirectX::XMFLOAT3& camera,const DirectX::XMFLOAT3& forward) const;
-    bool ToggleDoor(UINT stateIndex);
+    bool ToggleDoor(UINT stateIndex,bool reverse=false);
     void SetDoorOpen(UINT stateIndex,bool open,bool instant=false);
     void SetAllDoorsOpen(bool open,bool instant=false);
     void SaveStats(const std::wstring&) const;
@@ -135,11 +136,16 @@ private:
         UINT leafModel=0,flags=0; // bit 0: 0=hinged, 1=sliding; bit 1: initialOpen; bit 2: slidingLabel
         DirectX::XMFLOAT3 pivot{};
         float closedYaw=0,swingRad=0;
+        bool doubleAction=false;
         DirectX::XMFLOAT3 slide{};
         float ax=0,ay=0,bx=0,by=0,zMin=0,zMax=0,interactRadius=2.5f;
         float skyVis=0.72f,warmLamp=0.28f,ao=0.88f;
     };
-    struct DoorState { float open=0.0f; bool targetOpen=false; };
+    struct DoorState {
+        float open=0.0f;
+        bool targetOpen=false,reverse=false;
+        float Swing(const DoorDef& door) const { return reverse?-door.swingRad:door.swingRad; }
+    };
     struct ContactCell { std::vector<UINT> walk,wall; };
     struct Clip;
     struct Bounds { DirectX::XMFLOAT3 centre,extent; };
@@ -178,6 +184,7 @@ private:
     std::vector<ContactShape> mContactShapes;
     std::vector<Solid> mSolids;
     std::vector<std::vector<UINT>> mSolidCells;
+    void FitHomeJoinery(std::vector<Vertex>&,std::vector<UINT>&,const std::vector<DirectX::XMFLOAT4>&);
     void BuildFurniture(const std::vector<Vertex>&,const std::vector<UINT>&);
     const std::vector<UINT>& FurnitureAt(double x,double y) const;
     double FurnitureDistance(const Solid&,double x,double y,double elevation) const;

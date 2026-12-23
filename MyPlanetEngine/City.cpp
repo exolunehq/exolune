@@ -33,6 +33,7 @@ XMMATRIX City::Shadow() const { return mFrame?XMMatrixTranspose(XMLoadFloat4x4(&
 #include "CityShuttle.inl"
 #include "V9Cabin.h"
 #include "CityPier.inl"
+#include "CityHome.inl"
 
 // The +X docking collar on a pressurised pad is level with the tube floor.
 // Where the tube is absent, connect that exact floor to the pad's graded
@@ -298,6 +299,29 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
     }
     scene.end();
     for(UINT i:mRoadIndices)if(i>=rv)throw std::runtime_error("City street index invalid.");
+    // Optional interactive door definitions (doors.bin, CITYDOR1): hinged & sliding leaves animated per placement.
+    mDoorStates.clear();
+    if(GetFileAttributesW((folder+L"\\doors.bin").c_str())!=INVALID_FILE_ATTRIBUTES){
+        Reader doors(folder+L"\\doors.bin");doors.magic("CITYDOR1");
+        const UINT ver=doors.read<UINT>(),count=doors.read<UINT>();
+        if(ver!=1||count>4096)throw std::runtime_error("Unsupported city doors format.");
+        for(UINT i=0;i<count;++i){
+            const UINT owner=doors.read<UINT>(),leaf=doors.read<UINT>(),flags=doors.read<UINT>();
+            if(owner>=mModels.size()||leaf>=mModels.size())throw std::runtime_error("City door model index invalid.");
+            DoorDef d={};d.leafModel=leaf;d.flags=flags;
+            doors.bytes(&d.pivot,sizeof(XMFLOAT3));
+            d.closedYaw=doors.read<float>();d.swingRad=doors.read<float>();
+            doors.bytes(&d.slide,sizeof(XMFLOAT3));
+            d.ax=doors.read<float>();d.ay=doors.read<float>();d.bx=doors.read<float>();d.by=doors.read<float>();
+            d.zMin=doors.read<float>();d.zMax=doors.read<float>();d.interactRadius=doors.read<float>();
+            d.skyVis=doors.read<float>();d.warmLamp=doors.read<float>();d.ao=doors.read<float>();
+            if(!std::isfinite(d.pivot.x+d.pivot.y+d.pivot.z+d.closedYaw+d.swingRad+d.slide.x+d.slide.y+d.slide.z+d.ax+d.ay+d.bx+d.by+d.zMin+d.zMax+d.interactRadius))
+                throw std::runtime_error("Nonfinite city door record.");
+            mModels[owner].doors.push_back(d);
+        }
+        doors.end();
+    }
+    FitHomeJoinery(vertices,indices,materialData);
     ConnectPadPiers(vertices,indices,joints);
     // A single walk proxy may bridge multiple finishes. Index the upward LOD0
     // faces per model, including ramps, independently of the visible LOD.
@@ -461,6 +485,19 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         cmd->ResourceBarrier(1,&barrier);mUploads.push_back(stage);mBytes+=bytes;return buffer;
     };
     auto flushStage=[&](){if(flushUploads){flushUploads(flushCtx);mUploads.clear();}};
+    ExposedFloor exposed;
+    for(const auto& m:mModels)if(m.name=="shell_house" && !m.doors.empty() && m.doors[0].doubleAction){
+        const auto& l=m.levels.front();
+        for(UINT k=l.first;k<l.first+l.count;k+=3){
+            const auto& a=vertices[indices[k]];const auto& b=vertices[indices[k+1]];const auto& c=vertices[indices[k+2]];
+            if(fabsf(a.p[2]-3.935f)>.001f || fabsf(b.p[2]-a.p[2])>.001f || fabsf(c.p[2]-a.p[2])>.001f)continue;
+            const float layer=materialData[3*UINT(a.material)+2].z;
+            if(layer>.5f && exposed.Locate(a,b,c,.48f,-.45f,.68f)){
+                exposed.layer=UINT(layer+.5f);
+                break;
+            }
+        }
+    }
     mVertices=upload(vertices.data(),vertices.size()*sizeof(Vertex),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     mIndices=upload(indices.data(),indices.size()*4,D3D12_RESOURCE_STATE_INDEX_BUFFER);
     mMaterials=upload(materialData.data(),materialData.size()*16,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -525,7 +562,13 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
                 const size_t rb=size_t(rowBytes[s]),pitch=size_t(fp[s].Footprint.RowPitch);
                 unsigned char* dst=mapped+fp[s].Offset;
                 if(reader){
-                    if(pitch==rb)reader->bytes(dst,rb*rows[s]);
+                    if(target==mTextures[2].Get() && l0+s/mips==exposed.layer && s%mips<3){
+                        // Do the small read/modify/write on cached memory, never on a write-combined upload heap.
+                        std::vector<unsigned char> data(rb*rows[s]);
+                        reader->bytes(data.data(),data.size());
+                        exposed.Fill(data.data(),rows[s]);
+                        for(UINT r=0;r<rows[s];++r)memcpy(dst+r*pitch,data.data()+r*rb,rb);
+                    }else if(pitch==rb)reader->bytes(dst,rb*rows[s]);
                     else for(UINT r=0;r<rows[s];++r)reader->bytes(dst+size_t(r)*pitch,rb);
                 }else{
                     memcpy(dst,fallbackBytes,std::min(rb,fallbackSize));
@@ -653,29 +696,7 @@ void City::Initialize(ID3D12Device* device,ID3D12GraphicsCommandList* cmd,ID3D12
         for(int y=std::max(0,int(floor((ly-mLandGrid.y)/mLandGrid.z)));y<=std::min(int(MaskSide)-1,int(floor((hy-mLandGrid.y)/mLandGrid.z)));++y)
             for(int x=std::max(0,int(floor((lx-mLandGrid.x)/mLandGrid.z)));x<=std::min(int(MaskSide)-1,int(floor((hx-mLandGrid.x)/mLandGrid.z)));++x)grid[y*MaskSide+x].push_back(t);
     }
-    // Optional interactive door definitions (doors.bin, CITYDOR1): hinged & sliding leaves animated per placement.
-    mDoorStates.clear();
-    for(auto& m:mModels)m.doors.clear();
-    for(auto& p:mPlacements){p.firstDoor=0;p.doorCount=0;}
-    if(GetFileAttributesW((folder+L"\\doors.bin").c_str())!=INVALID_FILE_ATTRIBUTES){
-        Reader doors(folder+L"\\doors.bin");doors.magic("CITYDOR1");
-        const UINT ver=doors.read<UINT>(),count=doors.read<UINT>();
-        if(ver!=1||count>4096)throw std::runtime_error("Unsupported city doors format.");
-        for(UINT i=0;i<count;++i){
-            const UINT owner=doors.read<UINT>(),leaf=doors.read<UINT>(),flags=doors.read<UINT>();
-            if(owner>=mModels.size()||leaf>=mModels.size())throw std::runtime_error("City door model index invalid.");
-            DoorDef d={};d.leafModel=leaf;d.flags=flags;
-            doors.bytes(&d.pivot,sizeof(XMFLOAT3));
-            d.closedYaw=doors.read<float>();d.swingRad=doors.read<float>();
-            doors.bytes(&d.slide,sizeof(XMFLOAT3));
-            d.ax=doors.read<float>();d.ay=doors.read<float>();d.bx=doors.read<float>();d.by=doors.read<float>();
-            d.zMin=doors.read<float>();d.zMax=doors.read<float>();d.interactRadius=doors.read<float>();
-            d.skyVis=doors.read<float>();d.warmLamp=doors.read<float>();d.ao=doors.read<float>();
-            if(!std::isfinite(d.pivot.x+d.pivot.y+d.pivot.z+d.closedYaw+d.swingRad+d.slide.x+d.slide.y+d.slide.z+d.ax+d.ay+d.bx+d.by+d.zMin+d.zMax+d.interactRadius))
-                throw std::runtime_error("Nonfinite city door record.");
-            mModels[owner].doors.push_back(d);
-        }
-        doors.end();
+    {
         for(auto& p:mPlacements){
             const auto& ds=mModels[p.model].doors;
             if(ds.empty())continue;
@@ -997,7 +1018,7 @@ void City::Update(FXMMATRIX model,FXMMATRIX viewProj,const XMFLOAT3& camera,cons
         const float ly=d.pivot.y+(sliding?d.slide.y*u:0.0f);
         const float lz=d.pivot.z+(sliding?d.slide.z*u:0.0f);
         wx=q.x+c*lx-sn*ly;wy=q.y+sn*lx+c*ly;wz=q.z+lz;
-        yaw=q.w+d.closedYaw+(sliding?0.0f:d.swingRad*u);
+        yaw=q.w+d.closedYaw+(sliding?0.0f:mDoorStates[p.firstDoor+di].Swing(d)*u);
     };
     UINT at=0;
     for(UINT i=0;i<mModels.size();++i){const auto& m=mModels[i];if(Ground(m.name))continue;
@@ -1677,7 +1698,10 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
         for(int i=2;i<n;++i)d2=std::min(d2,triDist2(px,py,{poly[0],poly[i-1],poly[i]}));
         return d2;
     };
-    auto blocked=[&](double prevX,double prevY,double px,double py){
+    // Project the unspent step onto the actual wall, including curved
+    // guards. An east/north split alone catches on every oblique segment.
+    struct ContactNormal { double x=0,y=0; };
+    auto blocked=[&](double prevX,double prevY,double px,double py,ContactNormal* normal=nullptr){
         constexpr double r=WallRadius,r2=r*r;
         for(UINT index:FurnitureAt(px,py)){
             if(index==seat)continue;
@@ -1711,7 +1735,22 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
                 const int lower=clip(poly,3,temp,z0,true);
                 const int n=clip(temp,lower,poly,z1,false);
                 const double d2=sliceDist2(u,v,poly,n);
-                if(d2<r2&&d2<sliceDist2(fu,fv,poly,n)+1e-6)return true;
+                if(d2<r2&&d2<sliceDist2(fu,fv,poly,n)+1e-6){
+                    if(normal){
+                        double nearest=1e12;
+                        for(int k=0;k<n;++k){
+                            const auto& a=poly[k];const auto& b=poly[(k+1)%n];
+                            const double ex=b.x-a.x,ey=b.y-a.y,len2=ex*ex+ey*ey;
+                            const double t=len2>1e-12?std::min(1.,std::max(0.,((fu-a.x)*ex+(fv-a.y)*ey)/len2)):0.;
+                            const double dx=fu-a.x-t*ex,dy=fv-a.y-t*ey;
+                            const double d=dx*dx+dy*dy;
+                            if(d>=nearest || d<1e-12)continue;
+                            nearest=d;
+                            *normal={h.c*dx-h.s*dy,h.s*dx+h.c*dy};
+                        }
+                    }
+                    return true;
+                }
             }
             for(UINT di=0;di<h.doorCount;++di){
                 const auto& d=m.doors[di];
@@ -1723,7 +1762,8 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
                     bx+=double(d.slide.x)*s;by+=double(d.slide.y)*s;
                 } else {
                     // Follow the rendered leaf about its hinge throughout the swing.
-                    const double cs=cos(d.swingRad*s),sn=sin(d.swingRad*s);
+                    const float angle=mDoorStates[h.firstDoor+di].Swing(d)*s;
+                    const double cs=cos(angle),sn=sin(angle);
                     auto turn=[&](double& a,double& b){
                         const double dx=a-d.pivot.x,dy=b-d.pivot.y;
                         a=d.pivot.x+cs*dx-sn*dy;b=d.pivot.y+sn*dx+cs*dy;
@@ -1739,8 +1779,19 @@ bool City::ResolveMovement(double fromX,double fromY,double& x,double& y,double 
     const double dx=x-fromX,dy=y-fromY;const int steps=std::min(256,std::max(1,int(ceil(std::hypot(dx,dy)/.12))));
     double px=fromX,py=fromY;bool hit=false;
     for(int k=0;k<steps;++k){const double nx=px+dx/steps,ny=py+dy/steps;
-        if(!blocked(px,py,nx,ny)){px=nx;py=ny;continue;}
-        hit=true;if(!blocked(px,py,nx,py))px=nx;if(!blocked(px,py,px,ny))py=ny;
+        ContactNormal normal;
+        if(!blocked(px,py,nx,ny,&normal)){px=nx;py=ny;continue;}
+        hit=true;
+        const double len2=normal.x*normal.x+normal.y*normal.y;
+        if(len2>1e-12){
+            const double amount=((nx-px)*normal.x+(ny-py)*normal.y)/len2;
+            if(amount<0){
+                const double sx=nx-amount*normal.x,sy=ny-amount*normal.y;
+                if(!blocked(px,py,sx,sy)){px=sx;py=sy;continue;}
+            }
+        }
+        if(!blocked(px,py,nx,py))px=nx;
+        if(!blocked(px,py,px,ny))py=ny;
     }
     x=px;y=py;return hit;
 }
@@ -1769,28 +1820,44 @@ City::DoorQuery City::FindDoor(const XMFLOAT3& camera,const XMFLOAT3& forward) c
         const float c=cosf(q.w),sn=sinf(q.w);
         for(UINT di=0;di<p.doorCount;++di){
             const auto& d=m.doors[di];
-            const float mx=0.5f*(d.ax+d.bx),my=0.5f*(d.ay+d.by),mz=d.zMin+1.15f;
-            const float wx=q.x+c*mx-sn*my,wy=q.y+sn*mx+c*my,wz=q.z+mz;
+            // Test the whole opening from either side. At arm's length
+            // the pull can be well outside a narrow cone to the midpoint.
+            const float wz=q.z+d.zMin+1.15f;
             if(std::abs(wz-camera.z)>1.45f)continue;
+            const float ax=q.x+c*d.ax-sn*d.ay,ay=q.y+sn*d.ax+c*d.ay;
+            const float dx=c*(d.bx-d.ax)-sn*(d.by-d.ay);
+            const float dy=sn*(d.bx-d.ax)+c*(d.by-d.ay);
+            const float along=((camera.x-ax)*dx+(camera.y-ay)*dy)/std::max(.0001f,dx*dx+dy*dy);
+            const float t=std::min(1.f,std::max(0.f,along));
+            const float wx=ax+t*dx,wy=ay+t*dy;
             const float dist=std::hypot(wx-camera.x,wy-camera.y);
             if(dist>d.interactRadius)continue;
-            const float dot=(fLen>1e-4f&&dist>1e-3f)?((wx-camera.x)*forward.x+(wy-camera.y)*forward.y)/(dist*fLen):1.0f;
-            if(dist>1.35f&&dot<0.30f)continue;
-            const float score=dist-0.65f*std::max(0.0f,dot);
+            auto facing=[&](float x,float y){
+                const float len=fLen*std::hypot(x,y);
+                return len>.0001f?(x*forward.x+y*forward.y)/len:1.f;
+            };
+            const float dot=std::max(facing(wx-camera.x,wy-camera.y),
+                                     facing(ax+.5f*dx-camera.x,ay+.5f*dy-camera.y));
+            if(dist>1.35f&&dot<.30f)continue;
+            const float score=dist-.65f*std::max(0.f,dot);
             if(score<bestScore){
                 bestScore=score;
                 const UINT idx=p.firstDoor+di;
-                best={true,mDoorStates[idx].targetOpen,(d.flags&5u)!=0u,idx,{wx,wy,wz}};
+                const bool reverse=d.doubleAction && dy*(camera.x-ax)>dx*(camera.y-ay);
+                best={true,mDoorStates[idx].targetOpen,(d.flags&5u)!=0u,idx,{wx,wy,wz},reverse};
             }
         }
     }
     return best;
 }
 
-bool City::ToggleDoor(UINT stateIndex){
+bool City::ToggleDoor(UINT stateIndex,bool reverse){
     if(stateIndex>=mDoorStates.size())return false;
-    mDoorStates[stateIndex].targetOpen=!mDoorStates[stateIndex].targetOpen;
-    return mDoorStates[stateIndex].targetOpen;
+    auto& st=mDoorStates[stateIndex];
+    // Turning around or interrupting a swing must never flip a moving leaf.
+    if(!st.targetOpen && st.open==0)st.reverse=reverse;
+    st.targetOpen=!st.targetOpen;
+    return st.targetOpen;
 }
 
 void City::SetDoorOpen(UINT stateIndex,bool open,bool instant){
@@ -2117,7 +2184,8 @@ bool City::Raycast(const XMFLOAT3& origin, const XMFLOAT3& rawDir, float maxDist
                 ax += double(d.slide.x) * u; ay += double(d.slide.y) * u;
                 bx += double(d.slide.x) * u; by += double(d.slide.y) * u;
             } else {
-                const double cs = std::cos(double(d.swingRad) * u), sn = std::sin(double(d.swingRad) * u);
+                const double angle = mDoorStates[p.firstDoor + di].Swing(d) * u;
+                const double cs = std::cos(angle), sn = std::sin(angle);
                 auto turn = [&](double& px, double& py) {
                     const double lx = px - d.pivot.x, ly = py - d.pivot.y;
                     px = d.pivot.x + cs * lx - sn * ly;

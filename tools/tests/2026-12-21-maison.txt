@@ -1,0 +1,13 @@
+# Choose Jeu libre. F1 starts upstairs. E operates the door on either side. F12 is a staged briefing.
+Chambre vers la descente | 543.7689 -11.0030073023 63.6779718607 16.456 65.542 sol-fixe navette-fixe marche | -7 115
+Palier haut | 543.7689 -11.0029988391 63.6779877688 53.928 95.834 sol-fixe navette-fixe marche | -7 115
+Depuis le séjour | 540.4339 -11.0029805379 63.6779781024 -7.677 120.530 sol-fixe navette-fixe marche | -7 115
+Sortie côté salon | 540.4339 -11.0030136185 63.6779973387 18.158 -95.613 sol-fixe navette-fixe marche | -7 115
+Entrée côté porche | 540.4339 -11.0030178267 63.6779630240 14.129 81.824 sol-fixe navette-fixe marche | -7 115
+Chambre vue du palier | 543.7689 -11.0029908786 63.6779843782 10.553 -173.101 sol-fixe navette-fixe marche | -7 115
+Autre maison · porche | 411.3058 -10.9963978855 63.6777839091 14.129 -50.175 sol-fixe navette-fixe marche | -7 115
+Étage · coin lecture | 543.7689 -11.0030369168 63.6779708421 14.036 32.023 sol-fixe navette-fixe marche | -7 115
+Autre maison · chambre | 414.6408 -10.9963984811 63.6777700288 16.456 -66.456 sol-fixe navette-fixe marche | -7 115
+Patio · bureau et baie | 423.6682 -11.0025740279 63.6927649442 22.910 152.307 sol-fixe navette-fixe marche | -7 115
+Depuis le jardin | 541.4339 -11.0029985792 63.6778391586 -0.000 89.417 sol-fixe navette-fixe | -7 115
+Voix · Bonjour à la maison | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche programme=releve scene=matin | -7 115

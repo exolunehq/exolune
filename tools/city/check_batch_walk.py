@@ -70,9 +70,23 @@ def compile_cpu_probe(folder: Path, source: str) -> Path:
     return folder / "probe.exe"
 
 
+def capture_authored_walls(city: str) -> str:
+    """Compare the source wall records before fitting. Walk the final moving geometry."""
+    marker = "    FitHomeJoinery(vertices,indices,materialData);"
+    if marker not in city:
+        raise ValueError("Missing city joinery pass")
+    return city.replace("using namespace DirectX;", """
+        using namespace DirectX;
+        static std::vector<City::Tri> authoredHouseWalls;
+    """, 1).replace(marker, """
+        for (const auto& model:mModels)
+            if (model.name=="shell_house") authoredHouseWalls=model.wallTris;
+    """ + marker, 1)
+
+
 def compile_probe(folder: Path) -> Path:
     src_root = ROOT / "MyPlanetEngine"
-    city = (src_root / "City.cpp").read_text(encoding="utf-8-sig")
+    city = capture_authored_walls((src_root / "City.cpp").read_text(encoding="utf-8-sig"))
     app = (src_root / "D3DAppCity.cpp").read_text(encoding="utf-8-sig")
     source = (
         PREFIX
@@ -195,7 +209,8 @@ int wmain(int argc, wchar_t** argv) {
         const auto& m = city.mModels[houses.at(0).model];
         if (site && (m.walkTris.empty() || m.wallTris.empty()))
             throw std::runtime_error("No native support or barriers for " + model_name);
-        if (!site) for (auto* mesh : {&m.walkTris, &m.wallTris}) {
+        const auto& walls = model_name=="shell_house" ? authoredHouseWalls : m.wallTris;
+        if (!site) for (auto* mesh : {&m.walkTris, &walls}) {
             unsigned n;
             std::cin >> n;
             std::vector<City::Tri> reference(n);
@@ -297,14 +312,24 @@ int wmain(int argc, wchar_t** argv) {
                 const auto q = city.FindDoor(cam, fwd);
                 bool toggled_open = false, open_clear = false;
                 if (q.found) {
-                    toggled_open = city.ToggleDoor(q.stateIndex);
+                    toggled_open = city.ToggleDoor(q.stateIndex, q.reverse);
                     for (int s = 0; s < 60; ++s) city.AdvanceDoors(1.0f / 60.0f);
                     open_clear = !blocked(dc.from, dc.to);
                 }
-                if (!closed_hit || !q.found || !toggled_open || !open_clear) {
-                    printf("DOOR_FAIL %s %d %s closed_hit=%d found=%d toggled=%d open_clear=%d\n",
+                bool reclosed = false;
+                if (open_clear) {
+                    const DirectX::XMFLOAT3 other = {float(t.x), float(t.y), float(t.z + Walker::Eye)};
+                    const auto back = city.FindDoor(other, {-fwd.x, -fwd.y, 0});
+                    if (back.found && back.stateIndex == q.stateIndex) {
+                        city.ToggleDoor(back.stateIndex, back.reverse);
+                        for (int s = 0; s < 60; ++s) city.AdvanceDoors(1.0f / 60.0f);
+                        reclosed = blocked(dc.to, dc.from);
+                    }
+                }
+                if (!closed_hit || !q.found || !toggled_open || !open_clear || !reclosed) {
+                    printf("DOOR_FAIL %s %d %s closed_hit=%d found=%d toggled=%d open_clear=%d reclosed=%d\n",
                            model_name.c_str(), inst.id, dc.name.c_str(),
-                           int(closed_hit), int(q.found), int(toggled_open), int(open_clear));
+                           int(closed_hit), int(q.found), int(toggled_open), int(open_clear), int(reclosed));
                     doors_ok = false;
                     model_ok = false;
                 }

@@ -369,7 +369,9 @@
 
 **Walkable interiors**
 
-- The [furnished route](../tools/city/README.md#furnished-house) requires an actual hollow draft derivative, fitted openings, explicit floor and wall triangles and a hashed furniture layout. The exterior room approximation remains available to other sources.
+- [Check residential access](../tools/city/check_home_access.py) against the shipping bank. It reads placement order from the binary scene. It opens, crosses and closes each door in both directions. Three separate plots exercise the stairs, landing guard, spindle, porch and bedroom.
+- [The native fitting](../MyPlanetEngine/CityHome.inl) separates the generated V10 cedar panel, pulls, diffuser and inlays at all five levels before uploading the mesh. It applies only to the fitted V10 profile without authored door records. An authored door stream takes precedence. The shared generated parent is `282e4439cf66a3c1664cbe07861553d67ca75e18efcd21951c70529b668832cd`. The fitted master is `505247e3f2c84882549c35df52a7ec64c970f675b20bd9d882f6fb6890382e8c`. Source contacts are `a9eb8fcf7fd5cf472d72f62f9622f26dafefc30a739969ad265f3424942c6296`.
+- [The furnished route](../tools/city/README.md#furnished-house) requires an actual hollow draft derivative, fitted openings, explicit floor and wall triangles and a hashed furniture layout. The exterior room approximation remains available to other sources.
 - Keep the support datum, walkable threshold and open terrace connected. A fixed door remains a wall. Test closed glass, stair guards and kitchen fittings as barriers.
 - Resolve each foot position against reachable floors at the current height. A coarse terrain patch crossing a stair opening cannot choose the storey.
 - The building has five visual levels. Its instanced furniture has three. Enforce the 12,000 triangle furniture ceiling even when a prop is referenced only inside another model.
@@ -573,7 +575,7 @@
 - Group shadow casters by model, cull outside the local volume, and omit small distant casters.
 - Split manufactured ground into 64 m chunks for frustum culling; walking still uses the full exact surface.
 - Architecture shadows currently use geometry level 2.
-- Optional `doors.bin` (`CITYDOR1`) defines per-model hinged and sliding leaves stored as separate models in `library.bin`; `City` tracks per-placement open state, animates leaves smoothly in opaque, glass and shadow passes, updates dynamic wall barriers in `City::ResolveMovement`, and exposes `E` interaction with an on-screen Walk prompt and spatialized latch/glide audio.
+- Optional `doors.bin` (`CITYDOR1`) defines per-model hinged and sliding leaves stored as separate models in `library.bin`; `City` tracks per-placement open state, animates leaves smoothly in opaque, glass and shadow passes, updates dynamic wall barriers in `City::ResolveMovement`, and exposes `E` interaction from both sides with spatialized latch and glide audio.
 - Optional resources are initialized even when the district starts outside the visible range.
 - The coarsest mesh is the distant representation in this version.
 - City impostors, hierarchical proxies, multiple resident districts and planet-wide streaming are not implemented.
