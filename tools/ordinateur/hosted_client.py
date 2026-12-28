@@ -13,15 +13,17 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 import sounddevice as sd
-from agents.tool_context import ToolContext
 from cloud import RoomProfile
 from livekit import rtc
 from voice_audio import Listener, VoiceOutput
-from pilot import TOOLS, Cockpit, conversation_input
+from cockpit import Cockpit
+from pilot import CATALOG, conversation_input
 from room_protocol import (
     AGENT_ATTRIBUTE,
     AGENT_NAME,
+    CALL_TOOL,
     CONTROL,
+    LIST_TOOLS,
     REPLY,
     RESULT,
     TOOL,
@@ -169,7 +171,6 @@ class HostedClient:
         self.done = None
         self.tasks = set()
         self.tool_tasks = set()
-        self.tools = {tool.name: tool for tool in TOOLS}
 
     def spawn(self, coro):
         task = asyncio.create_task(coro)
@@ -282,7 +283,7 @@ class HostedClient:
                 history.pop(0)
                 while history and history[0]["role"] != "user":
                     history.pop(0)
-            if await self.rpc("hello", history=history) != VERSION:
+            if await self.rpc("hello", history=history, discover_tools=True) != VERSION:
                 raise ValueError("Le serveur n’a pas reconnu le protocole du cockpit.")
         except BaseException:
             await self.close()
@@ -305,29 +306,38 @@ class HostedClient:
             self.fail()
 
     async def use_tool(self, invocation):
-        if not self.turn or invocation.caller_identity != self.agent:
+        if not self.agent or invocation.caller_identity != self.agent:
             return "refused"
         request = json.loads(invocation.payload)
-        if request.get("turn") != self.turn or request.get("name") not in self.tools:
-            return "refused"
-        name, request_id = request["name"], request["id"]
-        args = encode(request["args"])
-        context = ToolContext(
-            context=Cockpit(self.link, self.book, self.epoch, self.heard or request.get("heard", "")),
-            tool_name=name,
-            tool_call_id=request_id,
-            tool_arguments=args,
-        )
-        task = asyncio.create_task(self.tools[name].on_invoke_tool(context, args))
-        self.tool_tasks.add(task)
-        try:
-            result = await task
-        except asyncio.CancelledError:
-            return "refused"
-        finally:
-            self.tool_tasks.discard(task)
-        if request["turn"] != self.turn:
-            return "refused"
+        request_id = request["id"]
+        method = request.get("method")
+        if method == LIST_TOOLS:
+            result = CATALOG.list_tools().model_dump(mode="json", by_alias=True, exclude_none=True)
+        else:
+            if not self.turn or request.get("turn") != self.turn:
+                return "refused"
+            # During a rollout an existing room can still use the previous envelope.
+            if method == CALL_TOOL:
+                params = request["params"]
+            elif method is None:
+                params = {"name": request["name"], "arguments": request["args"]}
+            else:
+                return "refused"
+            if params.get("name") not in CATALOG.by_name:
+                return "refused"
+            cockpit = Cockpit(self.link, self.book, self.epoch)
+            task = asyncio.create_task(CATALOG.call_tool(cockpit, request_id, params))
+            self.tool_tasks.add(task)
+            try:
+                reply = await task
+            except (asyncio.CancelledError, ValueError):
+                return "refused"
+            finally:
+                self.tool_tasks.discard(task)
+            if request["turn"] != self.turn:
+                return "refused"
+            result = (reply.model_dump(mode="json", by_alias=True, exclude_none=True)
+                      if method == CALL_TOOL else reply.content[0].text)
         await self.room.local_participant.send_text(
             encode(result),
             topic=RESULT,
@@ -412,14 +422,15 @@ class HostedClient:
         self.done = asyncio.get_running_loop().create_future()
         accepted = acknowledged = interrupted = False
         try:
+            programme = await asyncio.to_thread(Cockpit(self.link, self.book, epoch).programme_context)
             if voice:
                 if voice.discarded:
                     return
                 await self.publish_microphone()
                 names = await asyncio.to_thread(self.chart_names)
-                ack = await self.rpc("voice", turn=turn, places=names)
+                ack = await self.rpc("voice", turn=turn, places=names, programme=programme)
             else:
-                ack = await self.rpc("text", turn=turn, text=text)
+                ack = await self.rpc("text", turn=turn, text=text, programme=programme)
             if ack != "ok":
                 raise ValueError("L’agent n’a pas accepté ce tour. Réessayez.")
             accepted = True

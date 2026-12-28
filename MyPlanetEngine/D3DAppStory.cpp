@@ -162,13 +162,8 @@ void D3DApp::ProgrammeButton(size_t index){
     if(!mStory.Active() || mComputerRecording)return;
     const auto& choices=mStory.Current().choices;
     if(!choices.empty()){
-        if(index>=choices.size())return;
-        if(mStory.Decide(mStory.script.id,mStory.revision,choices[index].id)){
-            ++mComputerEpoch;
-            if(mComputerLink.Running())mComputerInbox.push_back("silence");
-            ComputerLine(L"Pilote",Wide(choices[index].label));
-            ProgrammeEntered(true);
-        }
+        // A suggested reply enters the same conversation as free text.
+        if(index<choices.size())SendComputerTurn(Wide(choices[index].label));
     }else if(index==0){
         ComputerLine(Wide(mStory.script.title),Wide(ProgrammeObjective()));
     }else if(index==1 && ProgrammeAutopilotAvailable()){

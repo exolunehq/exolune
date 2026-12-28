@@ -17,6 +17,25 @@ int main() {
     }
     int failed=0, count=0;
     for(int hz:{30,60,120}) {
+        Fleet fleet;
+        RoverDynamics a,b;
+        a.Reset(0.,0.,0.,flat);
+        b.Reset(0.,30.,0.,flat);
+        b.scout=true;
+        fleet.orders[0].Drive(0,a,true,{.6,0.,false},2.);
+        fleet.orders[1].Begin(Task::Navigate,1,b,45.,30.,4.,true);
+        if(!fleet.Uncrewed(0) || !fleet.Uncrewed(1) || fleet.Pickup())return 4;
+        for(int tick=0;tick<60*hz;++tick){
+            for(size_t i=0;i<2;++i){
+                auto& r=i?b:a;
+                auto& g=fleet.orders[i];
+                if(g.Active())r.Step(1./hz,g.Advance(1./hz,r,100.),1.62,flat,[](const RoverDynamics&){return false;});
+            }
+        }
+        if(a.x<=.5 || !a.CanExit() || !b.CanExit() || b.x<41. || fleet.Find(0)->Active() || fleet.Find(1)->Active())
+            return 5;
+        fleet.orders[0].Drive(0,a,true,{1.,0.,false},1.);
+        if(!fleet.orders[0].Advance(1./hz,a,6.).brake)return 6;
         auto check=[&](Task task,double x,double y,bool wall=false) {
             RoverDynamics r;
             r.Reset(0.,0.,0.,flat);

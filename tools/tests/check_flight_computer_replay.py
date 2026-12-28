@@ -84,7 +84,9 @@ async def replay_worker(window, ticket, *options):
     forward = console.hosted.use_tool
 
     async def record_tool(invocation):
-        book.log("test_tool", json.loads(invocation.payload)["name"])
+        envelope = json.loads(invocation.payload)
+        params = envelope.get("params", envelope)
+        book.log("test_tool", params.get("name") or envelope["method"])
         return await forward(invocation)
 
     console.hosted.use_tool = record_tool

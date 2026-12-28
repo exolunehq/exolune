@@ -5,18 +5,7 @@ import json
 import re
 import sqlite3
 import time
-import unicodedata
 from contextlib import contextmanager
-
-
-def quoted_by_pilot(quote, utterance):
-    """Compare complete words, independent of punctuation and recognition accents."""
-    def words(text):
-        folded = unicodedata.normalize("NFKD", text.casefold())
-        return re.findall(r"\w+", "".join(ch for ch in folded if not unicodedata.combining(ch)))
-
-    supplied, heard = words(quote), words(utterance)
-    return bool(supplied) and any(heard[i:i+len(supplied)] == supplied for i in range(len(heard)))
 
 
 class Logbook:
@@ -97,7 +86,7 @@ class Logbook:
             )
             return {"name": name, "created": bool(cursor.rowcount)}
 
-    def mark(self, state, name, pilot_text, use_pending=False):
+    def mark(self, state, name, use_pending=False):
         """A naming turn fixes the original observer position, even in flight."""
         now = time.monotonic()
         if use_pending:
@@ -106,8 +95,7 @@ class Logbook:
                 raise ValueError("Aucun point en attente de nom sur cette planète.")
             state = pending[1]
 
-        # A model-generated name must never reach the pilot's list.
-        if not quoted_by_pilot(name, pilot_text):
+        if not name.strip():
             self.pending_place = (now + 180., dict(state))
             return {"created": False, "needs_name": True, "question": "Quel nom veux-tu donner à cet endroit ?"}
         result = self.bookmark(name, state)

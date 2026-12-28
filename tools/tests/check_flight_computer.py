@@ -273,8 +273,7 @@ class Flight:
     def tool(self, tool_name, **args):
         self.server.command = tool_name, args
         count = self.answered()
-        quote = args.get("name", "") if tool_name == "save_place" else args.get("lift_limit_quote")
-        self.type_order(f"Check {tool_name} {count} " + (quote or ""))
+        self.type_order(f"Check {tool_name} {count}")
         if self.server.delayed:
             assert self.server.requested.wait(10)
             self.key(0x2E)

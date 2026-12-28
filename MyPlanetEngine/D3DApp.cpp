@@ -3668,7 +3668,7 @@ void D3DApp::Draw() {
     const bool surfaceDetailed=earthDetailed || (airless && CelestialRect(mMoonCentre,bodyRadius+heightEnvelope,bodyBounds));
     const bool surveyPickup=mView==View::Walk && !CabinFlight() && mShip.Ready() && mShip.HasTransportRig();
     const bool readBoulders = surfaceDetailed && (surveyPickup ||
-        (airless && mActiveMoon==int(MoonCityBody) && (Driving() || mSurfacePilot.Uncrewed())));
+        (airless && mActiveMoon==int(MoonCityBody) && (Driving() || mSurfaceFleet.Uncrewed())));
 #if TERRAIN_FOLD_REVIEW
     const auto smooth=[](double a,double b,double v) {
         const double t=std::max(0.0,std::min(1.0,(v-a)/(b-a))); return t*t*(3-2*t);

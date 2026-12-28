@@ -853,7 +853,8 @@ protected:
     ComputerSurface::Station mComputerStation=ComputerSurface::Station::Outside;
     bool mComputerInShip=false;
     void FinishRecording(bool submit);
-    ComputerSurface::Guidance mSurfacePilot;
+    ComputerSurface::Fleet mSurfaceFleet;
+    std::string ComputerFleet() const;
     double mComputerNoticeUntil=0;
     std::wstring mComputerNotice;
     void NotifyComputer(const std::wstring& line);
@@ -872,6 +873,7 @@ protected:
     bool mComputerAmbient=false;
     bool ComputerInput(UINT msg, WPARAM key, LPARAM flags);
     void ComputerLine(const std::wstring& who, const std::wstring& line);
+    bool SendComputerTurn(const std::wstring& text);
     std::string ComputerRequest(const std::string& line);
     std::string ComputerInstruments() const;
     FlightComputer::Waypoint ComputerSite() const;
@@ -1375,6 +1377,7 @@ protected:
     void ProgrammeButton(size_t index);
     bool ProgrammeAutopilotAvailable() const;
     void AdvanceMission(double dt);
+    bool RequestMissionStep(Mission::Step step);
     bool MissionKey(WPARAM key);
     bool MissionMayBoard();
     bool MissionMayTakeOff();

@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock
 
 from agents.tool_context import ToolContext
 
@@ -47,16 +47,15 @@ class Deck:
         return 'ok\t{"autopilot":"departure","phase":"parked","outcome":"accepted"}'
 
 
-async def invoke(cockpit, tool, text="", **params):
-    cockpit.pilot_text = text
+async def invoke(cockpit, tool, **params):
     args = json.dumps(params)
     ctx = ToolContext(context=cockpit, tool_name=tool.name, tool_call_id="test", tool_arguments=args)
     result = await tool.on_invoke_tool(ctx, args)
     return json.loads(result) if isinstance(result, str) else result
 
 
-def offer(choice="accept", quote="J'accepte la mission"):
-    return dict(offer_id="test-day", revision=7, choice=choice, quote=quote)
+def offer(choice="accept"):
+    return dict(offer_id="test-day", revision=7, choice=choice)
 
 
 def board(wire):
@@ -70,57 +69,39 @@ def board(wire):
 async def local(book):
     wire = Deck()
     cockpit = pilot.Cockpit(wire, book, 32)
+    assert set(pilot.answer_programme.params_json_schema["properties"]) == set(offer())
+    assert set(vars(cockpit)) == {"wire", "book", "epoch"}
     day = await invoke(cockpit, pilot.read_programme)
     assert day == wire.programme and day["observer"]["mode"] == "walk"
-    for text in ("", "Oui", "Je n'accepte pas", "Je refuse", "Je n'ai pas dit j'accepte la mission",
-                 "Si je les emmène", "Je les emmène pas", "OK", "Je les emmène ou pas ?",
-                 "J'accepte la mission ?", "J’accepte la mission, ou plutôt je refuse.", "Si j’accepte la mission"):
-        for params in (offer(), offer(quote=text)):
-            assert "error" in await invoke(cockpit, pilot.answer_programme, text, **params)
-    yes = "J’accepte la mission."
-    for changes in (dict(offer_id="old"), dict(offer_id="test-day 7 accept"), dict(revision=6)):
-        assert "error" in await invoke(cockpit, pilot.answer_programme, yes, **(offer() | changes))
-    assert "error" in await invoke(cockpit, pilot.answer_programme, "On continue", **offer("continue", "On continue"))
+    assert cockpit.programme_context() == {k: v for k, v in day.items() if k != "observer"}
+    for changes in (dict(offer_id="old"), dict(offer_id="test-day 7 accept"), dict(revision=6),
+                    dict(choice="continue")):
+        assert "error" in await invoke(cockpit, pilot.answer_programme, **(offer() | changes))
     wire.programme["active"] = False
-    assert "error" in await invoke(cockpit, pilot.answer_programme, yes, **offer())
+    assert "error" in await invoke(cockpit, pilot.answer_programme, **offer())
     wire.programme["active"] = True
     cockpit.epoch = 31
-    assert (await invoke(cockpit, pilot.answer_programme, yes, **offer()))["code"].endswith("expired")
+    assert (await invoke(cockpit, pilot.answer_programme, **offer()))["code"].endswith("expired")
     cockpit.epoch = 32
     assert not wire.orders
-    accepted = await invoke(cockpit, pilot.answer_programme, yes, **offer())
+    accepted = await invoke(cockpit, pilot.answer_programme, **offer())
     assert accepted["revision"] == 8
-    assert "error" in await invoke(cockpit, pilot.answer_programme, yes, **offer())
+    assert "error" in await invoke(cockpit, pilot.answer_programme, **offer())
     assert wire.orders == ["decision 32 test-day 7 accept"]
-
-    order = "Emmène-nous à destination de la mission et pose-toi."
     flight = {"destination": "@mission", "land_at_end": True}
-    assert "error" in await invoke(cockpit, pilot.fly_to_place, order, **flight)
+    assert "error" in await invoke(cockpit, pilot.fly_to_place, **flight)
     board(wire)
-    for text in (yes, "", "Ne lance pas le pilote automatique", "Quelle est la destination ?",
-                 "Emmène-nous à destination de la mission mais ne te pose pas.",
-                 "Emmène-nous à destination.", "Emmène-moi à la plage et pose-toi.",
-                 "Ne nous enmène pas à destination de la mission et ne te pose pas.",
-                 "Enmène-nous à destination de la mission sans atterrir."):
-        assert "error" in await invoke(cockpit, pilot.fly_to_place, text, **flight)
-    assert wire.orders == ["decision 32 test-day 7 accept"]
-    result = await invoke(cockpit, pilot.fly_to_place, order, **flight)
+    result = await invoke(cockpit, pilot.fly_to_place, **flight)
     assert result["destination"] == "Aire B" and result["destination_body"] == 1
     assert wire.orders[-1] == "route 32 1 1 1 3.25 -8.125 180"
-    await invoke(cockpit, pilot.fly_to_place, "Enmène-nous à destination de la mission et pose-toi,", **flight)
-    assert wire.orders[-2:] == ["route 32 1 1 1 3.25 -8.125 180"] * 2
-    await invoke(cockpit, pilot.fly_to_place, "Active l’autopilote vers Aire B.", destination="@mission")
+    await invoke(cockpit, pilot.fly_to_place, destination="@mission")
     assert wire.orders[-1] == "route 32 0 1 1 3.25 -8.125 180"
-
-    for choice, text in [("defer", "Plus tard"), ("decline", "Non merci"), ("defer", "Plus tard, merci"),
-                         ("accept", "Oui, je les emmène."), ("accept", "Ouais, je veux bien les emmener."),
-                         ("share", "Regardons la planète ensemble."),
-                         ("share", "Prenons un moment"), ("continue", "On continue.")]:
+    for choice in ("accept", "defer", "decline", "share", "continue"):
         wire = Deck()
         wire.programme["choices"] = [choice]
-        await invoke(pilot.Cockpit(wire, book, 32), pilot.answer_programme, text, **offer(choice, text))
+        await invoke(pilot.Cockpit(wire, book, 32), pilot.answer_programme, **offer(choice))
         assert wire.orders == [f"decision 32 test-day 7 {choice}"]
-    print("PASS: day, explicit answers, stale offer, station change, duplicate reply, separate flight to live pad.")
+    print("PASS: structured decisions, stale offer, station change, duplicate reply, separate flight to live pad.")
 
 
 async def hosted(book):
@@ -135,10 +116,10 @@ async def hosted(book):
     agent.active, agent.handle = client.turn, object()
     ctx = SimpleNamespace(speech_handle=agent.handle)
 
-    # Deliver the call before the transcript reaches the player. The server
-    # must forward the current words for tools that require explicit consent.
+    # The tool link has no transcript, including before the voice transcript is delivered.
     async def perform_rpc(*, destination_identity, method, payload, response_timeout):
         assert destination_identity == "player" and method == TOOL and not client.heard
+        assert "heard" not in json.loads(payload)
         return await client.use_tool(SimpleNamespace(caller_identity="agent", payload=payload))
 
     async def send_text(value, *, topic, attributes, destination_identities):
@@ -147,35 +128,36 @@ async def hosted(book):
 
     agent.room = SimpleNamespace(local_participant=SimpleNamespace(perform_rpc=perform_rpc))
     client.room = SimpleNamespace(local_participant=SimpleNamespace(send_text=send_text))
-    manifest = json.loads(json.dumps(pilot.tool_contract()))
-    tools = {schema["name"]: agent.tool(schema) for schema in manifest}
-    assert len(tools) == len(manifest) and tools.keys() == client.tools.keys()
+    agent.agent = SimpleNamespace(update_tools=AsyncMock(), update_chat_ctx=AsyncMock(), update_instructions=AsyncMock())
+    agent.procedures = "Base"
+    await agent.apply_control({"op": "hello", "discover_tools": True})
+    tools = {t.info.name: t for t in agent.agent.update_tools.await_args.args[0]}
+    assert agent.discovered and tools.keys() == pilot.CATALOG.by_name.keys()
     assert json.loads(await tools["read_programme"]({}, ctx)) == wire.programme
-    agent.pilot_text = "J’accepte la mission"
     assert json.loads(await tools["answer_programme"](offer(), ctx))["revision"] == 8
+    try:
+        await tools["answer_programme"](offer(), ctx)
+        raise AssertionError("Stale choice accepted")
+    except hosted_agent.llm.ToolError:
+        pass
     assert wire.orders == ["decision 32 test-day 7 accept"]
     board(wire)
-    agent.pilot_text = "Engage le pilote automatique vers la destination de la mission"
     await tools["fly_to_place"]({"destination": "@mission", "land_at_end": False}, ctx)
     assert wire.orders[-1] == "route 32 0 1 1 3.25 -8.125 180"
-
-    # A weather shortcut must not discard the daily briefing on a combined question.
-    async def compose(*_):
-        yield "combined"
-
-    async def spoken(*messages):
-        ctx = SimpleNamespace(items=messages)
-        return [s async for s in hosted_agent.FlightAgent.llm_node(None, ctx, [], None)]
-
-    llm = hosted_agent.llm
-    briefing = llm.FunctionCallOutput(name="read_programme", call_id="a", output="{}", is_error=False)
-    forecast = llm.FunctionCallOutput(name="read_weather_bulletin", call_id="b", output="Ciel clair", is_error=False)
-    question = llm.ChatMessage(role="user", content=["Et la météo ?"])
-    with patch.object(hosted_agent.Agent.default, "llm_node", compose):
-        assert await spoken(briefing, question, forecast) == ["Ciel clair"]
-        assert await spoken(question, briefing, forecast) == ["combined"]
-        assert await spoken(question, forecast, briefing) == ["combined"]
-    print("PASS: hosted contract, local RPC execution, early voice consent and mission destination.")
+    assert await client.use_tool(SimpleNamespace(caller_identity="other", payload="{}")) == "refused"
+    assert await client.use_tool(SimpleNamespace(caller_identity="agent", payload=json.dumps(
+        {"id": "stale", "turn": "past", "method": "tools/call", "params": {"name": "read_programme"}}))) == "refused"
+    agent.session = Mock()
+    agent.finish = AsyncMock()
+    for op, stage in (("text", "matin"), ("voice", "demande"), ("text", "libre")):
+        agent.active = ""
+        request = dict(op=op, turn=stage, text="Peut-être", programme={"stage": stage})
+        assert await agent.apply_control(request) == "ok"
+        instructions = agent.agent.update_instructions.await_args.args[0]
+        assert instructions == "Base" + pilot.programme_instructions(request["programme"])
+        if agent.processing:
+            await agent.processing
+    print("PASS: LiveKit discovery, typed calls, errors, fresh text and voice context in the same room.")
 
 
 if __name__ == "__main__":

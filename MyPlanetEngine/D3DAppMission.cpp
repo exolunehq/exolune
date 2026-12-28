@@ -227,18 +227,39 @@ void D3DApp::AdvanceMission(double dt) {
 }
 
 // The departure checklist's commands, before the ship's own keys. True when the mission answered the key.
+// Keyboard, agent and automatic departure all use the same physical checklist.
+bool D3DApp::RequestMissionStep(Mission::Step step) {
+    using Step = Mission::Step;
+    ++mUiRevision;
+    if (!mMission.Request(step)) {
+        if (mMission.refused >= 1 && MissionHint()) TransportNotice(MissionHint());
+        return false;
+    }
+    switch (step) {
+    case Step::Passengers:
+        TransportNotice(L"Passagers appel\u00e9s \u00e0 l\u2019embarquement.");
+        break;
+    case Step::Cabin:
+        TransportNotice(L"Cabine : ceintures attach\u00e9es, annonce aux passagers.");
+        break;
+    case Step::Engines:
+        ShipSound(ShipCue::Ignition);
+        TransportNotice(L"D\u00e9marrage des moteurs.");
+        break;
+    case Step::Clearance:
+        RequestRadio();
+        TransportNotice(L"Autorisation de d\u00e9collage demand\u00e9e.");
+        break;
+    default: return false;
+    }
+    return true;
+}
+
 bool D3DApp::MissionKey(WPARAM key) {
     if (!mMission.Active() || !mShip.HasTransportRig()) return false;
     if (key >= VK_NUMPAD0 && key <= VK_NUMPAD9) key = key - VK_NUMPAD0 + '0';
     using Step = Mission::Step;
     const bool departure = mMission.phase == Mission::Phase::Departure;
-    // A command out of its turn flashes the current line on the glass and names it on the strip.
-    auto command = [&](Step step) {
-        const bool starts = mMission.Request(step);
-        if (!starts && mMission.refused >= 1 && MissionHint()) TransportNotice(MissionHint());
-        ++mUiRevision;
-        return starts;
-    };
     if (key == '5' && TransportInView() && mTransport.phase == TransportEquipment::Phase::Parked) {
         const int manual = mTransport.manual[TransportEquipment::Hatch];
         const bool lowered = manual >= 0 ? manual != 0 : mTransport.target[TransportEquipment::Hatch];
@@ -246,30 +267,17 @@ bool D3DApp::MissionKey(WPARAM key) {
         if (MissionHint()) TransportNotice(MissionHint());
         return true;
     }
-    if (key == '7') { // no boarding starts again once the mission is under way
-        if (departure && command(Step::Passengers)) TransportNotice(L"Passagers appel\u00e9s \u00e0 l\u2019embarquement.");
+    if (key == '7') {
+        if (departure) RequestMissionStep(Step::Passengers);
         return true;
     }
     if (!departure) return false;
-    if (key == '8') {
-        if (command(Step::Cabin)) TransportNotice(L"Cabine : ceintures attach\u00e9es, annonce aux passagers.");
-        return true;
+    switch (key) {
+    case '8': RequestMissionStep(Step::Cabin); return true;
+    case '9': RequestMissionStep(Step::Engines); return true;
+    case VK_RETURN: RequestMissionStep(Step::Clearance); return true;
+    default: return false;
     }
-    if (key == '9') {
-        if (command(Step::Engines)) {
-            ShipSound(ShipCue::Ignition);
-            TransportNotice(L"D\u00e9marrage des moteurs.");
-        }
-        return true;
-    }
-    if (key == VK_RETURN) {
-        if (command(Step::Clearance)) {
-            RequestRadio();
-            TransportNotice(L"Autorisation de d\u00e9collage demand\u00e9e.");
-        }
-        return true;
-    }
-    return false;
 }
 
 // On foot during a mission, the pilot boards from beside the shuttle, and takes the seat.

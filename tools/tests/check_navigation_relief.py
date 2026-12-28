@@ -72,32 +72,26 @@ async def check(book):
     assert wire.orders[-1] == f"route 32 0 1 -1 {sites[0]['lat']} {sites[0]['lon']} 0.8"
     assert not await invoke(pilot.list_places)
     assert len(await invoke(pilot.list_places, include_visits=True)) == 1
-    cockpit.pilot_text = "Mémorise cet endroit."
-    assert (await invoke(pilot.save_place, name="Plage tropicale 1"))["needs_name"]
+    assert (await invoke(pilot.save_place, name=""))["needs_name"]
     assert not book.places(0)
     wire.state["lat"] += 1
-    cockpit.pilot_text = "La baie des Aiguilles"
     assert (await invoke(pilot.save_place, name="Baie des Aiguilles", use_pending=True))["created"]
     assert book.place(0, "Baie des Aiguilles")["lat"] == -1.
     assert not book.places(1)
     assert "error" in await invoke(pilot.save_place, name="Baie des Aiguilles", use_pending=True)
     await invoke(pilot.adjust_guidance, clearance_m=2000)
-    cockpit.pilot_text = "Monte à 1500 mètres et passe à 800 mètres par seconde"
-    assert "error" in await invoke(pilot.adjust_guidance, speed_mps=800, speed_override=True)
-    assert "error" in await invoke(pilot.adjust_guidance, speed_override=True, lift_limit_quote="sans limite")
-    cockpit.pilot_text = "Monte et lève la limite de vitesse"
-    await invoke(pilot.adjust_guidance, speed_mps=800, speed_override=True, lift_limit_quote="lève la limite")
+    await invoke(pilot.adjust_guidance, speed_mps=800)
+    assert wire.orders.pop() == "adjust 32 -1 800.0 -1 -1"
+    await invoke(pilot.adjust_guidance, speed_mps=800, speed_override=True)
     await invoke(pilot.adjust_guidance, land_at_end=True, speed_override=False)
     assert wire.orders[1:] == ["adjust 32 2000.0 -1 -1 -1", "adjust 32 -1 800.0 -1 1", "adjust 32 -1 -1 1 0"]
     assert "error" in await invoke(pilot.adjust_guidance)
     await invoke(pilot.summon_vehicle, vehicle="shuttle", landing="terrain")
     assert wire.orders[-1] == "summon 32 shuttle terrain"
-    cockpit.pilot_text = "Cap 90 à 200 mètres par seconde, 600 mètres sol."
     heading = dict(heading_deg=90, speed_mps=200, clearance_m=600)
-    await invoke(pilot.set_course, **heading, lift_limit_quote="débride")
+    await invoke(pilot.set_course, **heading)
     assert wire.orders[-1] == "heading 32 90.0 600.0 200.0"
-    cockpit.pilot_text += " Débride."
-    await invoke(pilot.set_course, **heading, lift_limit_quote="débride")
+    await invoke(pilot.set_course, **heading, speed_override=True)
     assert wire.orders[-1].endswith(" 1")
     await invoke(pilot.search_landscapes, **geo, max_distance_km=2., latitude=-1., longitude=-179.77)
     assert wire.windows[-1][2:8] == ["-1.0", "-179.77", "2.0", "100", "300", "500"]

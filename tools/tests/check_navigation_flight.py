@@ -72,7 +72,7 @@ def route(game):
     change(clearance_m=2000)
     normal = change(speed_mps=800)
     assert normal["speed_limit_reason"] == "comfort" and normal["speed_limit_mps"] < 800, normal
-    fast = change(speed_override=True, lift_limit_quote="lève la limite")
+    fast = change(speed_override=True)
     assert fast["speed_override"] and fast["speed_limit_mps"] >= 800 and fast["target_speed_mps"] == 800, fast
     report("Cruise", game.reach(lambda s: s["horizontal_mps"] > 700, 25))
     reset = change(speed_override=False, land_at_end=True)
@@ -87,7 +87,7 @@ def low_pass(game):
     assert course["target_clearance_m"] == 60 and course["guidance_clearance_m"] >= 150, course
     safe = game.reach(lambda s: s["horizontal_mps"] > 190 and s["clearance_m"] > 150, 25)
     report("Protected", safe)
-    fast = game.tool("adjust_guidance", speed_override=True, lift_limit_quote="lève la limite")
+    fast = game.tool("adjust_guidance", speed_override=True)
     assert fast["speed_override"] and fast["target_heading_deg"] == 147, fast
     low = game.reach(lambda s: abs(s["clearance_m"] - 60) < 5 and s["horizontal_mps"] > 190, 25)
     report("Low pass", low)

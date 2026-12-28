@@ -26,12 +26,15 @@ from num2words import num2words
 from room_protocol import (
     AGENT_ATTRIBUTE,
     AGENT_NAME,
+    CALL_TOOL,
     CONTROL,
+    LIST_TOOLS,
     REPLY,
     RESULT,
     TOOL,
     VERSION,
     encode,
+    programme_instructions,
     read_json,
 )
 
@@ -134,6 +137,7 @@ class DeckSession:
         self.transcript_is_final = False
         self.session.on("user_input_transcribed", self.on_transcript)
         self.prepared = False
+        self.discovered = False
         self.keyterms = None
         self.results = {}
         self.readers = set()
@@ -142,42 +146,46 @@ class DeckSession:
         if self.active and event.transcript.strip():
             self.transcript_is_final = event.is_final
 
+    async def request(self, **payload):
+        request_id = uuid4().hex
+        result = asyncio.get_running_loop().create_future()
+        self.results[request_id] = result
+        try:
+            ack = await self.room.local_participant.perform_rpc(
+                destination_identity=self.pilot,
+                method=TOOL,
+                payload=encode({"id": request_id, **payload}),
+                response_timeout=40,
+            )
+            if ack != "ok":
+                raise llm.ToolError("Le cockpit a refusé la demande.")
+            return await asyncio.wait_for(result, 10)
+        except (rtc.RpcError, TimeoutError) as error:
+            raise llm.ToolError("Le cockpit n’a pas confirmé le résultat de la demande.") from error
+        finally:
+            self.results.pop(request_id, None)
+
     def tool(self, schema):
         async def forward(raw_arguments: dict, ctx: RunContext):
             if not self.active or ctx.speech_handle is not self.handle:
                 raise llm.ToolError("Cet ordre de vol a expiré.")
-            request_id = uuid4().hex
-            result = asyncio.get_running_loop().create_future()
-            self.results[request_id] = result
-            try:
-                ack = await self.room.local_participant.perform_rpc(
-                    destination_identity=self.pilot,
-                    method=TOOL,
-                    payload=encode(
-                        {"id": request_id, "turn": self.active, "name": schema["name"], "args": raw_arguments,
-                         **({"heard": self.pilot_text[:1600]}
-                             if schema["name"] in ("save_place", "adjust_guidance", "set_course", "answer_programme")
-                             or (schema["name"] == "fly_to_place" and raw_arguments.get("destination") == "@mission")
-                             else {})}
-                    ),
-                    response_timeout=40,
+            if self.discovered:
+                reply = await self.request(
+                    method=CALL_TOOL, turn=self.active, params={"name": schema["name"], "arguments": raw_arguments},
                 )
-                if ack != "ok":
-                    raise llm.ToolError("Le cockpit a refusé cet ordre.")
-                value = await asyncio.wait_for(result, 10)
-                # The cockpit SDK serializes a tool exception as a JSON string inside the stream.
-                if isinstance(value, str):
-                    try:
-                        value = json.loads(value)
-                    except ValueError:
-                        return value
-                if isinstance(value, dict) and "error" in value:
-                    raise llm.ToolError(str(value["error"]))
-                return encode(value)
-            except (rtc.RpcError, TimeoutError) as error:
-                raise llm.ToolError("Le cockpit n’a pas confirmé le résultat de cet ordre.") from error
-            finally:
-                self.results.pop(request_id, None)
+                if reply.get("isError"):
+                    raise llm.ToolError(reply["structuredContent"]["error"])
+                return reply["content"][0]["text"]
+            # Earlier clients rely on the bundled schema and the original RPC envelope.
+            value = await self.request(turn=self.active, name=schema["name"], args=raw_arguments)
+            if isinstance(value, str):
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    return value
+            if isinstance(value, dict) and "error" in value:
+                raise llm.ToolError(str(value["error"]))
+            return encode(value)
 
         return function_tool(forward, raw_schema=schema)
 
@@ -270,6 +278,13 @@ class DeckSession:
         op, turn = request.get("op"), request.get("turn")
         if op == "hello":
             if not self.prepared:
+                if request.get("discover_tools"):
+                    catalog = await self.request(method=LIST_TOOLS)
+                    await self.agent.update_tools([
+                        self.tool({"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]})
+                        for t in catalog["tools"]
+                    ])
+                    self.discovered = True
                 history = llm.ChatContext.empty()
                 for item in request.get("history", [])[-16:]:
                     if item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str):
@@ -308,6 +323,8 @@ class DeckSession:
         text = request.get("text", "")
         if op == "text" and (not isinstance(text, str) or not text.strip() or len(text) > 1600):
             return "refused"
+        # A room can outlive several scenes. Replace the live facts on every turn.
+        await self.agent.update_instructions(self.procedures + programme_instructions(request.get("programme")))
         self.active, self.processing, self.pilot_text = turn, None, text if op == "text" else ""
         self.session.output.set_audio_enabled(op == "voice")
         if op == "voice":
@@ -325,10 +342,10 @@ class DeckSession:
         return "ok"
 
     async def start(self, schemas):
-        procedures = "\n\n".join(
+        self.procedures = "\n\n".join(
             p.read_text(encoding="utf-8") for p in sorted((ROOT / "skills").glob("*.md"))
         )
-        self.agent = FlightAgent(instructions=procedures, tools=[self.tool(s) for s in schemas])
+        self.agent = Agent(instructions=self.procedures, tools=[self.tool(s) for s in schemas])
         self.room.register_text_stream_handler(RESULT, self.tool_result)
         self.room.local_participant.register_rpc_method(CONTROL, self.control)
         await self.session.start(
@@ -349,30 +366,6 @@ class DeckSession:
             AGENT_ATTRIBUTE: VERSION,
             **speech_attributes(self.session.tts),
         })
-
-
-class FlightAgent(Agent):
-    async def llm_node(self, chat_ctx, tools, model_settings):
-        # Rejections and standalone measured weather bulletins already supply their spoken readback.
-        bulletin = None
-        programme = False
-        for item in reversed(chat_ctx.items):
-            if isinstance(item, llm.ChatMessage) and item.role == "user":
-                break
-            if not isinstance(item, llm.FunctionCallOutput):
-                continue
-            if item.is_error:
-                yield item.output
-                return
-            if item.name in ("read_programme", "answer_programme"):
-                programme = True
-            if item.name == "read_weather_bulletin" and bulletin is None:
-                bulletin = item.output
-        if bulletin and not programme:
-            yield bulletin
-            return
-        async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
-            yield chunk
 
 
 @server.rtc_session(agent_name=AGENT_NAME)

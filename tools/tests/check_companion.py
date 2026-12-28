@@ -75,6 +75,20 @@ async def check():
     expired = await invoke(pilot.summon_vehicle, vehicle="rover")
     assert json.loads(expired)["code"] == "pilot intervened; request expired"
     assert book.log.call_count == 7
+    deck.epoch = 42
+    await invoke(pilot.guide_rover, action="home", rover_id=2)
+    await invoke(pilot.drive_rover, rover_id=1, throttle=.4, steering=-.2, seconds=3)
+    await invoke(pilot.pilot_ship, forward_mps=12, right_mps=-2, up_mps=4, seconds=.5)
+    assert wire.commands[-3:] == ["rover 42 id 2 home", "rover 42 id 1 drive 0.4 -0.2 3.0",
+                                  "velocity 42 12.0 -2.0 4.0 0.5"]
+    for tool, params in [
+        (pilot.drive_rover, dict(rover_id=0, throttle=1, steering=0, seconds=1)),
+        (pilot.drive_rover, dict(throttle=0, steering=-1.1, seconds=1)),
+        (pilot.pilot_ship, dict(forward_mps=40, right_mps=40, up_mps=0, seconds=1)),
+        (pilot.pilot_ship, dict(forward_mps=0, right_mps=0, up_mps=1, seconds=6)),
+    ]:
+        assert "error" in json.loads(await invoke(tool, **params))
+    assert len(wire.commands) == 10
 
 
 if __name__ == "__main__":
