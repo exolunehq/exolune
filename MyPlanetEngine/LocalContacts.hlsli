@@ -1,6 +1,6 @@
 // Bounded, current-frame contact lighting. AO removes indirect light only;
 // short sun rays remove direct light only. No temporal history or scene colour
-// is used to choose an occluder. This is a screen-space approximation.
+// is used to choose an occluder. Posed limbs supplement the depth samples.
 #include "Planet.hlsli"
 
 float3 ContactRay(float2 pixel,float2 dimensions) {
@@ -12,6 +12,45 @@ float3 ContactRay(float2 pixel,float2 dimensions) {
 #include "AirlessRockShadow.hlsli"
 Texture2D<float4> contactScene:register(t0);
 RWTexture2D<float2> contactOutput:register(u2);
+
+cbuffer CharacterContacts:register(b1) {
+    uint4 contactInfo;
+    float4 contactJoints[12*8];
+};
+
+// Project the nearest section of a tapered capsule onto the receiving
+// hemisphere. The cosine term rejects the inside of a boot on its own skin.
+float LimbOcclusion(float3 p,float3 n,float4 a,float4 b) {
+    float3 axis=b.xyz-a.xyz;
+    float t=saturate(dot(p-a.xyz,axis)/max(1e-6,dot(axis,axis)));
+    float4 c=lerp(a,b,t);
+    float3 v=c.xyz-p;
+    float invD=rsqrt(max(dot(v,v),1e-6));
+    float r=c.w*invD;
+    return saturate(dot(n,v)*invD)*saturate(r*r);
+}
+float CharacterVisibility(float3 p,float3 n) {
+    float occlusion=0;
+    [loop] for(uint i=0;i<contactInfo.x;++i) {
+        uint j=i*8;
+        float4 hip=contactJoints[j];
+        float3 v=hip.xyz-p;
+        float d2=dot(v,v);
+        [branch] if(d2<2.89) {
+            float w=(1-smoothstep(1.44,2.89,d2))*(1-smoothstep(144.,324.,dot(hip.xyz,hip.xyz)));
+            float body=.64*LimbOcclusion(p,n,hip,contactJoints[j+1]);
+            [unroll] for(uint side=0;side<2;++side) {
+                uint k=j+2+side*3;
+                float4 knee=contactJoints[k],heel=contactJoints[k+1],ball=contactJoints[k+2];
+                body+=.42*LimbOcclusion(p,n,hip,knee)
+                    +.58*LimbOcclusion(p,n,knee,heel)
+                    +1.25*LimbOcclusion(p,n,heel,ball);
+            }
+            occlusion+=body*w;
+        }
+    }
+    return max(.23,exp2(-1.6*occlusion));
+}
 
 float3 ContactPoint(int2 pixel,uint2 dimensions) {
     pixel=clamp(pixel,int2(0,0),int2(dimensions)-1);
@@ -65,6 +104,7 @@ void CSMain(uint2 id:SV_DispatchThreadID) {
         obscurance+=horizon*horizon;
     }
     float ao=saturate(1.0-0.85*obscurance/8.0),sunVisibility=1.0;
+    [branch] if(depth<20 && contactInfo.x>0)ao*=CharacterVisibility(p,normal);
     const float bias=max(0.015,depth*taa.w*0.5);
     // Inside the lunar rock map, long, isolated probes duplicate the cast
     // shadow as detached dark spots. Spend the same six probes on pebble feet.

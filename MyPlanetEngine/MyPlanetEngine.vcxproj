@@ -129,6 +129,7 @@
     <ClCompile Include="City.cpp" />
     <ClCompile Include="Characters.cpp" />
     <ClCompile Include="CharacterSequences.cpp" />
+    <ClCompile Include="CharacterFeet.cpp" />
     <ClCompile Include="CharacterPilot.cpp" />
     <ClCompile Include="CharacterPlayer.cpp" />
     <ClCompile Include="CharacterWeapon.cpp" />
@@ -206,6 +207,7 @@
     <ClInclude Include="PilotStation.h" />
     <ClInclude Include="SeatMotion.h" />
     <ClInclude Include="V9Cabin.h" />
+    <ClInclude Include="V9Footsteps.h" />
     <ClInclude Include="V9Deck.h" />
     <ClInclude Include="V9Armrest.h" />
     <ClInclude Include="V9Transfer.h" />
@@ -274,6 +276,7 @@
     <ClInclude Include="EmVfx.h" />
     <ClInclude Include="Gameplay.h" />
     <ClInclude Include="Mission.h" />
+    <ClInclude Include="ShuttleEncounter.h" />
     <ClInclude Include="..\gameplay\Story.h" />
     <ClInclude Include="..\gameplay\SaveGame.h" />
     <ClInclude Include="StartupScreen.h" />

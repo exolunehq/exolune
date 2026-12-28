@@ -8,7 +8,7 @@ from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 from agents.models.openai_responses import OpenAIResponsesModel
 from cockpit import Cockpit, ToolCatalog
 from navigation_tools import (
-    create_route, fly_to_place, follow_route, list_places, list_routes, list_spaceports,
+    create_route, fly_mission, fly_to_place, follow_route, list_places, list_routes, list_spaceports,
     previous_survey, read_planet_map, read_surroundings, read_weather_bulletin, recall_log,
     save_place, search_landscapes,
 )
@@ -35,6 +35,7 @@ TOOLS = [
     read_surroundings,
     read_programme,
     answer_programme,
+    fly_mission,
     start_departure_step,
     list_vehicles,
     summon_vehicle,

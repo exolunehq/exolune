@@ -1,0 +1,13 @@
+# Inspect loaded heels in F1 and F10. F5 and F11 board. F8 and F12 start with the actual seated manifest. F9 gives control to the walker.
+Sol · Appuis sur le côté | 561.5034 -11.00340607587 63.67901594465 7 135 sol-fixe navette-fixe programme=releve scene=quai | -7 115
+Talons · Sur le quai | 561.3834 -11.00344037739 63.67903082784 5 45 sol-fixe navette-fixe programme=releve scene=quai | 5 43
+La relève · Sur le quai | 562.6534 -11.003409 63.678966 3 84 sol-fixe navette-fixe marche programme=releve scene=quai | -7 115
+Semelles · Côté opposé | 561.4234 -11.00344927038 63.67905865293 6 -45 sol-fixe navette-fixe programme=releve scene=quai | 5 43
+Embarquement · Escalier | 562.3234 -11.00339051314 63.67902985720 6 104 sol-fixe sequence=shuttle_boarding | -7 115
+Duo au terminal | 561.49 -11.0037662578 63.6790345499 8 -100.620 sol-fixe | 5.003003 43.681051
+Parvis · Piétons | 561.88 -11.0036087232 63.6789737221 6 100.125 sol-fixe | 5.003003 43.681051
+Descente · Sortie de cabine | 562.3234 -11.00339305400 63.67904085782 9 99 sol-fixe sequence=shuttle_disembark | -7 115
+Marche · Approche à pied | 562.6534 -11.00340956955 63.67905574101 67 45 sol-fixe navette-fixe marche programme=releve scene=quai | -7 115
+Talon rapproché | 561.2734 -11.00341211040 63.67902209206 8 135 sol-fixe navette-fixe programme=releve scene=quai | -7 115
+Embarquement de profil | 561.8234 -11.00342481467 63.67908227191 2 -40 sol-fixe sequence=shuttle_boarding | -7 115
+Débarquement · Vue de profil | 561.8034 -11.00341401604 63.67907968353 2 -42 sol-fixe sequence=shuttle_disembark | -7 115

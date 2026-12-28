@@ -59,27 +59,6 @@ std::unique_ptr<T> LoadOzz(const std::wstring& path) {
 
 inline float ClampF(float v, float lo, float hi) { return std::min(std::max(v, lo), hi); }
 
-// Keep the original skin shader's branch order, column convention and normalisation.
-// The same joint can be referenced by thousands of vertices in both frame palettes.
-inline XMVECTOR BoneRotation(const float* c) {
-    const float trace = c[0] + c[5] + c[10];
-    auto scale = [](float t) { return 2.f * std::sqrt(std::max(t, 1.e-12f)); };
-    XMVECTOR q;
-    if (trace > 0.f) {
-        const float s = scale(trace + 1.f);
-        q = XMVectorSet((c[6]-c[9])/s, (c[8]-c[2])/s, (c[1]-c[4])/s, .25f*s);
-    } else if (c[0] > c[5] && c[0] > c[10]) {
-        const float s = scale(1.f + c[0] - c[5] - c[10]);
-        q = XMVectorSet(.25f*s, (c[4]+c[1])/s, (c[8]+c[2])/s, (c[6]-c[9])/s);
-    } else if (c[5] > c[10]) {
-        const float s = scale(1.f + c[5] - c[0] - c[10]);
-        q = XMVectorSet((c[4]+c[1])/s, .25f*s, (c[9]+c[6])/s, (c[8]-c[2])/s);
-    } else {
-        const float s = scale(1.f + c[10] - c[0] - c[5]);
-        q = XMVectorSet((c[8]+c[2])/s, (c[9]+c[6])/s, .25f*s, (c[1]-c[4])/s);
-    }
-    return XMVector4Normalize(q);
-}
 
 inline Vec3d CityBendDouble(double x, double y, double z) {
     const double R = Characters::PlanetRadiusM;
@@ -319,11 +298,13 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
         m.ik.eyelidL = findOzz("eyelid_upper_l");
         m.ik.eyelidR = findOzz("eyelid_upper_r");
 
-        // The seated crowd and locomotion masters can have different rigs.
-        m.seatedLegs = m.ik;
-        if (m.seatedLegs.pelvis < 0) {
-            auto& legs = m.seatedLegs;
+        // Resolve the leg chain once for the crowd, player and transport sequences.
+        m.legs = m.ik;
+        if (m.legs.pelvis < 0) {
+            auto& legs = m.legs;
             legs.pelvis = findOzz("mixamorig:Hips");
+            m.spine = findOzz("mixamorig:Spine");
+            m.neck = findOzz("mixamorig:Neck");
             legs.thighL = findOzz("mixamorig:LeftUpLeg");
             legs.calfL = findOzz("mixamorig:LeftLeg");
             legs.footL = findOzz("mixamorig:LeftFoot");
@@ -390,6 +371,7 @@ void Characters::Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd
             m.groups.push_back({entry.first, centre, .5f * XMVectorGetX(XMVector3Length(XMVectorSubtract(hi,lo))), g.ratio});
         }
         m.restRadius = std::sqrt(radiusSq);
+        PrepareSoles(m,restVerts);
         for (uint32_t k = 0; k < m.indexCount; ++k) {
             uint32_t& idx = indices[m.firstIndex + k];
             if (idx < m.firstVertex || idx >= m.firstVertex + m.vertexCount)
@@ -671,6 +653,7 @@ void Characters::UploadPose(Actor& a,size_t i,bool historyValid,FXMMATRIX currMo
     XMStoreFloat4x4(&mInstancePtr[i].prevClipModel, XMMatrixTranspose(prevClip));
     mInstancePtr[i].tint = a.tint;
     const bool owner = &a == &mPlayer;
+    AddContacts(m,currModel);
     if (!owner) {
         // CharBlendDualQuats aligns all four rotations with the largest weight.
         // The real part's length is at least that weight (>= 1/4 of the sum).
@@ -717,6 +700,7 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
                         const Vec3d& faceZ, FXMMATRIX viewProj, const XMFLOAT3& sunFace,
                         UINT screenWidth, UINT screenHeight, const City& city, const SequenceFrame& sequence,
                         const PlayerBodyFrame& player) {
+    mContacts.info.x=0;
     if (!mReady) return;
     dt = std::min(std::max(dt, 0.0), 0.1);
 
@@ -843,8 +827,8 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
         const bool seated = a.cushionHeight > 0;
         if (!seated && city.Ready()) {
             double surfaceZ = cz;
-            if (city.Surface(cx, cy, cz, surfaceZ) && std::abs(surfaceZ - cz) < 1.5)
-                cz = surfaceZ;
+            if (!city.Surface(cx, cy, cz, surfaceZ)) surfaceZ=city.Grade(cx,cy,cz);
+            if (std::abs(surfaceZ-cz)<1.5) cz=surfaceZ;
         }
 
         // Evaluate ozz skeleton for this actor (with smooth BlendingJob walk <-> idle cross-fade for walkers).
@@ -901,7 +885,7 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
         const float sc = a.tint.w;
         const double baseGroundZ = a.waypoints[0].z;
 
-        const auto& legs = seated ? m.seatedLegs : m.ik;
+        const auto& legs = m.legs;
         if (seated && legs.pelvis >= 0) {
             // Centre the actual animated hips above the slats. Scale anatomical
             // offsets with the actor only. The support is in city metres.
@@ -912,7 +896,14 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
             cz += a.cushionHeight - (hip[1] - .105f) * sc;
         }
 
-        if (city.Ready() && legs.pelvis >= 0 && legs.thighL >= 0 && legs.calfL >= 0 && legs.footL >= 0
+        if (!seated) {
+            const Support support{cz,a.yaw,[&](double x,double y){
+                double z=cz;
+                if(city.Ready()&&!city.Surface(cx+x,cy+y,cz,z))z=city.Grade(cx+x,cy+y,cz);
+                return std::abs(z-cz)<.25?z:cz;
+            }};
+            cz=PlaceFeet(a,support);
+        } else if (city.Ready() && legs.pelvis >= 0 && legs.thighL >= 0 && legs.calfL >= 0 && legs.footL >= 0
             && legs.thighR >= 0 && legs.calfR >= 0 && legs.footR >= 0) {
             auto footWorldDelta = [&](int footJoint, float& outLocalX, float& outLocalY, float& outLocalZ) -> float {
                 float col3[4];
@@ -924,33 +915,18 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
                 double surfZ = baseGroundZ;
                 if (!city.Surface(fx, fy, baseGroundZ, surfZ)) surfZ = baseGroundZ;
                 // The soles of the seated clips extend just below their origin.
-                const float sole = seated ? -.025f : 0.f;
+                const float sole = -.025f;
                 return float(ClampD((surfZ - cz) / std::max(double(sc), 0.1) - sole, -0.24, 0.24));
             };
 
             float lxL, lyL, lzL, lxR, lyR, lzR;
             const float dyL = footWorldDelta(legs.footL, lxL, lyL, lzL);
             const float dyR = footWorldDelta(legs.footR, lxR, lyR, lzR);
-            const float targetPelvis = seated ? 0.f : std::min(0.0f, std::min(dyL, dyR));
-            a.smoothPelvisY = !a.hasPrev ? targetPelvis
-                : a.smoothPelvisY + (targetPelvis - a.smoothPelvisY) * float(1.0 - std::exp(-dt * 12.0));
-
-            if (std::fabs(a.smoothPelvisY) > 0.003f || std::fabs(dyL) > 0.003f || std::fabs(dyR) > 0.003f) {
-                if (std::fabs(a.smoothPelvisY) > 0.001f && m.ik.root >= 0) {
-                    // Transform model-space vertical pelvis shift (0, smoothPelvisY, 0) into Root's local frame.
-                    float r0[4], r1[4], r2[4];
-                    ozz::math::StorePtrU(mImpl->models[size_t(m.ik.root)].cols[0], r0);
-                    ozz::math::StorePtrU(mImpl->models[size_t(m.ik.root)].cols[1], r1);
-                    ozz::math::StorePtrU(mImpl->models[size_t(m.ik.root)].cols[2], r2);
-                    AddSoaTranslation(mImpl->locals, m.ik.pelvis,
-                                      r0[1] * a.smoothPelvisY, r1[1] * a.smoothPelvisY, r2[1] * a.smoothPelvisY);
-                    runLtm();
-                }
-
+            if (std::fabs(dyL) > 0.003f || std::fabs(dyR) > 0.003f) {
                 auto solveLeg = [&](int thigh, int calf, int foot, float fx, float fy, float fz, float dy) {
                     // Only lock foot strongly while near stance phase (low ankle height); ease off during swing lift.
                     const float stanceWeight = ClampF(1.0f - (fy - 0.14f) / 0.14f, 0.0f, 1.0f);
-                    if (stanceWeight < 0.02f || std::fabs(dy - a.smoothPelvisY) < 0.003f) return;
+                    if (stanceWeight < 0.02f || std::fabs(dy) < 0.003f) return;
                     ozz::animation::IKTwoBoneJob ik;
                     ik.target = ozz::math::simd_float4::Load(fx, fy + dy, fz, 0.0f);
                     ik.mid_axis = ozz::math::simd_float4::Load(-1.0f, 0.0f, 0.0f, 0.0f);
@@ -960,7 +936,7 @@ void Characters::Update(double dt, bool historyValid, const Vec3d& camPos, const
                     ik.start_joint = &mImpl->models[size_t(thigh)];
                     ik.mid_joint = &mImpl->models[size_t(calf)];
                     ik.end_joint = &mImpl->models[size_t(foot)];
-                    if (seated) {
+                    {
                         // Follow the authored knee plane across different rigs.
                         using namespace ozz::math;
                         const auto thighAxis = XMVectorSubtract(ik.mid_joint->cols[3], ik.start_joint->cols[3]);

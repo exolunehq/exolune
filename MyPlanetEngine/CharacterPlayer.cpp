@@ -60,7 +60,7 @@ void Characters::PreparePlayer(const std::vector<RestVertex>& vertices,std::vect
     auto it=std::find_if(mModels.begin(),mModels.end(),[](const Model& m){return m.name=="crew_lead";});
     if(it==mModels.end()||!it->clips[3]||it->indexCount%3!=0)return;
     const auto& m=*it;
-    const auto& legs=m.seatedLegs;
+    const auto& legs=m.legs;
     if(legs.pelvis<0||legs.thighL<0||legs.thighR<0||legs.calfL<0||legs.calfR<0||
        legs.footL<0||legs.footR<0)return;
 
@@ -98,9 +98,6 @@ void Characters::PreparePlayer(const std::vector<RestVertex>& vertices,std::vect
     mImpl->playerWalk=std::make_unique<Context>(n);
     mImpl->playerSit=std::make_unique<Context>(n);
     mImpl->playerSeated.resize(m.skeleton->num_soa_joints());
-    // The heel of one boot is skinned mainly to the shin. Sampling only
-    // vertices assigned to the Foot joint misses it. Keep the lowest skinned
-    // vertex of each sole cell and the actual four skin influences.
     for(int side=0;side<2;++side){
         const std::string prefix=side?"mixamorig:Right":"mixamorig:Left";
         auto joint=[&](const std::string& part){
@@ -108,25 +105,6 @@ void Characters::PreparePlayer(const std::vector<RestVertex>& vertices,std::vect
             return j==mJointNames.end()?-1:m.meshToOzz[j-mJointNames.begin()];
         };
         mImpl->playerArms[side]={joint("Arm"),joint("ForeArm"),joint("Hand")};
-        auto boot=[&](const RestVertex& v){return v.pos[1]<m.lo.y+.055f && (v.pos[0]<0)==bool(side);};
-        float minX=1e6f,minZ=1e6f,maxX=-1e6f,maxZ=-1e6f;
-        for(uint32_t j=0;j<m.vertexCount;++j){
-            const auto& v=vertices[m.firstVertex+j];
-            if(!boot(v))continue;
-            minX=std::min(minX,v.pos[0]);maxX=std::max(maxX,v.pos[0]);
-            minZ=std::min(minZ,v.pos[2]);maxZ=std::max(maxZ,v.pos[2]);
-        }
-        constexpr int columns=8,rows=16;
-        const RestVertex* bins[columns*rows]={};
-        for(uint32_t j=0;j<m.vertexCount;++j){
-            const auto& v=vertices[m.firstVertex+j];
-            if(!boot(v))continue;
-            const int x=std::min(columns-1,int(columns*(v.pos[0]-minX)/std::max(maxX-minX,.001f)));
-            const int z=std::min(rows-1,int(rows*(v.pos[2]-minZ)/std::max(maxZ-minZ,.001f)));
-            auto& bin=bins[columns*z+x];
-            if(!bin||v.pos[1]<bin->pos[1])bin=&v;
-        }
-        for(const auto* v:bins)if(v)mImpl->playerSoles[side].push_back(*v);
     }
     const char* spine[]={"mixamorig:Spine","mixamorig:Spine1","mixamorig:Spine2"};
     for(int i=0;i<3;++i){
@@ -232,7 +210,7 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
         return job.Run();
     };
     if(!forwardKinematics())return false;
-    const auto& rig=m.seatedLegs;
+    const auto& rig=m.legs;
     const auto hip=JointPoint(p.models[rig.pelvis]);
     const Vec3d ahead=state.heading, left=Normalize(Cross(ahead,f.up));
     const bool armed=!pilot && f.seat==0. && f.weapon.active && mWeaponFit;
@@ -302,11 +280,24 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
     double height=pelvis-hip.y;
     BodyChain legs[2]={{rig.thighL,rig.calfL,rig.footL},{rig.thighR,rig.calfR,rig.footR}};
     double drop=0;
+    // Retain the walker's planted world points, side steps and camera.
+    // Level free boots independently of the fitted pedal and boarding poses.
+    const bool onFoot=!driving && !pilot && f.grounded && !f.sideStep && f.seat==0 &&
+        !m.soles[0].samples.empty() && !m.soles[1].samples.empty();
+    if(onFoot){
+        for(int i=0;i<2;++i){
+            const double swing=std::max(0.,std::fmod(f.gait+i,2.)-1.);
+            const double pitch=walking*std::sin(XM_PI*swing)*(.55-.8*swing);
+            p.LevelBoot(m,i,i?-.08f:.08f,float(pitch),1.f);
+        }
+        if(!forwardKinematics())return false;
+    }
     // Read the lowest weighted tread after the knee and ankle turn.
     // The heels belong partly to the lower legs on this skeleton.
-    auto soleDepth=[&](int i,const XMFLOAT3& ankle){
+    auto soleDepth=[&](int i,const XMFLOAT3& ankle)->double{
+        if(onFoot)return ankle.y-MeasureSole(m,i,0).bottom;
         double sole=0;
-        for(const auto& v:p.playerSoles[i]){
+        for(const auto& v:m.soles[i].samples){
             const auto rest=ozz::math::simd_float4::Load(v.pos[0],v.pos[1],v.pos[2],1.f);
             double h=0;
             for(int j=0;j<4;++j){
@@ -394,8 +385,16 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
             point=point+plane*((1.-release)*PlayerBodyFrame::Ease((.92-phase)/.13));
             if(release>=1.)lock.fixed=false;
         }else lock.fixed=false;
-        const double floor=f.HeightAt(point)-Dot(base-f.foot,f.up);
+        // The toe reaches a riser before the ankle. A descending heel must
+        // clear the upper tread until it passes the lip.
+        double surface=f.HeightAt(point);
+        if(onFoot)surface=std::max({surface,f.HeightAt(point+ahead*.18),f.HeightAt(point-ahead*.065)});
+        const double floor=surface-Dot(base-f.foot,f.up);
         const double lift=walking*.13*std::sin(3.141592653589793*swing);
+        if(onFoot){
+            deckWeight[i]=1.;
+            soleHeight[i]=surface+lift;
+        }
         const double sole=soleDepth(i,ankle);
         const double y=ClampD(sole,.025,.225)+floor+mix(lift,std::max(0.,.080-sole),f.passArm[i]);
         leg.target={float(hip.x+Dot(point-base,left)-sway),float(y-height),float(hip.z+Dot(point-base,ahead))};
@@ -473,7 +472,7 @@ bool Characters::PosePlayer(const PlayerBodyFrame& f,double dt,bool historyValid
         return true;
     };
     if(!solveLegs())return false;
-    if(transfer || board){
+    if(transfer || board || onFoot){
         // Fit the loaded sole to the deck with the actual skin. A second
         // two-bone solve preserves leg lengths while correcting heel roll.
         for(int pass=0;pass<2;++pass){

@@ -74,6 +74,10 @@ async def local(book):
     day = await invoke(cockpit, pilot.read_programme)
     assert day == wire.programme and day["observer"]["mode"] == "walk"
     assert cockpit.programme_context() == {k: v for k, v in day.items() if k != "observer"}
+    wire.programme.update(passengers_total=8, passengers_aboard=3, traffic={"vehicle": "V9", "bearing_deg": -48})
+    context = cockpit.programme_context()
+    assert context["passengers_aboard"] == 3 and context["passengers_total"] == 8
+    assert context["traffic"]["bearing_deg"] == -48
     for changes in (dict(offer_id="old"), dict(offer_id="test-day 7 accept"), dict(revision=6),
                     dict(choice="continue")):
         assert "error" in await invoke(cockpit, pilot.answer_programme, **(offer() | changes))
@@ -90,13 +94,32 @@ async def local(book):
     assert wire.orders == ["decision 32 test-day 7 accept"]
     flight = {"destination": "@mission", "land_at_end": True}
     assert "error" in await invoke(cockpit, pilot.fly_to_place, **flight)
+    assert "error" in await invoke(cockpit, pilot.fly_mission)
     board(wire)
+    wire.instruments.update(hatch=.8, equipment_targets={"hatch": False}, phase="parked", autopilot="manual")
+    current = cockpit.programme_context()["flight"]
+    assert current["at_helm"] and current["hatch"] == .8 and current["hatch_target"] is False
+    assert current["destination_name"] == "Aire B"
+    await invoke(cockpit, pilot.fly_mission)
+    assert wire.orders == ["decision 32 test-day 7 accept", "route 32 0 1 1 3.25 -8.125 180"]
     result = await invoke(cockpit, pilot.fly_to_place, **flight)
     assert result["destination"] == "Aire B" and result["destination_body"] == 1
     assert wire.orders[-1] == "route 32 1 1 1 3.25 -8.125 180"
     await invoke(cockpit, pilot.fly_to_place, destination="@mission")
     assert wire.orders[-1] == "route 32 0 1 1 3.25 -8.125 180"
-    for choice in ("accept", "defer", "decline", "share", "continue"):
+    wire.instruments.update(autopilot="route", phase="flight", leg=1, legs=1, target_body=1, target_lat=3.25,
+                            target_lon=-8.125, vertical_mps=61, land_at_end=True)
+    assert cockpit.programme_context()["flight"]["following_mission_route"]
+    before = len(wire.orders)
+    for tool, params in [(pilot.fly_mission, {}), (pilot.fly_to_place, flight)]:
+        result = await invoke(cockpit, tool, **params)
+        assert result["already_engaged"] and result["land_at_end"] and result["vertical_mps"] == 61
+    assert len(wire.orders) == before
+    wire.instruments["target_body"] = -1
+    assert not cockpit.programme_context()["flight"]["following_mission_route"]
+    await invoke(cockpit, pilot.fly_mission)
+    assert len(wire.orders) == before + 1
+    for choice in ("accept", "defer", "decline"):
         wire = Deck()
         wire.programme["choices"] = [choice]
         await invoke(pilot.Cockpit(wire, book, 32), pilot.answer_programme, **offer(choice))
@@ -107,7 +130,7 @@ async def local(book):
 async def hosted(book):
     import hosted_agent
     from hosted_client import HostedClient
-    from room_protocol import TOOL, RESULT
+    from room_protocol import TOOL, RESULT, encode, recent_dialogue
 
     wire = Deck()
     client = HostedClient(wire, book, None, None)
@@ -128,7 +151,7 @@ async def hosted(book):
 
     agent.room = SimpleNamespace(local_participant=SimpleNamespace(perform_rpc=perform_rpc))
     client.room = SimpleNamespace(local_participant=SimpleNamespace(send_text=send_text))
-    agent.agent = SimpleNamespace(update_tools=AsyncMock(), update_chat_ctx=AsyncMock(), update_instructions=AsyncMock())
+    agent.agent = SimpleNamespace(update_tools=AsyncMock(), update_chat_ctx=AsyncMock())
     agent.procedures = "Base"
     await agent.apply_control({"op": "hello", "discover_tools": True})
     tools = {t.info.name: t for t in agent.agent.update_tools.await_args.args[0]}
@@ -142,22 +165,68 @@ async def hosted(book):
         pass
     assert wire.orders == ["decision 32 test-day 7 accept"]
     board(wire)
+    await tools["fly_mission"]({"land_at_end": True}, ctx)
+    assert wire.orders[-1] == "route 32 1 1 1 3.25 -8.125 180"
     await tools["fly_to_place"]({"destination": "@mission", "land_at_end": False}, ctx)
     assert wire.orders[-1] == "route 32 0 1 1 3.25 -8.125 180"
     assert await client.use_tool(SimpleNamespace(caller_identity="other", payload="{}")) == "refused"
     assert await client.use_tool(SimpleNamespace(caller_identity="agent", payload=json.dumps(
         {"id": "stale", "turn": "past", "method": "tools/call", "params": {"name": "read_programme"}}))) == "refused"
     agent.session = Mock()
+    agent.send = AsyncMock()
+    handle = asyncio.get_running_loop().create_future()
+    handle.chat_items = []
+    handle.set_result(None)
+    agent.session.generate_reply.return_value = handle
+    event = SimpleNamespace(error=SimpleNamespace(type="llm_error", error=SimpleNamespace(status_code=429),
+                                                  recoverable=True))
+    agent.on_error(event)
+    assert not agent.failure
+    event.error.recoverable = False
+    agent.on_error(event)
+    await agent.finish(client.turn, "Et le vol ?")
+    failed = agent.send.await_args.args[0]
+    assert failed["code"] == "rate_limit" and failed["reconnect"] and "429" in failed["error"]
+    assert not agent.dialogue and "answer" not in failed
+    client.connect = AsyncMock()
+    client.close = AsyncMock()
+    client.show = Mock()
+
+    async def limited(op, **payload):
+        assert op == "text"
+        client.done.set_result(failed)
+        return "ok"
+
+    client.rpc = AsyncMock(side_effect=limited)
+    try:
+        await client.run(None, 32, text="Et le vol ?")
+        raise AssertionError("Missing inference failure")
+    except ValueError as error:
+        assert "429" in str(error)
+    client.close.assert_awaited_once()
+    client.rpc.assert_awaited_once()
+    client.idle_timer.cancel()
+    for i in range(25):
+        agent.pilot_text = f"question {i}"
+        agent.remember(f"réponse {i}")
+    assert len(agent.dialogue) == 16 and agent.dialogue[0]["content"] == "question 17"
+    large = recent_dialogue(agent.dialogue + [{"role": "tool", "content": "stale"},
+                                              {"role": "user", "content": "é" * 4700}])
+    assert len(encode(large).encode()) <= 10000 and large[0]["role"] == "user"
+    assert all(item["role"] != "tool" for item in large)
     agent.finish = AsyncMock()
-    for op, stage in (("text", "matin"), ("voice", "demande"), ("text", "libre")):
+    for op, stage in (("text", "matin"), ("voice", "passage"), ("text", "libre")):
         agent.active = ""
         request = dict(op=op, turn=stage, text="Peut-être", programme={"stage": stage})
         assert await agent.apply_control(request) == "ok"
-        instructions = agent.agent.update_instructions.await_args.args[0]
-        assert instructions == "Base" + pilot.programme_instructions(request["programme"])
+        assert not agent.failure
+        history = agent.agent.update_chat_ctx.await_args.args[0]
+        assert [item.text_content for item in history.items[:-1]] == [item["content"] for item in agent.dialogue]
+        assert history.items[-1].role == "system"
+        assert history.items[-1].text_content == pilot.programme_instructions(request["programme"])
         if agent.processing:
             await agent.processing
-    print("PASS: LiveKit discovery, typed calls, errors, fresh text and voice context in the same room.")
+    print("PASS: LiveKit discovery, one flight order, bounded dialogue, fresh context, 429 reset without replay.")
 
 
 if __name__ == "__main__":

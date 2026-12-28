@@ -12,14 +12,14 @@ def read_programme(ctx: RunContextWrapper[Cockpit]) -> dict:
     return ctx.context.request("programme")
 
 
-ProgrammeChoice = Literal["accept", "defer", "decline", "share", "continue"]
+ProgrammeChoice = Literal["accept", "defer", "decline"]
 
 
 @flight_tool
 def answer_programme(
     ctx: RunContextWrapper[Cockpit], offer_id: str, revision: int, choice: ProgrammeChoice
 ) -> dict:
-    """Record the player's decision about the current offer or shared moment. Use the live programme id, revision and an available choice. This changes only the story, never the vehicle or guidance."""
+    """Record the player's decision about the current offer. Use the live programme id, revision and an available choice. This changes only the story, never the vehicle or guidance."""
     cockpit = ctx.context
     current = cockpit.request("programme")
     if not (current.get("active") and current.get("id") == offer_id and current.get("revision") == revision
@@ -30,5 +30,5 @@ def answer_programme(
 
 @flight_tool
 def start_departure_step(ctx: RunContextWrapper[Cockpit], action: Literal["passengers", "cabin", "engines"]) -> dict:
-    """Start one requested departure checklist item without taking off. Read instruments first. Match mission.checklist_action. Passengers calls the crew to board, cabin prepares the cabin, engines starts the engines. Use set_equipment for the hatch or call_radio for clearance. Read progress before continuing."""
+    """Only for a single task while remaining parked. Match the current checklist_action. Passengers calls the crew to board, cabin prepares the cabin, engines starts the engines. For delegated flight call fly_mission instead."""
     return ctx.context.fly("checklist", action)

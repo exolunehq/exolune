@@ -1,6 +1,7 @@
 // CharacterSequences.cpp - Choreographed scripted character sequences driven by Gameplay state.
 #include "CharactersInternal.h"
 #include "V9Seats.h"
+#include "V9Footsteps.h"
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -134,7 +135,7 @@ Characters::SequenceProgress Characters::SequenceState(Gameplay::SequenceId id) 
     return prog;
 }
 
-void Characters::ResetSequence(Gameplay::SequenceId id) {
+void Characters::ResetSequence(Gameplay::SequenceId id, bool alreadyAboard) {
     for (Actor& a : mActors) {
         if (!a.isSequence || a.sequenceId != id) continue;
         a.pilotClaimed = false;
@@ -146,8 +147,14 @@ void Characters::ResetSequence(Gameplay::SequenceId id) {
         a.walkCycle = 0.0;
         a.hasPrev = false;
         a.aimBlend = 0.0f;
-        a.smoothPelvisY = 0.0f;
         a.yaw = std::atan2(a.waypoints[1].y - a.waypoints[0].y, a.waypoints[1].x - a.waypoints[0].x);
+        if (alreadyAboard) {
+            a.pilotClaimed = a.isPilot;
+            a.boardPhase = 3;
+            a.boardDist = a.pathLength;
+            a.sitBlend = 1.f;
+            a.yaw = a.seatYaw;
+        }
     }
 }
 
@@ -248,7 +255,7 @@ void Characters::UpdateSequenceActor(size_t i, double dt, bool historyValid, con
             }
             remProbe -= seg3;
         }
-        const float stairFactor = (curYProbe >= 3.30 && curYProbe <= 6.00) ? 0.65f : 1.0f;
+        const float stairFactor = float(1.-.55*V9Footsteps::Weight(curYProbe));
         a.curSpeed = a.speed * walkEaseB * stairFactor;
         const double stepM = double(a.curSpeed) * dt;
         a.boardDist = std::min(a.pathLength, a.boardDist + stepM);
@@ -349,7 +356,7 @@ void Characters::UpdateSequenceActor(size_t i, double dt, bool historyValid, con
             }
             rem -= seg3;
         }
-        const float stairFactor = (sy >= 3.30 && sy <= 6.00) ? 0.65f : 1.0f;
+        const float stairFactor = float(1.-.55*V9Footsteps::Weight(sy));
         a.curSpeed = a.speed * walkEaseB * stairFactor;
         const double stepM = double(a.curSpeed) * dt;
         a.boardDist = std::max(0.0, a.boardDist - stepM);
@@ -411,7 +418,25 @@ void Characters::UpdateSequenceActor(size_t i, double dt, bool historyValid, con
         }
     }
 
+    // Synchronise arm swing and weight transfer to the same tread clock as
+    // both feet. Blend whole poses across the level approaches, never ratios
+    // across a loop seam. The path still owns sequencing and seat timing.
+    const bool descending=a.boardPhase==5;
+    const double stairs=(a.boardPhase==1 || descending)?V9Footsteps::Weight(sy):0.;
+    if(stairs>0){
+        std::copy_n(mImpl->locals.begin(),soaCount,mImpl->localsA.begin());
+        const double clock=V9Footsteps::Clock(sy,descending);
+        const double cycle=.5*V9Footsteps::Phase(clock,0)+.17;
+        sampleClip(1,mImpl->contexts[i].get(),cycle*walkAnim.duration(),mImpl->localsB);
+        blendLocals(float(stairs));
+    }
     runLtm();
+    if(a.sitBlend<1.f){
+        const Support support{sz,a.yaw,[&](double,double y){
+            return V9Footsteps::Floor(sy+y);
+        },sy,stairs,descending};
+        sz=PlaceFeet(a,support);
+    }
 
     // Keep pilot boots cleanly resting above the cockpit floor / rudder pedals on the lower pilot sled seat.
     if (a.isPilot && a.boardPhase == 3 && a.sitBlend > 0.01f && m.ik.thighL >= 0 && m.ik.calfL >= 0

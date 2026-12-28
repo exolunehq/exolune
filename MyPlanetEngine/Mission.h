@@ -240,7 +240,7 @@ constexpr double CabinSeconds = 4, EngineSeconds = 5, ClearanceSeconds = 4.5, St
 // One frame of the game, as the mission reads it.
 struct Inputs {
     double dt = 0;
-    bool seated = false;   // the player is at the controls
+    bool seated = false;   // the player is at the controls or aboard with guidance engaged
     bool grounded = false; // the gear carries the ship: parked, or closing before its lift
     bool parked = false;   // locked down on extended gear, outside the take-off sequence
     int body = -2;         // body under the shuttle, independent of the camera

@@ -286,7 +286,7 @@ std::string D3DApp::ComputerFleet() const {
 }
 
 std::string D3DApp::ComputerInstruments() const {
-    if((mView==View::Walk && !CabinFlight()) || mView==View::Free){
+    if((mView==View::Walk && !CabinFlight() && !CanDelegateFromCabin()) || mView==View::Free){
         const auto observer=ComputerObserver();
         if(observer=="null")return "error\tposition unavailable";
         std::ostringstream result;
@@ -336,7 +336,9 @@ std::string D3DApp::ComputerInstruments() const {
       << ",\"dynamic_pressure_pa\":" << mFlightCues.dynamicPressurePa << ",\"heat_ratio\":" << mFlightCues.heat
       << ",\"engine_ratio\":" << mFlightCues.engine << ",\"throttle_percent\":" << 100*mThrottle/FlightDynamics::ThrottleNotches
       << ",\"seat_load_mps2\":" << Length(mFlightLoads.seatAcceleration) << ",\"ship\":\""
-      << FlightComputer::Utf8(mShip.Profile().name) << "\",\"at_helm\":" << (!CabinFlight() && !mTransfer.active && !mPilotGrip.leaving)
+      << FlightComputer::Utf8(mShip.Profile().name) << "\",\"at_helm\":" << (mView!=View::Walk && !mTransfer.active && !mPilotGrip.leaving)
+      << ",\"can_delegate_route\":" << (!mTransfer.active && !mPilotGrip.leaving && !mPauseOpen && mShip.Ready() &&
+          (!mShip.HasTransportRig() || rig.phase==Phase::Parked || rig.phase==Phase::Flight))
       << ",\"phase\":\"" << (mShip.HasTransportRig() ? Phases[int(rig.phase)] : (mComputerSettled ? "parked" : "flight"))
       << "\",\"autopilot\":\"" << Modes[int(mComputerPilot.mode)] << "\",\"outcome\":\"" << mComputerPilot.outcome
       << "\",\"leg\":" << (mComputerPilot.route.empty()?0:mComputerPilot.leg+1) << ",\"legs\":" << mComputerPilot.route.size()
@@ -380,6 +382,7 @@ std::string D3DApp::ComputerInstruments() const {
               << ",\"speed_limit_reason\":\"" << guide.limiting << "\"";
         }
     }
+    if(mView==View::Walk)s<<",\"mode\":\""<<(mTransfer.active?"boarding":"shuttle_cabin")<<"\"";
     s<<",\"observer\":"<<ComputerObserver();
     if (mMission.Active()) {
         const auto place = MissionPlace(mMissionPads[1]);
@@ -390,7 +393,7 @@ std::string D3DApp::ComputerInstruments() const {
           << ",\"checklist_action\":\"" << Checklist[size_t(mMission.Current())] << "\""
           << ",\"checklist_running\":" << (mMission.Current()!=Mission::Step::Count &&
                 mMission.At(mMission.Current())==Mission::Mark::Running)
-          << ",\"passengers_aboard\":" << mMission.aboard << "}";
+          << ",\"passengers_total\":" << mMission.seats << ",\"passengers_aboard\":" << mMission.aboard << "}";
     }
     s << "}";
     return s.str();
@@ -446,10 +449,13 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
         mVoiceActivityUntil=GetTickCount64()+2000;
         return "ok";
     }
-    if (op=="status" || op=="answer" || op=="heard") {
+    if (op=="status" || op=="answer" || op=="heard" || op=="notice") {
         if (separator==std::string::npos) return "error\tmissing text";
         const auto content = FlightComputer::Wide(line.substr(separator+1));
-        if (op=="status") mComputerStatus = content;
+        if (op=="notice") {
+            mComputerNotice=content.substr(0,240);
+            mComputerNoticeUntil=mClock+7.;
+        } else if (op=="status") mComputerStatus = content;
         else ComputerLine(op=="answer"?L"Ordinateur":L"Pilote", content);
         ++mUiRevision;
         return "ok";
@@ -497,8 +503,11 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
     }
     if(mTransfer.active || mPilotGrip.leaving || mDriver.direction)
         return "error\tAttendez la fin de l’installation ou de la descente.";
-    if (mView == View::Free || (mView == View::Walk && !CabinFlight()) || mPauseOpen || !mShip.Ready())
-        return "error\tship controls unavailable; take the pilot seat and close the flight handbook";
+    if (mPauseOpen) return "error\tLe jeu est en pause.";
+    if (!mShip.Ready()) return "error\tVaisseau indisponible.";
+    const bool fromCabin=verb=="route" && CanDelegateFromCabin();
+    if (mView == View::Free || (mView == View::Walk && !CabinFlight() && !fromCabin))
+        return "error\tPrenez le siège du pilote. Un trajet peut aussi être confié depuis l’intérieur de la cabine, debout, à distance de la rampe.";
     auto& pilot = mComputerPilot;
     if(CabinFlight() && verb=="throttle")return "error\tadjust course instead";
     const bool rig = mShip.HasTransportRig();
@@ -585,6 +594,9 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
         if (verb=="hold" && rig && mTransport.phase==Phase::Approach)TransportLandingCommand();
         if (rig && mTransport.phase!=Phase::Flight && !parked) return "error\tmanoeuvre in progress";
         if (verb=="takeoff" && !parked) return "error\talready airborne";
+        // A repeated launch order acknowledges the departure already in progress.
+        // Only a new course or an explicit cancellation can replace its destination.
+        if (verb=="takeoff" && pilot.mode==Mode::Departure) return ComputerInstruments();
         if (verb=="land" && parked) return "error\talready landed";
         if (verb=="hold" && parked) return "error\talready parked";
         pilot.End("accepted", verb=="hold"?Mode::Hold:verb=="land"?Mode::Landing:Mode::Departure);
@@ -601,6 +613,7 @@ std::string D3DApp::ComputerRequest(const std::string& line) {
                 return "error\tinvalid waypoint";
         }
         if (!EndOf(args) || (rig && mTransport.phase!=Phase::Flight && !parked)) return "error\tflight phase or extra data";
+        if (fromCabin) AttachCabinWalker(CabinLocal(mWalkFoot-mShipPos));
         pilot.End("accepted", parked?Mode::Departure:Mode::Route);
         pilot.route=std::move(points);
         pilot.land=land!=0;
@@ -633,8 +646,9 @@ void D3DApp::CancelComputer(const char* reason, bool discardVoice) {
             mTransport.brakeToHover=true;
         }
         mThrottle=0;
-        mComputerPilot.End(reason,CabinFlight()?Mode::Hold:Mode::Manual);
-        ComputerLine(L"Vol",CabinFlight()?L"Vol stationnaire en attendant votre retour aux commandes.":
+        const bool hover=CabinFlight() && !mTransport.GroundLocked();
+        mComputerPilot.End(reason,hover?Mode::Hold:Mode::Manual);
+        ComputerLine(L"Vol",hover?L"Vol stationnaire en attendant votre retour aux commandes.":
                     L"Pilotage automatique interrompu.");
     }
     mComputerServo=mComputerLandingHandoff=false;
@@ -1036,7 +1050,8 @@ void D3DApp::AdvanceComputer(double dt) {
         mVoiceActivityUntil=0;
         FinishRecording(false);
         // Local surface buttons work even if Python setup fails during a pickup.
-        if(mSurfaceFleet.Active() || mComputerAmbient)++mComputerEpoch;
+        // A route already acknowledged by the ship runs independently of the dialogue.
+        if(mSurfaceFleet.Active() || mComputerAmbient || !p.route.empty())++mComputerEpoch;
         else CancelComputer("service_disconnected");
         if(mComputerAmbient && mComputerOpen)StartComputer(false);
         else mComputerStatus=L"Service arrêté. Inser pour fermer puis reconnecter.";

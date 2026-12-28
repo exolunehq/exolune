@@ -1,5 +1,14 @@
 # Characters, crowds and engine architecture study
 
+**Pedestrian support in the runtime**
+
+- [CharacterFeet](../MyPlanetEngine/CharacterFeet.cpp) resolves the leg rig per model. Keep the lowest weighted shoe vertex per cell of an 8 × 16 grid. Use the GPU dual quaternion convention to measure the deformed heel and ball.
+- Preserve the clip's gesture and stride. Align loaded shoes, limit hip height by leg reach and repeat the two-bone solve after the shin moves. The [pose warping reference](https://dev.epicgames.com/documentation/unreal-engine/pose-warping-in-unreal-engine) covers stride and pelvis adjustment.
+- [V9Footsteps](../MyPlanetEngine/V9Footsteps.h) ties both feet to the same signed beat from distance along the hull. A planted boot maintains clearance to the next riser. Swing height anticipates both edges between successive contacts of the same foot.
+- Blend the walking pose on the level approaches. The manifest still owns the path, seat assignments and start order. Disembarkation reverses the clearance path.
+- [LocalContacts](../MyPlanetEngine/LocalContacts.hlsli) supplements scene depth with the nearest twelve posed bodies inside 18 m. Capsule occlusion affects indirect light on surrounding surfaces, including the steps. See [Epic's capsule shadows](https://dev.epicgames.com/documentation/en-us/unreal-engine/capsule-shadows-in-unreal-engine).
+- [Cabin checks](../tools/tests/v9_cabin_checks.cpp) cover planted drift, swing clearance and both sides of each transfer. Review the [contact route](../tools/tests/2026-12-28-appuis.txt) in the native game.
+
 **Status**
 
 - The [first-person prototype](recherche-corps-premiere-personne.md) reuses the crew skeleton and skin in a dedicated player slot. It has independent animation, separate owner indices and a full shadow.

@@ -23,6 +23,7 @@
 #include "EmVfx.h"
 #include "Gameplay.h"
 #include "Mission.h"
+#include "ShuttleEncounter.h"
 #include "../gameplay/Story.h"
 #include "Audio.h"
 #include "Glare.h"
@@ -260,6 +261,7 @@ protected:
         XMFLOAT4 emLightPos[2];
         XMFLOAT4 emLightColor[2];
     };
+    static constexpr size_t ContactOffset=(sizeof(FrameConstants)+255)&~size_t(255);
     static_assert(sizeof(FrameConstants) <= 65536, "The frame constants must fit one constant buffer view.");
 
     // The clouds' frame, b1 (Clouds.hlsli): the camera and the view in the planet frame (km), in double precision.
@@ -1163,6 +1165,7 @@ protected:
     double mJets[5] = {};   // the attitude jets' commands, -1 to 1: slide right, lift, roll right, pitch up, yaw right
     Vec3d mCamUp = {};             // screen up supplied by the current controller
     Vec3d mChaseOffset = {};       // the chase camera from the ship, lagging behind its turns
+    double mChaseAim = 2.;         // along the hull, aft for a requested boarding view
     Vec3d mPrevShipPos = {}, mPrevShipForward = {}, mPrevShipUp = {};
     double mRawDx = 0.0, mRawDy = 0.0; // raw mouse motion, the ship's views
     bool mMouseHeld = false;       // cursor hidden and kept in the window
@@ -1281,6 +1284,8 @@ protected:
         double Open() const { return travel*travel*(3-2*travel); }
     } mCabin;
     bool CabinFlight() const { return mView==View::Walk && mCabin.attached; }
+    bool CanDelegateFromCabin() const;
+    void AttachCabinWalker(Vec3d foot);
     bool CanLeavePilot() const;
     void PlaceCabinWalker();
     void PlaceCabinSeat();
@@ -1367,7 +1372,8 @@ protected:
     const Mission::Definition* mStoryRoute=nullptr;
     std::wstring mStorySave;
     std::string mStorySaved;
-    double mStoryLook=0, mStoryAt=0;
+    ShuttleEncounter mEncounter;
+    double mStoryAt=0;
     bool mStoryPending=false;
     void BeginProgramme(const TestView& row);
     void AdvanceProgramme(double dt);
@@ -1382,6 +1388,7 @@ protected:
     bool MissionMayBoard();
     bool MissionMayTakeOff();
     bool MissionBoardingCalled() const { return !mMission.Active() || mMission.called; }
+    bool ProgrammeQueue() const;
     bool MissionEnginesRunning() const { return mMission.phase == Mission::Phase::Departure && mMission.engines >= 0; }
     bool MissionLandable() const;
     Vec3d MissionPadDrift(Vec3d vertical) const;

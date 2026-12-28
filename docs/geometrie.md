@@ -61,6 +61,12 @@ Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it
 - Dynamic character geometry. The [pilot approach](../MyPlanetEngine/V9Transfer.h) bends the player under the canopy and moves the limbs around the existing chair. The eye follows the same clock in hull space.
 - The [clearance check](../tools/characters/check_v9_transfer.py) reads the installed VSX. The seat, floor, control pivots, walking collision, city and planetary relief retain their geometry.
 
+**Pedestrian contacts, 2026-12-28**
+
+- Dynamic character geometry. [Foot placement](../MyPlanetEngine/CharacterFeet.cpp) adjusts the pose against existing terrain grades, paths and cabin surfaces. The V9 stand uses the local grade where the apron has no walkable mesh.
+- Moving pedestrian support. [Footsteps](../MyPlanetEngine/V9Footsteps.h) uses the eight deployed treads and landing in the existing walking profile. The hull, terrain and character banks remain unchanged.
+- Shading only. [Local contacts](../MyPlanetEngine/LocalContacts.hlsli) uses camera-relative capsules for indirect visibility. These capsules have no collision or navigation role.
+
 **Walkable V9, 2026-12-16**
 
 - Manufactured vehicle geometry. The [door cook](../assets/vaisseau/navette_aaa/flight_door.py) opens both faces of the aft bulkhead and fits sliding leaves. The existing stair, deck, seat shells, flight controls and landing gear retain their source geometry.

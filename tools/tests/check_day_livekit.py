@@ -120,13 +120,13 @@ def dialogue(game):
     accepted = ask(game, book, "Mais je t'ai dit oui, je veux bien la faire.", info, "accept", typed=True)
     assert accepted["stage"] == "quai"
     game.change_site(5)
-    until(lambda: sample(book).get("phase") == "flight", 30, "passenger request")
+    until(lambda: sample(book).get("phase") == "flight", 30, "passing shuttle")
     start = since(book)
-    _, actions, _ = turn(game, book, "Bien sûr, ça me ferait plaisir de regarder avec elle.", voice=False)
-    assert entries(book, "test_tool", start).count("answer_programme") == 1
-    assert len(actions) == 1 and actions[0]["arguments"][-1] == "share", actions
-    assert actions[0]["readback"]["stage"] == "regard"
-    print("PASS: deployed LiveKit, direct and indirect assent, negated question, passenger, no flight orders.")
+    reply, actions, _ = turn(game, book, "Elle va où, cette navette sur ma gauche ?", voice=False)
+    assert reply.strip() and not actions and "answer_programme" not in entries(book, "test_tool", start)
+    day = entries(book, "test_programme", start)[0]
+    assert day["stage"] == "passage" and not day["choices"] and day["traffic"]["bearing_deg"] < 0
+    print("PASS: deployed LiveKit, direct and indirect assent, negated question, traffic, no flight orders.")
 
 
 def review(game):
@@ -154,6 +154,7 @@ def review(game):
         state = sample(book)
         return state.get("mode") == "walk" and state.get("remote_ship", {}).get("stair_distance_m", 999) < 3
     until(at_stairs, 15, "on foot at the stairs")
+    assert game.tool("read_programme")["passengers_waiting"] == 8
     game.change_site(4)
     stage("embarquement")
     until(lambda: sample(book).get("at_helm"), 20, "V9 seat")
@@ -161,11 +162,16 @@ def review(game):
     until(lambda: sample(book).get("autopilot") == "departure", 15, "automatic boarding")
     stage("montee", 120)
     game.change_site(5)
-    stage("demande")
+    stage("passage")
     day = game.tool("read_programme")
-    game.tool("answer_programme", offer_id=day["id"], revision=day["revision"], choice="share")
-    stage("regard")
-    stage("souvenir", 15)
+    assert not day["choices"] and day["passengers_aboard"] == 8
+    assert day["traffic"]["vehicle"] == "V9" and day["traffic"]["bearing_deg"] < 0
+    assert day["traffic"]["distance_m"] < 55 and not day["traffic"]["separating"]
+    revision = day["revision"]
+    # Leave the console open and ignore the pass. No invented acknowledgement.
+    stage("traversee", 70)
+    day = game.tool("read_programme")
+    assert day["revision"] == revision + 1 and day["passengers_aboard"] == 8
     game.change_site(6)
     stage("traversee")
     game.tool("fly_to_place", destination="@mission", land_at_end=True)
@@ -195,8 +201,86 @@ def boarding(game):
     assert actions[0]["readback"] == {"started": "passengers"}
     until(lambda: sample(book)["mission"]["passengers_aboard"] == 8, 100, "eight passengers aboard")
     state = sample(book)
+    assert state["mission"]["passengers_total"] == 8
     assert state["phase"] == "parked" and state["autopilot"] == "manual"
     print("PASS: spoken acceptance, live tool discovery, eight passengers on board without launching.")
+
+
+def delegated_flight(game):
+    """Replay the cockpit handover, get up and leave the departure to the ship."""
+    game.agents()
+    book = Logbook(game.path)
+    until(lambda: sample(book).get("mode") == "walk", 45, "morning")
+    if not game.server:
+        day = ask(game, book, "Oui, carrément.", choice="accept", typed=True)
+        assert day["stage"] == "quai"
+    game.change_site(4)
+    until(lambda: sample(book).get("mission", {}).get("checklist_action") == "passengers", 40, "crew ready")
+    target = sample(book)["mission"]
+    assert target["passengers_total"] == 8
+
+    def stand():
+        game.key(0x2D)
+        game.key(ord("E"))
+        until(lambda: sample(book).get("view") == "walk", 15, "leave pilot seat")
+        time.sleep(3)
+        game.key(0x2D)
+
+    if game.server:
+        # Test the other order too. The player can already be standing when granting control.
+        stand()
+        state = game.reach(lambda s: s.get("can_delegate_route"), 15)
+        assert not state["at_helm"] and state["phase"] == "parked"
+        assert state["mode"] == state["observer"]["mode"] == "shuttle_cabin"
+    start = since(book)
+    if game.server:
+        game.tool("fly_mission", land_at_end=False)
+        repeated = game.tool("manoeuvre", action="takeoff")
+        assert repeated["autopilot"] == "departure" and repeated["legs"] == 1
+        assert repeated["target_body"] == target["body"]
+    else:
+        turn(game, book, "Et je te confie également le vol.", voice=True)
+        tools = entries(book, "test_tool", start)
+        print("Mission tools", tools, flush=True)
+        assert tools.count("fly_mission") == 1, tools
+    actions = entries(book, "flight", start)
+    expected = ["route", "takeoff"] if game.server else ["route"]
+    assert [a["command"] for a in actions] == expected, actions
+    order = actions[0]["readback"]
+    assert order["autopilot"] == "departure" and order["legs"] == 1 and not order["land_at_end"]
+    assert all(abs(order["target_" + k] - target[k]) < 1e-8 for k in ("body", "lat", "lon"))
+    if not game.server:
+        stand()
+    print("PASS: one route to the live pad, player in cabin.", flush=True)
+    last = None
+
+    def airborne():
+        nonlocal last
+        state = sample(book)
+        step = state.get("mission", {}).get("checklist_action")
+        status = (state.get("phase"), state.get("autopilot"), step)
+        if status != last:
+            print("Departure", status, flush=True)
+            last = status
+        assert state["view"] == "walk" and not state["at_helm"]
+        assert state.get("autopilot") in ("departure", "route"), state
+        return state if state["autopilot"] == "route" and step == "complete" else None
+
+    state = until(airborne, 165, "autonomous transfer")
+    assert state["mission"]["passengers_aboard"] == 8 and state["hatch"] == 0
+    assert state["target_body"] == target["body"] and state["phase"] == "flight"
+    print("PASS: eight aboard, airborne on route from the cabin without prompting.", flush=True)
+    if not game.server:
+        for phrase in ("Tu fais quoi là ?", "Tu es là ordinateur, tu me réponds ?"):
+            first = since(book)
+            reply, orders, _ = turn(game, book, phrase, voice=False)
+            print("Status tools", entries(book, "test_tool", first), flush=True)
+            assert reply.strip() and not orders, (reply, [o["command"] for o in orders])
+        assert not entries(book, "dialogue_error", start)
+    assert [a["command"] for a in entries(book, "flight", start)] == expected
+    game.key(0x2E)
+    until(lambda: sample(book).get("autopilot") == "hold", 8, "cancel to hover in the cabin")
+    print("PASS: manual cancellation from the cabin.")
 
 
 def controls(game):
@@ -274,13 +358,15 @@ def run(args):
         tempfile.TemporaryDirectory(dir=ROOT / "x64/Release", prefix="day-replay-") as stage,
         tempfile.TemporaryDirectory(prefix="exolune-day-") as profile,
         local_model() if args.offline else nullcontext() as server,
-        patch.dict(os.environ, {} if args.offline else {"EXOLUNE_LIVEKIT_URL": args.url,
-                                                       "EXOLUNE_TEST_FOLLOW_WALK": "1" if args.boarding else "0"}),
+        patch.dict(os.environ, {"EXOLUNE_TEST_FOLLOW_WALK": "1" if args.boarding or args.flight else "0",
+                                **({} if args.offline else {"EXOLUNE_LIVEKIT_URL": args.url})}),
     ):
         game = Flight(server, Path(profile), args.scans, "navette", exe=stage_game(Path(stage)),
                       parcours="tools/tests/2026-12-28.txt" if args.controls else PARCOURS, camera="libre")
         try:
-            if args.boarding:
+            if args.flight:
+                delegated_flight(game)
+            elif args.boarding:
                 boarding(game)
             elif args.controls:
                 controls(game)
@@ -311,11 +397,14 @@ if __name__ == "__main__":
     mode.add_argument("--offline", action="store_true", help="Use the local SDK and loopback model")
     parser.add_argument("--scans")
     parser.add_argument("--boarding", action="store_true", help="LiveKit voice plus a single departure order")
+    parser.add_argument("--flight", action="store_true", help="Delegate the mission and travel standing in the cabin")
     parser.add_argument("--controls", action="store_true", help="Check direct vehicle control and suggested replies offline")
     parser.add_argument("--text", action="store_true", help="Replay natural French text against LiveKit")
     parser.add_argument("--decline", action="store_true", help="Decline instead of accepting after deferral")
     parser.add_argument("--review", action="store_true", help="Also test native flight and review shortcuts offline")
     options = parser.parse_args()
+    if options.flight and (options.boarding or options.controls or options.text or options.decline or options.review):
+        parser.error("--flight requires --url or --offline alone")
     if options.boarding and (options.offline or options.text or options.decline):
         parser.error("--boarding requires --url alone")
     if options.controls and (not options.offline or options.review or options.decline):

@@ -10,6 +10,8 @@
 
 ## What it contains
 
+- [La relève history](spec-gameplay-historique.md) records the superseded passenger exchange.
+
 - [Transport mission history](spec-mission-transport-historique.md) records the previous arrival tolerance and launch status.
 
 - [Flight computer history](spec-ordinateur-bord-historique.md) records the startup survey and previous approach and pickup rules.

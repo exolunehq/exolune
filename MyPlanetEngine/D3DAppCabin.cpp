@@ -12,8 +12,28 @@ Vec3d D3DApp::CabinPoint(Vec3d p) const {
 }
 
 bool D3DApp::CanLeavePilot() const {
-    return mTransport.CanWalk() ||
+    return mTransport.CanWalk() || mComputerPilot.mode==FlightComputer::Mode::Departure ||
         (!mTransport.GroundLocked() && mComputerPilot.mode!=FlightComputer::Mode::Manual);
+}
+
+bool D3DApp::CanDelegateFromCabin() const {
+    if (mView!=View::Walk || CabinFlight() || !mTransport.CanWalk() || Driving() ||
+        mTransfer.active || mSeated || mSeatBlend>0 || !mWalker.grounded) return false;
+    bool inside=false;
+    if (!OnShuttle(&inside) || !inside) return false;
+    // Both feet must be clear of the folding stairs when the deck takes over.
+    const auto foot=CabinLocal(mWalkFoot-mShipPos);
+    const auto deck=V9Cabin::Sample(foot.x,foot.y,V9Cabin::Ground,false,mCabin.Open());
+    return deck.support && !deck.blocked && foot.y+Walker::Radius<V9Cabin::HingeY;
+}
+
+void D3DApp::AttachCabinWalker(Vec3d foot) {
+    mCabin.attached=true;
+    mCabin.foot=foot;
+    mCabin.look=CabinLocal(mCamForward);
+    mCabin.stepOffset=0;
+    V9Deck::Start(mWalkTerrain,mWalker,foot);
+    mWalkPatchValid=mWalkProbePending=false;
 }
 
 void D3DApp::PlaceCabinSeat() {
@@ -46,7 +66,8 @@ void D3DApp::PlaceCabinWalker() {
 void D3DApp::ReleaseCabinWalker() {
     // Keep the seat and its approach aboard until the player has stood up.
     // Then hand off to the planet's terrain together with the extended ramp.
-    if (!mTransport.CanWalk() || mSeated || mSeatBlend>0 || mTransfer.active || !mWalker.grounded) return;
+    if (!mTransport.CanWalk() || mComputerPilot.mode==FlightComputer::Mode::Departure ||
+        mSeated || mSeatBlend>0 || mTransfer.active || !mWalker.grounded) return;
     mCabin.attached=false;
     mWalker.elevation=SurfaceAltitude(mWalkFoot);
     const int moon=MoonAt(mWalkFoot);
@@ -199,13 +220,9 @@ void D3DApp::BeginTransfer(bool entering) {
         // A flight never calls PrepareWalker, which parks the ship.
         mWalkFoot=CabinPoint(V9Transfer::Aisle);
         mWalkReturnView=View::Cockpit;
-        mCabin.attached=!mTransport.CanWalk();
-        if (mCabin.attached) {
-            mCabin.foot=V9Transfer::Aisle;
-            mCabin.look=CabinLocal(mCamForward);
-            mCabin.stepOffset=0;
-            V9Deck::Start(mWalkTerrain,mWalker,mCabin.foot);
-        } else PrepareWalker(SurfaceAltitude(mWalkFoot),Walker::Eye);
+        if (!mTransport.CanWalk() || mComputerPilot.mode==FlightComputer::Mode::Departure)
+            AttachCabinWalker(V9Transfer::Aisle);
+        else PrepareWalker(SurfaceAltitude(mWalkFoot),Walker::Eye);
         const auto up=mCabin.attached ? mShipUp : SurfaceUp(mWalkFoot);
         const auto aft=Normalize(up*Dot(mShipForward,up)-mShipForward);
         capture(standing,mWalkFoot+up*mWalker.eye,Rotate(aft,Cross(up,aft),-standing.pitch),up);

@@ -30,7 +30,7 @@ flowchart LR
 | --- | --- |
 | Speech, text, suggested reply | The model interprets the conversation with the current scene and calls tools or replies. |
 | Morning or deferred offer | `read_programme` and `answer_programme` expose the available choices. Acceptance leaves the player at the current position. |
-| Passenger request or shared moment | The model selects a live choice. Time spent facing home is a measured observation. Landing and delivery remain independent. |
+| Passing shuttle | The engine measures the view during the wing rock. The model can discuss the nearby flight. The player can ignore it without affecting guidance. |
 | Boarding, departure, arrival, unloading | The agent can start a checklist item with `start_departure_step`. The engine observes station, crew, flight and equipment state to confirm completion. |
 | Vehicle orders | The model chooses a target and sends guidance or a short direct command. The controller applies physics and returns telemetry. |
 | Direct player input | Manual controls override guidance and invalidate outstanding orders. |
@@ -47,7 +47,7 @@ flowchart LR
 | [Epic StateTree](https://dev.epicgames.com/documentation/unreal-engine/overview-of-state-tree-in-unreal-engine?lang=en-US) and [Gameplay Tags](https://dev.epicgames.com/documentation/unreal-engine/using-gameplay-tags-in-unreal-engine) | Use explicit transitions and a checked vocabulary. The first story fits a flat graph. Keep flight phases in their existing state machine. |
 | [Unity event channels](https://unity.com/how-to/scriptableobjects-event-channels-game-code) and [Godot scene organization](https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html) | Put knowledge of scene objects in the host. An observer publishes facts to a portable consumer. |
 | [Yarn Spinner commands](https://docs.yarnspinner.dev/write-yarn-scripts/scripting-fundamentals/commands) and [ink runtime](https://github.com/inkle/ink/blob/master/Documentation/RunningYourInk.md) | Keep text, choices and branches editable together. Bind a small set of world actions. Reconsider a full narrative runtime when localisation, nested conversations or variables require it. |
-| [Valve dynamic dialogue](https://cdn.steamstatic.com/apps/valve/2012/GDC2012_Ruskin_Elan_DynamicDialog.pdf#page=49) | Context selects a line. The botanist can ask in transit, but landing takes precedence in every branch. |
+| [Valve dynamic dialogue](https://cdn.steamstatic.com/apps/valve/2012/GDC2012_Ruskin_Elan_DynamicDialog.pdf#page=49) | Context selects a line. The companion comments on a visible salute. Landing takes precedence in every branch. |
 
 **Agent harness review**
 

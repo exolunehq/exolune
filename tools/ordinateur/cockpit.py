@@ -1,6 +1,7 @@
 """Game-side tool context and transport adapters. This boundary receives no dialogue."""
 
 import json
+import math
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
@@ -31,7 +32,6 @@ def flight_error(context, error):
             "throttle interlock": "Le réglage des gaz est verrouillé dans cette phase de vol.",
             "equipment interlock": "Cet équipement est verrouillé dans cette phase de vol.",
             "pilot intervened; request expired": "Votre intervention a annulé cet ordre en attente.",
-            "ship controls unavailable; take the pilot seat and close the flight handbook": "Les commandes sont indisponibles. Prenez le siège du pilote et fermez le manuel de vol.",
             "flight phase or extra data": "Le vaisseau a refusé la mise en route de cet itinéraire.",
         }.get(reason, reason)
         details = {"error": readback}
@@ -42,6 +42,16 @@ def flight_error(context, error):
 
 
 flight_tool = partial(function_tool, failure_error_function=flight_error)
+
+
+def following_mission(state):
+    """Compare the active fix with the live pad in the same body frame."""
+    target = state.get("mission")
+    return bool(target and state.get("autopilot") in ("departure", "route", "landing")
+                and state.get("leg") == state.get("legs") == 1
+                and state.get("target_body") == target["body"]
+                and all(math.isclose(state["target_" + k], target[k], abs_tol=1e-8, rel_tol=0)
+                        for k in ("lat", "lon")))
 
 
 @dataclass
@@ -59,8 +69,27 @@ class Cockpit:
             day = self.request("programme")
         except (ConnectionError, ValueError):
             return None
-        return {key: day[key] for key in ("active", "id", "revision", "title", "stage",
-                                          "briefing", "objective", "choices") if key in day}
+        context = {key: day[key] for key in ("active", "id", "revision", "title", "stage",
+                                            "briefing", "objective", "choices", "passengers_waiting",
+                                            "passengers_total", "passengers_aboard", "traffic") if key in day}
+        if day.get("active"):
+            try:
+                state = self.instruments()
+            except (ConnectionError, ValueError):
+                return context
+            if state.get("mission_active"):
+                flight = {key: state[key] for key in ("at_helm", "can_delegate_route", "phase", "autopilot",
+                                                      "legs", "land_at_end", "target_body", "hatch", "speed_mps",
+                                                      "clearance_m", "vertical_mps") if key in state}
+                flight["station"] = state.get("observer", {}).get("mode")
+                flight["following_mission_route"] = following_mission(state)
+                flight["hatch_target"] = state.get("equipment_targets", {}).get("hatch")
+                mission = state["mission"]
+                flight.update({k: mission[k] for k in ("destination_name", "body", "checklist_action",
+                                                       "checklist_running", "passengers_total",
+                                                       "passengers_aboard") if k in mission})
+                context["flight"] = flight
+        return context
 
     def request(self, text):
         status, _, value = self.wire.call(text).partition("\t")
