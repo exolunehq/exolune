@@ -7,6 +7,7 @@ The checkpoints below assert observed state, never change the simulation.
 
 import argparse
 import ctypes
+import json
 import os
 import tempfile
 import time
@@ -259,27 +260,20 @@ def st():
 
 
 def watch():
-    until(lambda: "[demande]" in title(), 200, "passenger request")
-    voice("Prenons un moment.")
-    if "[regard]" not in title():
-        print("No consent to share")
-        return
+    until(lambda: "[passage]" in title(), 200, "other shuttle")
     capture_mouse(game)
-    game.key(9)
-    until(lambda: state()["view"] == "chase", 8, "chase view")
-    for _ in range(10):
+    until(lambda: state()["view"] == "cockpit", 8, "pilot seat")
+    # Turn only the head while the pilot flies. Watch the actual salute.
+    for _ in range(20):
         s = state()
         assert s["body"] == -1 and s["autopilot"] == "route"
-        dy = round(
-            radians(s["look_pitch_deg"] - max(-83, min(80, s["pitch_deg"] - 70)))
-            / 0.003
-        )
-        dx = round(radians((360 - s["look_yaw_deg"]) % 360 - 180) / 0.003)
+        dy = round(radians(s["look_pitch_deg"] - 5) / .003)
+        dx = round(radians(-53 - s["look_yaw_deg"]) / .003)
         check_focus()
         if abs(dx) + abs(dy) > 4:
             user32.mouse_event(1, dx, dy, 0, 0)
         time.sleep(1)
-        if "[souvenir]" in title():
+        if "[salut]" in title():
             break
     st()
 
@@ -295,13 +289,13 @@ def cockpit():
 
 
 def land():
-    until(lambda: "[arrivee_souvenir]" in title(), 300, "mission touchdown")
+    until(lambda: "[arrivee]" in title(), 300, "mission touchdown")
     until(lambda: state().get("phase") == "parked", 12, "stationary ship")
     st()
     assert state()["body"] == 0 and state()["gear"] == 1 and state()["hatch"] == 0
     game.key(ord("5"))
     until(
-        lambda: "[fin_souvenir]" in title(),
+        lambda: "[fin]" in title(),
         28,
         "ramp deployed and delivery acknowledged",
     )
@@ -361,7 +355,7 @@ def play():
     crew = state()["mission"]["passengers_aboard"]
     assert crew == 8, crew
     watch()
-    assert "[souvenir]" in title()
+    assert "[salut]" in title()
     time.sleep(6)
     cockpit()
     land()
@@ -378,21 +372,21 @@ def verify_transfer(log, start, profile):
     assert {row["body"] for row in flight} == {-1, 0}
     assert all(row["mission"]["passengers_aboard"] == 8 for row in flight)
     assert all(row["autopilot"] in ("departure", "route", "landing") for row in flight)
-    assert [a["command"] for a in entries(log, "flight", start)] == [
-        "route",
-        "decision",
-    ]
+    assert [a["command"] for a in entries(log, "flight", start)] == ["route"]
     landed = sample(log)
     assert landed["outcome"] == "landed" and landed["speed_mps"] < 0.01
     assert landed["hatch"] == 1 and not landed.get("mission_active")
     support = landed["altitude_m"] - landed["clearance_m"]
     assert abs(support - flight[0]["mission"]["ground_m"]) < 0.1
-    # Survey of this fixture's walkable platform, independent of flight guidance.
-    assert abs(support - 358.17465) < 0.1, landed
+    # Cross-check against the installed dome survey, independent of the guidance computer.
+    bank = Path(os.environ.get("MYPLANETENGINE_CITY_MOON_ASSETS") or ROOT / "assets/banks/spatioport")
+    survey = json.loads((bank / "domes.json").read_text(encoding="utf-8"))
+    deck = next(row["deck_z"] for row in survey if row["name"] == "Pad 1")
+    assert abs(support - deck) < 0.1, landed
     (saved,) = profile.glob("programme-*-releve.txt")
-    assert saved.read_text(encoding="utf-8").split()[-1] == "fin_souvenir"
+    assert saved.read_text(encoding="utf-8").split()[-1] == "fin"
     print(
-        "PASS: live French briefing, accepted on foot, eight passengers, automated transfer, shared view, lunar contact and ramp."
+        "PASS: live French briefing, accepted on foot, eight passengers, automated transfer, observed salute, lunar contact and ramp."
     )
 
 

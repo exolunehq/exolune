@@ -30,6 +30,7 @@ from room_protocol import (
     VERSION,
     encode,
     read_json,
+    recent_dialogue,
 )
 
 
@@ -278,11 +279,7 @@ class HostedClient:
                 raise ValueError(
                     "L’agent exolune-cockpit n’a pas rejoint la salle. Vérifiez son déploiement LiveKit."
                 ) from error
-            history = conversation_input(await self.memory.get_items(), [])
-            while history and len(encode(history).encode()) > 10000:
-                history.pop(0)
-                while history and history[0]["role"] != "user":
-                    history.pop(0)
+            history = recent_dialogue(conversation_input(await self.memory.get_items(), []))
             if await self.rpc("hello", history=history, discover_tools=True) != VERSION:
                 raise ValueError("Le serveur n’a pas reconnu le protocole du cockpit.")
         except BaseException:
@@ -450,6 +447,13 @@ class HostedClient:
             message = await asyncio.wait_for(self.done, 140)
             acknowledged = True
             if message.get("error"):
+                code = message.get("code")
+                self.book.log("dialogue_error", {"provider": "livekit",
+                              "code": code if code in ("rate_limit", "inference") else "turn_failed"})
+                if voice:
+                    self.show("notice", message["error"])
+                if message.get("reconnect"):
+                    await self.close()
                 raise ValueError(message["error"])
             answer = message["answer"]
             self.book.log("answer", answer)
@@ -483,6 +487,7 @@ class HostedClient:
                         items.append({"role": "assistant", "content": spoken})
                     self.book.log("interrupted", {"spoken": spoken or ""})
                     await self.memory.add_items(items)
-            self.idle_timer = asyncio.get_running_loop().call_later(
-                180, lambda: asyncio.create_task(self.close())
-            )
+            if self.room:
+                self.idle_timer = asyncio.get_running_loop().call_later(
+                    180, lambda: asyncio.create_task(self.close())
+                )

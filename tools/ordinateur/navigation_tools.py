@@ -5,7 +5,7 @@ from typing import Literal
 
 from agents import RunContextWrapper
 from cartography import Backdrop, KINDS, Landscape, distance, landscapes, matches, named_place
-from cockpit import Cockpit, flight_tool
+from cockpit import Cockpit, flight_tool, following_mission
 from pydantic import BaseModel
 
 
@@ -205,6 +205,22 @@ def previous_survey(ctx: RunContextWrapper[Cockpit]) -> list:
     return options if chart == ctx.context.instruments().get("chart") else []
 
 
+def mission_target(state):
+    # A bookmark with the same name can be on a different body.
+    mission = state.get("mission")
+    if not mission or not state.get("mission_active"):
+        raise ValueError("Aucune destination de mission active à ce poste.")
+    return {**mission, "source": "mission", "name": mission.get("destination_name") or "la destination de la mission"}
+
+
+@flight_tool
+def fly_mission(ctx: RunContextWrapper[Cockpit], land_at_end: bool = False) -> dict:
+    """Take charge of the mission flight in one call. Reads the live pad and instruments, engages the whole remaining departure checklist, takeoff and route, even while parked with passengers waiting. Guidance continues in the cabin. Hover at destination unless landing is requested."""
+    cockpit = ctx.context
+    state = cockpit.instruments()
+    return fly_to_target(cockpit, state, mission_target(state), land_at_end)
+
+
 @flight_tool
 def fly_to_place(
     ctx: RunContextWrapper[Cockpit],
@@ -216,20 +232,12 @@ def fly_to_place(
     radius_km: Literal[1, 3, 8] = 3,
     max_distance_km: float | None = None,
 ) -> dict:
-    """Fly to a saved place, port, explicit visit or exact search reference. For an explicit order to fly to the active mission target use destination="@mission". For discovery leave destination empty and combine landscape with backdrop (tropical_beach + mountainside for a tropical beach backed by mountains). Keep every requested constraint. Hover unless asked to land."""
+    """Fly to a saved place, port, explicit visit or exact search reference. For a mission use fly_mission. For discovery leave destination empty and combine landscape with backdrop. Keep every requested constraint. Hover unless asked to land."""
     cockpit = ctx.context
     state = cockpit.instruments()
     destination = destination.strip()
     if destination:
-        if destination == "@mission":
-            # The live pad is authoritative. Looking up the mission title in
-            # the pilot's log might select a user bookmark on a different body.
-            mission = state.get("mission")
-            if not mission or not state.get("mission_active"):
-                raise ValueError("Aucune destination de mission active à ce poste.")
-            target = {**mission, "name": mission.get("destination_name") or "la destination de la mission"}
-        else:
-            target = cockpit.destination(state, destination)
+        target = mission_target(state) if destination == "@mission" else cockpit.destination(state, destination)
         if max_distance_km is not None:
             if (state["body"] != -1 or target["body"] != -1 or not 0 < max_distance_km <= 20040 or
                     distance(state["lat"], state["lon"], target["lat"], target["lon"]) > max_distance_km):
@@ -243,7 +251,19 @@ def fly_to_place(
     if ((landscape != "scenic" and target.get("kind") not in KINDS[landscape])
             or not matches(target, backdrop, min_rise_m, radius_km)):
         raise ValueError("La carte ne confirme pas ce paysage à la destination indiquée.")
+    return fly_to_target(cockpit, state, target, land_at_end)
+
+
+def fly_to_target(cockpit, state, target, land_at_end):
     point = [target["body"], target["lat"], target["lon"], target["ground_m"]]
+    if target.get("source") == "mission" and following_mission(state) and (not land_at_end or state.get("land_at_end")):
+        # A repeated request for the same flight must preserve the pilot's speed,
+        # height, landing settings and terrain survey. Return the actual guidance.
+        return {
+            "already_engaged": True, "destination": target["name"], "destination_body": target["body"],
+            **{k: state[k] for k in ("phase", "autopilot", "land_at_end", "outcome", "vertical_mps",
+                                     "clearance_m", "speed_mps", "mission") if k in state},
+        }
     result = cockpit.fly_route([point], land_at_end)
     if target.get("source") == "terrain_survey":
         cockpit.book.recent_courses.append((state["chart"], target))

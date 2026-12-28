@@ -80,9 +80,16 @@ public:
     SequenceAnchor SequenceOrigin(Gameplay::SequenceId id) const;
     SequenceProgress SequenceState(Gameplay::SequenceId id) const;
     unsigned ReservedPassengerSeats() const;
-    void ResetSequence(Gameplay::SequenceId id);
+    void ResetSequence(Gameplay::SequenceId id, bool alreadyAboard = false);
     DirectX::XMMATRIX Shadow() const;
     DirectX::XMFLOAT4 ShadowInfo() const;
+    // LocalContacts b1. Each pose has a hip, chest and two knee/heel/ball chains.
+    static constexpr int MaxContacts=12;
+    struct ContactFrame {
+        DirectX::XMUINT4 info{};
+        DirectX::XMFLOAT4 joints[MaxContacts][8]{};
+    };
+    const ContactFrame& Contacts() const { return mContacts; }
     D3D12_GPU_DESCRIPTOR_HANDLE ShadowSrv() const { return mShadowSrv; }
 
     void Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, ID3D12DescriptorHeap* heap, UINT baseDescriptor,
@@ -162,7 +169,14 @@ private:
         std::unique_ptr<ozz::animation::Skeleton> skeleton;
         std::array<std::unique_ptr<ozz::animation::Animation>, ClipCount> clips; // 0 idle, 1 walk, 2 talk, 3 sit_idle, 4 sit_talk, 5 interact
         std::vector<int> meshToOzz; // maps canonical joint index -> ozz skeleton joint index
-        IkJoints ik, seatedLegs;
+        IkJoints ik, legs;
+        int spine=-1, neck=-1;
+        struct Sole {
+            std::vector<RestVertex> samples;
+            int foot=-1, toe=-1; // canonical palette indices
+            float middle=0;
+            DirectX::XMFLOAT4 bind{}, toeLocal{};
+        } soles[2];
     };
 
     struct Actor {
@@ -176,7 +190,7 @@ private:
         int lastWaypoint = -1;
         uint32_t dstVertexOffset = 0, boneBaseOffset = 0;
         int partnerIndex = -1;
-        float smoothPelvisY = 0.0f, cushionHeight = 0.0f;
+        float cushionHeight = 0.0f;
         DirectX::XMFLOAT3 smoothAimLocal = { 0.0f, 1.58f, 3.0f };
         float aimBlend = 0.0f;
         float blinkTimer = 2.0f, blinkPhase = -1.0f;
@@ -193,11 +207,31 @@ private:
         std::vector<BonePose> prevBones;
     };
 
+    void PrepareSoles(Model& m,const std::vector<RestVertex>& vertices);
+    // Offsets are in local metres. The caller supplies the actual surface under each boot.
+    struct Support {
+        double base=0, yaw=0;
+        std::function<double(double,double)> floor;
+        double aft=0, stairs=0;
+        bool descending=false;
+    };
+    struct Footprint {
+        DirectX::XMFLOAT3 heel{},ball{};
+        float bottom=0, edge=0;
+        double deckLimit=-1.e6;
+    };
+    Footprint MeasureSole(const Model& m,int side,double yaw,const Support* deck=nullptr) const;
+    double PlaceFeet(const Actor& actor,const Support& support);
+
     void LoadSequences(const std::wstring& folder, uint32_t modelCount);
     void UpdateSequenceActor(size_t i, double dt, bool historyValid, const Vec3d& camPos,
                              const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ,
                              DirectX::FXMMATRIX viewProj, const SequenceFrame& seq,
                              double& minDist2, DirectX::XMFLOAT3& clusterSum, UINT& nearCount);
+
+    ContactFrame mContacts{};
+    float mContactDistance[MaxContacts]{};
+    void AddContacts(const Model& m,DirectX::FXMMATRIX model);
 
     struct Impl;
     std::unique_ptr<Impl> mImpl;

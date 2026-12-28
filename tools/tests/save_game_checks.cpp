@@ -19,8 +19,8 @@ int wmain(int argc,wchar_t** argv){
     Check(argc==2);
     std::ifstream story(argv[1],std::ios::binary);
     Check(story.good());
-    const auto script=Story::Read(story,{"transport_ready","departed","beyond_atmosphere","home_in_view","landed","delivered"},
-                                        {"accept","defer","decline","share","continue"});
+    const auto script=Story::Read(story,{"transport_ready","departed","beyond_atmosphere","salute_seen","routes_split","landed","delivered"},
+                                        {"accept","defer","decline"});
     Story::Run mission;
     mission.Begin(script);
     Check(mission.Decide("releve",mission.revision,"accept"));
@@ -31,6 +31,10 @@ int wmain(int argc,wchar_t** argv){
     Check(Read(bookmark,world,moons,result));
     mission.Begin(script,result.checkpoint);
     Check(mission.stage=="quai" && mission.Save()==day.checkpoint);
+    day.checkpoint="releve 1 fin_souvenir";
+    Check(Read(Write(day,world,moons),world,moons,result));
+    Check(mission.Begin(script,result.checkpoint) && mission.Save()=="releve 1 fin");
+    Check(!mission.Begin(script,"releve 1 passage"));
     day.checkpoint="releve 1 quai extra";
     Check(Write(day,world,moons).empty());
     day.checkpoint="releve 1\nquai";

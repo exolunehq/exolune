@@ -1670,10 +1670,11 @@ bool D3DApp::InitDirect3D() {
     if (mLocalContactsEnabled) {
         CD3DX12_DESCRIPTOR_RANGE sceneRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0),contactRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,1),
             outputRange(D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,2),resolveRange(D3D12_DESCRIPTOR_RANGE_TYPE_UAV,2,0);
-        CD3DX12_ROOT_PARAMETER parameters[5];parameters[0].InitAsConstantBufferView(0);
+        CD3DX12_ROOT_PARAMETER parameters[6];parameters[0].InitAsConstantBufferView(0);
         parameters[1].InitAsDescriptorTable(1,&sceneRange);parameters[2].InitAsDescriptorTable(1,&contactRange);
         parameters[3].InitAsDescriptorTable(1,&outputRange);parameters[4].InitAsDescriptorTable(1,&resolveRange);
-        mLocalContactRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(5,parameters));
+        parameters[5].InitAsConstantBufferView(1);
+        mLocalContactRoot=CreateRootSignature(md3dDevice.Get(),CD3DX12_ROOT_SIGNATURE_DESC(6,parameters));
         const auto trace=LoadShader(L"LocalContacts.cso"),resolve=LoadShader(L"LocalContactsResolve.cso");
         D3D12_COMPUTE_PIPELINE_STATE_DESC compute={};compute.pRootSignature=mLocalContactRoot.Get();compute.CS=CD3DX12_SHADER_BYTECODE(trace.Get());
         Check(md3dDevice->CreateComputePipelineState(&compute,IID_PPV_ARGS(&mLocalContactPso)),"Contact lighting pipeline failed.");
@@ -2002,7 +2003,7 @@ bool D3DApp::InitDirect3D() {
     // Buffers.
     CD3DX12_RANGE noRead(0, 0);
     for (UINT s = 0; s < InFlightCount; ++s) {
-        mConstantBuffers[s] = CreateBuffer(md3dDevice.Get(), (sizeof(FrameConstants) + 255) & ~255, D3D12_HEAP_TYPE_UPLOAD,
+        mConstantBuffers[s] = CreateBuffer(md3dDevice.Get(), ContactOffset+sizeof(Characters::ContactFrame), D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ);
         mConstantBuffers[s]->Map(0, &noRead, reinterpret_cast<void**>(&mConstantSlots[s]));
         mDownwashBuffers[s] = CreateBuffer(md3dDevice.Get(), sizeof(DownwashParticleGpu) * DownwashSim::MaxParticles,
@@ -3380,6 +3381,7 @@ void D3DApp::ApplyLocalContacts()
     mCommandList->SetComputeRootDescriptorTable(2,GpuDescriptor(ContactSrv));
     mCommandList->SetComputeRootDescriptorTable(3,GpuDescriptor(ContactUav));
     mCommandList->SetComputeRootDescriptorTable(4,GpuDescriptor(ContactHdrUav));
+    mCommandList->SetComputeRootConstantBufferView(5,mConstantBuffer->GetGPUVirtualAddress()+ContactOffset);
     mCommandList->SetPipelineState(mLocalContactPso.Get());
     mCommandList->Dispatch(((mClientWidth+1)/2+7)/8,((mClientHeight+1)/2+7)/8,1);
     constexpr auto sceneRead=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -4292,10 +4294,14 @@ void D3DApp::Draw() {
         seq.clock = boardState.clock;
         if (leaveState.phase == Gameplay::SequencePhase::Running) seq.leaveClock = leaveState.clock;
         if (shuttleValid) {
+            // Present the waiting cast at the actual stand before the pilot sits.
+            // Only the checklist can start its clock or reserve cabin seats.
+            const bool waiting = seq.phase == Gameplay::SequencePhase::Dormant && ProgrammeQueue();
+            if (waiting) seq.phase = Gameplay::SequencePhase::Armed;
             seq.shuttleValid = true;
             seq.cockpitCamera = (mView == View::Cockpit);
             // A recalled shuttle has no NPC pilot to spawn from a boarding sequence.
-            seq.playerPilot = V9RecallActive() || ((TransportInView() || CabinFlight() || mTransfer.active ||
+            seq.playerPilot = waiting || V9RecallActive() || ((TransportInView() || CabinFlight() || mTransfer.active ||
                 (mView==View::Walk && mMission.Active())) && V9PilotAvailable());
             seq.pos = mShipPos;
             seq.left = Cross(mShipForward, mShipUp);
@@ -4655,6 +4661,8 @@ void D3DApp::Draw() {
     if (mMeshFrozen || !surfaceDetailed) mMeshAnchorValid = false;
 
     std::memcpy(mConstantSlots[slot], &mCpuConstants, sizeof(FrameConstants));
+    if(mLocalContactsEnabled)
+        std::memcpy(reinterpret_cast<uint8_t*>(mConstantSlots[slot])+ContactOffset,&mCharacters.Contacts(),sizeof(Characters::ContactFrame));
     std::memcpy(mCloudConstantSlots[slot], &mCpuCloudConstants, sizeof(CloudFrame));
 
     QueryPerformanceCounter(&cpuMarks[1]);
@@ -7169,6 +7177,11 @@ void D3DApp::SpaceportPark(Vec3d& ground, Vec3d& flatFwd, double& surfZ) const {
         double sampled = parkZ;
         if (mCity.Surface(parkX, parkY, parkZ, sampled) && std::abs(sampled - parkZ) < 3.0)
             surfZ = sampled;
+        else {
+            // Outside the apron mesh, the graded pad is the walkable surface.
+            const double grade=mCity.Grade(parkX,parkY,parkZ);
+            if(std::abs(grade-parkZ)<.5)surfZ=grade;
+        }
     }
     const double R = PlanetRadius;
     const double u = (parkX * parkX + parkY * parkY) / (R * R);

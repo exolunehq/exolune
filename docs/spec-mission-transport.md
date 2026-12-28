@@ -35,7 +35,7 @@
 - **`mission=<id>` on a route row** starts the mission. Any row without it ends the mission in progress.
 - **On the pad:** the shuttle is parked on the departure pad with the ramp down. The pilot stands at the ramp's foot. The row's own position is unused.
 - **`cockpit`:** the pilot starts seated.
-- **`v=<m/s>`:** the mission starts en route, where the row places the ship, with every checklist line done.
+- **`v=<m/s>`:** the mission starts en route, where the row places the ship, with every checklist line done. When the departure site has an outdoor cast, restore the seated actors and read the count from that cast.
 - **`depart=` and `vers=`:** `latitude,longitude[,heading[,altitude]]` replaces the departure or arrival pad on its own body.
 - **A cinematic run never starts a mission.**
 
@@ -53,7 +53,8 @@
 
 - **Order** matters. An out-of-turn command is refused. The current line flashes on the cockpit display. The pause menu shows the next step.
 - **Boarding on foot.** Follow the stair and use E at the cabin door and pilot station. The [step around the chair](recherche-poste-pilote.md#aisle-and-pilot-chair) completes before the checklist accepts the pilot. Turning back or choosing a passenger chair keeps the boarding step pending. J retains direct boarding from outside within 14 m.
-- **Cast:** the boarding sequence is armed at the start and waits for key 7. The ramp cannot close before everyone is aboard.
+- **Delegated flight** can start at the helm or from a supported standing position inside the cabin after the mission starts. E transfers the player to the moving deck even during boarding. The route and checklist continue. Suppr cancels guidance on the pad and requests hover in flight.
+- **Cast** boarding begins with key 7, a passenger order or automatic departure. The ramp cannot close before everyone is aboard.
 - **Reopened ramp:** the cabin, engine and clearance steps start over.
 - **Engines:** key 9 plays the ignition and holds an idle cue on the pad. The take-off does not play it twice.
 - **Detection:** the phases `Departure`, `Enroute`, `Arrived` and `Complete` follow the ship's real state, never a timer alone.

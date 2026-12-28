@@ -540,7 +540,9 @@ void D3DApp::UpdateShipCamera(float dt) {
         mCamPos = mShipPos + mChaseOffset;
         const double cameraFloor=PlanetRadius+(mFlightContactPSO?0.0:mGroundHeight)+1.0;
         if (Length(mCamPos) < cameraFloor) mCamPos=Normalize(mCamPos)*cameraFloor;
-        mCamForward = Normalize(mShipPos + mShipForward * 2.0 - mCamPos);
+        if (mMission.phase != Mission::Phase::Departure || !mTransport.GroundLocked())
+            mChaseAim += (2. - mChaseAim) * (1. - std::exp(-dt / .65));
+        mCamForward = Normalize(mShipPos + mShipForward * mChaseAim - mCamPos);
         mCamUp = Normalize(headUp - mCamForward * Dot(headUp, mCamForward));
     }
 }
@@ -638,6 +640,15 @@ void D3DApp::SetView(View view,bool continuous) {
     mHeadYaw = 0.0;
     mHeadPitch = RestingHeadPitch();
     mHeadFree = mHeadKept = false;
+    mChaseAim = 2.;
+    if (view == View::Chase && mMission.phase == Mission::Phase::Departure && mTransport.CanWalk() &&
+        mMission.Current() == Mission::Step::Passengers && mGameplay.Active(Gameplay::SequenceId::ShuttleBoarding)) {
+        // Tab at an open ramp frames both the queue and the top step.
+        // Keep the normal orbit controls and ease back to the nose at launch.
+        mHeadYaw = -.95;
+        mHeadPitch = .23;
+        mChaseAim = -5.;
+    }
     FlightFrame::Orthonormalize(mCamForward,mCamUp);
     if(!continuous)mHistoryValid = false;
     HoldMouse(view != View::Free && GetForegroundWindow() == mhMainWnd && !(GetAsyncKeyState(VK_MENU)&0x8000));
@@ -676,7 +687,7 @@ void D3DApp::UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY,
     mConstants->twinShadowInfo = {};
     mTwinDrawn = mTwinFlying = mTwinPlumes = mTrailDrawn = false;
     mTrafficClock += dt;
-    if (mTraffic.empty() || !mShip.Ready() || !mShip.HasTransportRig() || mView == View::Bare) return;
+    if ((!mEncounter.active && mTraffic.empty()) || !mShip.Ready() || !mShip.HasTransportRig() || mView == View::Bare) return;
     auto toLocal = [&](const Vec3d& v) {
         return XMVectorSet((float)Dot(v, faceX), (float)Dot(v, faceY), (float)Dot(v, faceZ), 0.0f);
     };
@@ -716,7 +727,7 @@ void D3DApp::UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY,
     TransportEquipment gearDown;
     gearDown.position[TransportEquipment::Gear] = 1;
     const double rest = double(mShip.TransportDepth({0, 0, 1}, gearDown));
-    struct Pose { Vec3d position, forward, up, left; };
+    using Pose = ShuttleEncounter::Pose;
     auto poseOf = [&](const TrafficFlight& f, const Sample& s, Pose& pose) {
         Vec3d origin, east, north, cityUp;
         if (!CityPoint(f.bank, s.x, s.y, f.ground + s.h + rest, origin, east, north, cityUp)) return false;
@@ -748,13 +759,22 @@ void D3DApp::UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY,
         const double distance = Length(p.position - mCamPos);
         if (distance < nearest) { nearest = distance; flight = &f; now = s; pose = p; time = t; }
     }
-    if (!flight) return;
-    const bool gone = flight->leaves && time > flight->path.back().t;
-    mTwinFlying = flight->begun >= 0 && time < flight->path.back().t;
+    if (mEncounter.active) {
+        // The escort shares the traffic hull, lighting, glass and exhaust.
+        // It is above the atmosphere, so it leaves no condensation trail.
+        flight = nullptr;
+        pose = mEncounter.At(mShipPos);
+        now = {};
+        now.h = Length(pose.position) - PlanetRadius;
+        now.speed = std::max(45., Length(mShipVelocity));
+        now.ahead = .14 + .75 * ShuttleEncounter::Ease((mEncounter.age - ShuttleEncounter::Split) / 2.);
+    } else if (!flight) return;
+    const bool gone = flight && flight->leaves && time > flight->path.back().t;
+    mTwinFlying = !flight || (flight->begun >= 0 && time < flight->path.back().t);
     mTwinPos = pose.position;
 
     // The trail: one parcel a second from the main engines, the youngest at the nozzles. Air only.
-    if (flight->bank < 0 && flight->begun >= 0) {
+    if (flight && flight->bank < 0 && flight->begun >= 0) {
         ShuttleTrail::Constants& trail = mTrail.Frame();
         trail.viewProj = mConstants->viewProj;
         const Vec3d vertical = SurfaceUp(pose.position);
@@ -804,7 +824,7 @@ void D3DApp::UpdateShuttleTwin(float dt, const Vec3d& faceX, const Vec3d& faceY,
     const XMMATRIX model(toLocal(pose.left), toLocal(back), toLocal(pose.up), XMVectorSetW(toLocal(pose.position - mCamPos), 1.0f));
     XMStoreFloat4x4(&twin.model, XMMatrixTranspose(model));
     auto inShip = [&](const Vec3d& v) { return XMFLOAT3((float)Dot(v, pose.left), (float)Dot(v, back), (float)Dot(v, pose.up)); };
-    const Vec3d vertical = flight->bank < 0 ? SurfaceUp(pose.position) : pose.up;
+    const Vec3d vertical = !flight || flight->bank < 0 ? SurfaceUp(pose.position) : pose.up;
     const XMFLOAT3 sunInShip = inShip(mSunDir), upInShip = inShip(vertical);
     mShip.SetTwinLights(sunInShip, upInShip);
     XMStoreFloat4x4(&mConstants->twinSunShadow, XMMatrixTranspose(XMMatrixInverse(nullptr, model)

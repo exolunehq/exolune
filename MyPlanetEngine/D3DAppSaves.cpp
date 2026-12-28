@@ -78,10 +78,8 @@ bool ReadSlot(const std::wstring& file,uint32_t seed,int index,const Story::Scri
     if(!save.checkpoint.empty()){
         if(script.id.empty())return false;
         Story::Run run;
-        run.Begin(script,save.checkpoint);
-        // Story::Begin normally falls back to the first scene for an invalid
-        // checkpoint. Loading a named save must instead report the mismatch.
-        if(run.Save()!=save.checkpoint)return false;
+        if(!run.Begin(script,save.checkpoint))return false;
+        save.checkpoint=run.Save();
         detail=FlightComputer::Wide(run.Current().notice);
         return true;
     }

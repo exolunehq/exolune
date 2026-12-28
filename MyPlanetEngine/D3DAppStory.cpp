@@ -24,8 +24,8 @@ Story::Script D3DApp::ReadProgramme(const std::string& id) const {
     const auto file=FindAbove(L"gameplay\\stories\\"+Wide(id)+L".story");
     std::ifstream in(file.c_str(),std::ios::binary);
     if(!in)throw std::runtime_error("file missing");
-    auto script=Story::Read(in,{"transport_ready","departed","beyond_atmosphere","home_in_view","landed","delivered"},
-                               {"accept","defer","decline","share","continue"});
+    auto script=Story::Read(in,{"transport_ready","departed","beyond_atmosphere","salute_seen","routes_split","landed","delivered"},
+                               {"accept","defer","decline"});
     if(script.id!=id || !Mission::Find(Wide(script.route)))throw std::runtime_error("unknown programme or route");
     return script;
 }
@@ -43,7 +43,7 @@ void D3DApp::BeginProgramme(const TestView& row){
     mStorySave.clear();
     mStorySaved.clear();
     mStoryPending=false;
-    mStoryLook=0;
+    mEncounter={};
     if(row.programme.empty())return;
     try{
         auto script=ReadProgramme(row.programme);
@@ -64,6 +64,8 @@ void D3DApp::BeginProgramme(const TestView& row){
         mStory.Begin(std::move(script),saved);
         if(!row.storyScene.empty())mStory.stage=row.storyScene;
         mStoryRoute=route;
+        const auto boarding=Gameplay::SequenceId::ShuttleBoarding;
+        if(!mGameplay.Active(boarding))mCharacters.ResetSequence(boarding);
         mStoryPending=true;
         mStoryAt=mClock+.8;
     } catch(const std::exception& e){
@@ -71,6 +73,12 @@ void D3DApp::BeginProgramme(const TestView& row){
         mComputerNoticeUntil=mClock+12;
         ComputerLine(L"Programme",Wide(e.what()));
     }
+}
+
+bool D3DApp::ProgrammeQueue() const {
+    return mStory.Active() && !mMission.Active() && !mStory.Current().terminal &&
+        mStoryRoute->origin.air && mCharacters.HasSequence(Gameplay::SequenceId::ShuttleBoarding) &&
+        AtTransportPad(mStoryRoute->origin);
 }
 
 std::string D3DApp::ProgrammeObjective() const {
@@ -100,13 +108,26 @@ std::string D3DApp::ProgrammeSnapshot() const {
      <<",\"briefing\":"<<std::quoted(scene.line)<<",\"objective\":"<<std::quoted(ProgrammeObjective())
      <<",\"choices\":[";
     for(size_t i=0;i<scene.choices.size();++i)s<<(i?",":"")<<std::quoted(scene.choices[i].id);
-    s<<"],\"observer\":"<<ComputerObserver()<<"}";
+    s<<"]";
+    if(ProgrammeQueue())
+        s<<",\"passengers_waiting\":"<<mCharacters.SequenceState(Gameplay::SequenceId::ShuttleBoarding).passengers;
+    if(mMission.Active())s<<",\"passengers_total\":"<<mMission.seats<<",\"passengers_aboard\":"<<mMission.aboard;
+    if(mEncounter.active){
+        const auto delta=mEncounter.At(mShipPos).position-mShipPos;
+        s<<",\"traffic\":{\"vehicle\":\"V9\",\"destination\":\"deuxième lune\",\"distance_m\":"<<Length(delta)
+         <<",\"bearing_deg\":"<<std::atan2(Dot(delta,Cross(mShipUp,mShipForward)),Dot(delta,mShipForward))*180/Mission::Pi
+         <<",\"separating\":"<<(mEncounter.age>=ShuttleEncounter::Split?"true":"false")<<"}";
+    }
+    s<<",\"observer\":"<<ComputerObserver()<<"}";
     return s.str();
 }
 
 void D3DApp::ProgrammeEntered(bool speak){
     mStoryPending=false;
-    mStoryLook=0;
+    if(mStory.Listens("salute_seen") && mMission.phase==Mission::Phase::Enroute && mMoonCentres.size()>1){
+        const auto& moon=mMoonCentres[1];
+        mEncounter.Begin(mShipForward,mShipUp,Vec3d{moon.x,moon.y,moon.z}-mShipPos);
+    }
     const auto& scene=mStory.Current();
     mComputerNotice=Wide(scene.notice);
     mComputerNoticeUntil=mClock+12;
@@ -130,9 +151,10 @@ void D3DApp::AdvanceProgramme(double dt){
         return;
     }
     if(mStoryPending){ProgrammeEntered(true);return;}
+    if(mMission.phase!=Mission::Phase::Enroute)mEncounter={};
     if(mStory.Current().terminal)return;
     if(!mMission.Active() || wcscmp(mMission.definition->id,mStoryRoute->id)!=0)return;
-    // The optional exchange can never delay touchdown or unloading.
+    // Passing traffic cannot delay touchdown or unloading.
     using Phase=Mission::Phase;
     bool changed=false;
     if(mMission.phase==Phase::Complete){
@@ -143,11 +165,19 @@ void D3DApp::AdvanceProgramme(double dt){
         changed=mStory.Observe("departed");
         if(!changed && Length(mShipPos)>PlanetRadius+100000.)
             changed=mStory.Observe("beyond_atmosphere");
-        if(!changed && mStory.Listens("home_in_view")){
-            const bool aboard=mView==View::Cockpit || mView==View::Chase || mView==View::Bare || CabinFlight();
-            const bool facing=aboard && Length(mCamPos)>PlanetRadius+100000. && Dot(mCamForward,Normalize(mCamPos))<-.95;
-            mStoryLook=facing?mStoryLook+dt:0;
-            if(mStoryLook>=2)changed=mStory.Observe("home_in_view");
+        if(!changed && mEncounter.active){
+            const auto target=mEncounter.At(mShipPos).position-mCamPos;
+            const bool looking=mTwinDrawn && !mComputerOpen && (mView==View::Cockpit || mView==View::Chase || CabinFlight())
+                && ShuttleEncounter::InFrame(target,mCamForward,mCamUp,std::tan(ViewFov()*Mission::Pi/360.),
+                                             double(mClientWidth)/std::max(1u,mClientHeight));
+            mEncounter.Advance(dt,looking);
+            if(mEncounter.age>=ShuttleEncounter::Split && mStory.Listens("routes_split")){
+                const auto& moon=mMoonCentres[1];
+                const Vec3d course=Vec3d{moon.x,moon.y,moon.z}-mShipPos;
+                if(Length(course)>0)mEncounter.outbound=Normalize(course);
+                changed=mStory.Observe("routes_split");
+            }
+            else if(mEncounter.SawWave())changed=mStory.Observe("salute_seen");
         }
     }
     if(changed)ProgrammeEntered(true);

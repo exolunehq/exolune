@@ -28,24 +28,17 @@
       "text_sha256": "c448c48c6b5e06be0363e3e6888b490b8f36dd282551094be7eade891ad3e228",
       "source_sha256": "47ce9d18f23910aafd8fb548d46825866b5892bc6970f032990ba6de32e232f5"
     },
-    "demande": {
-      "text_sha256": "7139abbca44023065411bb549d3c839c703dacb1bbbb9c6730fa16c667b94c32",
-      "source_sha256": "9a77eb9f7128c96f89a5df1e0cd4a9cfb9050c2e43652b0ba759562acbf9d8cd",
-      "direction": "[softly]"
+    "passage": {
+      "text_sha256": "1696278482911b6751adfdbb27c0ed7ff7bb415f2a8b639261f69e12219ebc80",
+      "source_sha256": "612d0c151b6b8a2dc3f4f070eed488f56c9fffa95014967f4c4128a936cdf28c"
     },
-    "regard": {
-      "text_sha256": "a5d302823cbb63b86d01190ea82650a17bcaad36154d9f20b6caed7fd89d235b",
-      "source_sha256": "311a04db323da6c5c38286b07794cc4f2322da21a568670030508077068316b8",
-      "direction": "[softly]"
-    },
-    "souvenir": {
-      "text_sha256": "8529693dd247e957448e975bd88bb8f5b95078695f79a68b9d345fd6a0ec1c9c",
-      "source_sha256": "fae042ffd4999c93f04822794803801f3ad75822f1272d4bc16b34a10757ba90",
-      "direction": "[softly]"
+    "salut": {
+      "text_sha256": "733d2091cb6592e8c2f191e617b092e7e969307f7653631567be77f7ba19aa66",
+      "source_sha256": "b332a3e6603f937dfc8fc9cb5a1a5251afcba2df52c6fe3dde9965d9722c86c7"
     },
     "traversee": {
-      "text_sha256": "dc77e7f39ac0763ab332e3f2d014b0ff88c3690f23c2e51dff040b843b97b86d",
-      "source_sha256": "d7d35c9923f312a0e59de44a796c7399dfa31b42c3d2836fc978efb952d8ef24"
+      "text_sha256": "e21cd7f0a733efcebd17c71a1732c73310b1411b7dfdea9d9823c335cf308d14",
+      "source_sha256": "3e2f28d3592cb58bbef62e6c271e7e79f29a20aa56d41905826c61bf8e467392"
     },
     "arrivee": {
       "text_sha256": "5b242758c6cb61822f71b6db0375a155643509a3834b2335b19c779ea59bcfd6",
@@ -54,11 +47,6 @@
     "fin": {
       "text_sha256": "e174b1bb267d8008e4aa8f8f635313e19b6d04e419ce8acc21f5624a617f2cad",
       "source_sha256": "b3bca230ff5e4fd23f06d81125d11fa988250433eabc772f7491e5752f9709ac"
-    },
-    "fin_souvenir": {
-      "text_sha256": "da21c545cdbe298222460a01a6e8ab045f62f5ab32e8037958e55cfc88919856",
-      "source_sha256": "1577dff600b9071c5480f5ec51f69969cf4ad4b9947139473097f3dc3bb18c59",
-      "direction": "[smiling]"
     }
   }
 }

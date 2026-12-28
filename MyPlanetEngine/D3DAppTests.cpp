@@ -200,6 +200,11 @@ void D3DApp::ApplyView(const TestView& t) {
     mComputerContactTime = 0;
     mComputerSettled = false;
     if (mPauseOpen) SetPauseMenu(false);
+    if((mStory.Active() || mMission.Active()) && !t.mission && !t.hasSequence){
+        // A non-mission row can keep the V9 without inheriting the last flight's cast.
+        mGameplay.Stop(Gameplay::SequenceId::ShuttleBoarding);
+        mGameplay.Stop(Gameplay::SequenceId::ShuttleDisembark);
+    }
     if(!t.walk || t.mission || t.hasSequence || !t.programme.empty())mRecall={};
     mPilotGrip={};
     mTransfer={};
@@ -231,6 +236,16 @@ void D3DApp::ApplyView(const TestView& t) {
         if (t.hasSequence) {
             if (!t.walk) SetView(View::Free);
             ParkTransportAtSpaceport(true);
+            if(t.sequence==Gameplay::SequenceId::ShuttleDisembark){
+                // A standalone descent review starts from the same seated
+                // manifest as an airborne save. Never inherit another row.
+                const auto boarding=Gameplay::SequenceId::ShuttleBoarding;
+                mCharacters.ResetSequence(boarding,true);
+                mGameplay.Trigger(boarding);
+                mGameplay.Advance(boarding,0,true);
+                const auto cast=mCharacters.SequenceState(boarding);
+                mGameplay.SyncProgress(boarding,cast.done,cast.total);
+            }
             TriggerSequence(t.sequence);
         } else {
             // Switching out of free view places the ship at the previous eye.

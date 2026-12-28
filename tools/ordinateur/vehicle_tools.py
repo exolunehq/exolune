@@ -89,7 +89,7 @@ def guide_rover(
 
 @flight_tool
 def manoeuvre(ctx: RunContextWrapper[Cockpit], action: Literal["takeoff", "land", "hold", "cancel"]) -> dict:
-    """Engage takeoff, landing here, powered hover or manual override. Readback is the current phase."""
+    """Takeoff alone ends in hover. Use fly_mission for a delegated mission flight. Other actions are landing here, powered hover or manual override."""
     state = ctx.context.fly(action)
     confirmation = {
         "takeoff": "Procédure de décollage engagée.",

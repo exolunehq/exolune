@@ -67,7 +67,7 @@
 - **`suivi-migration-aaa.md`:** authoritative unit-calibrated tracker of the city AAA migration across all 54 city models, 5 ground PBR materials, completed waves, active lots, and remaining backlog.
 - **`recherche-generation-architecture.md`:** tested local methods, rejected house reconstructions, original-reference master and exploratory series, hosted first-draft decision and house pilot, separate technical/artistic promotion gates.
 - **`spec-marche-ambiances.md`:** instant disembarkation, FPS walking, contextual foot contacts, environmental audio and shared keyboard/button controls.
-- [Gameplay](spec-gameplay.md) covers authored programmes, crew sequences and the playable **La relève** route.
+- [Gameplay](spec-gameplay.md) covers authored programmes, passenger boarding and the encounter between two shuttles in **La relève**.
 - [Gameplay and agent design](recherche-gameplay-agent.md) records the source review, the runtime boundary and memory ownership.
 - [Transport missions](spec-mission-transport.md) covers the V9 checklist, navigation glass, guidance, landing and ramp checks.
 - **`spec-vaisseau.md`:** V9 for play, fighter for direct reviews, model selection, cockpit, independent flight/free-camera controls and canopy weather; history in `log/spec-vaisseau-historique.md`.

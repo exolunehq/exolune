@@ -1,5 +1,6 @@
 // Standalone C++14 checks for the V9 walking profile. No GPU or game required.
 #include "../../MyPlanetEngine/V9Cabin.h"
+#include "../../MyPlanetEngine/V9Footsteps.h"
 #include "../../MyPlanetEngine/WalkController.h"
 #include <cmath>
 #include <cstdio>
@@ -13,6 +14,29 @@ void Check(bool ok,const char* message) {
     if(!ok){
         std::fprintf(stderr,"V9 cabin: %s\n",message);
         std::exit(1);
+    }
+}
+
+void Footsteps(bool down) {
+    using namespace V9Footsteps;
+    for(int level=0;level<=Risers;++level){
+        const auto planted=Plant(level);
+        const auto column=Sample(0,planted.y,Ground,true,1.);
+        Check(std::abs(planted.z-(Ground+level*StairRise))<1.e-6,"missed a tread");
+        Check(std::abs(planted.z-column.floor)<1.e-6,"walker and passenger disagree");
+        const int beat=down?-level:level;
+        const int side=level%2;
+        for(int tick=0;tick<200;++tick){
+            const double clock=beat+tick/200.;
+            const auto still=Step(clock,side,down),moving=Step(clock,1-side,down);
+            Check(still.y==planted.y && still.z==planted.z,"stance drift");
+            Check(moving.z+.0001>=V9Footsteps::Floor(moving.y),"swing intersects the next riser");
+        }
+        for(int foot=0;foot<2;++foot){
+            const auto before=Step(std::nextafter(double(beat),double(beat)-1),foot,down);
+            const auto after=Step(double(beat),foot,down);
+            Check(std::hypot(before.y-after.y,before.z-after.z)<1.e-8,"pop at double support");
+        }
     }
 }
 
@@ -93,6 +117,8 @@ void Walls(double side) {
 
 int main() {
     using namespace V9Cabin;
+    Footsteps(false);
+    Footsteps(true);
     for(double side:{-1.,1.}){
         Walls(side);
         Route(side*.09,7.20,PilotStandY,Ground);

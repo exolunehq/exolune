@@ -26,6 +26,7 @@ struct Scene {
 struct Script {
     std::string id, version, title, route, start;
     std::map<std::string,Scene> scenes;
+    std::map<std::string,std::string> checkpoints;
 };
 
 // The host supplies the vocabulary. A story may select a known route and
@@ -72,6 +73,10 @@ inline Script Read(std::istream& input,const std::set<std::string>& facts,const 
             else if(key=="title")put(out.title,true);
             else if(key=="route")put(out.route);
             else if(key=="start")put(out.start);
+            else if(key=="migrate"){
+                const auto old=token();
+                require(out.checkpoints.emplace(old,token()).second,"duplicate checkpoint migration");
+            }
             else require(false,"unknown field");
         } else if(key=="say")put(scene->line,true);
         else if(key=="goal")put(scene->objective,true);
@@ -110,6 +115,9 @@ inline Script Read(std::istream& input,const std::set<std::string>& facts,const 
         for(const auto& f:s.facts)todo.push_back(f.second);
     }
     require(out.scenes.size()==reached.size(),"unreachable scene");
+    for(const auto& item:out.checkpoints)
+        require(!out.scenes.count(item.first) && out.scenes.count(item.second) &&
+                out.scenes.at(item.second).resume.empty(),"invalid checkpoint migration");
     // Cycles (e.g. another landing attempt) must still have a way out.
     std::set<std::string> finishes;
     size_t before;
@@ -133,15 +141,20 @@ struct Run {
     uint64_t revision=0;
     bool Active() const { return !stage.empty(); }
     const Scene& Current() const { return script.scenes.at(stage); }
-    void Begin(Script next, const std::string& saved="") {
+    // A named slot needs to distinguish a valid (possibly migrated) record
+    // from starting a fresh day after an absent or invalid checkpoint.
+    bool Begin(Script next, const std::string& saved="") {
         script=std::move(next);
         stage=script.start;
-        std::istringstream record(saved);
-        std::string id,version,checkpoint,extra;
-        if(record>>id>>version>>checkpoint && !(record>>extra) &&
-           id==script.id && version==script.version && script.scenes.count(checkpoint) &&
-           script.scenes.at(checkpoint).resume.empty())stage=checkpoint;
         ++revision;
+        std::istringstream record(saved);
+        std::string id,version,checkpoint;
+        if(!(record>>id>>version>>checkpoint) || saved!=script.id+" "+script.version+" "+checkpoint)return false;
+        const auto old=script.checkpoints.find(checkpoint);
+        if(old!=script.checkpoints.end())checkpoint=old->second;
+        if(!script.scenes.count(checkpoint) || !script.scenes.at(checkpoint).resume.empty())return false;
+        stage=checkpoint;
+        return true;
     }
     std::string Save() const {
         return script.id+" "+script.version+" "+(Current().resume.empty()?stage:Current().resume);

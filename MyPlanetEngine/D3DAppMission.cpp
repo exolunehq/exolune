@@ -153,6 +153,18 @@ void D3DApp::StartMission(const TestView& row) {
         }
         mStartWalking = false;
         mMission.Start(*row.mission, true, row.missionPadValues[1] >= 2);
+        // Restoring an airborne departure includes the actual seated cast.
+        if (mMissionPads[0].air && mCharacters.HasSequence(boarding)) {
+            mGameplay.Stop(Gameplay::SequenceId::ShuttleDisembark);
+            mCharacters.ResetSequence(boarding, true);
+            mGameplay.Trigger(boarding);
+            mGameplay.Advance(boarding, 0, true);
+            const auto manifest = mCharacters.SequenceState(boarding);
+            mGameplay.SyncProgress(boarding, manifest.done, manifest.total);
+            mMission.called = true;
+            mMission.seats = manifest.passengers;
+            mMission.aboard = manifest.passengersSeated;
+        }
         return;
     }
     // The pad's own place for the camera first: it selects the body, places its centre and starts its ground afresh.
@@ -190,7 +202,7 @@ void D3DApp::AdvanceMission(double dt) {
     const auto& cast = mGameplay.State(boarding);
     Mission::Inputs in = ReadShuttle(mTransport, MoonAt(mShipPos), mShipPos, mShipVelocity);
     in.dt = dt;
-    in.seated = TransportInView();
+    in.seated = TransportInView() || (CabinFlight() && mComputerPilot.mode!=FlightComputer::Mode::Manual);
     in.cast = mMissionPads[0].air && mCharacters.HasSequence(boarding);
     in.boarded = cast.phase == Gameplay::SequencePhase::Completed;
     if (in.cast && mMission.phase == Mission::Phase::Departure) {

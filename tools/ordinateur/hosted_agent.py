@@ -36,6 +36,7 @@ from room_protocol import (
     encode,
     programme_instructions,
     read_json,
+    recent_dialogue,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -134,8 +135,13 @@ class DeckSession:
         self.processing = None
         self.control_lock = asyncio.Lock()
         self.pilot_text = ""
+        self.dialogue = []
+        self.failure = None
+        self.llm_tokens = (0, 0)
         self.transcript_is_final = False
         self.session.on("user_input_transcribed", self.on_transcript)
+        self.session.on("error", self.on_error)
+        self.session.on("session_usage_updated", self.on_usage)
         self.prepared = False
         self.discovered = False
         self.keyterms = None
@@ -145,6 +151,33 @@ class DeckSession:
     def on_transcript(self, event):
         if self.active and event.transcript.strip():
             self.transcript_is_final = event.is_final
+
+    def on_usage(self, event):
+        # Speech recognition and playback also emit cumulative session usage.
+        models = [m for m in event.usage.model_usage if m.type == "llm_usage"]
+        counts = sum(m.input_tokens for m in models), sum(m.output_tokens for m in models)
+        if counts != self.llm_tokens:
+            self.llm_tokens = counts
+            logger.info("Dialogue tokens (session) in=%d out=%d", *counts)
+
+    def on_error(self, event):
+        error = event.error
+        if not self.active or error.type != "llm_error" or error.recoverable:
+            return
+        limited = getattr(error.error, "status_code", None) == 429
+        self.failure = {
+            "code": "rate_limit" if limited else "inference",
+            "error": ("Limite LiveKit atteinte (429). Attends une minute avant de me reparler."
+                      if limited else "Le service de dialogue est interrompu. Reconnexion au prochain échange."),
+            "reconnect": True,
+        }
+
+    def remember(self, spoken):
+        if self.pilot_text:
+            self.dialogue = recent_dialogue(self.dialogue + [
+                {"role": "user", "content": self.pilot_text},
+                {"role": "assistant", "content": spoken},
+            ])
 
     async def request(self, **payload):
         request_id = uuid4().hex
@@ -235,18 +268,19 @@ class DeckSession:
             handle = self.handle
             await handle
             answer = self.answer_text(handle, completed=True)
-            if not answer:
+            if self.failure:
+                reply.update(self.failure)
+            elif not answer:
                 raise ValueError("L’agent n’a pas produit de réponse.")
-            reply["answer"] = answer
+            else:
+                self.remember(answer)
+                reply["answer"] = answer
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - shield the room from an inference or provider failure
             logger.warning("Turn failed: %s", type(error).__name__)
-            reply["error"] = (
-                str(error)
-                if type(error) is ValueError
-                else "Le service d’inférence n’a pas terminé la demande."
-            )
+            reason = str(error) if type(error) is ValueError else "Le service d’inférence n’a pas terminé la demande."
+            reply.update(self.failure or {"error": reason})
         finally:
             if self.active == turn:
                 self.active, self.handle = "", None
@@ -285,11 +319,7 @@ class DeckSession:
                         for t in catalog["tools"]
                     ])
                     self.discovered = True
-                history = llm.ChatContext.empty()
-                for item in request.get("history", [])[-16:]:
-                    if item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str):
-                        history.add_message(role=item["role"], content=item["content"])
-                await self.agent.update_chat_ctx(history)
+                self.dialogue = recent_dialogue(request.get("history", []))
                 self.prepared = True
             return VERSION
         if not self.prepared or not isinstance(turn, str) or not 1 <= len(turn) <= 64:
@@ -306,11 +336,13 @@ class DeckSession:
                 await asyncio.gather(self.processing, return_exceptions=True)
             await stopped  # LiveKit truncates the assistant message to the synchronized playout.
             self.session.clear_user_turn()
+            spoken = self.answer_text(handle) if handle else ""
+            self.remember(spoken)
             if request.get("return_history"):
                 return encode(
                     {
                         "heard": self.pilot_text[:1600],
-                        "spoken": self.answer_text(handle)[:1600] if handle else "",
+                        "spoken": spoken[:1600],
                     }
                 )
             return "ok"
@@ -323,8 +355,18 @@ class DeckSession:
         text = request.get("text", "")
         if op == "text" and (not isinstance(text, str) or not text.strip() or len(text) > 1600):
             return "refused"
-        # A room can outlive several scenes. Replace the live facts on every turn.
-        await self.agent.update_instructions(self.procedures + programme_instructions(request.get("programme")))
+        # LiveKit retains calls, full instrument panels and reasoning in its chat
+        # context. Only dialogue crosses turns. Keep in-turn tool results intact.
+        history = llm.ChatContext.empty()
+        for item in self.dialogue:
+            history.add_message(role=item["role"], content=item["content"])
+        # A previous spoken report can be obsolete within seconds. Put this
+        # observation after it, immediately before the new pilot input.
+        facts = programme_instructions(request.get("programme"))
+        if facts:
+            history.add_message(role="system", content=facts)
+        await self.agent.update_chat_ctx(history)
+        self.failure = None
         self.active, self.processing, self.pilot_text = turn, None, text if op == "text" else ""
         self.session.output.set_audio_enabled(op == "voice")
         if op == "voice":

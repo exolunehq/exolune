@@ -24,7 +24,7 @@ struct Characters::Impl {
     ozz::vector<ozz::math::SoaTransform> playerSeated;
     struct Arm { int upper=-1, forearm=-1, hand=-1, shoulder=-1, twist=-1; } playerArms[2];
     int pilotSpine[3]={-1,-1,-1};
-    std::vector<RestVertex> playerSoles[2];
+    void LevelBoot(const Model& m,int side,float heading,float pitch,float weight);
     struct ContactFit {
         DirectX::XMFLOAT3 offset;
         DirectX::XMFLOAT4X4 orientation;
@@ -116,6 +116,29 @@ inline ozz::math::SimdQuaternion ReadSoaQuaternion(const ozz::vector<ozz::math::
     return out;
 }
 
+// Keep the original skin shader's branch order, column convention and normalisation.
+// The same joint can be referenced by thousands of vertices in both frame palettes.
+inline DirectX::XMVECTOR BoneRotation(const float* c) {
+    using namespace DirectX;
+    const float trace = c[0] + c[5] + c[10];
+    auto scale = [](float t) { return 2.f * std::sqrt(std::max(t, 1.e-12f)); };
+    XMVECTOR q;
+    if (trace > 0.f) {
+        const float s = scale(trace + 1.f);
+        q = XMVectorSet((c[6]-c[9])/s, (c[8]-c[2])/s, (c[1]-c[4])/s, .25f*s);
+    } else if (c[0] > c[5] && c[0] > c[10]) {
+        const float s = scale(1.f + c[0] - c[5] - c[10]);
+        q = XMVectorSet(.25f*s, (c[4]+c[1])/s, (c[8]+c[2])/s, (c[6]-c[9])/s);
+    } else if (c[5] > c[10]) {
+        const float s = scale(1.f + c[5] - c[0] - c[10]);
+        q = XMVectorSet((c[4]+c[1])/s, .25f*s, (c[9]+c[6])/s, (c[8]-c[2])/s);
+    } else {
+        const float s = scale(1.f + c[10] - c[0] - c[5]);
+        q = XMVectorSet((c[8]+c[2])/s, (c[9]+c[6])/s, .25f*s, (c[1]-c[4])/s);
+    }
+    return XMVector4Normalize(q);
+}
+
 inline DirectX::XMFLOAT3 JointPoint(const ozz::math::Float4x4& m) {
     float v[4];
     ozz::math::StorePtrU(m.cols[3], v);
@@ -138,7 +161,7 @@ struct BodyChain {
 
     void Solve(ozz::vector<ozz::math::SoaTransform>& locals,
                const ozz::vector<ozz::math::Float4x4>& models, const DirectX::XMFLOAT3& pole,
-               float weight = 1.f, bool fixedOrientation = false) {
+               float weight = 1.f, bool fixedOrientation = false, float soften = .985f) {
         using namespace ozz::math;
         ozz::animation::IKTwoBoneJob job;
         job.start_joint = &models[start]; job.mid_joint = &models[mid]; job.end_joint = &models[end];
@@ -149,7 +172,7 @@ struct BodyChain {
         job.pole_vector = simd_float4::Load(pole.x, pole.y, pole.z, 0);
         job.weight = weight;
         job.target = simd_float4::Load(target.x, target.y, target.z, 0);
-        job.soften = .985f;
+        job.soften = soften;
         ozz::math::SimdQuaternion first, second;
         job.start_joint_correction = &first; job.mid_joint_correction = &second;
         SimdFloat4 translation, scale;

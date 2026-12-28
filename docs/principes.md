@@ -52,6 +52,12 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Use the host body's visible solar disc and eclipse for hardware and people. Keep terrain reflection and local fixtures separate from direct light. Preserve the dark side of unlit surfaces.
 - Resolve the companion's location at the observer or occupied vehicle. Validate commands against the current station at execution. Keep remote pickup separate from occupied guidance. Manual input takes priority.
 
+**Pedestrian support**
+
+- Fit standing and walking contacts to the animated sole. Check the heel, ball and lower leg against the actual receiver.
+- Resolve a flight of stairs in its own frame. Keep the loaded foot on one tread while the other clears the next edge. Use the same support geometry on ascent and descent.
+- Derive contact occlusion from the final pose. Keep direct sunlight and visibility of the surrounding light separate.
+
 **First-person contact**
 
 - Select the player's garment from the local environment. Bind equipment to the player's existing skeleton. Keep the same contact surface at fingertips and soles and filter character shadow coverage continuously.
@@ -93,6 +99,8 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Ground a discovery in the current world's measured terrain and climate. Keep charted destinations separate from the pilot's confirmed touchdowns.
 - Answer geographical questions from continuous planetary layers at the requested position and scale. Give bearings in the local tangent frame. Distinguish climatology, the current cloud map and an observation at the pilot.
 - Give a new pilot turn immediate priority over speech and pending tool calls. Keep an accepted flight manoeuvre active across conversational interruptions. During guidance, route mouse motion to the camera.
+- Carry recent dialogue across turns. Refresh instrument readings from the game. Keep tool calls and outputs within the turn that requested them.
+- Delegate a journey as one persistent route. The vehicle owns execution through departure and transit. Losing the dialogue link or standing up inside the cabin preserves an accepted route.
 - Manual takeover expires outstanding movement orders. Journal a visit on accepted touchdown in the body's frame and terrain seed. [AI flight computer](spec-ordinateur-bord.md)
 - Report local runtime preparation separately from provider connection. Resume an interrupted install and check that the worker imports before marking it ready.
 
@@ -505,6 +513,8 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - One route rule serves every body and every pad. A pad's coordinates are mission data, never conditions.
 - Resolve manufactured landing support from the walkable deck. Guidance, touchdown and ramp access use the same elevation.
 - Count passengers from the boarding cast separately from the pilot. Changing view keeps the actual flight authority and checklist state.
+- Ground a companion’s visual cue in a rendered event. Check the player’s view before referring to a witnessed gesture. Looking and ignoring the cue both preserve flight authority.
+- Staging an occupied flight restores the actors in their seats. Use the same manifest for the visible cast and the reported count.
 - Mission state is pure and fed by the game. It acts on the ship only through the ship's own commands and automatisms.
 - Without a mission, every key, screen and automatism is unchanged. A route keeps a control row that proves it.
 

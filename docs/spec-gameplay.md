@@ -22,21 +22,25 @@
 | F2 | Last safe checkpoint | Keep a deferred offer, an accepted job or the ending. A flight in progress resumes at home with the job accepted and the V9 at the quay. |
 | F3 | Foot of the stairs | Walk up the ramp, open the cabin door and take the pilot seat with E. |
 | F4 | Seat at pad 43 | Call the crew with 7. Follow [the cockpit checklist](spec-mission-transport.md#departure-checklist) or explicitly request automatic flight and landing. |
-| F5 | Passenger request | Take a moment and face Exolune for two seconds. Repeat and continue instead. Either path permits landing. |
+| F5 | Shuttle bound for the second moon | Hold the right mouse button and look left for the wing rock. Replay looking straight ahead. Both flights continue. |
 | F6 | Lunar approach | Guide the ship to pad 1 and deploy the ramp with 5. Leaving the pad early cancels arrival. |
 | F7 | Free flight | Confirm normal controls without a programme. |
 
 - Insert opens the console. Type freely, click a response or press Ctrl+1 through Ctrl+3. Hold End for voice. Escape closes the console.
 - Mission replies use the configured model, including suggested answers. The programme display and manual controls remain local.
 - A request for a single departure step starts that step only. Check the passenger count and the live checklist before starting the next step.
+- Entrusting the journey to the companion engages departure and the route to the live mission pad in one order. E lets the player get up while the crew boards. Ask for landing to include touchdown.
 - F3 through F7 leave the checkpoint untouched. Use F1 for a continuous playthrough. F3 and F4 load an accepted offer and use the same live seat checks as F1.
-- The player may ignore the passenger. The system never turns the ship to satisfy her request.
+- The eight passengers wait at the V9 while the offer is open or accepted. Their boarding clock starts with a checklist command. Tab opens the external view on the ramp. At the stand, E leaves the pilot seat facing the cabin.
+- Above 100 km, [another V9](../MyPlanetEngine/ShuttleEncounter.h) overtakes on the left. With guidance active the mouse looks freely. In manual flight hold the right mouse button to look. R returns to the instruments.
+- The other crew rocks the wings during the pass. The companion comments only after the camera has framed the moving shuttle for 1.4 seconds. The ships part after 29 seconds regardless of the view. Touchdown and delivery take priority.
+- The [non-saving route](../tools/tests/2026-12-28.txt) puts the crew at F9, boarding at F10, the pass at F5 and lunar approach at F11. See [the earlier scene](log/spec-gameplay-historique.md).
 
 **Authoring and memory**
 
 - [Design notes](recherche-gameplay-agent.md) describe the engine and companion boundary.
 - Edit the UTF-8 `.story` file. Reload the route to read changes without a build. Each scene supplies `notice`, `say` and `goal`. Add up to three `choice <id> <target> <label>` rows and any `on <fact> <target>` rows. Mark a final scene with `end`.
-- Use `resume <safe scene>` when entering a scene requires a staged world. Bump `version` when saved stages change meaning. The checkpoint contains only the story ID, version and safe scene. Invalid saves return to the opening.
+- Use `resume <safe scene>` when entering a scene requires a staged world. Use `migrate <old> <safe scene>` for an equivalent renamed or merged checkpoint. Bump `version` when saved stages change meaning. The checkpoint contains only the story ID, version and safe scene. Invalid saves return to the opening.
 - [Story.h](../gameplay/Story.h) validates the graph and applies facts or versioned decisions. [D3DAppStory.cpp](../MyPlanetEngine/D3DAppStory.cpp) provides the supported vocabulary, actual observations, announcements and storage. New physical capabilities require a new adapter binding.
 - `programme=<id>` starts a day. `reprendre=<id>` reads its checkpoint. `scene=<id>` selects a non-saving review scene. The test row provides world placement independently of the scenario.
 - Run [check_mission.ps1](../tools/tests/check_mission.ps1) to exercise the transport and [shipped graph](../tools/tests/story_checks.cpp) under C++14. The cockpit runtime can run [check_day_livekit.py](../tools/tests/check_day_livekit.py) with `--offline --review` to verify the native route through touchdown.
@@ -45,7 +49,7 @@
 
 - Build Release x64. Close other game instances. Run [check_day_continuous.py](../tools/tests/check_day_continuous.py) with the cockpit Python runtime and `--url wss://<project>` on a configured machine. This consumes LiveKit inference. Keep the game in the foreground for mouse and keyboard input.
 - The test starts a new day in a temporary profile. Windows speech synthesis supplies the French microphone track. The test checks the returned transcript, audio and game actions.
-- Follow the house stairs and public paths to the V9 using normal controls. Open the cabin, sit down and request a flight and landing by voice. Accept the passenger's request and turn the camera to Exolune during guidance.
+- Follow the house stairs and public paths to the V9 using normal controls. Open the cabin, sit down and request a flight and landing by voice. Watch the other shuttle through the port window during guidance.
 - Require eight passengers, continuous automatic flight, contact on the surveyed deck and full ramp extension. Only the initial row loads. The review coordinates belong to this test fixture.
 
 ## State and rendering separation
