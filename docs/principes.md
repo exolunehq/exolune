@@ -15,6 +15,8 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Keep prose, decisions, checkpoints and event order in versioned scenario data.
 - The engine publishes observed facts and applies the same flight and crew checks for every input device. A dialogue reply alone cannot complete a physical action.
 - Bind a decision to the current offer and revision. Read progress from the game on every turn. Store pilot conversations separately.
+- The model alone interprets dialogue. Supply the live scene every turn. Send suggested replies through the same agent as speech and free text. Never classify intent by matching words, punctuation, timing or quotations.
+- Give the agent observations and typed actions. The game checks identity, revision, station and physical limits. Keep direct control time bounded in the simulation. Manual input takes priority.
 - A review shortcut may stage a world. A decision in a live world preserves position, equipment, crew and guidance.
 
 **Navigation and the observer**

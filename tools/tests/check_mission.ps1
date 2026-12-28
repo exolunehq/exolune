@@ -21,6 +21,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Mission checks did not compile.' }
         & (Join-Path $out 'mission_checks.exe') @args
         if ($LASTEXITCODE -ne 0) { throw 'Mission checks failed.' }
+        & $compiler /nologo /std:c++14 /EHsc /utf-8 /O2 (Join-Path $PSScriptRoot 'companion_guidance_checks.cpp')
+        if ($LASTEXITCODE -ne 0) { throw 'Vehicle guidance checks did not compile.' }
+        & (Join-Path $out 'companion_guidance_checks.exe')
+        if ($LASTEXITCODE -ne 0) { throw "Vehicle guidance checks failed ($LASTEXITCODE)." }
         & $compiler /nologo /std:c++14 /EHsc /utf-8 /O2 (Join-Path $PSScriptRoot 'story_checks.cpp')
         if ($LASTEXITCODE -ne 0) { throw 'Story checks did not compile.' }
         Push-Location $repo

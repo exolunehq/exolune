@@ -4,7 +4,40 @@
 
 - Author the story in a UTF-8 [scenario](../gameplay/stories/releve.story). Run it in a deterministic [C++14 state machine](../gameplay/Story.h). Its only inputs during play are observations and validated choices.
 - The [adapter](../MyPlanetEngine/D3DAppStory.cpp) translates the actual world into facts. The existing transport system owns the crew, controls, guidance, landing and ramp. A scenario has no access to the renderer or command interpreter.
-- Keep one visible companion. The player can answer in the watch without a model or network. A user command to fly remains a separate decision.
+- The model interprets every conversational choice. A flight request is independent of taking a job. The player retains manual controls.
+
+**Runtime boundaries**
+
+```mermaid
+flowchart LR
+    P[Text, speech, suggested reply] --> M[Companion model]
+    S[Live scene and watch line] --> M
+    H[Conversation history] --> M
+    M -->|Reply or clarification| U[Player]
+    M -->|Select a typed tool| T[Game tool catalogue]
+    T --> A[Story decisions]
+    T --> B[Vehicle controls]
+    T --> C[Instruments and navigation]
+    A --> G[Game engine]
+    B --> G
+    C --> G
+    G -->|Tool result or error| M
+    G -->|Current programme| S
+    U -->|Manual controls| G
+```
+
+| Input | Owner and effect |
+| --- | --- |
+| Speech, text, suggested reply | The model interprets the conversation with the current scene and calls tools or replies. |
+| Morning or deferred offer | `read_programme` and `answer_programme` expose the available choices. Acceptance leaves the player at the current position. |
+| Passenger request or shared moment | The model selects a live choice. Time spent facing home is a measured observation. Landing and delivery remain independent. |
+| Boarding, departure, arrival, unloading | The agent can start a checklist item with `start_departure_step`. The engine observes station, crew, flight and equipment state to confirm completion. |
+| Vehicle orders | The model chooses a target and sends guidance or a short direct command. The controller applies physics and returns telemetry. |
+| Direct player input | Manual controls override guidance and invalidate outstanding orders. |
+
+- The [tool catalogue](../tools/ordinateur/cockpit.py) uses the [MCP tool schemas](https://modelcontextprotocol.io/specification/latest/server/tools) for discovery, arguments, structured results and execution errors. The transport is private [LiveKit RPC](https://docs.livekit.io/agents/logic/tools/) with a streamed return channel. No public server or network port is needed.
+- The desktop SDK invokes the same functions locally. [LiveKit](../tools/ordinateur/hosted_agent.py) requests `tools/list` at connection and sends `tools/call` with the current turn. The [client](../tools/ordinateur/hosted_client.py) verifies the room participant and turn. The game checks the command epoch, scene revision, equipment and motion limits.
+- Each [vehicle tool](../tools/ordinateur/vehicle_tools.py) acts on real simulation state. One ship model is loaded per game. Multiple lunar rovers can move concurrently. Only the local controller runs at frame rate.
 - Review paths and controls live in [the gameplay specification](spec-gameplay.md).
 
 **Game architecture review**
@@ -18,10 +51,10 @@
 
 **Agent harness review**
 
-- [LiveKit workflows](https://docs.livekit.io/agents/logic/workflows/) support a single conversational agent invoking tools. Each provider sees the same contract exported from [pilot.py](../tools/ordinateur/pilot.py). The shared LiveKit deployment packages the skills and a snapshot of the tool schemas.
+- [LiveKit workflows](https://docs.livekit.io/agents/logic/workflows/) support a single conversational agent invoking tools. Each provider sees the same contract exported from [pilot.py](../tools/ordinateur/pilot.py). The deployment includes the shared instructions and a fallback manifest for older clients.
 - The desktop path uses OpenAI Agents SDK 0.26.2. It creates an agent for a turn, serialises calls and limits the run to 12 steps. The hosted path uses a manual LiveKit session with a bounded tool loop. Both delegate physical actions to the authenticated game bridge.
 - [OpenAI sessions](https://openai.github.io/openai-agents-python/sessions/) retain dialogue context. The desktop session reads up to eight recent turns from 96 items. The hosted session restores up to 16 messages. [Context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) supports fetching current facts only when needed.
-- [OpenAI tool approvals](https://openai.github.io/openai-agents-python/human_in_the_loop/) and [LangGraph interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts) illustrate explicit decisions and durable resumption. Here the approval is checked against the actual utterance, the current scene and revision, then against the game command epoch. No cloud workflow remains open while the player walks away.
+- [OpenAI tool approvals](https://openai.github.io/openai-agents-python/human_in_the_loop/) and [LangGraph interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts) illustrate explicit decisions and durable resumption. The model resolves intent. The game validates the resulting action against the scene, revision and command epoch. No cloud workflow remains open while the player walks away.
 - [LiveKit testing](https://docs.livekit.io/testing/unit-tests/) motivates checking tool calls and side effects. The native replay checks accepted choices, unchanged travel mode and the absence of vehicle orders. Its voice variant feeds a French recording through push-to-talk and requires returned WebRTC audio.
 
 **Memory ownership**

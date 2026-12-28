@@ -14,7 +14,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\lance.ps1 -Parcours to
 ```
 
 - Start with `-DepartTest 2` to resume. F1 starts a fresh morning and replaces the checkpoint.
-- Open the watch with Insert. Click a response or type its number with an empty input. Hold End to talk. Escape returns to movement.
+- Open the watch with Insert. Type freely, click a response or press Ctrl+1 through Ctrl+3. Hold End to talk. The configured agent interprets these replies. Escape returns to movement.
+- Use [the dialogue and vehicle route](../tools/tests/2026-12-28.txt) to revisit choices, the lunar rovers and direct flight without writing a checkpoint.
 - [Home access](../tools/tests/2026-12-21-maison.txt) starts from **Jeu libre**. Use F1 for the loft and turn right at the spindle. F4 and F5 face the same door from opposite sides. Press E to open or close it. F10 checks the patio study. F12 plays the staged morning briefing.
 - To hear the companion without writing a checkpoint, start with `-Parcours tools\tests\2026-12-21-voix.txt`. Select **Jeu libre**. Use F1 for the watch, F2 for the quay and F3 or F4 for the botanist. Hold End to interrupt and speak to the companion.
 - Follow [the review route](spec-gameplay.md#la-releve) for the crew, passenger and landing.

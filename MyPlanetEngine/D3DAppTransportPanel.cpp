@@ -400,10 +400,10 @@ void D3DApp::DrawInterface() {
             if(mStory.Active()){
                 const auto& choices=mStory.Current().choices;
                 for(int i=0;i<int(choices.size());++i)
-                    shortcut(i,std::to_wstring(i+1)+L"   "+FlightComputer::Wide(choices[i].label),150);
+                    shortcut(i,L"Ctrl+"+std::to_wstring(i+1)+L"  "+FlightComputer::Wide(choices[i].label),150);
                 if(choices.empty()){
-                    shortcut(0,L"1   Mon programme",150);
-                    if(ProgrammeAutopilotAvailable())shortcut(1,L"2   Vol automatique",150);
+                    shortcut(0,L"Ctrl+1  Mon programme",150);
+                    if(ProgrammeAutopilotAvailable())shortcut(1,L"Ctrl+2  Vol automatique",150);
                 }
             }
             const int top=mStory.Active()?195:153;

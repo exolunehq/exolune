@@ -218,7 +218,7 @@ class Console:
                 self.book.log("pilot", text)
                 self.show("status", "Consultation du bord…")
                 answer = await respond(
-                    client, profile, Cockpit(self.link, self.book, epoch, text), self.session, text
+                    client, profile, Cockpit(self.link, self.book, epoch), self.session, text
                 )
                 self.book.log("answer", answer)
                 self.show("answer", answer)

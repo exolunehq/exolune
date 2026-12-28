@@ -48,7 +48,7 @@ int D3DApp::NearbyRover() const {
     const double x=Dot(offset,k.east),y=Dot(offset,k.north);
     for(size_t i=0;i<mMoonCity.RoverCount();++i){
         const auto& r=mMoonCity.Rover(i);
-        if(!r.CanExit() || (mSurfacePilot.Uncrewed() && mSurfacePilot.index==i))continue;
+        if(!r.CanExit() || mSurfaceFleet.Uncrewed(i))continue;
         const double c=std::cos(r.yaw),s=std::sin(r.yaw);
         const double forward=(x-r.x)*c+(y-r.y)*s;
         const double side=(y-r.y)*c-(x-r.x)*s;
@@ -227,7 +227,7 @@ void D3DApp::UpdateRoverAccess(double dt){
 // Read the completed slot only. Its origin is body-relative so the moon's
 // intervening orbital motion does not move the contacts under the wheels.
 void D3DApp::ReadRoverBoulders(const UINT* counters,Vec3d camera){
-    const bool wheels=(Driving() || mSurfacePilot.Uncrewed()) && mMoonCity.Ready() && mActiveMoon==int(MoonCityBody);
+    const bool wheels=(Driving() || mSurfaceFleet.Uncrewed()) && mMoonCity.Ready() && mActiveMoon==int(MoonCityBody);
     const auto k=wheels?AnchorOf(mMoonCity):Anchor{};
     const double r=mMoonCity.Radius();
     auto& rocks=mDriver.boulders;
@@ -270,7 +270,7 @@ void D3DApp::AdvanceSurfaceRover(size_t i,RoverDynamics& pose,double dt,RoverDyn
         [this,i,&pose](const RoverDynamics& trial)->RoverDynamics::Contact{
             // Remain in the rendering and collision domain of the chart.
             if(std::hypot(trial.x,trial.y)>16000)return true;
-            if(mSurfacePilot.Uncrewed()){
+            if(mSurfaceFleet.Uncrewed(i)){
                 double x,y;
                 if(!SurfaceTarget(mWalkFoot,x,y))return true;
                 if(std::hypot(x-trial.x,y-trial.y)<5.5)return true;

@@ -11,7 +11,7 @@ struct Waypoint {
     int body = -1;
     double latitude = 0, longitude = 0, ground = 0;
 };
-enum class Mode { Manual, Hold, Departure, Route, Landing, Heading };
+enum class Mode { Manual, Hold, Departure, Route, Landing, Heading, Direct };
 struct Pilot {
     Mode mode = Mode::Manual;
     std::vector<Waypoint> route;
@@ -20,6 +20,8 @@ struct Pilot {
     TerrainScan scan,requestedScan;
     double range = 0;
     double heading = 0, height = 0, speed = 0;
+    Vec3d velocity={};
+    double remaining=0;
     std::string outcome = "idle";
     void End(const char* result, Mode next = Mode::Manual) {
         mode = next;
@@ -27,6 +29,8 @@ struct Pilot {
         route.clear();
         leg = 0;
         range = heading = height = speed = 0;
+        velocity={};
+        remaining=0;
         land = unlocked = false;
         scan = requestedScan = {};
     }

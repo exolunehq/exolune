@@ -1,0 +1,9 @@
+# Each staged offer leaves the player's saved day intact. Insert opens the console. End starts a voice turn.
+Offre à la maison | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche programme=releve scene=matin | -7 115
+Offre au pied de la passerelle | 562.6534 -11.003414208387 63.679051013692 0 45 sol-fixe navette-fixe marche programme=releve scene=matin | -7 115
+Offre au poste de pilotage | 563.0 -11.003365 63.679099 0 45 sol-fixe navette-fixe cockpit programme=releve scene=matin | -7 115
+Offre reportée | 543.7689 -11.0030073019 63.6779718608 11 147 sol-fixe navette-fixe marche programme=releve scene=plus_tard | -7 115
+Demande de la botaniste · Sans offre de mission | 20000000 -11.003365 63.679099 80 45 mission=retour_lune v=1200 programme=releve scene=demande | 5.003003 43.681051
+Vol libre · Sans programme | 563.312 -11.0033393916 63.6791251489 0.895 45 sol-fixe navette-fixe cockpit | 5.003003 43.681051
+Rovers · Base de la lune 1 | 0 -50.25655134 -69.15032619 3 -65 lune1 sol-fixe marche | -12 -32
+Pilotage direct · En vol | 900 -11.009082 63.673275 0 45 sol-fixe cockpit v=0 | 5.003003 43.681051

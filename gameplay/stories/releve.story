@@ -36,7 +36,7 @@ scene embarquement
 resume quai
 notice Appelle l’équipe à bord
 say Tout le monde est là. Tu peux lancer l’embarquement, ou me confier le vol jusqu’à l’aire 1.
-goal Suis la liste de départ sur l’écran de navigation. Pour le vol automatique, dis « Emmène-nous à destination de la mission et pose-toi ».
+goal Suis la liste de départ sur l’écran de navigation ou confie le vol au copilote. Tu peux aussi lui demander de se poser à l’arrivée.
 on departed montee
 
 scene montee

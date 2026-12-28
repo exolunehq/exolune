@@ -26,7 +26,9 @@
 | F6 | Lunar approach | Guide the ship to pad 1 and deploy the ramp with 5. Leaving the pad early cancels arrival. |
 | F7 | Free flight | Confirm normal controls without a programme. |
 
-- Insert opens the console. Click a response or type its number with the input empty. Escape closes it. Hold End for voice.
+- Insert opens the console. Type freely, click a response or press Ctrl+1 through Ctrl+3. Hold End for voice. Escape closes the console.
+- Mission replies use the configured model, including suggested answers. The programme display and manual controls remain local.
+- A request for a single departure step starts that step only. Check the passenger count and the live checklist before starting the next step.
 - F3 through F7 leave the checkpoint untouched. Use F1 for a continuous playthrough. F3 and F4 load an accepted offer and use the same live seat checks as F1.
 - The player may ignore the passenger. The system never turns the ship to satisfy her request.
 
