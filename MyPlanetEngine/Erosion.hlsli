@@ -841,6 +841,41 @@ float ErosionCoast(RlPoint p, float h, float shoreKm, float coastSlope, float ro
     return lerp(h, surface, presence * proxyBand * band * (1.0 - stack));
 }
 
+// Between the beaches and the cliffs, waves strip the soil and cut a low rock step, its foreshore in ribs along the
+// rock's strike. A function of the ground's height: it only removes, and leaves the waterline where it is.
+float ErosionShoreStep(double3 position, float h, float slope, float cell)
+{
+    gShoreSteep = slope * smoothstep(SHORE_STEP_SLOPE.x, SHORE_STEP_SLOPE.y, slope); // exactly 0 on a beach's slope
+    [branch] if (h <= -SHORE_FORESHORE.y || h >= SHORE_STEP.z || cell >= SHORE_STEP_CELLS.y) return h;
+    const float gate = smoothstep(SHORE_STEP_SLOPE.x, SHORE_STEP_SLOPE.y, slope) * (1.0 - smoothstep(SHORE_STEP_CELLS.x, SHORE_STEP_CELLS.y, cell));
+    [branch] if (gate == 0.0) return h;
+    // Where it runs low, the step's height, then blocky spurs and ribs, these four times longer than wide along one
+    // planetary strike. The spurs keep no direction: a shore parallel to the strike would show none.
+    // One loop: the noise is compiled once, in shaders which hold the relief several times.
+    const double3 strike = double3(0.6, 0.48, 0.64);
+    const double run = 0.75 * (position.x * strike.x + position.y * strike.y + position.z * strike.z);
+    const float4 sizes = float4(0.14, 0.045, 0.016, 0.0065);
+    float4 field = 0.0;
+    [loop] for (uint i = 0u; i < 4u; ++i)
+        field[i] = ErosionCliffBandNoise(RlMakePoint(i < 3u ? position : position - strike * run), sizes[i],
+                                         (uint)PLANET_SEED * 4096u + 672u + i);
+    const float rib = field.z + 0.5 * field.w;
+    // The whole step, face and waterline together, swings in and out: headlands with
+    // the higher step (field.x) and small coves on them. Bounded: past 1.3, the shifted ground would fold under the sea.
+    const float ground = h; // the swing fades with the step: a beach beside it keeps its height
+    h += SHORE_FORESHORE.z * clamp(1.8 * field.x + 1.2 * field.y, -1.3, 1.3) * smoothstep(-SHORE_FORESHORE.y, -1.0, h) * (1.0 - smoothstep(3.0, SHORE_STEP.z, h));
+    const float top = clamp(lerp(SHORE_STEP.x, SHORE_STEP.y, 0.4 + 0.2 * field.x) * lerp(0.4, 1.0, smoothstep(-1.4, -0.3, field.x))
+                            + 1.2 * rib, 0.8, SHORE_STEP.y);
+    // The ribs cross the waterline: tongues of rock, gullies and small rocks offshore, never one smooth contour.
+    // Their height follows the slope: a steep shore would otherwise keep one smooth arc.
+    const float broken = SHORE_FORESHORE.x * clamp(slope / 0.3, 1.0, 2.2) * rib * smoothstep(-SHORE_FORESHORE.y, -0.2 * SHORE_FORESHORE.y, h)
+                       * (1.0 - smoothstep(0.3 * top, top, h));
+    // Never above the step's top: a spur is a piece of the platform the waves have left, not a dome on it.
+    const float shore = min((h > 0.0 ? h * lerp(0.15, 1.0, smoothstep(-0.2, 1.0, rib)) : h) + broken, top);
+    const float face = saturate((h - top) / (slope * max(SHORE_STEP.w, 1.5 * cell)));
+    return lerp(ground, lerp(shore, h, face), gate);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Step B: the rivers' corridors (docs/spec-erosion.md), ported from the CPU prototype tools/hydro/couloirs.py. The level
 // 0's links whose discharge reaches RIVER_Q.x, drawn as courses: their curve displaced by the meanders, a floodplain at

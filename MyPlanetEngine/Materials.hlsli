@@ -1272,7 +1272,27 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     const float3 slopeShares = SlopeShares3(groundSlope, slopeSigma, float4(0.65, 1.0, 0.43, 0.75) * limitShift,
                                             float2(1.0, 1.7) * limitShift);
 #endif
-    const float rockBase = slopeShares.x, screeBase = TEXTURE_DETAIL * slopeShares.y;
+#if defined(PIXEL_DRY_RING) || defined(PIXEL_DRY_SURFACE)
+    const float shoreRock = 0.0;
+#else
+    const float shoreSigma = ShoreSpread(elevationSpread, meshSlope, pixel);
+    const float shoreSlope = max(SlopeOf(dot(shoreNormal, up)), gShoreSteep);
+    float2 exposure = CoastExposure(local.y, pixel);
+    float marine = 0.0;
+    [branch]
+    if (elevation - 3.0 * shoreSigma < 3.5 * max(BEACH.x, LICHEN_BELT.y))
+    {
+        const float3 shorePlanet = shoreNormal.x * faceX.xyz + shoreNormal.y * faceY.xyz + shoreNormal.z * faceZ.xyz;
+        const float fetch = CoastFetch(shorePlanet, upPlanet);
+        marine = smoothstep(BEACH.w, lerp(BEACH.w, 1.0, 0.45), fetch);
+        exposure *= fetch;
+    }
+    const float land = LandShare(elevation, shoreSigma);
+    // Waves and salt keep the foot of a sloping shore bare: rock up to a ragged edge, higher where the sea is open.
+    const float shoreRock = smoothstep(SHORE_STEP_SLOPE.x, SHORE_STEP_SLOPE.y, gShoreSteep >= 0.0 ? gShoreSteep : shoreSlope)
+                          * ShoreBelow(lerp(3.0, SHORE_ROCK.x + SHORE_ROCK.z * detailNoise.z, SlopeShare1(meshSlope, slopeSpread, float2(0.20, 0.50))), SHORE_ROCK.y, float2(max(exposure.x, 0.6), exposure.y), elevation, shoreSigma, land);
+#endif
+    const float rockBase = max(slopeShares.x, shoreRock), screeBase = TEXTURE_DETAIL * slopeShares.y;
 #ifdef PIXEL_NEAR_DETAIL
     // The face photo's near detail (FACE_WARP, FACE_BANDS), here, before the textures, where few values are live: read
     // with the photos, the same noises cost 0.1 ms at 97 km, in registers, never run. Only the near permutations of the
@@ -1301,26 +1321,15 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     const bool snowBlankets = snowBase >= 0.999 && (gHeightBlend <= 0.0 || rockBase <= 0.01 || rockBase >= 0.99);
     const bool beachBlankets = false;
 #else
-    const float shoreSigma = ShoreSpread(elevationSpread, meshSlope, pixel);
-    const float shoreSlope = SlopeOf(dot(shoreNormal, up));
-    float2 exposure = CoastExposure(local.y, pixel);
-    float marine = 0.0;
-    [branch]
-    if (elevation - 3.0 * shoreSigma < 3.5 * max(BEACH.x, LICHEN_BELT.y))
-    {
-        const float3 shorePlanet = shoreNormal.x * faceX.xyz + shoreNormal.y * faceY.xyz + shoreNormal.z * faceZ.xyz;
-        const float fetch = CoastFetch(shorePlanet, upPlanet);
-        marine = smoothstep(BEACH.w, lerp(BEACH.w, 1.0, 0.45), fetch);
-        exposure *= fetch;
-    }
-    const float land = LandShare(elevation, shoreSigma);
     const float beachTop = min(BEACH.x, BEACH.z * shoreSlope);
     const float beachSoft = BEACH.y * beachTop / BEACH.x;
     const float beachBand = ShoreBelow(beachTop, beachSoft, exposure, elevation, shoreSigma, land);
     // Wet swash / capillary shore band (0..1 m * exposure), width-capped like the beach on flat coastal plains.
-    const float wetTop = min(WET_SHORE.x, WET_SHORE.z * shoreSlope);
-    const float wetSoft = WET_SHORE.y * wetTop / WET_SHORE.x;
-    const float wetBand = ShoreBelow(wetTop, wetSoft, exposure, elevation, shoreSigma, land);
+    const float wetTop = min(WET_SHORE.x, WET_SHORE.z * shoreSlope) * (1.0 + 0.6 * shoreRock); // spray on bare rock
+    // On a stepped shore's bare rock the water climbs by the rock's hollows and dries unevenly: a ragged gradient, never a level line.
+    const float wetSoft = lerp(WET_SHORE.y * wetTop / WET_SHORE.x, 0.6 * wetTop, shoreRock);
+    const float wetElevation = elevation + SHORE_WET_RAGGED * shoreRock * detailNoise.z;
+    const float wetBand = ShoreBelow(wetTop, wetSoft, exposure, wetElevation, shoreSigma, land);
     // Saltwater surf and spray clear dry snow from the wave-washed splash zone on exposed rocky shores;
     // calm flat snow coasts retain snow down to the shoreline.
     const float splashZone = ShoreBelow(2.2, 0.7, exposure, elevation, shoreSigma, land);
@@ -1329,7 +1338,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
                          * (1.0 - slopeShares.z) * (1.0 - waveWashSnowClear);
     const bool snowBlankets = snowBase >= 0.999 && (gHeightBlend <= 0.0 || rockBase <= 0.01 || rockBase >= 0.99);
     const float beachBase = beachBand > 0.0
-        ? beachBand * SpreadStep(0.0, 3.0, temperature, coldSigma) * (1.0 - SlopeShare1(meshSlope, slopeSpread, BEACH_SLOPE))
+        ? beachBand * SpreadStep(0.0, 3.0, temperature, coldSigma) * (1.0 - SlopeShare1(meshSlope, slopeSpread, BEACH_SLOPE)) * (1.0 - shoreRock)
         : 0.0;
     const bool beachBlankets = beachBase >= 0.999 && gHeightBlend <= 0.0;
 #endif
@@ -1444,7 +1453,7 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
         }
         if (rockBase > 0.01 && warmCoast > 0.001)
         {
-            algae = ShoreBelow(ALGAE_BELT.x, ALGAE_BELT.y, exposure, elevation, shoreSigma, land) * warmCoast;
+            algae = ShoreBelow(ALGAE_BELT.x, ALGAE_BELT.y, exposure, wetElevation, shoreSigma, land) * warmCoast;
             const float lichenBand = saturate(
                 ShoreBelow(LICHEN_BELT.y, LICHEN_BELT.z, exposure, elevation, shoreSigma, land)
               - ShoreBelow(LICHEN_BELT.x, LICHEN_BELT.z, exposure, elevation, shoreSigma, land));
@@ -1488,8 +1497,9 @@ Materials GroundMaterials(float3 q, float elevation, float3 up, float3 normal, f
     if (rock > 0.001)
         shares = RockShares(groundSlope, slopeSigma, float2(0.65, 1.0) * limitShift,
                            float2(SlopeOf(LEDGE_SCREE.y), SlopeOf(LEDGE_SCREE.x)), float2(SlopeOf(LEDGE_SOIL.y), SlopeOf(LEDGE_SOIL.x)));
-    const float ledge = rock * shares.y / max(shares.x, 1e-4);
-    const float ledgeSoil = rock * shares.z / max(shares.x, 1e-4);
+    // The waves wash the shore's rock clean: no scree nor soil settles on its flats.
+    const float ledge = rock * (1.0 - shoreRock) * shares.y / max(shares.x, 1e-4);
+    const float ledgeSoil = rock * (1.0 - shoreRock) * shares.z / max(shares.x, 1e-4);
 
     // Beach near sea level, of varying width.
     const float beach = HeightBlend(beachBase, coveredRise);

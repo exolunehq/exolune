@@ -1,0 +1,12 @@
+# Rocky shores (seed 0): the step cut between the beaches and the cliffs, on several coasts. Stay 20 s, then move along the shore and offshore.
+# To judge: the foot against the water, the outline from offshore, the blocks, the waves on the rock. The beaches must stay beaches.
+Dry coast: along the shore | 9 32.184355 132.525561 7 113.72 | 0.04 103.91
+Dry coast: from the sea | 16 32.184017 132.525151 9 70.72 | 0.04 103.91
+Green coast: along the shore | 9 -16.006122 3.205971 7 -45.23 | 2.79 41.19
+Green coast: from the sea | 16 -16.005930 3.206435 9 -88.23 | 2.79 41.19
+Dark coast: along the shore | 9 -38.260441 85.443211 7 -75.12 | -2.30 109.13
+Dark coast, heavy sea: waves on the rock | 9 -38.260441 85.443211 7 -75.12 | -2.30 109.13 | 24 180 6
+Another coast, never tuned: along the shore | 9 35.626175 116.379918 7 -109.24 | 77.45 124.91
+Another coast, never tuned: from the sea | 16 1.623278 -14.120767 9 59.60 | -31.96 -40.72
+Beach, unchanged | 8 40.423283 -175.405158 12 36.79 | 22.20 -130.39
+Beach, unchanged | 8 -22.597989 -46.581183 12 -52.42 | 18.49 -37.74

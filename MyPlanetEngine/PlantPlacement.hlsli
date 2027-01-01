@@ -600,7 +600,10 @@ void PlantGroundJob(uint4 a, uint4 b)
         else if (state == 1u)
         {
             const float height = max(bed, TERRAIN_MIN_HEIGHT);
-            const float wet = gWaterLevel, bar = gBarMobility;
+            const float bar = max(gBarMobility, 0.0); // negative: a rocky shore's slope
+            // Salt and waves keep every root off a stepped shore's foreshore, as if it were under water.
+            const float wet = -gBarMobility > 0.5 * (SHORE_STEP_SLOPE.x + SHORE_STEP_SLOPE.y) && height < 2.0
+                ? height + 1.0 : gWaterLevel;
             savedBar = bar;
             outVal = float4(height, wet, 0.0, mode == 1u ? bar : 0.0);
             const bool evalBeach1 = mode == 1u && beachTile && height < BEACH_ROOT_LIMIT;

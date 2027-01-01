@@ -2,6 +2,11 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Rocky shore step, 2026-12-31**
+
+- **Erosion of the existing relief.** Between beaches and cliffs, `ErosionShoreStep` (`Erosion.hlsli`) cuts a broken step of 1.2 to 6 m, with ribs and small coves. It reads the shore's own slope and acts from 8 m under the sea to 14 m above it. Beaches, gentler than `SHORE_STEP_SLOPE`, keep their profile.
+- **Existing blocks, placed denser.** The step's foot gathers more of the stones already scattered, some standing in the water. No new mesh.
+
 **Surf, 2026-12-30**
 
 - **Dynamic water surface.** The [surf](spec-rivages.md) displaces the existing sea vertices and covers or bares the shore's own. The bed is Exolune's terrain, read at 1 m; the relief is unchanged.

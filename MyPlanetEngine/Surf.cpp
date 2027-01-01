@@ -1,5 +1,6 @@
 #include "Surf.h"
 #include "GpuHelpers.h"
+#include "GroundObjectLayout.h"
 #include <algorithm>
 #include <cmath>
 using namespace DirectX;
@@ -19,7 +20,7 @@ void Surf::Initialize(ID3D12Device* device, UINT width, UINT height, D3D12_CPU_D
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS); };
     mState[0] = buffer(cells * 16); mState[1] = buffer(cells * 16); mHalf = buffer(cells * 16);
     mDrift[0] = buffer(cells * 16); mDrift[1] = buffer(cells * 16);
-    mBed = buffer(cells * 4); mWet = buffer(cells * 4); mHits = buffer((4 + 4096) * 8);
+    mBed = buffer(cells * 4); mRock = buffer(cells * 4); mWet = buffer(cells * 4); mHits = buffer((4 + 4096) * 8);
     mDrops = buffer(UINT64(Drops) * 48); mSums = buffer(SumCount(width, height) * 4);
     const auto desc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R16G16B16A16_FLOAT, N, N, 2, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);
@@ -31,7 +32,7 @@ void Surf::Initialize(ID3D12Device* device, UINT width, UINT height, D3D12_CPU_D
         CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 60) };
     const CD3DX12_DESCRIPTOR_RANGE waves(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 6, 11), out(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 6),
         depth(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 53);
-    CD3DX12_ROOT_PARAMETER params[17];
+    CD3DX12_ROOT_PARAMETER params[21];
     params[0].InitAsConstantBufferView(0);
     params[1].InitAsConstantBufferView(1);
     params[2].InitAsConstants(sizeof(Pass) / 4, 2);
@@ -44,6 +45,8 @@ void Surf::Initialize(ID3D12Device* device, UINT width, UINT height, D3D12_CPU_D
     params[14].InitAsUnorderedAccessView(9);
     params[15].InitAsUnorderedAccessView(10);
     params[16].InitAsDescriptorTable(1, &depth);
+    params[17].InitAsUnorderedAccessView(11);
+    for (UINT i = 0; i < 3; ++i) params[18 + i].InitAsShaderResourceView(i); // SurfRocks.hlsl
     const CD3DX12_STATIC_SAMPLER_DESC samplers[2] = { CD3DX12_STATIC_SAMPLER_DESC(2, D3D12_FILTER_MIN_MAG_MIP_LINEAR),
         CD3DX12_STATIC_SAMPLER_DESC(4, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP) };
@@ -56,6 +59,7 @@ void Surf::Initialize(ID3D12Device* device, UINT width, UINT height, D3D12_CPU_D
     };
     pipeline(L"SurfBed.cso", mBedPass); pipeline(L"SurfStep.cso", mStep); pipeline(L"SurfStepSecond.cso", mStepSecond);
     pipeline(L"SurfSurface.cso", mSurfacePass); pipeline(L"SurfSpray.cso", mSprayPass); pipeline(L"SurfSplat.cso", mSplatPass);
+    pipeline(L"SurfRocks.cso", mRocksPass); pipeline(L"SurfRocksBed.cso", mRocksBedPass);
 }
 
 XMFLOAT4 Surf::Origin() const {
@@ -166,4 +170,34 @@ D3D12_GPU_VIRTUAL_ADDRESS Surf::Splat(ID3D12GraphicsCommandList* cmd, D3D12_GPU_
     const auto read = CD3DX12_RESOURCE_BARRIER::Transition(mSums.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     cmd->ResourceBarrier(1, &read); mSumsRead = true;
     return mSums->GetGPUVirtualAddress();
+}
+
+void Surf::Rocks(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS frame, D3D12_GPU_VIRTUAL_ADDRESS ocean, D3D12_GPU_VIRTUAL_ADDRESS stones,
+    D3D12_GPU_VIRTUAL_ADDRESS stoneShapes, D3D12_GPU_VIRTUAL_ADDRESS outcrops, D3D12_GPU_VIRTUAL_ADDRESS outcropShapes, D3D12_GPU_VIRTUAL_ADDRESS counters) {
+    if (!mActive || mFilled < N) return;
+    Pass pass = {};
+    pass.frame = mFrame;
+    for (int i = 0; i < 2; ++i) { pass.corner[i] = mCorner[i]; pass.rest[i] = float(mCorner[i] + 0.5 - mOrigin[i]); }
+    cmd->SetComputeRootSignature(mRoot.Get());
+    cmd->SetComputeRootConstantBufferView(0, frame);
+    cmd->SetComputeRootConstantBufferView(1, ocean);
+    cmd->SetComputeRootUnorderedAccessView(6, mState[mNow]->GetGPUVirtualAddress());
+    cmd->SetComputeRootUnorderedAccessView(9, mBed->GetGPUVirtualAddress());
+    cmd->SetComputeRootUnorderedAccessView(17, mRock->GetGPUVirtualAddress());
+    cmd->SetComputeRootShaderResourceView(20, counters);
+    const auto done = CD3DX12_RESOURCE_BARRIER::UAV(nullptr);
+    auto mark = [&](D3D12_GPU_VIRTUAL_ADDRESS list, D3D12_GPU_VIRTUAL_ADDRESS shapes, UINT count, UINT capacity, int outcrop) {
+        pass.first[0] = int(count); pass.first[1] = outcrop;
+        cmd->SetComputeRootShaderResourceView(18, list);
+        cmd->SetComputeRootShaderResourceView(19, shapes);
+        cmd->SetComputeRoot32BitConstants(2, sizeof(Pass) / 4, &pass, 0);
+        cmd->Dispatch(capacity / 64, 1, 1);
+    };
+    cmd->SetPipelineState(mRocksPass.Get());
+    mark(stones, stoneShapes, 5, CLASS_CAPACITY, 0); // COUNT_PLACED, ObjectPlacement.hlsl
+    mark(outcrops, outcropShapes, COUNT_OUTCROPS, OUTCROP_CAPACITY, 1);
+    cmd->ResourceBarrier(1, &done);
+    cmd->SetPipelineState(mRocksBedPass.Get());
+    cmd->Dispatch(N / 8, N / 8, 1);
+    cmd->ResourceBarrier(1, &done);
 }

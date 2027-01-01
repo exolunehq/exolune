@@ -493,7 +493,9 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
             // The slope that decides the rock, not the shore's smoothed one: rock tussocks do not hold on a cliff face.
             const float4 shares=MeanTuftHabitatShares(m,floorTrees,SlopeOf(dot(normal, up)),inlandWet);
             const float ribbons=ApplyUnresolvedTuftsLeaf(color,m,q,pixel,shares,gPlantView.z,resolved,meadowCover,
-                EstablishedShoreCover(shore)*(1.0-waterCoverage)*smoothstep(0.025,0.40,elevation),gardenSite,
+                EstablishedShoreCover(shore)*(1.0-waterCoverage)*smoothstep(0.025,0.40,elevation)
+                // As the tufts themselves (ObjectPlacement.hlsl): none on a stepped shore's foreshore.
+                *(1.0-smoothstep(SHORE_STEP_SLOPE.x,SHORE_STEP_SLOPE.y,gShoreSteep)*(1.0-smoothstep(1.5,4.0,elevation))),gardenSite,
                 hasMeadowLeaf,meadowLeaf);
             const float unresolved=meadowCover*(1.0-resolved)*(1.0-ribbons)+ribbons;
             color*=lerp(1.0,TuftIllumination(shares,gPlantView.z,dot(up,lightDir.xyz)),unresolved);
@@ -682,7 +684,9 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     const float3 seaOffset = input.pos + float3(camPlane.xy, faceParams.z);
     const float drawnHeight = seaOffset.z + 0.5 * dot(seaOffset, seaOffset) / faceParams.y;
     const float shoreNear = (1.0 - screenWeight) * (1.0 - smoothstep(8.0, 16.0, drawnHeight));
-    const float shoreWall = shoreNear * (1.0 - smoothstep(0.55, 0.80, abs(faceUp)));
+    // A stepped shore is rock from its relief (gShoreSteep): it keeps its smooth normal, not its cells' facets.
+    const float shoreWall = shoreNear * (1.0 - smoothstep(0.55, 0.80, abs(faceUp)))
+                          * (1.0 - smoothstep(SHORE_STEP_SLOPE.x, SHORE_STEP_SLOPE.y, -input.water.w));
     // Seen from the side, any bank takes its heights as drawn: the sand ends level. From above, the smooth field draws the coast.
     const float shoreDrawn = max(shoreWall, shoreNear * (1.0 - smoothstep(0.10, 0.30, abs(dot(normalize(input.pos), up)))));
     vertexNormal = normalize(lerp(vertexNormal, outwardFace, shoreWall * smoothstep(0.1, 0.4, dot(vertexNormal, up) - abs(faceUp))));
@@ -766,7 +770,26 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             surfLift += 0.05 * surfWindow * surfRagged * (1.0 - smoothstep(0.3, 1.0, footprint));
         }
     }
-    float oceanCoverage = 1.0 - LandShare(elevation - surfLift, oceanShoreSigma);
+    // A triangle from the sea up a bank hangs over both: the contour drawn on it rose and fell with the cells, a saw.
+    // The view ray runs on from it to the water or to the bed, as their planes lie there, and meets the true edge.
+    float shoreBehind = 0.0;
+    const float shoreGap = drawnHeight - max(input.elevation, surfLift), shoreCells = (1.0 - screenWeight) * (1.0 - smoothstep(8.0, 16.0, input.cellSize));
+    const float3 towards = normalize(input.pos);
+    const float fall = dot(towards, up);
+    const float3 level = towards - fall * up, levelX = dpdx - dot(dpdx, up) * up, levelY = dpdy - dot(dpdy, up) * up;
+    const float levelArea = dot(cross(levelX, levelY), up);
+    const float2 bedStep = float2(ddx(input.elevation), ddy(input.elevation)), seaStep = float2(ddx(surfLift), ddy(surfLift));
+    // Not on a crest folded edge-on, whose planes have no slope to follow; nor where the bed is out of the ray's reach.
+    [branch] if (shoreCells > 0.0 && shoreGap > 0.0 && abs(levelArea) > 0.02 * length(levelX) * length(levelY) + 1e-12
+                 && input.elevation > surfLift - 4.0 * input.cellSize)
+    {
+        const float2 along = float2(dot(cross(level, levelY), up), dot(cross(levelX, level), up)) / levelArea; // in pixels
+        const float bedSlope = dot(along, bedStep), seaSlope = dot(along, seaStep);
+        const float toBed = (drawnHeight - input.elevation) / max(bedSlope - fall, 1e-3);
+        const float toSea = (drawnHeight - surfLift) / max(seaSlope - fall, 1e-3);
+        shoreBehind = shoreCells * clamp((bedSlope - seaSlope) * clamp(min(toBed, toSea), 0.0, 2.0 * input.cellSize), -4.0 * input.cellSize, 4.0 * input.cellSize);
+    }
+    float oceanCoverage = 1.0 - LandShare(elevation - surfLift + shoreBehind, oceanShoreSigma);
     // On the screen relief the sea's edge is its contour at the texels, antialiased across the pixel: spread over the
     // heights of a whole cell, the coast blurred into a band where the shelf is flat.
     // The surf's own slope counts: against the ground's alone, a rising sheet's edge was a stipple of whole pixels.
@@ -871,7 +894,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
             preciseDepth = gWaterDepth / max(gWaterCoverage, 1e-8);
             preciseClearance = max(gWaterClearance, -dryBound);
             preciseRiverCoverage = gRiverCoverage;
-            preciseBarArea = gBarMobility;
+            preciseBarArea = max(gBarMobility, 0.0);
             preciseLakeClearance = max(gLakeClearance, -dryBound);
             preciseFlow = gWaterFlow;
         }
@@ -894,7 +917,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
 #endif
     // Every lane of a derivative quad evaluates together, including a mixed lake shore at the end of a candidate
     // band. A dry fallback must never participate in a derivative of the freshly evaluated water field.
-    const float preciseOverSea = preciseElevation - surfLift;
+    const float preciseOverSea = preciseElevation - surfLift + shoreBehind;
     const float oceanAA = max(abs(ddx(preciseOverSea)) + abs(ddy(preciseOverSea)), 0.02);
     const float liquidAA = max(abs(ddx(preciseClearance)) + abs(ddy(preciseClearance)), 0.02);
     const float preciseOcean = 1.0 - smoothstep(-0.5 * oceanAA, 0.5 * oceanAA, preciseOverSea);
@@ -918,7 +941,10 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     // nothing, and its zero crossing drew the cells' saw teeth along the coast.
     const float cosView = max(abs(dot(normalize(input.pos), up)), 0.05);
     const float parallax = max(rasterHeight, 0.0) * sqrt(1.0 - cosView * cosView) / cosView;
-    const float shoreMeshWeight = shoreMeshReach * smoothstep(0.5 * input.cellSize, input.cellSize, parallax);
+    // A stepped shore rises within one cell: the mesh's zero crossing would draw the cells' saw teeth along its foot.
+    const float shoreMeshWeight = shoreMeshReach * smoothstep(0.5 * input.cellSize, input.cellSize, parallax)
+                                * (1.0 - smoothstep(SHORE_STEP_SLOPE.x, SHORE_STEP_SLOPE.y, -input.water.w) * smoothstep(0.5, 1.5, input.cellSize))
+                                * (1.0 - shoreCells);
     oceanCoverage = lerp(oceanCoverage, min(oceanCoverage, rasterWet), shoreMeshWeight);
     // Blend wet moments before decoding. Interpolating conditional depths/stages with dry values changed the water
     // colour and current as the fine grid, pixel contour and screen samples exchanged their weights on approach.
@@ -928,7 +954,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     inlandCoverage = waterMoments.x >= INLAND_MIN_COVERAGE ? waterMoments.x : 0.0;
     // The contour query decides water, not the bandwidth of land materials or their existing fine normals.
     // Feeding its finer height to coarse snow/material decisions introduces a new high-frequency pattern in orbit.
-    const float waterBedElevation = lerp(elevation, preciseElevation, refine) - surfLift; // under the water's own surface
+    const float waterBedElevation = lerp(elevation, preciseElevation, refine) - surfLift + shoreBehind; // under the water's own surface
     waterLevel = waterMoments.y / max(inlandCoverage, 1e-8);
     waterDepth = waterMoments.z / max(inlandCoverage, 1e-8);
     waterFlow = flowMoment / max(inlandCoverage, 1e-8);
@@ -1004,6 +1030,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         gStrataRaise = elevation - input.elevation;
         gCellSize = input.cellSize;
         const float3 coarseCover = normalize(input.shore);
+        gShoreSteep = max(-input.water.w, 0.0); // from the relief, for the bare rock of the shores (Materials.hlsli)
         const float3 shoreNormal = normalize(lerp(normalize(lerp(coarseCover, fineNormal,
                                                             fineWeight * smoothstep(0.5 * SHORE_BASELINE, SHORE_BASELINE, fineCell))),
                                                   screenNormal, screenWeight));

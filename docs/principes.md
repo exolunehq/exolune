@@ -927,3 +927,4 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Part water from land by a depth, a wetness and a foam, never by a coverage of one pixel (`spec-rivages.md`, 2026-12-31).
 - Show a fixed-step simulation between its last two steps. Shown at the latest, it stutters at any other frame rate (`SurfSurface.hlsl`, 2026-12-30).
 - Near a wall, read the material where the surface is drawn. A smooth field read across a stepped mesh puts the foot's ground on the wall, one cell in two (`PixelShader.hlsl`, 2027-01-01).
+- Draw a water's edge where the view ray meets the water or the bed, not on the mesh that spans both. Projected on it, a smooth contour turns into teeth one cell wide (`PixelShader.hlsl`, 2027-01-01).

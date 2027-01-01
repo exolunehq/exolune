@@ -982,6 +982,18 @@
       <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
       <AdditionalInputs>Surf.hlsli;OceanSurface.hlsli;OceanUniform.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
+    <FxCompile Include="SurfRocks.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>SurfRocks.hlsl;Planet.hlsli;Objects.hlsli;GroundObjectLayout.h;Surf.hlsli;OceanSurface.hlsli;OceanUniform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="SurfRocksBed.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>SurfRocks.hlsl;Planet.hlsli;Objects.hlsli;GroundObjectLayout.h;Surf.hlsli;OceanSurface.hlsli;OceanUniform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
     <FxCompile Include="SurfSpray.hlsl">
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>

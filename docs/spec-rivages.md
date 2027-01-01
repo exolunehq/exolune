@@ -18,6 +18,10 @@
 - **Spray.** Drops leave the struck cells, then drift with the weather's wind. `SURF_JET` scales the throw, by eye: a 1 m cell averages the jet.
 - **Picture.** The vertex shaders take the height, the pixel shader the water's edge, foam and wet film, through a cubic B-spline. Past its edge the surface runs on, level, and the ground draws the edge. The window fades between 200 and 240 m.
 - **Foot of a wall.** A steep facet near the sea is rock, as drawn and at the height drawn (`shoreWall`, `PixelShader.hlsl`). The smooth field put wet sand on every other cell of a far cliff: a row of white teeth. Seen from the side, gentler banks take their drawn height too (`shoreDrawn`). The vertices' elevation will not do: on a triangle from the sea to a bank it counts from the sea bed.
+- **Rocky shores.** A steep shore meets the sea by a [rock step](geometrie.md), bare up to a ragged edge, with plants set back.
+  - Placed rocks of 1 m or more raise the bed from their drawn vertices ([`SurfRocks.hlsl`](../MyPlanetEngine/SurfRocks.hlsl)). Waves break on them and run off.
+  - A triangle from the sea up a bank hangs over both. The view ray runs on to the water or the bed (`shoreBehind`, `PixelShader.hlsl`), and the edge shows no teeth.
+  - Gaps: the nearest arc of the route's dry coast is still too regular, and the rock's texture stretches on some steep flanks. Far beaches keep a notched rim of one or two pixels.
 - **Water's edge.** No line parts the sea from its ground (`PixelShader.hlsl`).
   - Under `SHORE_VEIL_DEPTH`, 0.12 m, clear water fades into its wet bed. Its foam stays opaque.
   - The film the swash leaves dries over some metres, in tongues. The bed's centimetres give the edge its lobes.

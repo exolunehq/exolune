@@ -5320,6 +5320,9 @@ void D3DApp::Draw() {
         && (!mRanPlantPlacement || mPlanetPlantPlacement.CacheFrame() > 2u));
     }
     if (earthDetailed) {
+        const auto objects = mObjectInstances->GetGPUVirtualAddress(), shapes = mShapeVertices->GetGPUVirtualAddress();
+        mSurf.Rocks(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), mOcean->ConstantsAddress(), objects, shapes,
+            objects + sizeof(ObjectInstance) * OutcropBase, shapes + mOutcropShapeOffset, mObjectCounters->GetGPUVirtualAddress());
         const CD3DX12_RESOURCE_BARRIER prepToWrite[3] = {
             CD3DX12_RESOURCE_BARRIER::Transition(mTuftPrepBuffer.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
             CD3DX12_RESOURCE_BARRIER::Transition(mTuftLodIds.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
