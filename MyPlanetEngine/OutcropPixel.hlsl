@@ -234,7 +234,7 @@ float4 PSMain(OutcropPixel input, out float4 sunOut : SV_TARGET1) : SV_TARGET0
 
         // Wet splash porosity darkening & thin glossy water film matching PixelShader.hlsl
         albedo *= lerp(1.0, 0.68, wetRock);
-        roughness = lerp(roughness, 0.18, wetRock * 0.85);
+        roughness = lerp(roughness, 0.70, wetRock * 0.85); // a film broken by the grain: smoother, the grazing sky rims the rock in white
         f0 = lerp(f0, 0.022, wetRock * 0.5);
         surfSlope *= 1.0 - 0.35 * wetRock;
     }

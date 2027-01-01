@@ -2,6 +2,15 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2027-01-01 · Rocky shore step · baseline `9356131`**
+
+- Carve a broken rock step of 1.5 to 5 m where a steep shore meets the sea. Beaches keep their profile. See `SHORE_STEP_SLOPE` and `Erosion.hlsli`.
+- Raise the surf's bed under placed rocks of 1 m or more, from their drawn vertices (`SurfRocks.hlsl`). Waves break on them and run off.
+- Draw the water's edge where the view ray meets the water or the bed, not on the triangle that spans both. That triangle drew teeth one cell wide.
+- Keep the smooth normal on a stepped shore. Its cells' facets stood out as pale slanted blades from afar.
+- Go back: `SHORE_STEP_SLOPE.xy` above 10 removes the step, its bare rock and its blocks.
+- Review with [the rocky shore route](../tools/tests/2026-12-31-rivages-rocheux.txt).
+
 **2026-12-30 · Weather sea and surf · baseline `7ff3555`**
 
 - Replace the fixed sea (12 m/s, 1.8 m swell) with the [weather's](spec-rivages.md): 10.7 m in a 31 m/s storm, 2.5 m in calm tropics. `MYPLANETENGINE_OCEAN_WIND="12 70 1.8"` restores the old sea.

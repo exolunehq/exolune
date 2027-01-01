@@ -72,6 +72,7 @@ double ReliefFrequency(float km)
 }
 
 // The mesh's cell (km), from the octave filter: 0 when nothing is filtered.
+static float3 gShoreSlope = 0.0; // the detail's slope at the shore step's scale (ReliefDetail)
 float ReliefCellKm()
 {
     return PLANET_RADIUS_KM / (MESH_BAND_LIMIT * gMaxFrequency);
@@ -545,6 +546,8 @@ float ReliefDetail(RlPoint oriented, RlPoint plain, int orientedOctaves, float t
         // Capture only scales broader than the maximum platform, in the existing sum with no additional noise read.
         if (f < PLANET_RADIUS_KM / EROSION_CLIFF_SLOPE_KM && share <= 0.0)
             cliffSlope = lerp(roundSlope, ridgedSlope, sharp);
+        if (f < PLANET_RADIUS_KM / SHORE_STEP_SLOPE.z)
+            gShoreSlope = lerp(roundSlope, ridgedSlope, sharp);
         fine.x += lerp(round - roundPrev, ridged - ridgedPrev, sharp) * (1.0 - min(saturate(2.0 - 2.0 * (float)f / floodplainFrequency) / w, 1.0));
         f *= RELIEF_LACUNARITY;
         amplitude *= 0.5;
@@ -692,7 +695,7 @@ float ReliefTerraces(float h, float step, float slope, float cellKm)
 struct ReliefGround
 {
     float height, coastHeight, shoreKm, coastSlope, rocky, near, offsetKm, erodibility, cellKm, relief, shoreMetric, roughness;
-    float3 formsGradient, cliffSlope;
+    float3 formsGradient, cliffSlope, shoreSlope;
     float smoothKm, volcanicShare, wallSlope;
     float channelBed, channelSurface, channelDistance, lakeLevel;
     float barMobility;
@@ -885,6 +888,7 @@ ReliefGround ReliefSampleGround(double3 position, bool valleys, bool courses, bo
     h += detail * ReliefDetail(oriented, plain, RELIEF_ORIENTED_OCTAVES, RELIEF_DETAIL_TOP, RELIEF_OCTAVES, detail,
                                mountains, crease, ReliefSeed(1), fold, foldShare, foldWeight, (int)RELIEF_BARRIER_FORM.w, wide, gullies, slope, coarse, cliffSlope,
                                ravine, fine);
+    float3 shoreSlope = gShoreSlope;
     coarse = large + detail * coarse;
     smoothKm += detail * wide / coastSlope;
     const float s = length(slope), land = smoothstep(-20.0, 60.0, h);
@@ -898,6 +902,10 @@ ReliefGround ReliefSampleGround(double3 position, bool valleys, bool courses, bo
         float unused;
         h += mesas * RELIEF_MESAS.x * ReliefDetail(plain, plain, 0, RELIEF_MESAS.y, (int)RELIEF_MESAS.z, RELIEF_MESAS.x, 0.0, 0.0,
                                                    ReliefSeed(5), 0.0, 0.0, 0.0, (ReliefGullies)0, tableSlope, unused);
+        // Most shores between beach and cliff are a stratum's riser: its own steepening belongs to their slope.
+        const float3 tilt = shoreSlope + mesas * tableSlope;
+        const float rise = ReliefTerraces(h + 0.5, RELIEF_MESA_STEP, length(tilt), cellKm) - ReliefTerraces(h - 0.5, RELIEF_MESA_STEP, length(tilt), cellKm);
+        shoreSlope = lerp(shoreSlope, tilt * rise, mesas);
         h = lerp(h, ReliefTerraces(h, RELIEF_MESA_STEP, length(slope + mesas * tableSlope), cellKm), mesas);
     }
     [branch] if (badlands > 0.0)
@@ -944,7 +952,7 @@ ReliefGround ReliefSampleGround(double3 position, bool valleys, bool courses, bo
     ground.height = h, ground.shoreKm = shoreKm, ground.coastSlope = coastSlope, ground.rocky = rocky, ground.near = near;
     ground.coastHeight = valleys && courses && ErosionRivers() ? coastHeight : h;
     ground.offsetKm = shoreKm - originalShoreKm, ground.erodibility = map.erodibility, ground.cellKm = cellKm;
-    ground.relief = relief, ground.shoreMetric = shoreMetric, ground.formsGradient = map.formsGradient, ground.cliffSlope = cliffSlope;
+    ground.relief = relief, ground.shoreMetric = shoreMetric, ground.formsGradient = map.formsGradient, ground.cliffSlope = cliffSlope, ground.shoreSlope = shoreSlope;
     ground.lakeLevel = valley.lakeLevel;
     ground.channelBed = valley.channelBed, ground.channelSurface = valley.channelSurface;
     ground.channelDistance = valley.channelDistance;
@@ -1032,11 +1040,17 @@ float ReliefFinishGroundNatural(double3 position, ReliefGround ground, bool vall
             h = min(h, lerp(ground.coastHeight, candidate, ErosionSeaAccess(level, sea.coastSlope)));
         }
     }
+    gShoreSteep = 0.0;
+    [branch] if (valleys && ground.channelBank <= 0.0)
+        h = ErosionShoreStep(position, h,
+                             ErosionCoastSlope(ground.formsGradient, (float3)position, ground.shoreSlope), 1000.0 * ground.cellKm);
     gRoughness = ground.roughness;
     gVolcanic = ground.volcanicShare;
     h = ReliefFinish(position, h, ground.near, ground.rocky, ground.smoothKm, ground.cellKm, ground.volcanic);
     gRiverBank = ground.channelBank;
-    gBarMobility = ground.barMobility, gChannelDistance = ground.channelDistance;
+    // Negative where no river moves sediment: the shore's slope, for the bare rock of a stepped shore's flats.
+    gBarMobility = ground.barMobility > 0.0 ? ground.barMobility : -saturate(gShoreSteep);
+    gChannelDistance = ground.channelDistance;
     // Step B: the channels cut into the finished ground, the water at their stage where they are wet (the prototype's).
     // A wet channel is cut into the ground it crosses, its stage never above it: where a lower corridor's carve or a fill
     // fading with its river left the ground under its stage, the prototype's water stood perched, in a wall at its edge.

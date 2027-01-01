@@ -431,6 +431,19 @@ static const int2 TUFT_OCTAVES = int2(TUFT_FIRST_OCTAVE, TUFT_LAST_OCTAVE);
 static const int2 DEADWOOD_OCTAVES = int2(WOOD_FIRST_OCTAVE, WOOD_LAST_OCTAVE);
 // Geological 3D rock formations (buttresses, stratified overhanging ledges, alpine crags, coastal sea stacks):
 // planet-fixed octaves 2..5 (4 to 64 m width), visible from kilometres away without clumsy LOD pop-in.
+// The rocky shores' step (Erosion.hlsli, ErosionShoreStep): its least and greatest height, the height past which the
+// ground is untouched, its face's width (m); the coast's slopes between which it appears; the cells (m) over which it fades.
+// SHORE_ROCK: the bare rock's top above the sea, soft, its raggedness (m).
+static const float4 SHORE_STEP = float4(1.2, 6.0, 14.0, 1.1);
+static const float3 SHORE_STEP_SLOPE = float3(0.17, 0.22, 0.10); // z: the least wavelength of that slope (km)
+// The foreshore's ribs: their height (m), the depth where they vanish (m), and the height of its small coves (m).
+static const float3 SHORE_FORESHORE = float3(1.9, 8.0, 3.2);
+static const float SHORE_WET_RAGGED = 4.0; // the raggedness of the wet rock's limit there (m, by the rock's noise)
+static const float2 SHORE_STEP_CELLS = float2(4.0, 14.0);
+static const float3 SHORE_ROCK = float3(4.2, 0.7, 7.0);
+// The shore's slope across SHORE_BASELINE where the caller or the relief just read knows it, else -1: on the step's own
+// flats, the ground's local normal no longer tells a rocky shore from a beach.
+static float gShoreSteep = -1.0;
 // OUTCROP_STRENGTH = 0 disables the overlay cleanly (docs/geometrie.md).
 static const float OUTCROP_STRENGTH = 1.0;
 static const int2 OUTCROP_OCTAVES = int2(OUTCROP_FIRST_OCTAVE, OUTCROP_LAST_OCTAVE);

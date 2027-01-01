@@ -12,14 +12,17 @@ public:
     DirectX::XMFLOAT4 Origin() const;      // for the ocean's constants
     void Record(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame, D3D12_GPU_VIRTUAL_ADDRESS ocean,
         D3D12_GPU_DESCRIPTOR_HANDLE tectonics, D3D12_GPU_DESCRIPTOR_HANDLE waves);
+    // After the objects' placement: the blocks at the sea's edge join the bed, for the next frame's steps (SurfRocks.hlsl).
+    void Rocks(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame, D3D12_GPU_VIRTUAL_ADDRESS ocean, D3D12_GPU_VIRTUAL_ADDRESS stones,
+        D3D12_GPU_VIRTUAL_ADDRESS stoneShapes, D3D12_GPU_VIRTUAL_ADDRESS outcrops, D3D12_GPU_VIRTUAL_ADDRESS outcropShapes, D3D12_GPU_VIRTUAL_ADDRESS counters);
     // The thrown water, summed on the screen once the scene's depth can be read; SurfSprayPS.hlsl reads it at the address returned.
     D3D12_GPU_VIRTUAL_ADDRESS Splat(ID3D12GraphicsCommandList*, D3D12_GPU_VIRTUAL_ADDRESS frame, D3D12_GPU_DESCRIPTOR_HANDLE depth);
 private:
     using Resource = Microsoft::WRL::ComPtr<ID3D12Resource>;
     struct Pass { int corner[2]; float rest[2]; int first[2]; float dt; UINT frame; float move[2]; UINT start; float blend; };
     Microsoft::WRL::ComPtr<ID3D12RootSignature> mRoot;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> mBedPass, mStep, mStepSecond, mSurfacePass, mSprayPass, mSplatPass;
-    Resource mState[2], mDrift[2], mHalf, mBed, mWet, mHits, mDrops, mSums, mSurface;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> mBedPass, mStep, mStepSecond, mSurfacePass, mSprayPass, mSplatPass, mRocksPass, mRocksBedPass;
+    Resource mState[2], mDrift[2], mHalf, mBed, mRock, mWet, mHits, mDrops, mSums, mSurface;
     D3D12_GPU_DESCRIPTOR_HANDLE mSurfaceUav = {};
     double mOrigin[2] = {}, mTime = 0.0;
     int mCorner[2] = {}, mLast[2] = {};

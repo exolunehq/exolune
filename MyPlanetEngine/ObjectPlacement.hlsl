@@ -443,6 +443,9 @@ bool MakeCandidateGeom(uint slice, uint plane, int2 index, out Candidate k)
 }
 
 // Noise-field half of MakeCandidate: run after geometric/frustum culling in CullMain.
+// Ground near the sea, by the mesh: a stepped shore has its blocks everywhere, the rest of the land in patches.
+static bool gNearSea = false;
+static const float SHORE_BLOCK_PATCHES = 2.4;
 bool MakeCandidateNoise(inout Candidate k)
 {
     const bool census = (flags & 2u) != 0;
@@ -497,7 +500,7 @@ bool MakeCandidateNoise(inout Candidate k)
 #else
     // Habitat boulders (cliff talus, coastal sea-boulders, alpine outcrops, riverbank cobbles) bypass regional stoniness.
     float extraStones = WoodlandBoulderBound(k)
-                            + k.patches * TalusBoulderShare(k.d) * 1.45
+                            + max(1.45 * k.patches, gNearSea ? 2.9 * max(k.patches, SHORE_BLOCK_PATCHES) : 0.0) * TalusBoulderShare(k.d)
                             + k.clumps * RiverCobbleShare(k.d);
     [branch] if (cityLandGrid.w > 1.5 && k.d < .125)
     {
@@ -574,7 +577,7 @@ void ObjKeepGround(uint3 key, float rawE0, float e1, float e2, float waterLevel,
 {
     const uint packed = (f32tof16(max(riverBank, 0.0)) & 0x7FFFu)
                       | (hasSlope ? 0x8000u : 0u)
-                      | ((f32tof16(max(mobileBank, 0.0)) & 0x7FFFu) << 16u)
+                      | ((f32tof16(mobileBank < 0.0 ? 2.0 - mobileBank : mobileBank) & 0x7FFFu) << 16u) // 2 and over: a shore's slope
                       | (rejected ? 0x80000000u : 0u);
     ObjKeepGroundRaw(uint4(key, asuint(rawE0)), uint4(asuint(e1), asuint(e2), asuint(waterLevel), packed));
 }
@@ -624,6 +627,7 @@ bool ObjGroundCached(uint3 key, out float rawE0, out float e1, out float e2, out
             riverBank = f16tof32(b.w & 0x7FFFu);
             hasSlope = (b.w & 0x8000u) != 0u;
             mobileBank = f16tof32((b.w >> 16u) & 0x7FFFu);
+            mobileBank = mobileBank >= 2.0 ? 2.0 - mobileBank : mobileBank;
             rejected = (b.w & 0x80000000u) != 0u;
             return true;
         }
@@ -758,6 +762,7 @@ void CullMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint t
     if ((dist > reach || !MaybeVisible(sea + low * upFace, sea + (high + cullPad) * upFace, shadowSweep, cullPad))
         && !census && !((k.kind == STONES || k.kind == DEADWOOD || k.kind == OUTCROPS) && RoverBoulder(dist, k.size)))
         return;
+    gNearSea = onMesh && meshElevation < 6.0;
     if (!MakeCandidateNoise(k))
         return;
     if (k.kind == TUFTS && !census)
@@ -857,7 +862,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         volcanic = gVolcanic;
 #endif
     }
-    const float e0 = outcrop ? rawE0 : max(rawE0, TERRAIN_MIN_HEIGHT);
+    gShoreSteep = max(-mobileBank, 0.0);
+    // A stepped shore's blocks also stand in the water, as deep as leaves their top dry.
+    const float groundFloor = stone && gShoreSteep > 0.0 ? min(TERRAIN_MIN_HEIGHT, -0.4 * k.size) : TERRAIN_MIN_HEIGHT;
+    const float e0 = outcrop ? rawE0 : max(rawE0, groundFloor);
     ObjectInstance r = (ObjectInstance)0; // the census's record: see tools/banc_objets.py
     r.pos.z = k.chance * 1.47 * k.d * k.d; // the cell's ground (m^2)
     r.size = k.size;
@@ -865,7 +873,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
     r.elevation = e0;
     r.axisY = up;
     if ((outcrop ? (e0 <= -4.2 || (waterLevel > 0.0 && e0 < waterLevel - 0.02))
-                 : (e0 <= TERRAIN_MIN_HEIGHT || e0 < waterLevel - 0.02))) // dry floodplains at the drainage stage remain land
+                 : (e0 <= groundFloor || (e0 < waterLevel - 0.02 && (waterLevel > 0.0 || groundFloor == TERRAIN_MIN_HEIGHT))))) // dry floodplains at the drainage stage remain land
     {
         if (census)
             instances[id.x] = r;
@@ -992,7 +1000,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
                 probeOffset = (double3)direction * reach;
             }
             const float hRaw = ExactRawElevation(u + probeOffset);
-            const float hVal = outcrop ? hRaw : max(hRaw, TERRAIN_MIN_HEIGHT);
+            const float hVal = outcrop || groundFloor < TERRAIN_MIN_HEIGHT ? hRaw : max(hRaw, TERRAIN_MIN_HEIGHT);
             if (p < 2u)
             {
                 adjacent[p] = hVal;
@@ -1099,7 +1107,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         const float talusPart = k.patches * TalusBoulderShare(k.d) * talusMask * 1.15;
 
         const float coastalMask = (1.0 - m.snow) * smoothstep(14.0, 0.5, e0) * max(m.rock, smoothstep(0.28, 0.65, uphill));
-        const float coastalPart = k.patches * TalusBoulderShare(k.d) * coastalMask * boulderRest * 1.10;
+        const float stepped = smoothstep(SHORE_STEP_SLOPE.x, SHORE_STEP_SLOPE.y, max(-mobileBank, 0.0)) * smoothstep(5.0, 1.0, e0);
+        const float coastalPart = max(k.patches, SHORE_BLOCK_PATCHES * stepped) * TalusBoulderShare(k.d) * coastalMask * lerp(boulderRest, 1.0, stepped * smoothstep(2.0, 1.0, k.size)) * 1.10 // wedged in the step's broken foot
+            // Blocks fallen from the shore's step gather at its foot.
+            * (1.0 + 1.6 * stepped);
 
         const float alpineMask = smoothstep(0.30, 0.75, m.rock) * smoothstep(1200.0, 2600.0, e0) * (1.0 - 0.65 * m.snow);
         const float alpinePart = k.patches * TalusBoulderShare(k.d) * alpineMask * boulderRest * 0.95;
@@ -1257,6 +1268,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint threadInGroup : SV_GroupIndex)
         }
         const ShoreHabitat shore = ShoreAt(m, rawE0, steepness, mobileBank, up);
         share *= ShoreTuftShare(shore, k.patches);
+        // Salt and waves keep the plants off a stepped shore's foreshore.
+        share *= 1.0 - smoothstep(SHORE_STEP_SLOPE.x, SHORE_STEP_SLOPE.y, -mobileBank) * (1.0 - smoothstep(1.5, 4.0, rawE0));
         [branch] if (share > 0.0 && (census || k.accept < share * k.chance))
         {
             if (OnActiveBeachScarp(m, rawE0, waterLevel, u, t1, t2))
