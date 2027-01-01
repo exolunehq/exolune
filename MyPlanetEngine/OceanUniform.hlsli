@@ -4,6 +4,8 @@
 #define OCEAN_N 256
 #define OCEAN_CASCADES 4
 #define OCEAN_FOAM_N 512
+#define OCEAN_STREAK float2(0.006,0.023) // the wind's rows of old foam, 2 to 10 m apart: tiles per metre along and across, as Ocean.cpp
+#define SURF_N 512
 cbuffer OceanConstants : register(b1)
 {
     float4 oceanLengths;
@@ -21,5 +23,7 @@ cbuffer OceanConstants : register(b1)
     float4 oceanRender;     // active foam ping, amount, reset marker, camera seabed elevation
     float4 oceanPoreOrigin; // origin for two pore scales, modulo 1
     float4 oceanStreakOrigin; // wind-aligned streak UV origin, unused
+    float4 surfOrigin; // the surf window (Surf.hlsli): xy the camera in it, UV; z: 1 / its side (m); w: its share, 0 without it
+    float4 surfSea;    // x: significant height of the sea (m); y: depth where it breaks (m); zw: the way it travels
 };
 #endif

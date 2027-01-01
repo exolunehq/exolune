@@ -31,10 +31,11 @@ struct Settings
 
     // The sun: high in the sky over the default start, or MYPLANETENGINE_SUN="latitude longitude".
     double sunLatitude = -5.0, sunLongitude = 125.0;
-    // The sea: its clock, MYPLANETENGINE_TIME="start [rate]"; its wind and swell at startup,
+    // The sea: its clock, MYPLANETENGINE_TIME="start [rate]"; its wind and swell set instead of the weather's (SeaState.h),
     // MYPLANETENGINE_OCEAN_WIND="speed direction swell".
     double seaTime = 0.0, seaTimeRate = 1.0;
     float oceanSpeed = 12.0f, oceanDirection = 70.0f, oceanSwell = 1.8f;
+    bool oceanSet = false; // the variable is given: the weather no longer drives the sea
 
     // MYPLANETENGINE_VAISSEAU selects the first view (cockpit, poursuite, sans, libre, orbite, altitude-fixe or marche); the glass's
     // weather forced for the captures, MYPLANETENGINE_VERRIERE=pluie, nuage or givre (1, 2, 3).

@@ -123,6 +123,7 @@
     <ClCompile Include="FoliageHiZ.cpp" />
     <ClCompile Include="PlanetPlantPlacement.cpp" />
     <ClCompile Include="Ocean.cpp" />
+    <ClCompile Include="Surf.cpp" />
     <ClCompile Include="Ship.cpp" />
     <ClCompile Include="ShipFlightSurfaces.cpp" />
     <ClCompile Include="ShipShockHull.cpp" />
@@ -237,9 +238,11 @@
     <ClInclude Include="PlanetMap.h" />
     <ClInclude Include="Tectonics.h" />
     <ClInclude Include="Climate.h" />
+    <ClInclude Include="SeaState.h" />
     <ClInclude Include="PlanetYear.h" />
     <ClInclude Include="Erosion.h" />
     <ClInclude Include="Ocean.h" />
+    <ClInclude Include="Surf.h" />
     <ClInclude Include="Ship.h" />
     <ClInclude Include="RoverBoarding.h" />
     <ClInclude Include="RoverDynamics.h" />
@@ -954,6 +957,47 @@
       <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
       <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
       <AdditionalInputs>FlightProbe.hlsli;FlightSweep.hlsli;FlightColumn.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="SurfBed.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>Planet.hlsli;Relief.hlsli;PlanetSettings.hlsli;Surf.hlsli;OceanSurface.hlsli;OceanUniform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="SurfStep.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>SurfStep.hlsli;Surf.hlsli;OceanSurface.hlsli;OceanUniform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="SurfStepSecond.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>SurfStep.hlsli;Surf.hlsli;OceanSurface.hlsli;OceanUniform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="SurfSurface.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>Surf.hlsli;OceanSurface.hlsli;OceanUniform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="SurfSpray.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>Planet.hlsli;SurfDrop.hlsli;Surf.hlsli;SurfFoam.hlsli;OceanSurface.hlsli;OceanUniform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="SurfSplat.hlsl">
+      <ShaderType>Compute</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>CSMain</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalInputs>Planet.hlsli;SurfDrop.hlsli;%(AdditionalInputs)</AdditionalInputs>
+    </FxCompile>
+    <FxCompile Include="SurfSprayPS.hlsl">
+      <ShaderType>Pixel</ShaderType><ShaderModel>6.0</ShaderModel>
+      <EntryPointName>SprayPS</EntryPointName><DisableOptimizations>false</DisableOptimizations>
+      <AdditionalOptions>-HV 2018 %(AdditionalOptions)</AdditionalOptions><AdditionalInputs>AmbientParticles.hlsli;SurfDrop.hlsli;Planet.hlsli;Atmosphere.hlsli;Climate.hlsli;FoliageShadow.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </FxCompile>
     <FxCompile Include="WorldSound.hlsl">
       <AdditionalInputs>CityLand.hlsli;Meadow.hlsli;ColdHabitat.hlsli;CanopyOpticsLayout.hlsli;CrownAdmission.hlsli;Objects.hlsli;Planet.hlsli;Vegetation.hlsli;WoodlandLayout.hlsli;%(AdditionalInputs)</AdditionalInputs>

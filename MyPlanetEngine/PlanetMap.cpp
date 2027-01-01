@@ -57,6 +57,8 @@ namespace PlanetMap
         }
     }
 
+    uint32_t CellAt(const double d[3]) { return CellOf(d); }
+
     void CellDirection(uint32_t cell, double d[3])
     {
         FaceDirection(cell / (Size * Size), (cell % Size + .5) * 2 / Size - 1,

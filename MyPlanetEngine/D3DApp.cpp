@@ -567,6 +567,7 @@ D3DApp::D3DApp(HINSTANCE hInstance, double startAltitude, double latitude, doubl
     mOceanSpeed = mSettings.oceanSpeed;
     mOceanDirection = mSettings.oceanDirection;
     mOceanSwell = mSettings.oceanSwell;
+    mOceanSet = mSettings.oceanSet;
     PlaceCamera(latitude, longitude, pitchDown, heading, startAltitude);
 
     // The first view: the cockpit when flown, the free camera for the benches, unless MYPLANETENGINE_VAISSEAU says.
@@ -609,6 +610,43 @@ void D3DApp::PlaceCamera(double latitude, double longitude, double pitchDown, do
     mAudio.ResetWorld();
 }
 
+// The sea's state follows the place's weather (SeaState.h): found again twice a second or every 2 km, reached in a few
+// seconds, at once after a jump. Its angles are the waves' plane's, which turns as the camera flies.
+void D3DApp::UpdateSeaState(double dt, bool jumped) {
+    if (mOceanSet) {
+        mSeaHeight = float(std::hypot(SeaState::WindSea(mOceanSpeed, 90000.0), mOceanSwell));
+        mSeaAngle = XMConvertToRadians(mOceanDirection);
+        return;
+    }
+    if (mSeaCells.empty() || mClimateCpu.cells.empty() || Length(mCamPos) - PlanetRadius > 400000.0) return;
+    const Vec3d up = Normalize(mCamPos);
+    if (jumped || mClock >= mSeaNext || Length(up - mSeaAt) * PlanetRadius > 2000.0) {
+        const auto sea = [&](const Vec3d& d) { const double at[] = { d.x, d.y, d.z }; return double(mSeaCells[PlanetMap::CellAt(at)]); };
+        const auto storms = SeaState::Turned(mCyclones, mWeatherTime * kWeatherWindSpeed / PlanetRadius);
+        // ClimateWindAt holds the depressions already.
+        const Vec3d mean = ClimateWindAt(mCamPos) - SeaState::StormWindAt(storms, up, PlanetRadius);
+        mSeaTarget = SeaState::At(sea, storms, up, mean, PlanetRadius);
+        mSeaAt = up;
+        mSeaNext = mClock + 0.5;
+    }
+    const double k = jumped || mSeaNow.speed == 0.0 ? 1.0 : 1.0 - std::exp(-dt / 4.0);
+    auto follow = [k](double& now, double target) { now += k * (target - now); };
+    mSeaNow.wind = mSeaNow.wind + (mSeaTarget.wind - mSeaNow.wind) * k;
+    mSeaNow.swell = mSeaNow.swell + (mSeaTarget.swell - mSeaNow.swell) * k;
+    follow(mSeaNow.speed, mSeaTarget.speed); follow(mSeaNow.fetch, mSeaTarget.fetch);
+    follow(mSeaNow.swellHeight, mSeaTarget.swellHeight); follow(mSeaNow.swellPeriod, mSeaTarget.swellPeriod);
+    auto angle = [&](const Vec3d& v) { return float(std::atan2(Dot(v, mWaveY), Dot(v, mWaveX))); };
+    mOceanSpeed = float(mSeaNow.speed);
+    mOceanDirection = XMConvertToDegrees(angle(mSeaNow.wind));
+    mOceanSwell = float(mSeaNow.swellHeight);
+    const double windSea = SeaState::WindSea(mSeaNow.speed, mSeaNow.fetch);
+    mSeaHeight = float(std::hypot(windSea, mSeaNow.swellHeight));
+    // Wind sea and swell, each by its energy.
+    auto heading = [](const Vec3d& v) { const double l = Length(v); return l > 1e-6 ? v * (1.0 / l) : Vec3d{}; };
+    mSeaAngle = angle(heading(mSeaNow.wind) * (windSea * windSea) + heading(mSeaNow.swell) * (mSeaNow.swellHeight * mSeaNow.swellHeight));
+    mOcean->SetSea(mOceanSpeed, angle(mSeaNow.wind), float(mSeaNow.fetch), mOceanSwell, angle(mSeaNow.swell), float(mSeaNow.swellPeriod));
+}
+
 // The sea's waves (Sea.hlsli, docs/recherche-mer.md). Their plane rides tangent at the camera, carried along the shortest
 // way as it flies, without turning; its origin keeps the distance flown, in double. Each wave's phase at the origin then
 // runs with the time and with that distance: a point of the sea keeps its waves wherever the camera goes, to a few
@@ -616,6 +654,7 @@ void D3DApp::PlaceCamera(double latitude, double longitude, double pitchDown, do
 void D3DApp::UpdateOceanPlane(double dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ) {
     mSeaTime += dt * mSeaTimeRate;
     const Vec3d up = Normalize(mCamPos);
+    const bool jumped = mWaveReset;
     if (mWaveReset) {
         mWaveX = Cross(up, kNorth);
         mWaveX = Normalize(Length(mWaveX) > 1e-6 ? mWaveX : Cross(up, Vec3d{ 1.0, 0.0, 0.0 }));
@@ -640,6 +679,7 @@ void D3DApp::UpdateOceanPlane(double dt, const Vec3d& faceX, const Vec3d& faceY,
         mWaveOrigin[1] += Dot(travel, mWaveY);
     }
     mWaveCamera = mCamPos;
+    UpdateSeaState(dt, jumped);
     auto toLocal = [&](const Vec3d& v) {
         return XMFLOAT4((float)Dot(v, faceX), (float)Dot(v, faceY), (float)Dot(v, faceZ), 0.0f);
     };
@@ -1232,7 +1272,8 @@ bool D3DApp::InitDirect3D() {
         CD3DX12_STATIC_SAMPLER_DESC(4, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP), // s4: erosion's climate
         foliageShadowSampler }; // s5: 2-cascade foliage & boulder shadow PCF
-    CD3DX12_DESCRIPTOR_RANGE oceanRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,11);
+    const CD3DX12_DESCRIPTOR_RANGE oceanRange[2]={CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,11),
+        CD3DX12_DESCRIPTOR_RANGE(D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,98,0,Ocean::SurfDescriptor)}; // and the surf's surface
     CD3DX12_DESCRIPTOR_RANGE planetMapRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 29);
     CD3DX12_DESCRIPTOR_RANGE shipSunRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 44); // the ship's map towards the sun, then its parked twin's
     // The tectonic map and its views (Tectonics.hlsli), the climate map (Climate.hlsli), the volcanoes and their index
@@ -1254,7 +1295,7 @@ bool D3DApp::InitDirect3D() {
     params[6].InitAsShaderResourceView(8, 0, D3D12_SHADER_VISIBILITY_VERTEX); // the objects' shapes
     params[7].InitAsDescriptorTable(1, &planetMapRange);
     params[8].InitAsConstantBufferView(1);
-    params[9].InitAsDescriptorTable(1,&oceanRange);
+    params[9].InitAsDescriptorTable(2,oceanRange);
     params[10].InitAsDescriptorTable(1, &shipSunRange, D3D12_SHADER_VISIBILITY_PIXEL);
     params[11].InitAsDescriptorTable(2, tectonicRanges);
     params[12].InitAsShaderResourceView(52, 0, D3D12_SHADER_VISIBILITY_PIXEL); // the screen relief
@@ -1613,7 +1654,7 @@ bool D3DApp::InitDirect3D() {
         ambParams[5].InitAsDescriptorTable(1, &ambShad);
         ambParams[6].InitAsConstants(5, 1); // ambientWeather (4 floats) + particleBase (1 uint)
         ambParams[7].InitAsDescriptorTable(1, &ambDepth, D3D12_SHADER_VISIBILITY_PIXEL); // scene depth SRV for soft particles
-        ambParams[8].InitAsShaderResourceView(54, 0, D3D12_SHADER_VISIBILITY_VERTEX); // world-space Lagrangian downwash pool
+        ambParams[8].InitAsShaderResourceView(54); // world-space Lagrangian downwash pool, or the surf's sums
         const CD3DX12_STATIC_SAMPLER_DESC ambSamplers[2] = {
             linearClamp,
             CD3DX12_STATIC_SAMPLER_DESC(5, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
@@ -1648,6 +1689,10 @@ bool D3DApp::InitDirect3D() {
         rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
         Check(md3dDevice->CreateGraphicsPipelineState(&partDesc, IID_PPV_ARGS(&mAmbientParticlesPSO)), "Ambient particles PSO creation failed.");
+        const auto surfVs = LoadShader(L"Fullscreen.cso"), surfPs = LoadShader(L"SurfSprayPS.cso");
+        partDesc.VS = CD3DX12_SHADER_BYTECODE(surfVs.Get());
+        partDesc.PS = CD3DX12_SHADER_BYTECODE(surfPs.Get());
+        Check(md3dDevice->CreateGraphicsPipelineState(&partDesc, IID_PPV_ARGS(&mSurfSprayPSO)), "Surf spray PSO creation failed.");
     }
 
     ComPtr<ID3DBlob> fullscreen = LoadShader(L"Fullscreen.cso");
@@ -2681,6 +2726,10 @@ bool D3DApp::InitDirect3D() {
 
     mOcean=std::make_unique<Ocean>();
     mOcean->Initialize(md3dDevice.Get(),mSrvHeap.Get(),OceanSrv);
+    const UINT surfSrv=OceanSrv+Ocean::SurfDescriptor, step=md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    const CD3DX12_CPU_DESCRIPTOR_HANDLE surfCpu(mSrvHeap->GetCPUDescriptorHandleForHeapStart(),surfSrv,step);
+    mSurf.Initialize(md3dDevice.Get(),mClientWidth,mClientHeight,surfCpu,CD3DX12_CPU_DESCRIPTOR_HANDLE(surfCpu,1,step),
+        CD3DX12_GPU_DESCRIPTOR_HANDLE(mSrvHeap->GetGPUDescriptorHandleForHeapStart(),surfSrv+1,step));
     mOcean->SetWind(mOceanSpeed,mOceanDirection,mOceanSwell);
     mIndexBufferView.BufferLocation = mIndexBuffer->GetGPUVirtualAddress();
     mIndexBufferView.SizeInBytes = static_cast<UINT>(indexBufferSize);
@@ -2846,6 +2895,8 @@ void D3DApp::CreatePlanetMap(const Tectonics::Map& tectonics) {
         IndexComputerCoast();
         CreateComputerAtlas(tectonics, shader.Get(), GpuDescriptor(TectonicSrv));
     }
+    mSeaCells.resize(PlanetMap::Cells);
+    for (uint32_t c = 0; c < PlanetMap::Cells; ++c) mSeaCells[c] = e[c] < 0.0f;
     PlanetMap::Drainage drainage = PlanetMap::Drain(e);
     QueryPerformanceCounter(&tDrain);
     const std::vector<uint16_t> texels = PlanetMap::Texels(e, drainage);
@@ -3253,7 +3304,7 @@ void D3DApp::CreateClimateMap(const Tectonics::Map& tectonics, uint32_t seed, co
     mClimateMs = climate.ms;
     Climate::Save(climate, seed, cache);
     const auto weatherStart = std::chrono::steady_clock::now();
-    std::vector<float> cyclones;
+    std::vector<float>& cyclones = mCyclones;
     auto weather = Climate::Weather(climate, tectonics, seed, PlanetRadius / 1000.0, &cyclones);
     mWeatherMapMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - weatherStart).count();
     const std::wstring weatherPath = cache.substr(0, cache.find_last_of(L"\\/") + 1) + L"meteo-" + std::to_wstring(seed);
@@ -3326,7 +3377,8 @@ Vec3d D3DApp::ClimateWindAt(Vec3d position) const {
     const double direction[] = {up.x, up.y, up.z};
     float climate[Climate::Channels] = {};
     Climate::At(mClimateCpu, direction, climate);
-    return east * climate[Climate::WindEast] + north * climate[Climate::WindNorth];
+    return east * climate[Climate::WindEast] + north * climate[Climate::WindNorth]
+        + SeaState::StormWindAt(SeaState::Turned(mCyclones, mWeatherTime * kWeatherWindSpeed / PlanetRadius), up, PlanetRadius);
 }
 
 void D3DApp::UpdateCamera(float dt) {
@@ -4701,7 +4753,14 @@ void D3DApp::Draw() {
 
     const double oceanStep=!mCine.empty()?1.0/mCineFps:mSettings.Automated()?1.0/60.0:dt;
     endQuery(6);
+    const double surfAltitude=Length(mCamPos)-PlanetRadius;
+    // A shore within the window: near the sea level, over a shelf or a coast no higher than its cliffs.
+    mSurf.Plan(mWaveOrigin[0],mWaveOrigin[1],oceanStep*mSeaTimeRate,
+        earthDetailed && surfAltitude<600.0 && mOceanElevation>-60.0f && mOceanElevation<250.0f,oceanReset);
+    mOcean->SetSurf(mSurf.Origin(),mSeaHeight,mSeaAngle);
     if(earthDetailed)mOcean->Update(mCommandList.Get(),mWaveOrigin[0],mWaveOrigin[1],mSeaTime,float(oceanStep*mSeaTimeRate),oceanReset,mOceanElevation);
+    if(earthDetailed)mSurf.Record(mCommandList.Get(),mConstantBuffer->GetGPUVirtualAddress(),mOcean->ConstantsAddress(),
+        GpuDescriptor(TectonicSrv),GpuDescriptor(OceanSrv));
     endQuery(7);
 
     // 1. Compute: elevations of the whole mesh, every frame its inputs change. Buffers are back to COMMON after each frame.
@@ -6031,8 +6090,9 @@ void D3DApp::Draw() {
         const bool drawB = earthDetailed && (windSpd >= 2.6f && clearance < 36.0);
         const bool drawC = earthDetailed && (clearance < 45.0 && rainNow <= 0.25f);
         const bool drawD = earthDetailed && (mDownwashUploaded > 0);
+        const bool drawSurf = earthDetailed && mSurf.Share() > 0.0f;
         const bool drawE = earthDetailed && (clearance < 330.0 && rainNow <= 0.05f);
-        const bool drawAmbient = !mWireframe && mDiagnosticView == 0.0f && (drawA || drawB || drawC || drawD || drawE);
+        const bool drawAmbient = !mWireframe && mDiagnosticView == 0.0f && (drawA || drawB || drawC || drawD || drawE || drawSurf);
         const bool runBallisticRays = mEmBallistics.HasPendingGpuRays();
         const bool drawEmComposite = !mWireframe && mDiagnosticView == 0.0f && mEmVfx.HasCompositeWork();
         if (drawAmbient || runBallisticRays || drawEmComposite) {
@@ -6074,6 +6134,13 @@ void D3DApp::Draw() {
                 if (drawC) drawSlice(14648u, 1728u);
                 if (drawD) drawSlice(16376u, mDownwashUploaded);
                 if (drawE) drawSlice(18424u, 1024u);
+                if (drawSurf) {
+                    const auto sums = mSurf.Splat(mCommandList.Get(), mConstantBuffer->GetGPUVirtualAddress(), GpuDescriptor(SceneDepthSrv));
+                    mCommandList->SetPipelineState(mSurfSprayPSO.Get());
+                    mCommandList->SetGraphicsRootShaderResourceView(8, sums);
+                    mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    mCommandList->DrawInstanced(3, 1, 0, 0);
+                }
             }
             if (drawEmComposite) {
                 mCommandList->OMSetRenderTargets(1, &compositeRtv, FALSE, nullptr);
@@ -6590,7 +6657,7 @@ void D3DApp::UpdateTitle(float dt, double clearance, double halfWidth, UINT ring
         mObjectDrawMs / gpuFrames,
         mTitleTimer > 0.0f ? mTitleFrames / mTitleTimer : 0.0f, mWireframe ? L" | fil de fer" : L"");
     wchar_t cloudTimes[96];
-    swprintf_s(cloudTimes, L" | vent %.1f m/s | nuages+air %.2f ms", Length(ClimateWindAt(mCamPos)), mCloudPassMs / gpuFrames);
+    swprintf_s(cloudTimes, L" | vent %.1f m/s, mer %.1f m | nuages+air %.2f ms", Length(ClimateWindAt(mCamPos)), mSeaHeight, mCloudPassMs / gpuFrames);
     wcscat_s(title, cloudTimes);
     if (mMeshFrozen) wcscat_s(title, L" | MAILLAGE FIG\u00C9 (G)");
     if (mFaceted) wcscat_s(title, L" | facettes (R)");

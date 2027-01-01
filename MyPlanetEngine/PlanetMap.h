@@ -22,6 +22,7 @@ namespace PlanetMap
     double CellArea(uint32_t cell);
     void CellDirection(uint32_t cell, double direction[3]);
     uint32_t OffsetCell(uint32_t cell, int dx, int dy);
+    uint32_t CellAt(const double direction[3]); // the cell holding the direction, not necessarily normalised
     struct Surface { double elevation, relief; };
     // Bilinear signed elevation and the elevation range within four map cells in each cardinal direction.
     Surface SurfaceAt(const std::vector<float>& elevation, const double direction[3]);

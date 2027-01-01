@@ -1,0 +1,15 @@
+# The surf (seed 0): the sea of the weather, then waves that break by the shore they meet. Stay 20 s on each view, then move along the shore.
+# F1 to F5 take the weather's own sea. The others impose wind (m/s), its direction and the swell (m), to compare the shores under a like sea.
+# To judge: rollers that keep their shape while moving, the edge of the swash on the ground, spray where rock is struck, none on sand.
+Stormy island: the shore from the sea, 25 m/s | 20 -57.4492 -151.8990 4 0 | -20 -110
+Stormy island: along the shore | 25 -57.4480 -151.8990 10 90 | -20 -110
+Open sea in the same storm: foam laid in rows by the wind | 20 -47.6 178.5 8 90 | -20 178
+Snowy island, 19 m/s: gentle shore | 14 51.0726 -87.9435 6 90 | 15 -60
+Calm weather: a light swell, few crests | 20 5 -150 8 90 | 20 -150
+Sand: long rollers before the beach | 15 -27.1530 -152.19 14 150 | -27 -110 | 14 270 2.5
+Sand: the swash on the beach | 6 -27.1535 -152.19 8 120 | -27 -110 | 14 270 2.5
+Rocky cliff, moderate sea | 6 -23.18906 157.86165 0 -85 | -20 150 | 14 180 3.5
+Rocky cliff, heavy sea: bursts on the rocks | 6 -23.18906 157.86165 0 -85 | -20 150 | 24 180 6
+Rocky cliff, heavy sea, from above | 30 -23.18906 157.86180 18 -85 | -20 150 | 24 180 6
+Cold cliff: rollers across the bay | 50 -46.984989 -32.983334 25 -149.4 | -40 -10 | 20 180 4.5
+Snowy shore, water's edge from above | 10 51.0726 -87.9432 25 60 | 15 -60

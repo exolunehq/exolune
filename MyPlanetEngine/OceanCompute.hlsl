@@ -239,7 +239,7 @@ void CameraHeight(uint3 id:SV_DispatchThreadID) {
     [unroll]for(uint iteration=0;iteration<4;++iteration) {
         d=0.0;
         [unroll]for(uint c=0;c<OCEAN_CASCADES;++c) {
-            float fade=smoothstep(0.0,max(1.0,0.05*oceanLengths[c]),max(-oceanRender.w,0.0));
+            float fade=smoothstep(0.0,max(1.0,min(0.05*oceanLengths[c],2.5*surfSea.x)),max(-oceanRender.w,0.0));
             d+=fade*input0.SampleLevel(oceanWrap,float3(rest/oceanLengths[c]+oceanOrigin[c].xy,c),0.0).xyz;
         }
         rest=-d.xz;

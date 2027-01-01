@@ -35,6 +35,7 @@ void Ocean::Initialize(ID3D12Device* device,ID3D12DescriptorHeap* heap,UINT desc
     mCpuConstants.settings={1.25f,0.0012f,600.0f,1.0f};
     mCpuConstants.foamParams={0.68f,2.0f,1.0f,0.22f};
     SetWind(12.0f,70.0f,1.8f);
+    SetSurf({0,0,1,0},2.6f,0.0f);
     for(UINT s=0;s<2;++s) std::memcpy(mConstantsBase+s*512,&mCpuConstants,sizeof(mCpuConstants));
     mHeight=CreateBuffer(device,16,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     mHeightReadback=CreateBuffer(device,32,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
@@ -105,12 +106,23 @@ float Ocean::SurfaceHeight() const {
     return mHeightValid ? mLastSurfaceHeight : 0.0f;
 }
 void Ocean::SetWind(float speed,float degrees,float hs) {
+    const float angle=XMConvertToRadians(degrees);
+    SetSea(speed,angle,90000.0f,hs,angle-XMConvertToRadians(24.0f),std::sqrt(2.0f*XM_PI*120.0f/9.81f));
+}
+void Ocean::SetSea(float speed,float angle,float fetch,float hs,float swellAngle,float period) {
     speed=std::max(0.0f,std::min(45.0f,speed));hs=std::max(0.0f,std::min(12.0f,hs));
-    float angle=XMConvertToRadians(degrees);
-    if(mCpuConstants.wind.x!=speed || mCpuConstants.wind.y!=angle || mCpuConstants.swell.x!=hs) mSpectrumDirty=true;
-    mCpuConstants.wind={speed,angle,90000.0f,3.3f};
-    float k=2.0f*XM_PI/120.0f;
-    mCpuConstants.swell={hs,angle-XMConvertToRadians(24.0f),std::sqrt(9.81f*k),48.0f};
+    fetch=std::max(1000.0f,fetch);period=std::max(4.0f,std::min(18.0f,period));
+    const float omega=2.0f*XM_PI/period;
+    const auto& w=mCpuConstants.wind;const auto& s=mCpuConstants.swell;
+    auto turned=[](float a,float b) { return std::abs(std::remainder(a-b,2.0f*XM_PI))>0.004f; };
+    // A new spectrum only for a change that shows.
+    if(std::abs(w.x-speed)<=0.004f*speed && std::abs(w.z-fetch)<=0.01f*fetch && std::abs(s.x-hs)<=0.01f
+        && std::abs(s.z-omega)<=0.002f*omega && !turned(w.y,angle) && !turned(s.y,swellAngle)) return;
+    mSpectrumDirty=true;
+    mCpuConstants.wind={speed,angle,fetch,3.3f};
+    // Crests break sooner as the wind freshens: the compression at which foam appears, judged against Whitecaps (Sea.hlsli).
+    mCpuConstants.foamParams.x=0.68f+0.011f*std::max(0.0f,std::min(20.0f,speed-12.0f));
+    mCpuConstants.swell={hs,swellAngle,omega,48.0f};
 }
 void Ocean::TransitionMip(ID3D12GraphicsCommandList* cmd,UINT image,UINT mip,D3D12_RESOURCE_STATES before,D3D12_RESOURCE_STATES after) {
     auto& img=mImages[image];std::vector<D3D12_RESOURCE_BARRIER> barriers(img.layers);
@@ -134,7 +146,7 @@ void Ocean::Mipmaps(ID3D12GraphicsCommandList* cmd,UINT group) {
     for(UINT i=0;i<count;++i) Transition(cmd,mImages[image+i].resource.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,ReadAll);
 }
 void Ocean::Update(ID3D12GraphicsCommandList* cmd,double x,double y,double time,float dt,bool reset,float elevation) {
-    reset=reset||mFirst||mSpectrumDirty;
+    reset=reset||mFirst; // the foam outlives a change of the wind
     mCpuConstants.time={float(std::fmod(time,600.0)),std::max(0.0f,std::min(dt,0.1f)),1.0f,0};
     const float* lengths=&mCpuConstants.lengths.x;
     for(UINT c=0;c<Cascades;++c) mCpuConstants.origin[c]={Fraction(x/lengths[c]),Fraction(y/lengths[c]),0,0};
@@ -149,7 +161,7 @@ void Ocean::Update(ID3D12GraphicsCommandList* cmd,double x,double y,double time,
     double driftX=0.03*mCpuConstants.wind.x*ca*time,driftY=0.03*mCpuConstants.wind.x*sa*time;
     mCpuConstants.poreOrigin={Fraction((x-driftX)*0.23),Fraction((y-driftY)*0.23),
         Fraction((x-driftX)*0.71+0.37),Fraction((y-driftY)*0.71+0.71)};
-    mCpuConstants.streakOrigin={Fraction((x*ca+y*sa)*0.035),Fraction((-x*sa+y*ca)*0.11),0,0};
+    mCpuConstants.streakOrigin={Fraction((x*ca+y*sa)*0.006),Fraction((-x*sa+y*ca)*0.023),0,0};
     UINT destination=1-mActive;
     mCpuConstants.render={float(destination),1.0f,reset?1.0f:0.0f,elevation};
     std::memcpy(mConstantsBase+size_t(mFrameSlot)*512,&mCpuConstants,sizeof(mCpuConstants));

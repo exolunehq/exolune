@@ -2,6 +2,10 @@
 
 Status: reference, since 2026-10-23. Complete `principes.md`, which refers to it.
 
+**Surf, 2026-12-30**
+
+- **Dynamic water surface.** The [surf](spec-rivages.md) displaces the existing sea vertices and covers or bares the shore's own. The bed is Exolune's terrain, read at 1 m; the relief is unchanged.
+
 **Residential access, 2026-12-21**
 
 - **Manufactured overlay.** [The V10 fitting](../MyPlanetEngine/CityHome.inl) follows the generated shell in local coordinates. It lifts the loft roof, lining and solar skin together over the well. It brings the lower vault below the finish floor. The original ground, terrace, storey and threshold elevations stay fixed.

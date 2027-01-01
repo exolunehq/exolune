@@ -224,10 +224,13 @@ void D3DApp::ApplyView(const TestView& t) {
         SetView(View::Cockpit);
     mGroundHeight = 0.0; // the previous place's ground is not a valid collision sample at this one
     mOceanElevation = -1000.0f;
+    mOceanSet = t.wind || mSettings.oceanSet; // a row without its own sea takes the weather's
     if (t.wind) {
         mOceanSpeed = t.windSpeed; mOceanDirection = t.windDirection; mOceanSwell = t.swellHeight;
         mOcean->SetWind(mOceanSpeed, mOceanDirection, mOceanSwell);
     }
+    else if (mSettings.oceanSet) mOcean->SetWind(mOceanSpeed = mSettings.oceanSpeed, mOceanDirection = mSettings.oceanDirection,
+        mOceanSwell = mSettings.oceanSwell);
     // The test palette follows the shared cloud wind, without resetting the weather clock (fixed landmark tests stay pinned).
     const double windLongitude = (t.fixedLocation || t.hasSequence || t.keepShip || t.mission) ? 0.0
         : mWeatherTime * kWeatherWindSpeed / PlanetRadius * 180.0 / XM_PI;

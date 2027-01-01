@@ -706,7 +706,12 @@ SeaSurface SeaSurfaceAt(float3 pos,float3 dpdx,float3 dpdy,float3 q,float3 dqdx,
 
     const float footprint = exp2(pixel);
     const float farShare = smoothstep(0.5, 2.0, footprint);
-    const float surf = CoastalFoam(waterSurface, elevation, spread);
+    float surf = CoastalFoam(waterSurface, elevation, spread), broken = 0.0;
+#ifdef SURF_ZONE
+    // The surf's own breakers, where it runs.
+    broken = SurfWindow(rest);
+    [branch] if (broken > 0.0) surf = lerp(surf, SurfSmooth(rest).z, broken);
+#endif
     float foam = 0.0, freshK = 0.0, surfFine = surf;
     float3 nearby = 0.0, nearbySun = 0.0;
     [branch] if (farShare < 1.0)
@@ -718,11 +723,16 @@ SeaSurface SeaSurfaceAt(float3 pos,float3 dpdx,float3 dpdy,float3 q,float3 dqdx,
         float fresh=saturate((oceanFoamParams.x-determinant)*oceanFoamParams.y);
         float cover=clamp((max(stored.x,fresh*(1.0-w1*0.7))+0.6*stored.y)*oceanRender.y,0.0,1.5);
         float2 wd=float2(dot(rest,wind),dot(rest,crossWind));
-        float2 sdx=float2(dot(dx,wind),dot(dx,crossWind))*float2(0.035,0.11);
-        float2 sdy=float2(dot(dy,wind),dot(dy,crossWind))*float2(0.035,0.11);
-        float streak=oceanPores.SampleGrad(oceanSampler,float3(wd*float2(0.035,0.11)+oceanStreakOrigin.xy,0),sdx,sdy).w;
+        float2 sdx=float2(dot(dx,wind),dot(dx,crossWind))*OCEAN_STREAK;
+        float2 sdy=float2(dot(dy,wind),dot(dy,crossWind))*OCEAN_STREAK;
+        // The rows wander and break: straight and unbroken, they drew a comb. Whole multiples keep the origin's wrap unseen.
+        float2 row=wd*OCEAN_STREAK+oceanStreakOrigin.xy;
+        const float2 wander=oceanPores.SampleGrad(oceanSampler,float3(row*float2(5,1),0),sdx*float2(5,1),sdy*float2(5,1)).xw-0.5;
+        const float2 bend=oceanPores.SampleGrad(oceanSampler,float3(row.yx*float2(3,16),0),sdx.yx*float2(3,16),sdy.yx*float2(3,16)).xw-0.5;
+        row.y+=0.16*wander.x+0.07*bend.x;
+        float streak=oceanPores.SampleGrad(oceanSampler,float3(row,0),sdx,sdy).w+0.35*wander.y+0.25*bend.y;
         freshK=saturate(stored.y*2.0+fresh);
-        cover*=lerp(smoothstep(0.25,0.75,streak)*1.5,1.0,freshK);
+        cover*=lerp(lerp(0.2,1.4,smoothstep(0.2,0.8,streak)),1.0,freshK);
         float a=oceanPores.SampleGrad(oceanSampler,float3(rest*0.23+oceanPoreOrigin.xy,0),dx*0.23,dy*0.23).x;
         float b=oceanPores.SampleGrad(oceanSampler,float3(rest*0.71+oceanPoreOrigin.zw,0),dx*0.71,dy*0.71).y;
         float pat=0.78*a+0.22*b;
@@ -732,7 +742,7 @@ SeaSurface SeaSurfaceAt(float3 pos,float3 dpdx,float3 dpdy,float3 q,float3 dqdx,
         foam=saturate(fm*smoothstep(0.0,0.5,cover))*(0.68+0.32*smoothstep(0.3,0.9,cover));
         foam=max(foam,smoothstep(0.35,0.9,stored.y)*smoothstep(0.25,0.6,pat+0.25)*0.95);
         foam*=smoothstep(0.0,3.0,max(-elevation,0.0));
-        float surfFineTex = b;
+        float surfFineTex = b, tumble = 1.0;
         [branch] if (surf > 0.002 && footprint < 1.2)
         {
             const float d = max(-elevation, 0.0);
@@ -765,8 +775,19 @@ SeaSurface SeaSurfaceAt(float3 pos,float3 dpdx,float3 dpdy,float3 q,float3 dqdx,
             surfFine = lerp(surf, saturate(surfNear), detailFade);
             surfFineTex = lerp(b, 0.55 * b + 0.45 * c, detailFade);
         }
+#ifdef SURF_ZONE
+        [branch] if (broken > 0.0 && surf > 0.002)
+        {
+            float lumps;
+            // A pixel spans most along its slant: on a grazed sheet or one that stands up, its width alone drew dots.
+            const float slant = max(footprint, 0.6 * max(length(dx), length(dy)));
+            const float lace = SurfLace(rest, saturate(surf), slant, oceanTime.x, lumps);
+            surfFine = lerp(surfFine, lace, broken);
+            tumble = lerp(1.0, lumps, broken);
+        }
+#endif
         foam = 1.0 - (1.0 - foam) * (1.0 - surfFine);
-        float3 foamAlbedo=float3(0.82,0.87,0.92)*(0.76+0.32*surfFineTex);
+        float3 foamAlbedo=float3(0.82,0.87,0.92)*(0.76+0.32*surfFineTex)*tumble;
         float3 foamLight=foamAlbedo/PI*(sunLight*max(dot(normal,sun),0.0)*0.5
             +skyIrradiance*(0.75+0.25*saturate(dot(normal,up))));
         const float aerated = saturate(cover + surf * 0.85);

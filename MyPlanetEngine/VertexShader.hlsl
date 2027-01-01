@@ -1,3 +1,6 @@
+#ifndef AIRLESS_SURFACE
+#define SURF_ZONE
+#endif
 #include "Planet.hlsli"
 #include "PlanetSettings.hlsli"
 #include "Mesh.hlsli"
@@ -135,13 +138,13 @@ PSInput VSMain(uint id : SV_VertexID)
 
     const precise float2 rest=float2(dot(v.pos,waveAxisX.xyz),dot(v.pos,waveAxisY.xyz));
     precise float3 displacement=0.0;
-    if(erosionMode.w==0u && v.elevation<0.0 && v.water.w<=0.0) displacement=OceanGeometry(rest,cellSize,v.elevation);
+    if(erosionMode.w==0u && v.water.w<=0.0) displacement=SeaDisplacement(rest,cellSize,v.elevation);
     precise float3 horizontal=waveAxisX.xyz*displacement.x+waveAxisY.xyz*displacement.z;
     horizontal-=dot(horizontal,v.dir)*v.dir;
     precise float3 renderPos=v.pos+v.dir*displacement.y+horizontal;
     PSInput output;
     output.seaParam=rest;
-    output.seaHeight=displacement.y;
+    output.seaHeight=displacement.y+(displacement.y>0.0?max(v.elevation,0.0):0.0); // of the water, over the sea level
     output.dir = v.dir;
     output.elevation = v.elevation;
     output.cornice = float4(f16tof32(v.corniceSite & 0x7fffu), f16tof32((v.corniceSite >> 16) & 0x7fffu), v.corniceOffset, 0.0);

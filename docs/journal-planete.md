@@ -2,6 +2,24 @@
 
 History of field adjustments: what changed, why, what it cost or brought, and how to go back. The most recent entry is at the top.
 
+**2026-12-30 · Weather sea and surf · baseline `7ff3555`**
+
+- Replace the fixed sea (12 m/s, 1.8 m swell) with the [weather's](spec-rivages.md): 10.7 m in a 31 m/s storm, 2.5 m in calm tropics. `MYPLANETENGINE_OCEAN_WIND="12 70 1.8"` restores the old sea.
+- Simulate the surf near shores. Waves break by the bed they meet and throw spray on rock.
+- Fade the waves with depth by their height instead of 5 % of the cascade's length. Whiten crests sooner in strong wind.
+- Widen the wind's foam rows from 0.6 m to several metres: the narrow ones drew a comb on far crests.
+- Read the distant grass tufts' slope on the drawn surface, not on the shore's smoothed one. They painted sea cliffs green over their rock.
+- After the first flight: show the surf between two steps, carry a procedural [web of foam](spec-rivages.md) in place of the tiled texture, bend and break the open sea's foam rows, and vary the bed's friction.
+- Agree the shore's fine contour per quad, not per wave: it left 8-pixel blocks along the water's edge.
+- Draw the [bursts](spec-rivages.md) from 262,144 shares of drops summed on the screen, instead of sprites. Cap their height by the sea's, and let rock stop them.
+- Show the bursts' mist as a veil without grains, and their drops 12 mm wide at most. Close by, both hung like snow.
+- Keep the foot of a [drawn wall](spec-rivages.md) rock, from 16 m above the sea down. Wet sand drew white teeth on far cliffs, waves or not.
+- Antialias the surf's edge and foam by their own slope: dots of one pixel in two stood along the waves.
+- Fade the sea's clear edge into its [wet ground](spec-rivages.md), and clear the snow where the swash reaches.
+- Shade the swash strip every frame. The terrain's temporal reuse kept dry ground over the arriving wave, in 8-pixel blocks.
+- Turn the route's sand swell towards the beach. It ran out to sea.
+- Review with [the shore route](../tools/tests/2026-12-30-rivages.txt).
+
 **2026-12-23 · Shared game banks · baseline `piste/banques-partagees-2026-12-23-base`**
 
 - Cache each verified archive once per user and SHA-256. Mount read-only junctions in new worktrees. Keep editable copies separate. See [game banks](lancement.md#game-banks).
