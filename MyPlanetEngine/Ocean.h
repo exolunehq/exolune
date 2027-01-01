@@ -6,6 +6,7 @@
 #include <DirectXMath.h>
 #include <wrl.h>
 #include <array>
+#include <cmath>
 #include <string>
 
 // Experimental local ocean. Kept independent of the terrain and of the former analytic ocean.
@@ -17,8 +18,17 @@ public:
     void SetFrameSlot(UINT slot) { mFrameSlot = slot & 1u; }
     void RetireSlot(UINT slot);
     void Update(ID3D12GraphicsCommandList*, double originX, double originY, double time, float dt, bool reset, float elevation);
+    // The surf window (Surf.h) and the sea it receives: significant height (m) and the angle it travels to.
+    void SetSurf(const DirectX::XMFLOAT4& origin, float height, float angle) {
+        mCpuConstants.surfOrigin = origin;
+        mCpuConstants.surfSea = { height, height < 1.5625f ? 2.5f : height > 7.5f ? 12.0f : 1.6f * height, std::cos(angle), std::sin(angle) };
+    }
+    static constexpr UINT SurfDescriptor = 252; // the group's spare ones: the surf's surface, read then written
     float SurfaceHeight() const;
-    void SetWind(float speed, float directionDegrees, float swellHs);
+    void SetWind(float speed, float directionDegrees, float swellHs); // a set sea: 90 km of fetch, a 120 m swell
+    // The weather's sea (SeaState.h): speeds in m/s, angles in the waves' plane (radians), fetch and heights in m, period in s.
+    // The waves keep their phases, so that the sea grows and turns without a jump.
+    void SetSea(float speed, float angle, float fetch, float swellHs, float swellAngle, float swellPeriod);
     D3D12_GPU_VIRTUAL_ADDRESS ConstantsAddress() const { return mConstantsBuffer->GetGPUVirtualAddress() + UINT64(mFrameSlot) * 512; }
 private:
     using Resource = Microsoft::WRL::ComPtr<ID3D12Resource>;
@@ -26,7 +36,7 @@ private:
         DirectX::XMFLOAT4 lengths, kmin, kmax, wind, swell, settings, time;
         DirectX::XMFLOAT4 origin[4], foamOrigin[2], foamGrid[2];
         DirectX::XMINT4 foamSnap[2];
-        DirectX::XMFLOAT4 foamParams, render, poreOrigin, streakOrigin;
+        DirectX::XMFLOAT4 foamParams, render, poreOrigin, streakOrigin, surfOrigin, surfSea;
     };
     struct Image { Resource resource; UINT size, layers, mips; };
     ID3D12Device* mDevice = nullptr;

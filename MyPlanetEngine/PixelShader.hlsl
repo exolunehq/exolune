@@ -1,6 +1,7 @@
 // The channel rung's queries list their rivers' nodes by wave (Erosion.hlsli); the whole relief's do not, its helper
 // lanes feeding the ocean's derivatives.
 #define EROSION_WAVE_LIST
+#define SURF_ZONE
 #define TERRAIN_BELOW_ATMOSPHERE
 #include "Planet.hlsli"
 #include "EmLight.hlsli"
@@ -22,6 +23,7 @@
 #include "HabitatReview.hlsli"
 #include "ForestColumns.hlsli"
 #include "Sea.hlsli"
+static const float SHORE_VEIL_DEPTH = 0.12; // the water whose bed still shows through as wet ground (m)
 #include "Moss.hlsli"
 #define RELIEF_PIXEL
 #include "Relief.hlsli"
@@ -488,7 +490,8 @@ Ground GroundAt(float3 q, float elevation, float3 up, float3 normal, float3 shor
             wet *= 1.0 - 0.80 * meadowCover; // the leaf mat covers part of the reflective soil film
         }
         [branch] if (filtered && resolved<1.0) {
-            const float4 shares=MeanTuftHabitatShares(m,floorTrees,grade,inlandWet);
+            // The slope that decides the rock, not the shore's smoothed one: rock tussocks do not hold on a cliff face.
+            const float4 shares=MeanTuftHabitatShares(m,floorTrees,SlopeOf(dot(normal, up)),inlandWet);
             const float ribbons=ApplyUnresolvedTuftsLeaf(color,m,q,pixel,shares,gPlantView.z,resolved,meadowCover,
                 EstablishedShoreCover(shore)*(1.0-waterCoverage)*smoothstep(0.025,0.40,elevation),gardenSite,
                 hasMeadowLeaf,meadowLeaf);
@@ -672,6 +675,17 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         vertexNormal = dot(input.normal, outwardFace) > 0.0 ? normalize(input.normal) : outwardFace;
     }
 #endif
+    // By the sea, a wall is rock as it is drawn, at the height it is drawn. From afar its cells step in and out of the
+    // smooth field, which is flat just before the foot: wet sand climbed every other cell of the wall, a row of teeth.
+    // The height drawn, not the vertices' elevation: a triangle from the sea to a bank counts from the sea bed, and a single
+    // vertex ashore made it wet sand almost to its tip. Expanded about the sea's radius, for precise metres.
+    const float3 seaOffset = input.pos + float3(camPlane.xy, faceParams.z);
+    const float drawnHeight = seaOffset.z + 0.5 * dot(seaOffset, seaOffset) / faceParams.y;
+    const float shoreNear = (1.0 - screenWeight) * (1.0 - smoothstep(8.0, 16.0, drawnHeight));
+    const float shoreWall = shoreNear * (1.0 - smoothstep(0.55, 0.80, abs(faceUp)));
+    // Seen from the side, any bank takes its heights as drawn: the sand ends level. From above, the smooth field draws the coast.
+    const float shoreDrawn = max(shoreWall, shoreNear * (1.0 - smoothstep(0.10, 0.30, abs(dot(normalize(input.pos), up)))));
+    vertexNormal = normalize(lerp(vertexNormal, outwardFace, shoreWall * smoothstep(0.1, 0.4, dot(vertexNormal, up) - abs(faceUp))));
     // The grain starts below the lighting's cells, and fewer slopes hide within them.
     const float cellSize = lerp(rcp(lerp(rcp(input.cellSize), rcp(fineCell), lightWeight)), max(footprint * screenRelief.w, CREASE_MIN_CELL),
                                 screenWeight);
@@ -736,11 +750,29 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     const float2 coastHeights = float2(elevation, 0.0);
     const float waterBedElevation = elevation;
 #else
-    float oceanCoverage = 1.0 - LandShare(elevation, oceanShoreSigma);
+    // The surf moves the sea's edge: it climbs the shore, then leaves it bare and wet (Surf.hlsli).
+    const float surfWindow = SurfWindow(input.seaParam);
+    float surfLift = 0.0, surfFilm = 0.0, surfRagged = 0.0;
+    [branch] if (surfWindow > 0.0 && elevation < SURF_TOP)
+    {
+        const float4 surfHere = SurfSmooth(input.seaParam);
+        surfLift = surfWindow * surfHere.y * surfHere.x;
+        surfFilm = surfWindow * surfHere.w;
+        // The bed's centimetres, under the simulation's cells: the edge runs round them in lobes.
+        [branch] if (abs(elevation - surfLift) < 1.0)
+        {
+            const float2 place = (input.seaParam * surfOrigin.z + surfOrigin.xy) * SURF_N;
+            surfRagged = SurfNoise(place / 2.0, SURF_N / 2, 31u).x + 0.5 * SurfNoise(place * 2.0, SURF_N * 2, 33u).x;
+            surfLift += 0.05 * surfWindow * surfRagged * (1.0 - smoothstep(0.3, 1.0, footprint));
+        }
+    }
+    float oceanCoverage = 1.0 - LandShare(elevation - surfLift, oceanShoreSigma);
     // On the screen relief the sea's edge is its contour at the texels, antialiased across the pixel: spread over the
     // heights of a whole cell, the coast blurred into a band where the shelf is flat.
-    const float screenOceanAA = max(abs(ddx(elevation)) + abs(ddy(elevation)), 0.02);
-    oceanCoverage = lerp(oceanCoverage, 1.0 - smoothstep(-0.5 * screenOceanAA, 0.5 * screenOceanAA, elevation), screenWeight);
+    // The surf's own slope counts: against the ground's alone, a rising sheet's edge was a stipple of whole pixels.
+    const float overSea = elevation - surfLift;
+    const float screenOceanAA = max(abs(ddx(overSea)) + abs(ddy(overSea)), 0.02);
+    oceanCoverage = lerp(oceanCoverage, 1.0 - smoothstep(-0.5 * screenOceanAA, 0.5 * screenOceanAA, overSea), screenWeight);
     const float shoreAA = max(abs(ddx(inlandSample.z)) + abs(ddy(inlandSample.z)), 0.05);
     float inlandCoverage = saturate(inlandSample.x) * (ErosionRivers() ? 1.0 : smoothstep(0.02, 0.02 + shoreAA, waterDepth));
     // Grid wetness is a candidate, never the final contour. In particular a narrow river can pass between every
@@ -755,7 +787,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     const float slopeBand = max(abs(ddx(elevation)), abs(ddy(elevation))) * sampleCell / max(footprint, 1e-3);
     const float heightBand = max(elevationSpread, lerp(slopeBand, 2.0 * fineUncertainty, (1.0 - screenWeight) * fineWeight))
                            + 0.02 * sampleCell + 2.0;
-    const float coastSupport = 1.0 - smoothstep(2.0 * heightBand, 3.0 * heightBand, abs(elevation));
+    const float coastSupport = 1.0 - smoothstep(2.0 * heightBand, 3.0 * heightBand, abs(elevation - surfLift));
     // A channel's band: its edge's distance on the grid, within 0.8 to 1.2 samples. Interpolated across a channel
     // narrower than the samples, that distance stays under half a sample. Partly wet samples mark a lake's shore;
     // along a river they spread its filtered wetness over the band already kept (spec-eaux-interieures.md).
@@ -822,7 +854,9 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         [branch] if (shore <= 0.0)
             shore = lakeHere > 0.0 && abs(elevation - lakeHere) < 2.0 * heightBand ? 1.0 : 0.0;
     }
-    const bool wholeRelief = WaveActiveAnyTrue(shore > 0.0);
+    // Agreed by the pixel's quad, for its derivatives. Agreed by the wave, the shore showed the waves' 8-pixel blocks.
+    const float rowShore = saturate(shore + abs(ddx_fine(shore)));
+    const bool wholeRelief = rowShore + abs(ddy_fine(rowShore)) > 0.0;
     [branch] if (evaluateContour > 0.0)
     {
         gErosionBarArea = filterShore;
@@ -860,9 +894,10 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
 #endif
     // Every lane of a derivative quad evaluates together, including a mixed lake shore at the end of a candidate
     // band. A dry fallback must never participate in a derivative of the freshly evaluated water field.
-    const float oceanAA = max(abs(ddx(preciseElevation)) + abs(ddy(preciseElevation)), 0.02);
+    const float preciseOverSea = preciseElevation - surfLift;
+    const float oceanAA = max(abs(ddx(preciseOverSea)) + abs(ddy(preciseOverSea)), 0.02);
     const float liquidAA = max(abs(ddx(preciseClearance)) + abs(ddy(preciseClearance)), 0.02);
-    const float preciseOcean = 1.0 - smoothstep(-0.5 * oceanAA, 0.5 * oceanAA, preciseElevation);
+    const float preciseOcean = 1.0 - smoothstep(-0.5 * oceanAA, 0.5 * oceanAA, preciseOverSea);
     const float coastContour = refine * coastSupport;
     const float2 coastHeights = float2(lerp(elevation, preciseElevation, coastContour),
         lerp(oceanShoreSigma, max(0.001, 0.2886751 * length(float2(ddx(preciseElevation), ddy(preciseElevation)))),
@@ -875,9 +910,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     // its dry vertices over the sea and otherwise cuts the pixel's coastline back to a moving mesh edge.
     const float shoreMeshReach = (1.0 - screenWeight)
                                 * (1.0 - smoothstep(0.5 * SHORE_BASELINE, SHORE_BASELINE, max(input.cellSize, footprint)));
-    // Expand the sphere equation about its sea-level radius to keep metre-scale heights precise.
-    const float3 seaOffset = input.pos + float3(camPlane.xy, faceParams.z);
-    const float rasterHeight = seaOffset.z + 0.5 * dot(seaOffset, seaOffset) / faceParams.y - input.seaHeight;
+    const float rasterHeight = drawnHeight - input.seaHeight;
     const float rasterAA = max(abs(ddx(rasterHeight)) + abs(ddy(rasterHeight)), 0.10);
     const float rasterWet = 1.0 - smoothstep(0.5 * rasterAA, rasterAA, rasterHeight);
     // The lifted surface occludes the sea only where the view sees it apart from the sea beneath: its parallax over
@@ -895,11 +928,17 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     inlandCoverage = waterMoments.x >= INLAND_MIN_COVERAGE ? waterMoments.x : 0.0;
     // The contour query decides water, not the bandwidth of land materials or their existing fine normals.
     // Feeding its finer height to coarse snow/material decisions introduces a new high-frequency pattern in orbit.
-    const float waterBedElevation = lerp(elevation, preciseElevation, refine);
+    const float waterBedElevation = lerp(elevation, preciseElevation, refine) - surfLift; // under the water's own surface
     waterLevel = waterMoments.y / max(inlandCoverage, 1e-8);
     waterDepth = waterMoments.z / max(inlandCoverage, 1e-8);
     waterFlow = flowMoment / max(inlandCoverage, 1e-8);
-    const float sea = inlandCoverage + (1.0 - inlandCoverage) * oceanCoverage;
+    const float wholeSea = inlandCoverage + (1.0 - inlandCoverage) * oceanCoverage;
+    // The sea thins out over its wet bed: no line parts them. Its foam alone stays opaque there (below, once shaded).
+    const float shoreVeil = (1.0 - inlandCoverage) * oceanCoverage * (1.0 - smoothstep(0.5, 2.0, footprint))
+                          * saturate(1.02 * exp(-max(-waterBedElevation, 0.0) / SHORE_VEIL_DEPTH) - 0.02);
+    float sea = wholeSea - shoreVeil;
+    // Wet through under the water and just over it, by the capillaries.
+    const float shoreDamp = (1.0 - smoothstep(0.0, 0.30, lerp(waterBedElevation, max(waterBedElevation, drawnHeight - surfLift), shoreDrawn))) * (1.0 - smoothstep(0.5, 2.0, footprint));
 #endif
     // The point the materials and the fine detail are looked up at: on the spline surface, where the view ray
     // meets it, one Newton step from the triangle; on the triangle where the spline does not apply.
@@ -994,6 +1033,8 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         // the field's macro slope so snow or scree stripes do not appear as the fold fades in.
         if (foldedFace && dot(vertexNormal, up) < dot(coverNormal, up)) coverNormal = vertexNormal;
 #endif
+        coverNormal = normalize(lerp(coverNormal, outwardFace, shoreWall * step(abs(faceUp), dot(coverNormal, up))));
+        const float groundElevation = lerp(elevation, drawnHeight, shoreDrawn);
         const float coarseOctaves = max(log2(input.cellSize / SHORE_BASELINE), 0.0);
         const float fineOctaves = max(log2(fineCell / SHORE_BASELINE), 0.0);
         const float wideOctaves = lerp(coarseOctaves, fineOctaves, coverWeight);
@@ -1021,10 +1062,10 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         const float dryBarArea = lerp(filterShare * preciseBarArea, screenGround.z, screenWeight);
         const float3 mobileBank = float3(filterShore ? localBar : lerp(input.water.w, screenGround.z, screenWeight),
             min(corrected, dryBarArea / max(1.0 - inlandCoverage, 1e-5)), corrected);
-        const Ground ground = GroundAt(q, elevation, up, coverNormal, shoreNormal, sinLat, poleward, log2(footprint),
+        const Ground ground = GroundAt(q, groundElevation, up, coverNormal, shoreNormal, sinLat, poleward, log2(footprint),
                                        dqdx, dqdy, geology, lerp(input.geology.w, screenGround.y, screenWeight), decisionSpread,
                                        materialSpread, input.cellSize, footprint, inlandWet, inlandCoverage,
-                                       mobileBank, filterShore ? coastHeights : float2(elevation, 0.0), input.shingleHeight);
+                                       mobileBank, filterShore ? lerp(coastHeights, float2(groundElevation, 0.0), shoreDrawn) : float2(groundElevation, 0.0), input.shingleHeight);
         albedo = ground.albedo;
         cavity = ground.cavity;
         // Legacy banks lack a clearance field. Never stamp the rectangular
@@ -1047,6 +1088,35 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         canopyAlbedo = ground.canopyAlbedo;
         canopySkyAlbedo = ground.canopySkyAlbedo;
         groundSurface = ground.surface;
+#if !defined(PIXEL_DRY_RING) && !defined(PIXEL_DRY_SURFACE)
+        // What the last wave left.
+        const float2 place = (input.seaParam * surfOrigin.z + surfOrigin.xy) * SURF_N;
+        float bays = 0.0;
+        [branch] if (surfOrigin.w > 0.0 && elevation < SURF_TOP && footprint < 4.0)
+            bays = SurfNoise(place / 16.0, SURF_N / 16, 35u).x + 0.6 * SurfNoise(place / 4.0, SURF_N / 4, 36u).x
+                 + 0.35 * SurfNoise(place, SURF_N, 37u).x;
+        const float washed = max(smoothstep(0.1, 0.95, surfFilm * (1.0 + 0.45 * bays)), shoreDamp);
+        // Where the storm's swash reaches, it eats the snow down to a dark shingle, in bays and tongues.
+        float swept = 0.0;
+        [branch] if (groundSurface.z > 0.0 && surfOrigin.w > 0.0 && elevation < SURF_TOP)
+        {
+            const float2 grain = SurfNoise(place * 2.0, SURF_N * 2, 39u);
+            bays += 0.2 * grain.x * (1.0 - smoothstep(0.2, 0.8, footprint));
+            const float reach = 0.42 * surfSea.x * (1.0 + 0.5 * bays);
+            // The band runs on past the window, along the coast in sight. The film is the window's own.
+            swept = max(surfOrigin.w * (1.0 - smoothstep(1.0, 4.0, footprint))
+                            * (1.0 - smoothstep(-0.05, 0.08, (elevation - reach) / max(surfSea.x, 0.5))),
+                        surfWindow * smoothstep(0.2, 0.8, washed));
+            const float3 shingle = float3(0.20, 0.185, 0.165) * (1.0 + 0.25 * grain.y * (1.0 - smoothstep(0.2, 0.8, footprint)) + 0.15 * bays);
+            swept *= groundSurface.z;
+            albedo = lerp(albedo, shingle, swept);
+            groundSurface.z -= swept;
+            groundSurface.x = lerp(groundSurface.x, 0.75, swept);
+        }
+        const float film = washed * (1.0 - groundSurface.z) * (1.0 - groundSurface.y);
+        albedo *= lerp(1.0, 0.60, film);
+        groundSurface.y = max(groundSurface.y, lerp(0.92, 0.40, swept) * washed * (1.0 - groundSurface.z)); // stones hold no mirror
+#endif
         snowState = ground.snowState;
         treesDrawn = ground.treesDrawn;
         tileWeight = ground.tileWeight;
@@ -1116,7 +1186,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
 #endif
         const SeaSurface river = InlandWaterAt(input.pos, q, dqdx, dqdy, log2(footprint), up, vertexNormal, waterLevel,
                                                waterDepth, depthStep, levelStep, waterFlow, waterSunShare);
-        const float blend = inlandCoverage / max(sea, 1e-8);
+        const float blend = inlandCoverage / max(wholeSea, 1e-8);
         water.radiance = lerp(water.radiance, river.radiance, blend);
         water.sunRadiance = lerp(water.sunRadiance, river.sunRadiance, blend);
         water.foam = lerp(water.foam, river.foam, blend);
@@ -1130,6 +1200,7 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
         water.ssrRoughness = lerp(water.ssrRoughness, river.ssrRoughness, blend);
         water.ssrSlope = lerp(water.ssrSlope, river.ssrSlope, blend);
     }
+    sea += shoreVeil * water.foam;
 #endif
 
     const float3 planetUp = PlanetDirection(up); // for the planet map
@@ -1373,5 +1444,12 @@ float4 PSMain(PSInput input, out float4 sunOut : SV_TARGET1) : SV_TARGET
     [branch] if (sea > 0.0)
         radiance += sea * EmDynamicLight(input.pos, up, -ray, float3(0.03, 0.06, 0.08), 0.15, 0.0);
 #endif
-    return float4(radiance, (sea > 0.5 && water.moving > 0.02 ? -1.0 : 1.0) * (length(input.pos) - nearer) / 1000.0);
+#if defined(PIXEL_DRY_RING) || defined(PIXEL_DRY_SURFACE)
+    const bool swash = false;
+#else
+    // The water reaches this ground within the sixteen frames that TerrainTemporalReproject would keep it: shade it each
+    // frame. Kept, the dry ground stood over the wave in 8-pixel blocks.
+    const bool swash = surfWindow > 0.0 && abs(elevation - surfLift) < 0.5 + 0.25 * surfSea.x;
+#endif
+    return float4(radiance, (swash || (sea > 0.5 && water.moving > 0.02) ? -1.0 : 1.0) * (length(input.pos) - nearer) / 1000.0);
 }

@@ -1,3 +1,4 @@
+#define SURF_ZONE
 #include "Planet.hlsli"
 #include "PlanetSettings.hlsli"
 #include "Mesh.hlsli"
@@ -50,17 +51,17 @@ float4 VSMain(uint id : SV_VertexID) : SV_POSITION
     {
         const float elevation = verts[id].elevation;
         const float waterStage = verts[id].water.w;
-        if (elevation < 0.0 && waterStage <= 0.0)
+        if (waterStage <= 0.0)
         {
             const float3 dir = verts[id].dir;
             const float cellSize = MeshCellSizeAtVertex(id);
             const precise float2 rest = float2(dot(pos, waveAxisX.xyz), dot(pos, waveAxisY.xyz));
-            const precise float3 displacement = OceanGeometry(rest, cellSize, elevation);
+            const precise float3 displacement = SeaDisplacement(rest, cellSize, elevation);
             precise float3 horizontal = waveAxisX.xyz * displacement.x + waveAxisY.xyz * displacement.z;
             horizontal -= dot(horizontal, dir) * dir;
             renderPos = pos + dir * displacement.y + horizontal;
         }
-        else if (elevation > 0.0 && elevation < BEACH_ROOT_LIMIT
+        if (elevation > 0.0 && elevation < BEACH_ROOT_LIMIT
                  && ((uint)detailAnchor.w & SHINGLE_RELIEF_FLAG) != 0u
                  && ((uint)taa.z & BEACH_MATERIAL_FLAG) != 0u && TEXTURE_DETAIL > 0.0)
         {

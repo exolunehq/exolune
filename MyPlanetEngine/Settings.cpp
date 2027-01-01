@@ -162,7 +162,7 @@ Settings ReadSettings() {
     if (GetEnvironmentVariableW(L"MYPLANETENGINE_TIME", sun, 64) > 0) swscanf_s(sun, L"%lf %lf", &s.seaTime, &s.seaTimeRate);
     wchar_t oceanWindEnv[128]={};
     if(GetEnvironmentVariableW(L"MYPLANETENGINE_OCEAN_WIND",oceanWindEnv,128)>0)
-        swscanf_s(oceanWindEnv,L"%f %f %f",&s.oceanSpeed,&s.oceanDirection,&s.oceanSwell);
+        s.oceanSet=swscanf_s(oceanWindEnv,L"%f %f %f",&s.oceanSpeed,&s.oceanDirection,&s.oceanSwell)==3;
 
     wchar_t choice[32] = {};
     if (GetEnvironmentVariableW(L"MYPLANETENGINE_VAISSEAU", choice, 32) > 0) {

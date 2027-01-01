@@ -920,3 +920,10 @@ Status: reference, since 2026-10-22. Any fix and any new function complies with 
 - Preserve declared assembly contacts at every LOD. Check projected triangle intersections, not only sampled points. Bound outward correction in metres and screen pixels; retain the preceding accepted level when the bound fails.
 - Preserve authored material semantics across export display-name changes. A structural variant must not silently fall back to untextured generic shading.
 - Derive virtual-room dimensions from the authored metric UV span. Glazing mullions do not necessarily delimit independent rooms.
+- Let the bed shape the surf. A beach, a reef and a cliff receive the same sea and the same equations; no shore type or coordinate selects a wave (`spec-rivages.md`, 2026-12-30).
+- Decide per pixel, or per quad for derivatives, never per wave, what a pixel shows. A wave's vote draws its 8-pixel blocks on the screen (`PixelShader.hlsl`, 2026-12-30).
+- Antialias a contour by the slope of the whole quantity it cuts, moving terms included (`PixelShader.hlsl`, 2026-12-31).
+- Mark as moving the ground that water is about to reach. A reuse of still ground holds it dry in blocks while the wave arrives (`TerrainTemporalReproject.hlsl`, 2026-12-31).
+- Part water from land by a depth, a wetness and a foam, never by a coverage of one pixel (`spec-rivages.md`, 2026-12-31).
+- Show a fixed-step simulation between its last two steps. Shown at the latest, it stutters at any other frame rate (`SurfSurface.hlsl`, 2026-12-30).
+- Near a wall, read the material where the surface is drawn. A smooth field read across a stepped mesh puts the foot's ground on the wall, one cell in two (`PixelShader.hlsl`, 2027-01-01).

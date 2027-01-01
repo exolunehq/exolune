@@ -782,7 +782,7 @@ void D3DApp::UpdateWorldSound(float dt) {
         sound.presence=float(FlightDynamics::DensityAtAltitude(Length(mCamPos)-PlanetRadius));
     if ((mWorldValid || mWorldWeatherValid) && focused) {
         const double direction[]={up.x,up.y,up.z}; float climate[Climate::Channels]={}; Climate::At(mClimateCpu,direction,climate);
-        const float wind=std::hypot(climate[Climate::WindEast],climate[Climate::WindNorth]);
+        const float wind=float(Length(ClimateWindAt(mCamPos)));
         sound.snow=mWeatherVisuals.snowState.x;
         sound.snowDryness=mWeatherVisuals.snowState.y;
         sound.windGust=mWeatherVisuals.snowState.z;
@@ -808,7 +808,7 @@ void D3DApp::UpdateWorldSound(float dt) {
             sound.surfaceSnow=std::min(std::min(coldSnow,1.0f)*(ground>0.3f?1.0f:0.0f)*nearSurface*Smooth(2.4f,7.2f,effWind) + wash*(ground>0.3f?1.0f:0.0f)*coldSnow*0.90f, 1.0f);
             sound.wind=std::min((wind*(1-cover*0.55f)*(1.0f+0.25f*sound.snow+0.15f*std::max(sound.surfaceSand,sound.surfaceSnow))+shore*mOceanSpeed*0.4f)/18.0f,1.0f);
             sound.leaves=cover*nearGround*Smooth(0,10,wind)*(1.0f-mHabitat[0].w);
-            sound.surf=std::min(shore*nearGround*std::min(0.4f+mOceanSpeed/20,1.0f) + washWater*0.75f, 1.0f);
+            sound.surf=std::min(shore*nearGround*std::min(0.25f+0.3f*mSeaHeight,1.0f) + washWater*0.75f, 1.0f);
             const float precip=std::max(sound.rain,sound.snow);
             const float life=nearGround*Smooth(-2,10,temperature)*(1-Smooth(0.25f,0.9f,precip));
             sound.birds=day*life*std::min(cover+0.25f*mHabitat[0].x,1.0f);

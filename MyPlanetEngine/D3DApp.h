@@ -36,6 +36,7 @@
 #include "ComputerSurface.h"
 #include <iosfwd>
 #include "Climate.h"
+#include "SeaState.h"
 #include "WalkController.h"
 #include "V9Transfer.h"
 #include "V9Pickup.h"
@@ -47,6 +48,7 @@
 #include "FlightDynamics.h"
 #include "TransportLanding.h"
 #include "DownwashSim.h"
+#include "Surf.h"
 #include "GroundMaterialPalette.h"
 #include "GroundObjectLayout.h"
 #include "Meadow.hlsli"
@@ -183,6 +185,16 @@ protected:
 
     std::unique_ptr<Ocean> mOcean;
     float mOceanSpeed=12.0f,mOceanDirection=70.0f,mOceanSwell=1.8f,mOceanElevation=-1000.0f;
+    Surf mSurf;                   // the shores around the camera (Surf.h)
+    float mSeaAngle=0.0f;         // the way the waves travel, in their plane (radians)
+    float mSeaHeight=2.6f;         // the waves' significant height, wind sea and swell (m)
+    bool mOceanSet=false;          // a sea set by hand, MYPLANETENGINE_OCEAN_WIND or a test row's
+    std::vector<uint8_t> mSeaCells; // 1 over the sea, by cell of the planet map: the open water upwind
+    std::vector<float> mCyclones;  // the depressions listed by Climate::Weather
+    SeaState::Waves mSeaTarget, mSeaNow; // the place's sea, and the one shown, a few seconds behind
+    Vec3d mSeaAt = {};
+    double mSeaNext = 0.0;
+    void UpdateSeaState(double dt, bool jumped);
     // Their plane rides tangent at the camera, carried along without turning; its origin keeps the distance flown. The
     // time runs with the clock, or 1/60 s per frame for the captures and benches; MYPLANETENGINE_TIME="start [rate]".
     Vec3d mWaveX = {}, mWaveY = {}, mWaveCamera = {};
@@ -433,7 +445,7 @@ protected:
     ComPtr<ID3D12PipelineState> mObjectShadowPSO;
     // Ambient micro-life (soaring bird flocks, aeolian surface transport, Lagrangian thruster downwash, vortices).
     ComPtr<ID3D12RootSignature> mAmbientRoot;
-    ComPtr<ID3D12PipelineState> mAmbientBirdsPSO, mAmbientParticlesPSO;
+    ComPtr<ID3D12PipelineState> mAmbientBirdsPSO, mAmbientParticlesPSO, mSurfSprayPSO;
     ComPtr<ID3D12Resource> mDownwashBuffers[InFlightCount], mDownwashBuffer;
     DownwashParticleGpu* mDownwashGpuSlots[InFlightCount] = {};
     DownwashParticleGpu* mDownwashGpu = nullptr;
@@ -1342,7 +1354,7 @@ protected:
     void MoveShipThrottle(double detents);
     void UpdateShipCamera(float dt);
     FlightDynamics::Field ShipField() const;
-    Vec3d ClimateWindAt(Vec3d position) const;
+    Vec3d ClimateWindAt(Vec3d position) const; // the climate's mean and the depressions' (SeaState.h)
     void AdvanceEntryFlow(double dt);
     void MeasureShipAir(Vec3d position, Vec3d velocity, double altitude, double dt);
     void UpdateShipFrame(float dt, const Vec3d& faceX, const Vec3d& faceY, const Vec3d& faceZ);

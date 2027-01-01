@@ -212,6 +212,9 @@
     <ClInclude Include="Climate.h">
       <Filter>Fichiers sources</Filter>
     </ClInclude>
+    <ClInclude Include="SeaState.h">
+      <Filter>Fichiers sources</Filter>
+    </ClInclude>
     <ClInclude Include="Adaptation.h">
       <Filter>Fichiers d%27en-tête</Filter>
     </ClInclude>

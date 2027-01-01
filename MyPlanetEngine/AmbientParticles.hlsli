@@ -875,7 +875,7 @@ ParticleVOut VSMain(uint vertexId : SV_VertexID, uint rawInstanceId : SV_Instanc
         // Per-particle real-time terrain/ocean conforming & exact material sampling right beneath THIS particle!
         GroundSample curG;
         const bool hasCurG = SampleParticleGround(centre, upFace, curG);
-        const bool isWater = !hasCurG || (curG.elevation <= 0.35) || (curG.waterCov > 0.35);
+        const bool isWater = dp.extra.w > 1.5 || !hasCurG || (curG.elevation <= 0.35) || (curG.waterCov > 0.35);
         float curElev;
         float curShadow = hasCurG ? curG.shadowHeight : -100.0;
         float curSkyVis = hasCurG ? curG.skyVis : 1.0;
